@@ -147,12 +147,8 @@ next)
 esac
 
 if [ "${AWG_DRY:-0}" = 1 ]; then echo "$cc (dry)"; exit 0; fi
-old_addr=$(grep -m1 "^Address" "$CONF" 2>/dev/null | cut -d= -f2 | tr -d " ")
 echo "$cc" > "$ACTIVE"
 install -m 0600 "$SRV/$cc.conf" "$CONF"
+# смену адреса туннеля и сброс conntrack на прежний адрес делает awg-hook (PostUp)
 systemctl restart amneziawg
-# старые записи на прежний адрес туннеля больше не нужны
-if [ -n "${old_addr:-}" ] && command -v conntrack >/dev/null 2>&1; then
-    conntrack -D --reply-dst "${old_addr%%/*}" 2>/dev/null || true
-fi
 echo "$cc ($(grep -m1 "^Endpoint" "$CONF" | awk "{print \$3}"))"

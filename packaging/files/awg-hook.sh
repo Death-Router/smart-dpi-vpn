@@ -11,6 +11,7 @@ ENV=/etc/amnezia/split.env
 CONF=/etc/amnezia/amneziawg/awg0.conf
 TBL=100
 EP_CACHE=/var/lib/amnezia/endpoint
+ADDR_CACHE=/var/lib/amnezia/awg-address
 
 mkdir -p /var/lib/amneziawg
 
@@ -34,6 +35,24 @@ up)
     fi
     OLD=$(cat "$EP_CACHE" 2>/dev/null)
     echo "$EP" > "$EP_CACHE"
+
+    # 0. При смене внутреннего адреса туннеля (в пуле у стран разные Address)
+    #    сбрасываем conntrack на прежний адрес. Нужны ВСЕ направления:
+    #      --reply-dst — forwarded-потоки клиентов LAN/docker (их большинство);
+    #      --orig-src / --reply-src — локальные потоки роутера;
+    #      --orig-dst — входящие на прежний адрес (например, торрент-порт).
+    #    Если адрес не изменился (обычный рестарт/ребут) — ничего не трогаем.
+    NEW_ADDR=$(ip -4 -o addr show dev awg0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+    OLD_ADDR=$(cat "$ADDR_CACHE" 2>/dev/null)
+    if [ -n "${NEW_ADDR:-}" ] && [ -n "${OLD_ADDR:-}" ] && \
+       [ "$NEW_ADDR" != "$OLD_ADDR" ] && command -v conntrack >/dev/null 2>&1; then
+        conntrack -D --orig-dst  "$OLD_ADDR" >/dev/null 2>&1 || true
+        conntrack -D --orig-src  "$OLD_ADDR" >/dev/null 2>&1 || true
+        conntrack -D --reply-dst "$OLD_ADDR" >/dev/null 2>&1 || true
+        conntrack -D --reply-src "$OLD_ADDR" >/dev/null 2>&1 || true
+        logger -t awg-hook "conntrack flush: $OLD_ADDR -> $NEW_ADDR" 2>/dev/null || true
+    fi
+    [ -n "${NEW_ADDR:-}" ] && echo "$NEW_ADDR" > "$ADDR_CACHE"
 
     # 1. Таблица 100: всё через awg0, endpoint — напрямую через WAN (иначе петля)
     ip route replace default dev awg0 table $TBL
