@@ -179,6 +179,24 @@ sudo awg-select.sh fi           # переключиться и проверит
 отвечали `eg` (порт 1485), `dk`, `fi`, `no`, `se` — все на одном входном
 адресе; рабочими оказались `gl`, `ee`, `md`.
 
+### Окно обслуживания: проверка отключённых серверов
+
+Всё делает один скрипт — с автоматическим откатом:
+
+```bash
+sudo packaging/scripts/probe-servers.sh --dry-run   # только план
+sudo packaging/scripts/probe-servers.sh             # проверить все
+sudo packaging/scripts/probe-servers.sh fi no       # только эти
+sudo packaging/scripts/probe-servers.sh --timeout 40
+```
+
+Что происходит: сервер возвращается из `servers-disabled`, туннель
+переключается на него, скрипт ждёт handshake и **реальный выход** через
+туннель (HTTPS), затем в любом случае возвращается на исходный рабочий
+сервер. Ожившие остаются в пуле, неответившие — обратно в disabled.
+Длительность: ~30–60 с на сервер; туннель (Telegram, TSPU-блоки) в это
+время недоступен, остальной интернет не затрагивается.
+
 ## 7. Установка роутерной части
 
 ```bash
@@ -263,4 +281,5 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/install-zapret2.sh` | zapret2 из GitHub/архива + юнит |
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
+| `packaging/scripts/probe-servers.sh` | проверка отключённых серверов с автооткатом |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
