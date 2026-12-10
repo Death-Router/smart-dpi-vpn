@@ -265,6 +265,9 @@ sudo packaging/install.sh install
   WAN_GW=... LAN_NET=...`; `YES=1` — без вопросов);
 - сделает снапшот текущих конфигов в `/var/backups/amnezia-split/`;
 - положит скрипты, юниты, nft-шаблон и бинарники AWG;
+- положит скрипты, юниты, nft-шаблон и бинарники AWG;
+- добавит в `/etc/nftables.conf` `include "/etc/nftables.d/*.nft"`,
+  чтобы таблица `awg_split` загружалась при старте, а не только из хука;
 - настроит DNS-цепочку **DoT** (`dnsmasq → systemd-resolved → TLS:853`);
 - добавит `IPSET_HOOK` в zapret2 (endpoint и Telegram вне дурения);
 - поставит `zapret2-excludes.sh` в `ExecStartPost`, потому что в nft-бэкенде

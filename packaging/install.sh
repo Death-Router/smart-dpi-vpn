@@ -132,6 +132,11 @@ EOF
         || { mkdir -p /etc/nftables.d; install -m 0644 "$F/30-awg-split.nft.template" /etc/nftables.d/30-awg-split.nft; }
     sed -i "s|@WAN_IF@|$WAN_IF|g; s|@LAN_IF@|$LAN_IF|g; s|@LAN_NET@|$LAN_NET|g" \
         /etc/nftables.d/30-awg-split.nft
+    if [ -f /etc/nftables.conf ] && ! grep -qE '^[[:space:]]*include[[:space:]]+"/etc/nftables.d/\*\.nft"' /etc/nftables.conf; then
+        cp -a /etc/nftables.conf "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
+        printf '\ninclude "/etc/nftables.d/*.nft"\n' >> /etc/nftables.conf
+        log "nftables.conf: добавлен include /etc/nftables.d/*.nft (awg_split переживёт перезагрузку)"
+    fi
     /usr/local/sbin/awg-split-reload.sh || die "nft: не применился шаблон"
     bash "$DIR/scripts/ensure-main-forward.sh" "$LAN_IF" "$BAK_ROOT" || \
         warn "не удалось добавить LAN→awg0 в основной FORWARD"
