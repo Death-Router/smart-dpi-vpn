@@ -9,6 +9,7 @@ from app.split import (
     Settings,
     SplitError,
     SplitMonitor,
+    _strip_journal_prefix,
 )
 
 
@@ -211,3 +212,16 @@ def test_hopeless_roundtrip_and_validation(env):
     assert "wns" in st.hopeless_path.read_text(encoding="utf-8")
     with pytest.raises(SplitError, match="некорректный домен"):
         env["monitor"].set_hopeless("не домен\n")
+
+def test_strip_journal_prefix_with_pid():
+    line = "Dec 10 09:41:57 mini-pc-ubuntu smart-vpn[344266]: TSPU: 1.2.3.4 — коннекты"
+    assert _strip_journal_prefix(line) == "Dec 10 09:41:57  TSPU: 1.2.3.4 — коннекты"
+
+
+def test_strip_journal_prefix_without_pid():
+    line = "Dec 10 09:43:46 host smart-vpn: сообщение"
+    assert _strip_journal_prefix(line) == "Dec 10 09:43:46  сообщение"
+
+
+def test_strip_journal_prefix_keeps_unknown_lines():
+    assert _strip_journal_prefix("garbage") == "garbage"

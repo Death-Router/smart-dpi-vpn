@@ -22,6 +22,9 @@ _CC_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 _URL_RE = re.compile(r"^https?://[A-Za-z0-9._:/?=&%#-]+$")
 _DOMAIN_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?)+$")
 _CHECK_LINE_RE = re.compile(r"^(PASS|FAIL)\s+(.+?)\s*$")
+_JOURNAL_PREFIX_RE = re.compile(
+    r"^(\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+\S+\s+[^:\[\]]+(?:\[\d+\])?:\s?(.*)$"
+)
 _HEALTH_URL = "https://www.telegram.org/"
 
 MAX_HOPELESS_BYTES = 16384
@@ -256,7 +259,9 @@ class SplitMonitor:
         proc = self._run("journalctl", ["-t", "smart-vpn", "-n", str(count), "--no-pager", "--output=short", "-q"])
         if proc.returncode != 0:
             raise SplitError((proc.stderr or proc.stdout or "journalctl завершился с ошибкой").strip())
-        return {"tag": tag, "lines": proc.stdout.rstrip("\n").splitlines(), "checked_at": _now()}
+        raw_lines = proc.stdout.rstrip("\n").splitlines()
+        lines = [_strip_journal_prefix(line) for line in raw_lines]
+        return {"tag": tag, "lines": lines, "checked_at": _now()}
 
     def health(self) -> dict:
         proc = self._run("curl", ["-s", "-o", "/dev/null", "-m", "12", "--interface", self.settings.iface, "-w", "%{http_code}", _HEALTH_URL], timeout=20)
@@ -315,6 +320,14 @@ class SplitMonitor:
 
 
 # --- вспомогательное --------------------------------------------------------
+
+
+def _strip_journal_prefix(line: str) -> str:
+    """Оставить «время + сообщение», убрать хост и идентификатор[pid]."""
+    match = _JOURNAL_PREFIX_RE.match(line)
+    if match:
+        return f"{match.group(1)}  {match.group(2).strip()}"
+    return line
 
 
 def _now() -> str:
