@@ -4038,6 +4038,7 @@
   setInterval(loadServices, 8000);
   loadSplit();
   setInterval(loadSplit, 15000);
+  window.addEventListener("resize", fitSplitView);
 
   // --- Smart VPN (split) ------------------------------------------------
 
@@ -4218,6 +4219,20 @@
     if (enabled) splitLogTimer = setInterval(loadSplitLog, 5000);
   }
 
+  function fitSplitView() {
+    const view = $("split-view");
+    if (!view) return;
+    const top = view.getBoundingClientRect().top;
+    const height = Math.max(220, window.innerHeight - top - 20);
+    view.style.maxHeight = height + "px";
+    view.style.overflow = "auto";
+    const textarea = $("split-hopeless-text");
+    if (textarea) {
+      textarea.style.height = Math.max(140, height - 120) + "px";
+      textarea.style.maxHeight = (height - 120) + "px";
+    }
+  }
+
   function showSplitView(name) {
     splitView = name;
     document.querySelectorAll("[data-split-view]").forEach((btn) => {
@@ -4231,6 +4246,7 @@
     if (name === "check") splitCheck();
     if (name === "log") loadSplitLog();
     updateSplitLogTimer();
+    fitSplitView();
   }
 
   async function loadHopelessText() {
@@ -4276,9 +4292,12 @@
   const origShowTab = showTab;
   showTab = function (name) {
     origShowTab(name);
-    if (name === "split" && !splitLoaded) {
-      splitLoaded = true;
-      loadSplit();
+    if (name === "split") {
+      if (!splitLoaded) {
+        splitLoaded = true;
+        loadSplit();
+      }
+      fitSplitView();
     }
     updateSplitLogTimer();
   };
