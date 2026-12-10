@@ -103,6 +103,8 @@ EOF
     install -m 0755 "$F/awg-split-reload.sh" /usr/local/sbin/awg-split-reload.sh
     install -m 0755 "$F/vpn-smart.sh" /usr/local/sbin/vpn-smart.sh
     install -m 0755 "$DIR/scripts/probe-servers.sh" /usr/local/sbin/probe-servers.sh
+    install -m 0755 "$DIR/scripts/pool-export.sh" /usr/local/sbin/pool-export.sh
+    install -m 0755 "$DIR/scripts/pool-import.sh" /usr/local/sbin/pool-import.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
@@ -238,7 +240,8 @@ do_uninstall() {
     log "файлы"
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-select.sh /usr/local/sbin/awg-split-reload.sh \
-          /usr/local/sbin/vpn-smart.sh /usr/local/sbin/probe-servers.sh
+          /usr/local/sbin/vpn-smart.sh /usr/local/sbin/probe-servers.sh \
+          /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
           /etc/systemd/system/amneziawg.service

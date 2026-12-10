@@ -213,6 +213,36 @@ systemctl disable --now vpn-probe.timer   # выключить окно
 journalctl -u vpn-probe.service -n 50     # результаты
 ```
 
+## 6.5. Перенос пула на другую машину
+
+Пул (конфиги стран + отключённые + память) переносится архивом:
+
+```bash
+# на старой машине
+sudo pool-export.sh /root/awg-pool.tgz --with-state
+# → печатает размер, sha256 и команду для scp
+
+# передача (только по SSH/scp, архив содержит приватные ключи!)
+scp -i <ключ> /root/awg-pool.tgz root@НОВАЯ_МАШИНА:/root/
+
+# на новой машине (после установки проекта)
+sudo pool-import.sh /root/awg-pool.tgz --activate
+```
+
+Что делает импорт: распаковывает `servers/` и `servers-disabled/` в
+`/etc/amnezia/amneziawg/`, выставляет владельца root и права 600/700,
+восстанавливает состояние (активный сервер, память ok/fail), затем с
+`--activate` поднимает туннель на активном сервере и проверяет handshake.
+Старый пул, если был, сохраняется в `servers.bak.<дата>`.
+
+Альтернатива без скриптов: положить `.conf` в `packaging/servers/` на
+новой машине и выполнить `sudo packaging/install.sh install`.
+
+**Важно:** один и тот же конфиг (ключ) нельзя одновременно использовать
+на двух машинах — сервер увидит один публичный ключ с двух адресов и
+переключит «роуминг», сломав соединение. Если обе машины должны работать
+одновременно, экспортируйте в приложении Amnezia отдельный конфиг для
+каждого устройства.
 ## 7. Установка роутерной части
 
 ```bash
@@ -298,5 +328,6 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
 | `packaging/scripts/probe-servers.sh` | проверка отключённых серверов с автооткатом |
+| `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
