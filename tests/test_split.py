@@ -64,7 +64,7 @@ class FakeHost:
 def env(tmp_path):
     st = make_settings(tmp_path)
     (st.state_dir / "active_server").write_text("gl\n")
-    (st.state_dir / "endpoint").write_text("91.185.83.10\n")
+    (st.state_dir / "endpoint").write_text("198.51.100.7\n")
     (st.servers_dir / "gl.conf").write_text("# gl\n")
     (st.servers_dir / "ee.conf").write_text("# ee\n")
     (st.sysfs_dir / "awg0").mkdir()
@@ -175,11 +175,11 @@ def test_switch_server_validates_pool(env):
 
 def test_switch_server_runs_select(env):
     env["host"].responses[("/usr/local/sbin/awg-select.sh", "gl")] = completed(
-        "gl (91.185.83.10:8823)\n"
+        "gl (198.51.100.7:8823)\n"
     )
     data = env["monitor"].switch_server("gl")
     assert data["ok"] is True
-    assert "91.185.83.10" in data["message"]
+    assert "198.51.100.7" in data["message"]
 
 
 def test_switch_server_reports_failure(env):
