@@ -253,7 +253,7 @@ class SplitMonitor:
         if tag not in ("smart", "tspu"):
             raise SplitError(f"Неизвестный журнал: {tag!r}")
         count = max(1, min(int(lines), 2000))
-        proc = self._run("journalctl", ["-t", "smart-vpn", "-n", str(count), "--no-pager", "--output=short-iso", "-q"])
+        proc = self._run("journalctl", ["-t", "smart-vpn", "-n", str(count), "--no-pager", "--output=short", "-q"])
         if proc.returncode != 0:
             raise SplitError((proc.stderr or proc.stdout or "journalctl завершился с ошибкой").strip())
         return {"tag": tag, "lines": proc.stdout.rstrip("\n").splitlines(), "checked_at": _now()}

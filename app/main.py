@@ -270,7 +270,7 @@ async def lifespan(_: FastAPI):
     await run_in_threadpool(updater.wait_for_shutdown)
 
 
-app = FastAPI(title="smart-dpi-vpn", version="1.0.8", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="smart-dpi-vpn", version="1.0.9", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount(
     "/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static"
 )

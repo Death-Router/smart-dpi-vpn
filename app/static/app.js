@@ -4198,7 +4198,7 @@
 
   async function loadSplitLog() {
     try {
-      const tag = $("split-log-tag").value;
+      const tag = "smart";
       const data = await api("/api/split/logs?tag=" + tag + "&lines=200");
       const box = $("split-log");
       const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
@@ -4270,7 +4270,6 @@
     else showSplitView(splitView);
   });
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
-  $("split-log-tag").addEventListener("change", loadSplitLog);
   $("split-server").addEventListener("change", splitSwitch);
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
