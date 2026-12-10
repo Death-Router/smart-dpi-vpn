@@ -1,0 +1,11 @@
+[Unit]
+Description=Smart VPN maintenance: проверка отключённых серверов
+After=network-online.target amneziawg.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/probe-servers.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min

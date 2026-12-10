@@ -29,7 +29,12 @@ done
 [ "$(id -u)" = 0 ] || { echo "нужен root (sudo)"; exit 1; }
 command -v awg >/dev/null || { echo "нет awg"; exit 1; }
 SELECT=/usr/local/sbin/awg-select.sh
+LOCK=/run/amnezia-smart.lock
 [ -x "$SELECT" ] || { echo "нет $SELECT"; exit 1; }
+
+mkdir -p /run/amnezia-smart
+exec 9>"$LOCK"
+flock -w 120 9 || { echo "не дождался блокировки (идёт цикл детектора)"; exit 1; }
 
 original=$($SELECT status)
 [ -n "$original" ] || { echo "нет активного сервера"; exit 1; }

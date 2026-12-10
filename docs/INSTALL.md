@@ -197,6 +197,19 @@ sudo packaging/scripts/probe-servers.sh --timeout 40
 Длительность: ~30–60 с на сервер; туннель (Telegram, TSPU-блоки) в это
 время недоступен, остальной интернет не затрагивается.
 
+**Автоматическое окно:** `vpn-probe.timer` запускает проверку каждый день
+в **02:00 по местному времени роутера** (на нашем — Europe/Moscow).
+`Persistent=true` — если машина была выключена, проверка выполнится при
+первой загрузке. На время проверки `vpn-smart` ждёт (общий flock), чтобы
+не переключать серверы параллельно.
+
+```bash
+systemctl list-timers vpn-probe.timer     # когда следующий запуск
+systemctl start vpn-probe.service         # запустить вне расписания
+systemctl disable --now vpn-probe.timer   # выключить окно
+journalctl -u vpn-probe.service -n 50     # результаты
+```
+
 ## 7. Установка роутерной части
 
 ```bash
@@ -282,4 +295,5 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
 | `packaging/scripts/probe-servers.sh` | проверка отключённых серверов с автооткатом |
+| `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |

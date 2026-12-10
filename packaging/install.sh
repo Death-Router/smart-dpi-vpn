@@ -102,9 +102,11 @@ EOF
     install -m 0755 "$F/awg-select.sh"     /usr/local/sbin/awg-select.sh
     install -m 0755 "$F/awg-split-reload.sh" /usr/local/sbin/awg-split-reload.sh
     install -m 0755 "$F/vpn-smart.sh" /usr/local/sbin/vpn-smart.sh
+    install -m 0755 "$DIR/scripts/probe-servers.sh" /usr/local/sbin/probe-servers.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
+                  "$F/vpn-probe.service" "$F/vpn-probe.timer" \
                   /etc/systemd/system/
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
@@ -172,6 +174,8 @@ EOF
     systemctl daemon-reload
     systemctl enable vpn-smart.timer >/dev/null 2>&1
     systemctl start  vpn-smart.timer
+    systemctl enable vpn-probe.timer >/dev/null 2>&1
+    systemctl start  vpn-probe.timer
     rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
 
     local first cc
@@ -196,8 +200,8 @@ do_uninstall() {
     local keep_dns=${1:-}
     confirm "Удалить amnezia-split? (LAN вернётся на прямой+zapret)" || die "отменено"
     log "останавливаю"
-    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
-    systemctl disable vpn-smart.timer amneziawg 2>/dev/null
+    systemctl stop vpn-smart.timer vpn-probe.timer amneziawg 2>/dev/null
+    systemctl disable vpn-smart.timer vpn-probe.timer amneziawg 2>/dev/null
 
     log "маршруты и nft"
     ip rule del pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null
@@ -234,8 +238,9 @@ do_uninstall() {
     log "файлы"
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-select.sh /usr/local/sbin/awg-split-reload.sh \
-          /usr/local/sbin/vpn-smart.sh
+          /usr/local/sbin/vpn-smart.sh /usr/local/sbin/probe-servers.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
+          /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
           /etc/systemd/system/amneziawg.service
     rm -rf /etc/systemd/system/amneziawg.service.d
     rm -f /etc/amnezia/hopeless.txt
@@ -272,21 +277,21 @@ do_uninstall() {
 # ------------------------------------------------------------ stop/start
 do_stop() {
     require_root
-    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
+    systemctl stop vpn-smart.timer vpn-probe.timer amneziawg 2>/dev/null
     rm -rf /run/amnezia-smart
     log "остановлено: LAN на прямом+zapret, конфиги на месте"
 }
 do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
-    systemctl start vpn-smart.timer
+    systemctl start vpn-smart.timer vpn-probe.timer 2>/dev/null || systemctl start vpn-smart.timer
     systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
     log "запущено"
 }
 
 # -------------------------------------------------------- status / check
 do_status() {
-    for u in amneziawg vpn-smart.timer dnsmasq zapret2; do
+    for u in amneziawg vpn-smart.timer vpn-probe.timer dnsmasq zapret2; do
         printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
     done
     echo "активный сервер: $(/usr/local/sbin/awg-select.sh status 2>/dev/null || echo '?')"
@@ -315,6 +320,7 @@ do_check() {
     ck "DoT у resolved"           'resolvectl status | grep -q +DNSOverTLS'
     ck "DNS через dnsmasq (127.0.0.1)" 'dig +short +time=3 @127.0.0.1 google.com | grep -qE "^[0-9]"'
     ck "timer smart-vpn"          'systemctl is-active --quiet vpn-smart.timer'
+    ck "timer maintenance"        'systemctl is-active --quiet vpn-probe.timer'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     echo "———"
     echo "PASS=$pass FAIL=$fail"
