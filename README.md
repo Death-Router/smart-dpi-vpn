@@ -37,6 +37,7 @@
 ## Установка на роутер
 
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
+Презентация проекта со схемами — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
 Короткий путь на чистой машине:
 
 ```bash
