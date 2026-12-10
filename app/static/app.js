@@ -4200,33 +4200,32 @@
     if (enabled) splitLogTimer = setInterval(loadSplitLog, 5000);
   }
 
-  async function openHoplessEditor() {
-    const block = $("split-hopless-editor");
-    if (block.classList.contains("hidden")) {
-      try {
-        const data = await api("/api/split/hopeless");
-        $("split-hopless-text").value = data.text;
-        block.classList.remove("hidden");
-      } catch (error) {
-        showToast(error.message, "err");
-      }
-    } else {
-      block.classList.add("hidden");
+  function openhopelessEditor() {
+    const block = $("split-hopeless-editor");
+    block.open = !block.open;
+  }
+
+  async function loadhopelessText() {
+    try {
+      const data = await api("/api/split/hopeless");
+      $("split-hopeless-text").value = data.text;
+    } catch (error) {
+      showToast(error.message, "err");
     }
   }
 
-  async function saveHopless() {
-    const btn = $("btn-split-hopless-save");
+  async function savehopeless() {
+    const btn = $("btn-split-hopeless-save");
     btn.disabled = true;
     try {
       const data = await api("/api/split/hopeless", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: $("split-hopless-text").value }),
+        body: JSON.stringify({ text: $("split-hopeless-text").value }),
       });
       log("VPN: " + data.message, "ok");
       showToast(data.message, "ok");
-      $("split-hopless-editor").classList.add("hidden");
+      $("split-hopeless-editor").open = false;
       loadSplit();
     } catch (error) {
       showToast(error.message, "err");
@@ -4236,8 +4235,11 @@
   }
   $("btn-split-check").addEventListener("click", splitCheck);
   $("btn-split-refresh").addEventListener("click", loadSplit);
-  $("btn-split-hopless-edit").addEventListener("click", openHoplessEditor);
-  $("btn-split-hopless-save").addEventListener("click", saveHopless);
+  $("btn-split-hopeless-edit").addEventListener("click", openhopelessEditor);
+  $("split-hopeless-editor").addEventListener("toggle", () => {
+    if ($("split-hopeless-editor").open) loadhopelessText();
+  });
+  $("btn-split-hopeless-save").addEventListener("click", savehopeless);
   $("split-log-tag").addEventListener("change", loadSplitLog);
   $("split-server").addEventListener("change", splitSwitch);
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
