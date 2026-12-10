@@ -1,0 +1,154 @@
+#!/bin/bash
+# install-panel: развёртывание панели smart-dpi-vpn в Docker.
+#
+#   sudo packaging/scripts/install-panel.sh [опции]
+#
+# Опции:
+#   --source DIR      каталог с исходниками (Dockerfile, app/) — для сборки
+#   --image-tar FILE  готовый образ (docker save .tar) вместо сборки
+#   --dir DIR         каталог установки (по умолчанию /opt/smart-dpi-vpn)
+#   --bind IP         адрес прослушивания (по умолчанию LAN-адрес из split.env)
+#   --port N          порт (по умолчанию 8090)
+#   --user NAME       логин (по умолчанию admin)
+#   --password PASS    пароль (по умолчанию генерируется)
+#   --yes             без подтверждений
+set -u
+DIR=/opt/smart-dpi-vpn
+BIND=""
+PORT=8090
+WEB_USER=admin
+PASSWORD=""
+SOURCE=""
+IMAGE_TAR=""
+YES=0
+IMAGE=smart-dpi-vpn:latest
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+DEFAULT_SOURCE=$(cd "$SCRIPT_DIR/../.." && pwd)
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --source) SOURCE="$2"; shift ;;
+        --image-tar) IMAGE_TAR="$2"; shift ;;
+        --dir) DIR="$2"; shift ;;
+        --bind) BIND="$2"; shift ;;
+        --port) PORT="$2"; shift ;;
+        --user) WEB_USER="$2"; shift ;;
+        --password) PASSWORD="$2"; shift ;;
+        --yes|-y) YES=1 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        *) echo "неизвестный аргумент: $1"; exit 1 ;;
+    esac
+    shift
+done
+
+[ "$(id -u)" = 0 ] || { echo "нужен root (sudo)"; exit 1; }
+
+# --- docker ---------------------------------------------------------------
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+    echo "Docker/Compose не найдены. Запустите: sudo packaging/scripts/install-docker.sh"
+    echo "или установите вручную: https://docs.docker.com/engine/install/"
+    exit 1
+fi
+
+# --- адрес прослушивания ----------------------------------------------------
+if [ -z "$BIND" ]; then
+    LAN_IF=$(grep -E '^LAN_IF=' /etc/amnezia/split.env 2>/dev/null | cut -d= -f2)
+    if [ -n "${LAN_IF:-}" ]; then
+        BIND=$(ip -4 -o addr show dev "$LAN_IF" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+    fi
+fi
+[ -n "${BIND:-}" ] || BIND=192.168.0.1
+
+if [ -z "$SOURCE" ]; then
+    [ -f "$DEFAULT_SOURCE/Dockerfile" ] && SOURCE="$DEFAULT_SOURCE"
+fi
+if [ -z "$IMAGE_TAR" ] && [ -z "$SOURCE" ]; then
+    echo "нет исходников (Dockerfile) и не задан --image-tar"
+    exit 1
+fi
+
+echo "Панель: $BIND:$PORT  →  $DIR"
+[ "$YES" = 1 ] || { read -r -p "Продолжить? [y/N] " a; case "$a" in y|Y|yes|да|д) ;; *) echo отменено; exit 1 ;; esac; }
+
+# --- пароль ----------------------------------------------------------------
+if [ -z "$PASSWORD" ]; then
+    PASSWORD=$(head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 12)
+    GENERATED=1
+else
+    GENERATED=0
+fi
+
+mkdir -p "$DIR/secrets"
+printf '%s' "$PASSWORD" > "$DIR/secrets/web_password"
+chmod 600 "$DIR/secrets/web_password"
+
+# --- compose и .env ---------------------------------------------------------
+if [ -n "$SOURCE" ]; then
+    cp "$SOURCE/docker-compose.yml" "$DIR/docker-compose.yml"
+fi
+
+INSTALL_SH=/root/smart-dpi-vpn/packaging/install.sh
+if [ -n "$SOURCE" ] && [ -f "$SOURCE/packaging/install.sh" ]; then
+    INSTALL_SH="$SOURCE/packaging/install.sh"
+fi
+
+cat > "$DIR/.env" <<EOF
+APP_VERSION=1.0.0
+TARGET_PLATFORM=linux/amd64
+IMAGE_NAME=$IMAGE
+CONTAINER_NAME=smart-dpi-vpn
+COMPOSE_PROJECT_NAME=smart-dpi-vpn
+INSTALL_DIR=$DIR
+WEB_BIND=$BIND
+WEB_PORT=$PORT
+WEB_USER=$WEB_USER
+WEB_PASSWORD=
+WEB_PASSWORD_FILE=/run/secrets/web_password
+CONTROL_MODE=nsenter
+CONTROL_TIMEOUT=20
+ZAPRET_SERVICE=zapret2
+ZAPRET_CONFIG_PATH=/host/opt/zapret2/config
+ZAPRET_BIN=/opt/zapret2/nfq2/nfqws2
+ZAPRET_DATA_ROOT=/var/lib/zapret2
+ZAPRET_INSTALL_DIR=/opt/zapret2
+ZAPRET_UPDATE_TIMEOUT=180
+ZAPRET_BACKUP_ROOT=/host/var/backups/zapret2
+SPLIT_INSTALL_SH=$INSTALL_SH
+SPLIT_SELECT_BIN=/usr/local/sbin/awg-select.sh
+EOF
+chmod 600 "$DIR/.env"
+
+# --- образ -----------------------------------------------------------------
+if [ -n "$IMAGE_TAR" ]; then
+    [ -f "$IMAGE_TAR" ] || { echo "нет файла образа: $IMAGE_TAR"; exit 1; }
+    echo "загружаем образ…"
+    docker load -i "$IMAGE_TAR"
+else
+    [ -f "$SOURCE/Dockerfile" ] || { echo "в $SOURCE нет Dockerfile"; exit 1; }
+    echo "собираем образ…"
+    docker build -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
+fi
+
+# --- запуск ----------------------------------------------------------------
+cd "$DIR"
+docker compose up -d --no-build || { echo "docker compose up не удался"; exit 1; }
+
+echo -n "ждём готовности"
+for i in $(seq 1 45); do
+    state=$(docker inspect --format '{{.State.Health.Status}}' "$(grep -E '^CONTAINER_NAME=' "$DIR/.env" | cut -d= -f2)" 2>/dev/null)
+    [ "$state" = healthy ] && { echo " — healthy"; break; }
+    echo -n "."
+    sleep 2
+done
+echo
+
+echo
+echo "Готово."
+echo "  URL:      http://$BIND:$PORT"
+echo "  логин:    $WEB_USER"
+if [ "$GENERATED" = 1 ]; then
+    echo "  пароль:   $PASSWORD   (сохранён в $DIR/secrets/web_password)"
+else
+    echo "  пароль:   задан вами   ($DIR/secrets/web_password)"
+fi

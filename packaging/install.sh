@@ -1,15 +1,20 @@
 #!/bin/bash
 # amnezia-split: установка/удаление/управление.
 # Солянка: zapret2 (дурение DPI) + AmneziaWG-туннель + smart-vpn
-# (в VPN уходит только недоступное напрямую) + детектор хвоста + DoT-DNS.
+# (в VPN уходит только недоступное напрямую) + TSPU-детектор + DoT-DNS.
 #
 # Действия:
-#   install.sh install      — установить/обновить (идемпотентно)
-#   install.sh uninstall     — удалить всё (--keep-dns — не откатывать DNS)
-#   install.sh stop          — остановить (туннель и таймеры, конфиги на месте)
-#   install.sh start         — запустить обратно
-#   install.sh status        — состояние
-#   install.sh check         — самодиагностика (PASS/FAIL)
+#   install.sh doctor      — проверка готовности машины (ничего не меняет)
+#   install.sh deps        — установить базовые пакеты (apt)
+#   install.sh zapret2     — установить zapret2 из GitHub/архива
+#   install.sh docker      — установить Docker + Compose v2
+#   install.sh panel       — развернуть панель в Docker
+#   install.sh install     — установить/обновить роутерную часть
+#   install.sh uninstall   — удалить всё (--keep-dns — не откатывать DNS)
+#   install.sh stop        — остановить (туннель и таймеры, конфиги на месте)
+#   install.sh start       — запустить обратно
+#   install.sh status      — состояние
+#   install.sh check       — самодиагностика (PASS/FAIL)
 #
 # Переменные окружения (перекрывают автодетект):
 #   WAN_IF, LAN_IF, WAN_GW, LAN_NET, YES=1 (не спрашивать)
@@ -65,6 +70,9 @@ do_install() {
     require_root
     detect
     log "сеть: WAN=$WAN_IF (GW $WAN_GW) · LAN=$LAN_IF ($LAN_NET)"
+    if [ -x "$DIR/scripts/preflight.sh" ]; then
+        bash "$DIR/scripts/preflight.sh" || warn "есть незакрытые пункты preflight — установка продолжится"
+    fi
     confirm "Устанавливать?" || die "отменено"
 
     for p in nft curl conntrack iptables dig; do
@@ -305,5 +313,10 @@ stop)      do_stop ;;
 start)     do_start ;;
 status)    do_status ;;
 check)     do_check ;;
-*) sed -n '2,15p' "$0"; exit 1 ;;
+doctor)    bash "$DIR/scripts/preflight.sh" ;;
+deps)      bash "$DIR/scripts/install-deps.sh" ;;
+zapret2)   shift; bash "$DIR/scripts/install-zapret2.sh" "$@" ;;
+docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
+panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
+*) sed -n '2,21p' "$0"; exit 1 ;;
 esac

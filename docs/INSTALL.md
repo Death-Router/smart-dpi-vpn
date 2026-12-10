@@ -1,0 +1,212 @@
+# Установка smart-dpi-vpn на новую машину
+
+Пошаговая инструкция для чистого Ubuntu/Debian-роутера. Каждый шаг
+самостоятелен: если что-то уже установлено, скрипт это увидит и пропустит.
+
+## 0. Что понадобится
+
+**Машина:** Ubuntu 22.04+ / Debian 12+ (проверено на Ubuntu 26.04),
+x86_64 или arm64, systemd, root-доступ. Для туннеля нужен `/dev/net/tun`.
+
+**Сеть:**
+
+```
+Интернет
+   │
+ [WAN-интерфейс]  ← шлюз провайдера (для канарейки и /32 endpoint'а)
+   │
+ Роутер (эта машина)
+   │
+ [LAN-интерфейс] 192.168.x.1/24  ← клиенты получают DNS = адрес роутера
+```
+
+**Доступ к интернету на машине** — нужен только для скачивания пакетов,
+zapret2 и конфигов стран. Дальше всё работает локально.
+
+## 1. Скопировать проект
+
+```bash
+# с git
+git clone https://github.com/Death-Router/smart-dpi-vpn.git
+cd smart-dpi-vpn
+
+# или распаковать архив и зайти в каталог
+```
+
+Дальше все команды — из корня проекта.
+
+## 2. Проверить готовность (ничего не меняет)
+
+```bash
+sudo packaging/scripts/preflight.sh
+```
+
+Скрипт покажет таблицу PASS/MISS: root, ОС, systemd, `/dev/net/tun`,
+пакеты, zapret2, бинарники AWG, docker, WAN-интерфейс. В конце — список
+недостающего и что с этим делать. Машинный формат: `--json`.
+
+## 3. Базовые пакеты
+
+```bash
+sudo packaging/scripts/install-deps.sh
+```
+
+Ставит только отсутствующее: `nftables`, `conntrack`, `curl`,
+`dnsutils` (dig), `iptables`, `dnsmasq`, `systemd-resolved`,
+`ca-certificates`. Это минимум для роутерной части.
+
+## 4. zapret2 (обход DPI)
+
+Если `preflight` показал `MISS zapret2`:
+
+```bash
+sudo packaging/scripts/install-zapret2.sh
+```
+
+Что делает скрипт:
+
+1. клонирует `https://github.com/bol-van/zapret2` в `/opt/zapret2`
+   (или использует `--archive zapret2.zip` для офлайн-установки);
+2. запускает `install_bin.sh` (ставит бинарники под архитектуру);
+3. создаёт `/opt/zapret2/config` из `config.default`, если конфига нет;
+4. создаёт systemd-юнит `zapret2.service` и запускает его.
+
+Флаги: `--ref master|тег`, `--dir /opt/zapret2`, `--archive файл`,
+`--yes`.
+
+**Важно:** после установки стратегии дуринга ещё «пустые» (config.default).
+Их нужно настроить — проще всего через панель (вкладка **Zapret2 →
+Пресеты**: импорт из ZIP или с GitHub) либо вручную
+`/opt/zapret2/install_easy.sh`.
+
+Проверка: `systemctl status zapret2`, `journalctl -u zapret2 -n 50`.
+
+## 5. Docker и панель управления
+
+```bash
+sudo packaging/scripts/install-docker.sh
+```
+
+Ставит Docker Engine и Compose v2 (пакеты дистрибутива, при отсутствии —
+официальный скрипт). Затем:
+
+```bash
+sudo packaging/scripts/install-panel.sh
+```
+
+Скрипт сам:
+
+- определит LAN-адрес (из `/etc/amnezia/split.env`, если уже установлено,
+  иначе `192.168.0.1`);
+- создаст `/opt/smart-dpi-vpn` с `docker-compose.yml` и `.env`;
+- сгенерирует пароль и положит в `secrets/web_password` (chmod 600);
+- соберёт образ из текущих исходников и запустит контейнер;
+- дождётся статуса `healthy` и напечатает URL, логин и пароль.
+
+Опции: `--bind IP`, `--port 8090`, `--user admin`, `--password ...`,
+`--image-tar файл` (готовый образ вместо сборки), `--source DIR`,
+`--dir /opt/smart-dpi-vpn`, `--yes`.
+
+Если Docker ставился впервые — панель будет доступна на
+`http://<LAN-IP>:8090`.
+
+## 6. Пул VPN-серверов (Amnezia Premium)
+
+Панель и туннель умеют работать с пулом стран. Конфиги **не лежат в git**
+(там приватные ключи).
+
+1. В приложении Amnezia выберите страну и протокол **AmneziaWG**
+   (не xray/vless) и экспортируйте конфиг (backup/`.conf`).
+2. Положите файлы в `packaging/servers/<код>.conf`
+   (`gl.conf`, `ee.conf`, `md.conf`, …). Код = имя файла без `.conf`.
+3. Формат — AmneziaWG 3.x (`[Interface]`/`[Peer]` + `Jc/Jmin/Jmax`,
+   `S1-S4`, `H1-H4`, `HeaderProtectionKey`, `I1`, …). Строку `DNS=`
+   можно оставить — установщик её уберёт; `Table=off`, `MTU` и
+   `PostUp/PostDown` добавятся сами.
+
+Проверить список: `ls packaging/servers/*.conf`.
+
+## 7. Установка роутерной части
+
+```bash
+sudo packaging/install.sh install
+```
+
+Скрипт:
+
+- определит WAN/LAN/шлюз (или возьмите из переменных `WAN_IF=... LAN_IF=...
+  WAN_GW=... LAN_NET=...`; `YES=1` — без вопросов);
+- сделает снапшот текущих конфигов в `/var/backups/amnezia-split/`;
+- положит скрипты, юниты, nft-шаблон и бинарники AWG;
+- настроит DNS-цепочку **DoT** (`dnsmasq → systemd-resolved → TLS:853`);
+- добавит `IPSET_HOOK` в zapret2 (endpoint и Telegram вне дурения);
+- развернёт пул серверов и поднимет активный туннель;
+- включит таймеры `vpn-smart.timer` (детектор TSPU, цикл 30 с).
+
+Итоговая проверка:
+
+```bash
+sudo packaging/install.sh check     # ожидаем PASS=14 FAIL=0
+sudo packaging/install.sh status
+```
+
+## 8. Проверка работы
+
+```bash
+# туннель жив?
+awg show awg0 latest-handshakes
+curl -s -o /dev/null -w '%{http_code}\n' --interface awg0 https://www.telegram.org/
+
+# что сейчас в VPN (TSPU-блоки)
+ls /run/amnezia-smart/routed/
+nft list set inet awg_split dst_vpn
+
+# журнал детектора
+journalctl -t smart-vpn -f
+```
+
+С клиента в LAN: `https://myip.ru` должен показывать **реальный** IP
+(всё доступное идёт напрямую), а заблокированные по IP ресурсы —
+работать через туннель.
+
+## 9. Обновление
+
+```bash
+git pull
+sudo packaging/install.sh install      # роутерная часть, идемпотентно
+sudo packaging/scripts/install-panel.sh --yes   # пересборка панели
+```
+
+## 10. Удаление
+
+```bash
+sudo packaging/install.sh uninstall            # полное удаление
+sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
+```
+
+Ключи и конфиги туннеля переносятся в `/var/backups/amnezia-split/`
+(не удаляются автоматически). DNS возвращается к доустановочному
+состоянию по снапшоту.
+
+## 11. Если что-то не так
+
+| Симптом | Что проверить |
+|---|---|
+| `check` падает на `handshake` | `journalctl -u amneziawg -n 50`; порт/ключи в `servers/<cc>.conf` |
+| туннель поднят, но сайты не идут | `awg show awg0 transfer`; firewall/NAT: `nft list table inet awg_split` |
+| нет DNS у клиентов | `dig @127.0.0.1 google.com`; `resolvectl status` (+DNSOverTLS) |
+| панель не открывается | `docker ps`; `docker logs smart-dpi-vpn`; порт в `/opt/smart-dpi-vpn/.env` |
+| панель 401 | пароль в `/opt/smart-dpi-vpn/secrets/web_password` |
+| zapret2 не дурит | панель → Zapret2 → Пресеты; `blockcheck2.sh`; `journalctl -u zapret2` |
+| ночью VPN «умирает» и сам поднимается | норма: TSPU душит долгий UDP-флоу, детектор делает рестарт/ротацию |
+
+## Что делают скрипты
+
+| Скрипт | Назначение |
+|---|---|
+| `packaging/scripts/preflight.sh` | проверка готовности, ничего не меняет |
+| `packaging/scripts/install-deps.sh` | базовые пакеты apt |
+| `packaging/scripts/install-zapret2.sh` | zapret2 из GitHub/архива + юнит |
+| `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
+| `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
+| `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |

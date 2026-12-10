@@ -36,15 +36,22 @@
 
 ## Установка на роутер
 
-```bash
-# 1. Роутерная часть (скрипты, nftables, systemd, DNS)
-sudo packaging/install.sh install
-sudo packaging/install.sh check      # 15 проверок PASS/FAIL
+Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
+Короткий путь на чистой машине:
 
-# 2. Панель управления
-cp .env.example .env                 # WEB_BIND/WEB_PORT/пароль
-docker compose up -d --build
+```bash
+sudo packaging/scripts/preflight.sh         # что есть, чего не хватает
+sudo packaging/scripts/install-deps.sh      # базовые пакеты
+sudo packaging/scripts/install-zapret2.sh   # zapret2 + systemd-юнит
+sudo packaging/scripts/install-docker.sh    # Docker + Compose v2
+sudo packaging/scripts/install-panel.sh     # панель (соберёт образ сам)
+
+sudo packaging/install.sh install           # роутерная часть
+sudo packaging/install.sh check             # PASS/FAIL
 ```
+
+`install.sh` также понимает: `doctor`, `deps`, `zapret2`, `docker`,
+`panel`, `stop`, `start`, `status`, `uninstall`.
 
 Роутерная часть требует: Ubuntu 22.04+, zapret2 в `/opt/zapret2`,
 `nftables`, `conntrack`, `dnsmasq`, `systemd-resolved`, `curl`, `dig`.
@@ -74,7 +81,9 @@ app/                FastAPI + статика панели (zapret2 + Smart VPN)
   main.py           HTTP-маршруты
   static/           интерфейс (вкладки «Действия», «Smart VPN», «Настройки», «Журнал»)
 packaging/          роутерная часть (install.sh, vpn-smart.sh, nft-шаблон, юниты)
+  scripts/          установка зависимостей, zapret2, docker, панели
   servers/          пул стран (без секретов в git)
+docs/INSTALL.md     подробная инструкция установки
 scripts/            сборка/деплой образа
 tests/              pytest (API, парсеры, валидация, фронтенд-гарды)
 ```
