@@ -292,6 +292,7 @@ do_status() {
     echo "активный сервер: $(/usr/local/sbin/awg-select.sh status 2>/dev/null || echo '?')"
     echo "пул: $(/usr/local/sbin/awg-select.sh list 2>/dev/null | tr '\n' ' ')"
     if [ -x /usr/local/sbin/awg-select.sh ]; then
+        echo "отключено: $(/usr/local/sbin/awg-select.sh disabled 2>/dev/null | tail -n +2 | awk '{print $1}' | tr '\n' ' ' | sed 's/ *$//')"
         echo
         /usr/local/sbin/awg-select.sh pool 2>/dev/null || true
     fi

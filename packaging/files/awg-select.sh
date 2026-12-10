@@ -4,6 +4,9 @@
 #   awg-select.sh list        — коды серверов в пуле
 #   awg-select.sh status      — активная страна (код)
 #   awg-select.sh pool        — таблица: ok/fail/состояние
+#   awg-select.sh disabled    — отключённые серверы (servers-disabled)
+#   awg-select.sh enable <cc> — вернуть сервер в пул
+#   awg-select.sh disable <cc>— убрать сервер из пула (кроме активного)
 #   awg-select.sh <cc>        — переключиться на страну
 #   awg-select.sh next        — следующая ЖИВАЯ по кругу (с памятью о мёртвых)
 #   awg-select.sh ok [cc]     — отметить сервер живым (по умолчанию активный)
@@ -15,6 +18,7 @@
 # пропускаются; если плохие все — берётся самый давно падавший.
 set -u
 SRV=${AWG_SRV:-/etc/amnezia/amneziawg/servers}
+DIS=${AWG_DIS:-/etc/amnezia/amneziawg/servers-disabled}
 CONF=/etc/amnezia/amneziawg/awg0.conf
 STATE=${AWG_STATE:-/var/lib/amnezia}
 ACTIVE=$STATE/active_server
@@ -23,6 +27,8 @@ ND=$(date +%s)
 mkdir -p "$STATE"
 
 list_cc() { ls "$SRV"/*.conf 2>/dev/null | xargs -r -n1 basename | sed "s/\.conf$//"; }
+list_dis() { ls "$DIS"/*.conf 2>/dev/null | xargs -r -n1 basename | sed "s/\.conf$//"; }
+endpoint_of() { grep -m1 "^Endpoint" "$1" 2>/dev/null | awk "{print \$3}"; }
 cur() { cat "$ACTIVE" 2>/dev/null || echo ""; }
 
 mark_ok() {
@@ -76,6 +82,31 @@ pool)
     exit 0 ;;
 ok)
     mark_ok "${2:-$(cur)}"; exit 0 ;;
+disabled)
+    if [ -z "$(list_dis)" ]; then echo "(нет отключённых)"; exit 0; fi
+    printf "%-8s %s\n" "сервер" "endpoint"
+    for cc in $(list_dis); do
+        printf "%-8s %s\n" "$cc" "$(endpoint_of "$DIS/$cc.conf")"
+    done
+    exit 0 ;;
+enable)
+    cc="${2:-}"
+    [ -n "$cc" ] || { echo "укажите страну"; exit 1; }
+    [ -f "$DIS/$cc.conf" ] || { echo "нет $DIS/$cc.conf"; exit 1; }
+    install -m 0600 "$DIS/$cc.conf" "$SRV/$cc.conf"
+    rm -f "$DIS/$cc.conf" "$STATE/fail-$cc" "$STATE/failcount-$cc"
+    echo "$cc возвращён в пул"
+    exit 0 ;;
+disable)
+    cc="${2:-}"
+    [ -n "$cc" ] || { echo "укажите страну"; exit 1; }
+    [ "$cc" = "$(cur)" ] && { echo "нельзя отключить активный сервер"; exit 1; }
+    [ -f "$SRV/$cc.conf" ] || { echo "нет $SRV/$cc.conf"; exit 1; }
+    mkdir -p "$DIS"
+    mv "$SRV/$cc.conf" "$DIS/$cc.conf"
+    rm -f "$STATE/fail-$cc" "$STATE/failcount-$cc" "$STATE/ok-$cc"
+    echo "$cc убран из пула (в servers-disabled)"
+    exit 0 ;;
 fail)
     mark_fail "${2:-$(cur)}"; exit 0 ;;
 esac

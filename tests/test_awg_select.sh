@@ -10,7 +10,8 @@ mkdir -p "$T/servers" "$T/state"
 for c in ee gl md xx; do
     printf '[Peer]\nEndpoint = 203.0.113.1:1000\n' > "$T/servers/$c.conf"
 done
-export AWG_SRV="$T/servers" AWG_STATE="$T/state" AWG_DRY=1
+mkdir -p "$T/disabled"
+export AWG_SRV="$T/servers" AWG_STATE="$T/state" AWG_DIS="$T/disabled" AWG_DRY=1
 
 pick() { bash "$S" next | sed 's/ (dry)//'; }
 set_active() { echo "$1" > "$T/state/active_server"; }
@@ -43,6 +44,22 @@ check "md" "$(pick)" "ok снимает метку плохого"
 
 bash "$S" fail md >/dev/null
 check "yes" "$([ -f "$T/state/fail-md" ] && echo yes || echo no)" "fail ставит метку"
+
+# --- отключённые ---
+set_active gl
+bash "$S" disable md >/dev/null
+check "no" "$([ -f "$T/servers/md.conf" ] && echo yes || echo no)" "disable убирает из пула"
+check "yes" "$([ -f "$T/disabled/md.conf" ] && echo yes || echo no)" "disable кладёт в disabled"
+check "md" "$(bash "$S" disabled | awk 'NR==2{print $1}')" "disabled показывает сервер"
+
+if bash "$S" disable gl >/dev/null 2>&1; then
+    echo "FAIL disable активного: должен отказать"; fail=$((fail+1))
+else
+    echo "PASS disable активного запрещён"; ok=$((ok+1))
+fi
+
+bash "$S" enable md >/dev/null
+check "yes" "$([ -f "$T/servers/md.conf" ] && echo yes || echo no)" "enable возвращает в пул"
 
 echo "———"
 echo "PASS=$ok FAIL=$fail"
