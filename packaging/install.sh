@@ -291,6 +291,10 @@ do_status() {
     done
     echo "активный сервер: $(/usr/local/sbin/awg-select.sh status 2>/dev/null || echo '?')"
     echo "пул: $(/usr/local/sbin/awg-select.sh list 2>/dev/null | tr '\n' ' ')"
+    if [ -x /usr/local/sbin/awg-select.sh ]; then
+        echo
+        /usr/local/sbin/awg-select.sh pool 2>/dev/null || true
+    fi
 }
 do_check() {
     require_root

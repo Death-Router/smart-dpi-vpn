@@ -26,5 +26,8 @@ jobs:
       - name: Tests
         run: pytest -q
 
+      - name: awg-select rotation logic
+        run: bash tests/test_awg_select.sh
+
       - name: Preset converter regression tests
         run: bash scripts/test-preset-converter.sh

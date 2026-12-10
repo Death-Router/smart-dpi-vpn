@@ -103,11 +103,13 @@ if [ "$gw_dead" = 0 ]; then
     if curl -s -o /dev/null -m $HEALTH_TIMEOUT --interface "$VPN_IF" "$HEALTH_URL"; then
         echo 0 > "$ST/health_fails" 2>/dev/null
         echo 0 > "$ST/rot_fails" 2>/dev/null
+        [ -x /usr/local/sbin/awg-select.sh ] && /usr/local/sbin/awg-select.sh ok 2>/dev/null
     else
         bf=$(( $(cat "$ST/health_fails" 2>/dev/null || echo 0) + 1 ))
         echo "$bf" > "$ST/health_fails"
         if [ "$bf" -ge "$HEALTH_FAIL_N" ]; then
             _revert_all
+            [ -x /usr/local/sbin/awg-select.sh ] && /usr/local/sbin/awg-select.sh fail 2>/dev/null
             echo 0 > "$ST/health_fails"
             echo $((now + 300)) > "$ST/cooldown_until"
             rf=$(cat "$ST/rot_fails" 2>/dev/null || echo 0)

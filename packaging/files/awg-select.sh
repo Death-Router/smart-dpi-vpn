@@ -1,42 +1,121 @@
 #!/bin/bash
 # awg-select: пул VPN-серверов Amnezia Premium (страны).
-#   awg-select.sh list     — что есть в пуле
-#   awg-select.sh status   — активная страна
-#   awg-select.sh <cc>     — переключиться на страну (gl, eg, md, ...)
-#   awg-select.sh next     — следующая по кругу
-# Конфиги пула: /etc/amnezia/amneziawg/servers/<cc>.conf (600).
-# Переключение = подмена awg0.conf + рестарт amneziawg; awg-hook сам
-# пересоздаёт таблицу 100, /32 на endpoint, NAT и nozapret.
+#
+#   awg-select.sh list        — коды серверов в пуле
+#   awg-select.sh status      — активная страна (код)
+#   awg-select.sh pool        — таблица: ok/fail/состояние
+#   awg-select.sh <cc>        — переключиться на страну
+#   awg-select.sh next        — следующая ЖИВАЯ по кругу (с памятью о мёртвых)
+#   awg-select.sh ok [cc]     — отметить сервер живым (по умолчанию активный)
+#   awg-select.sh fail [cc]   — отметить сервер мёртвым (по умолчанию активный)
+#
+# Память: /var/lib/amnezia/{ok,fail,failcount}-<cc>.
+# Сервер считается «плохим», если падал >= 2 раз и последний сбой был
+# меньше BAD_TTL секунд назад (по умолчанию 1 час). При ротации плохие
+# пропускаются; если плохие все — берётся самый давно падавший.
 set -u
-SRV=/etc/amnezia/amneziawg/servers
+SRV=${AWG_SRV:-/etc/amnezia/amneziawg/servers}
 CONF=/etc/amnezia/amneziawg/awg0.conf
-ACTIVE=/var/lib/amnezia/active_server
-mkdir -p "$(dirname "$ACTIVE")"
+STATE=${AWG_STATE:-/var/lib/amnezia}
+ACTIVE=$STATE/active_server
+BAD_TTL=${BAD_TTL:-3600}
+ND=$(date +%s)
+mkdir -p "$STATE"
 
 list_cc() { ls "$SRV"/*.conf 2>/dev/null | xargs -r -n1 basename | sed "s/\.conf$//"; }
+cur() { cat "$ACTIVE" 2>/dev/null || echo ""; }
+
+mark_ok() {
+    local cc=$1
+    [ -n "$cc" ] || return 0
+    echo "$ND" > "$STATE/ok-$cc"
+    rm -f "$STATE/fail-$cc" "$STATE/failcount-$cc"
+}
+mark_fail() {
+    local cc=$1 n
+    [ -n "$cc" ] || return 0
+    n=$(cat "$STATE/failcount-$cc" 2>/dev/null || echo 0)
+    echo $((n + 1)) > "$STATE/failcount-$cc"
+    echo "$ND" > "$STATE/fail-$cc"
+}
+age() { # $1=файл -> секунды назад или пусто
+    local t
+    t=$(cat "$1" 2>/dev/null) || return 0
+    [ -n "$t" ] && echo $((ND - t))
+}
+is_bad() {
+    local cc=$1 t n
+    t=$(cat "$STATE/fail-$cc" 2>/dev/null || echo "")
+    [ -n "$t" ] || return 1
+    n=$(cat "$STATE/failcount-$cc" 2>/dev/null || echo 0)
+    [ "$n" -ge 2 ] || return 1
+    [ $((ND - t)) -lt "$BAD_TTL" ] && return 0
+    return 1
+}
 
 case "${1:-}" in
-list)   list_cc; exit 0 ;;
-status) cat "$ACTIVE" 2>/dev/null || echo "?"; exit 0 ;;
+list)
+    list_cc; exit 0 ;;
+status)
+    cur; exit 0 ;;
+pool)
+    current=$(cur)
+    printf "%-8s %-10s %-12s %-12s %s\n" "сервер" "активен" "ok" "fail" "состояние"
+    for cc in $(list_cc); do
+        ok=$(age "$STATE/ok-$cc"); fl=$(age "$STATE/fail-$cc")
+        state="ok"
+        is_bad "$cc" && state="плохой"
+        [ "$cc" = "$current" ] && state="активен"
+        printf "%-8s %-10s %-12s %-12s %s\n" \
+            "$cc" \
+            "$([ "$cc" = "$current" ] && echo да || echo -)" \
+            "$([ -n "$ok" ] && echo "${ok}с" || echo -)" \
+            "$([ -n "$fl" ] && echo "${fl}с" || echo -)" \
+            "$state"
+    done
+    exit 0 ;;
+ok)
+    mark_ok "${2:-$(cur)}"; exit 0 ;;
+fail)
+    mark_fail "${2:-$(cur)}"; exit 0 ;;
 esac
 
 mapfile -t servers < <(list_cc)
 [ ${#servers[@]} -gt 0 ] || { echo "пул пуст: $SRV"; exit 1; }
-current=$(cat "$ACTIVE" 2>/dev/null || echo "${servers[0]}")
+current=$(cur)
 
 case "${1:-}" in
 next)
+    n=${#servers[@]}
     idx=-1
     for i in "${!servers[@]}"; do [ "${servers[$i]}" = "$current" ] && idx=$i; done
-    [ "$idx" -lt 0 ] && idx=-1
-    cc=${servers[$(( (idx+1) % ${#servers[@]} ))]}
+
+    # кандидаты по кругу, начиная со следующего
+    chosen=""; fallback=""; fallback_t=0
+    for k in $(seq 1 "$n"); do
+        i=$(( (idx + k) % n ))
+        cc=${servers[$i]}
+        [ "$cc" = "$current" ] && continue
+        if ! is_bad "$cc"; then chosen=$cc; break; fi
+        t=$(cat "$STATE/fail-$cc" 2>/dev/null || echo 0)
+        if [ -z "$fallback" ] || [ "$t" -lt "$fallback_t" ]; then
+            fallback=$cc; fallback_t=$t
+        fi
+    done
+    if [ -z "$chosen" ]; then
+        chosen=${fallback:-${servers[0]}}
+        [ "$chosen" = "$current" ] && chosen=${servers[0]}
+    fi
+    cc=$chosen
     ;;
 *)
-    cc="$1"
+    cc="${1:-}"
+    [ -n "$cc" ] || { echo "укажите страну"; exit 1; }
     [ -f "$SRV/$cc.conf" ] || { echo "нет $SRV/$cc.conf"; echo "пул:"; list_cc; exit 1; }
     ;;
 esac
 
+if [ "${AWG_DRY:-0}" = 1 ]; then echo "$cc (dry)"; exit 0; fi
 echo "$cc" > "$ACTIVE"
 install -m 0600 "$SRV/$cc.conf" "$CONF"
 systemctl restart amneziawg
