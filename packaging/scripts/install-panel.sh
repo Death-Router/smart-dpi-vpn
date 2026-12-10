@@ -58,7 +58,7 @@ if [ -z "$BIND" ]; then
         BIND=$(ip -4 -o addr show dev "$LAN_IF" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
     fi
 fi
-[ -n "${BIND:-}" ] || BIND=192.168.0.1
+[ -n "${BIND:-}" ] || BIND=192.168.1.1
 
 if [ -z "$SOURCE" ]; then
     [ -f "$DEFAULT_SOURCE/Dockerfile" ] && SOURCE="$DEFAULT_SOURCE"

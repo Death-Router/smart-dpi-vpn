@@ -1,0 +1,86 @@
+name: Bug report
+description: Что-то не работает — помогите воспроизвести
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за отчёт! Заполните поля как можно точнее — это ускорит разбор.
+        Перед отправкой проверьте `sudo packaging/install.sh check` и `journalctl`.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+      description: Опишите симптом и что вы ожидали
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: check
+    attributes:
+      label: Вывод `sudo packaging/install.sh check`
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи
+      description: |
+        `journalctl -t smart-vpn -n 100`
+        `journalctl -u amneziawg -n 50`
+        `journalctl -u zapret2 -n 50`
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: Версия smart-dpi-vpn
+      description: Из подзаголовка панели или `git describe --tags`
+      placeholder: "1.0.12"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: ОС и ядро
+      placeholder: "Ubuntu 26.04, 7.2.6"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options:
+        - Smart VPN / TSPU-детектор
+        - zapret2 / дуринг
+        - DNS / DoT
+        - Панель управления
+        - Установка / скрипты
+        - Другое
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверено
+      options:
+        - label: Секретов (ключи, пароли) в отчёте нет
+          required: true

@@ -117,7 +117,7 @@ sudo packaging/scripts/install-panel.sh
 Скрипт сам:
 
 - определит LAN-адрес (из `/etc/amnezia/split.env`, если уже установлено,
-  иначе `192.168.0.1`);
+  иначе `192.168.1.1`);
 - создаст `/opt/smart-dpi-vpn` с `docker-compose.yml` и `.env`;
 - сгенерирует пароль и положит в `secrets/web_password` (chmod 600);
 - соберёт образ из текущих исходников и запустит контейнер;

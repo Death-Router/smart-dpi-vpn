@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Установка и настройка
+    url: https://github.com/Death-Router/smart-dpi-vpn/blob/main/docs/INSTALL.md
+    about: Пошаговая инструкция: зависимости, zapret2, AmneziaWG, панель
+  - name: Архитектура и схемы
+    url: https://github.com/Death-Router/smart-dpi-vpn/blob/main/docs/presentation.html
+    about: Презентация проекта: как всё устроено и почему
