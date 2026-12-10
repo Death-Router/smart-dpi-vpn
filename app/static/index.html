@@ -48,6 +48,23 @@
     <div class="services-groups" id="services-groups">загрузка…</div>
     <div class="services-indicators" id="services-indicators"></div>
   </section>
+  <div id="split-meta-holder" hidden></div>
+
+  <div id="split-meta" class="svc-meta" hidden>
+    <div class="svc-meta-row">
+      <span class="svc-meta-label">Страна</span>
+      <select id="split-server" class="country-select" title="Смена страны — переключение сразу"></select>
+    </div>
+    <div class="svc-meta-row svc-meta-sub">
+      <span class="svc-meta-label">Endpoint</span>
+      <b class="mono" id="split-tunnel">—</b>
+    </div>
+    <div class="svc-meta-row">
+      <span class="svc-meta-label">Трафик</span>
+      <b id="split-transfer">—</b>
+    </div>
+  </div>
+
   <nav class="tabs" id="tabs">
     <button class="tab active" data-panel="control">Действия</button>
     <button class="tab" data-panel="split">Smart VPN</button>
@@ -66,20 +83,6 @@
   </section>
 
   <section class="panel" id="panel-split">
-    <section class="header-metrics">
-      <div class="metric metric-country">
-        <span>Страна</span>
-        <div class="country-controls">
-          <select id="split-server" class="country-select" title="Смена страны — переключение сразу"></select>
-        </div>
-        <div class="country-endpoint">
-          <span>Endpoint</span>
-          <b class="mono" id="split-tunnel">—</b>
-        </div>
-      </div>
-      <div class="metric"><span>Трафик</span><b id="split-transfer">—</b></div>
-    </section>
-
     <div class="toolbar">
       <button class="btn small" id="btn-split-check">✓ Диагностика</button>
       <button class="btn small" id="btn-split-refresh">Обновить</button>

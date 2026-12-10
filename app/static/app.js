@@ -3915,6 +3915,8 @@
     // Кнопки обновления переживают перерисовку в скрытом «якоре».
     const holder = $("update-holder");
     if (holder && $("update-controls")) holder.append($("update-controls"));
+    const metaHolder = $("split-meta-holder");
+    if (metaHolder && $("split-meta")) metaHolder.append($("split-meta"));
     box.textContent = "";
     for (const group of data.groups) {
       const g = document.createElement("div");
@@ -3940,6 +3942,18 @@
       }
       host.append(updateControls);
       zapretRow.after(host);
+    }
+
+    // Блок «Страна / Endpoint / Трафик» — в колонку Smart VPN.
+    const splitMeta = $("split-meta");
+    if (splitMeta) {
+      const smartGroup = [...box.querySelectorAll(".svc-group")].find(
+        (g) => g.querySelector("h3") && g.querySelector("h3").textContent === "Smart VPN"
+      );
+      if (smartGroup) {
+        splitMeta.hidden = false;
+        smartGroup.append(splitMeta);
+      }
     }
 
     const ind = $("services-indicators");
@@ -4022,6 +4036,8 @@
   $("btn-services-refresh").addEventListener("click", loadServices);
   loadServices();
   setInterval(loadServices, 8000);
+  loadSplit();
+  setInterval(loadSplit, 15000);
 
   // --- Smart VPN (split) ------------------------------------------------
 
