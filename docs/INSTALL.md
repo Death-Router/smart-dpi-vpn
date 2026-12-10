@@ -334,6 +334,7 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | туннель поднят, но сайты не идут | `awg show awg0 transfer`; firewall/NAT: `nft list table inet awg_split` |
 | нет DNS у клиентов | `dig @127.0.0.1 google.com`; `resolvectl status` (+DNSOverTLS) |
 | LAN-клиенты не ходят через VPN, masq-счётчик 0 | правило LAN→awg0 в **основной** FORWARD (`ensure-main-forward.sh`) |
+| `nozapret` пуст после перезагрузки/reload | в `/etc/nftables.conf` не должно быть `flush ruleset`; установщик добавляет `zapret2` → `After=nftables.service` |
 | панель не открывается | `docker ps`; `docker logs smart-dpi-vpn`; порт в `/opt/smart-dpi-vpn/.env` |
 | панель 401 | пароль в `/opt/smart-dpi-vpn/secrets/web_password` |
 | zapret2 не дурит | панель → Zapret2 → Пресеты; `blockcheck2.sh`; `journalctl -u zapret2` |

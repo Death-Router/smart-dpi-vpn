@@ -153,7 +153,15 @@ EOF
     systemctl restart dnsmasq systemd-resolved
 
     if [ -d /opt/zapret2 ]; then
-        log "zapret2: IPSET_HOOK (endpoint и Telegram вне дурения)"
+        if systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service"; then
+        log "порядок systemd: zapret2 после nftables"
+        mkdir -p /etc/systemd/system/zapret2.service.d
+        printf '[Unit]\nAfter=nftables.service\n' > /etc/systemd/system/zapret2.service.d/10-after-nftables.conf
+    fi
+    if [ -f /etc/nftables.conf ] && grep -q "flush ruleset" /etc/nftables.conf; then
+        warn "в /etc/nftables.conf есть 'flush ruleset' — при reload он стирает таблицу zapret2 (nozapret опустеет). Уберите строку."
+    fi
+    log "zapret2: IPSET_HOOK (endpoint и Telegram вне дурения)"
         install -m 0755 "$F/zapret2.ipset.hook" /etc/zapret2.ipset.hook
         cp -a /opt/zapret2/config "$BAK_ROOT/zapret2.config.$(date +%Y%m%d-%H%M%S)"
         grep -q "^IPSET_HOOK=" /opt/zapret2/config || \
@@ -257,6 +265,7 @@ do_uninstall() {
           /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
           /etc/systemd/system/amneziawg.service
     rm -rf /etc/systemd/system/amneziawg.service.d
+    rm -rf /etc/systemd/system/zapret2.service.d
     rm -f /etc/amnezia/hopeless.txt
     rm -f "$ENV_DST"
     rm -rf /run/amnezia-smart
