@@ -72,14 +72,16 @@
         <div class="country-controls">
           <select id="split-server" class="country-select" title="Смена страны — переключение сразу"></select>
         </div>
+        <div class="country-endpoint">
+          <span>Endpoint</span>
+          <b class="mono" id="split-tunnel">—</b>
+        </div>
       </div>
       <div class="metric"><span>Трафик</span><b id="split-transfer">—</b></div>
-      <div class="metric"><span>Endpoint</span><b id="split-tunnel">—</b></div>
     </section>
 
     <div class="toolbar">
       <button class="btn small" id="btn-split-check">✓ Диагностика</button>
-      <button class="btn small" id="btn-split-health">🌐 Туннель</button>
       <button class="btn small" id="btn-split-refresh">Обновить</button>
       <span class="hint" id="split-status"></span>
     </div>

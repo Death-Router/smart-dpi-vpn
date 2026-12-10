@@ -4131,19 +4131,6 @@
     }
   }
 
-  async function splitHealth() {
-    $("split-tunnel").textContent = "проверка…";
-    try {
-      const data = await api("/api/split/health");
-      const code = data.code;
-      $("split-tunnel").textContent = code === 200 ? "жив (200)" : "код " + code;
-      log("VPN: выход через awg0 — " + code, code === 200 ? "ok" : "err");
-    } catch (error) {
-      $("split-tunnel").textContent = "ошибка";
-      showToast(error.message, "err");
-    }
-  }
-
   async function splitCheck() {
     if (splitCheckBusy) return;
     splitCheckBusy = true;
@@ -4248,7 +4235,6 @@
     }
   }
   $("btn-split-check").addEventListener("click", splitCheck);
-  $("btn-split-health").addEventListener("click", splitHealth);
   $("btn-split-refresh").addEventListener("click", loadSplit);
   $("btn-split-hopless-edit").addEventListener("click", openHoplessEditor);
   $("btn-split-hopless-save").addEventListener("click", saveHopless);
