@@ -3928,14 +3928,18 @@
       box.append(g);
     }
 
-    // Кнопки обновления zapret2 — в строке zapret2 панели статуса.
+    // Кнопки обновления zapret2 — отдельной строкой под статусом zapret2.
     const zapretRow = document.getElementById("svc-zapret2");
     const updateControls = $("update-controls");
     if (zapretRow && updateControls) {
-      const host = document.createElement("span");
-      host.className = "svc-update-extra";
+      let host = document.getElementById("svc-update-row");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "svc-update-row";
+        host.className = "svc-update-row";
+      }
       host.append(updateControls);
-      zapretRow.append(host);
+      zapretRow.after(host);
     }
 
     const ind = $("services-indicators");
