@@ -274,6 +274,8 @@ sudo packaging/install.sh install
 - положит скрипты, юниты, nft-шаблон и бинарники AWG;
 - добавит в `/etc/nftables.conf` `include "/etc/nftables.d/*.nft"`,
   чтобы таблица `awg_split` загружалась при старте, а не только из хука;
+- на nft >= 1.0.7 ставит `destroy table inet awg_split` в начало файла —
+  `reload nftables` не дублирует правила; на старом nft — предупреждение;
 - настроит DNS-цепочку **DoT** (`dnsmasq → systemd-resolved → TLS:853`);
 - добавит `IPSET_HOOK` в zapret2 (endpoint и Telegram вне дурения);
 - поставит `zapret2-excludes.sh` в `ExecStartPost`, потому что в nft-бэкенде
@@ -285,7 +287,7 @@ sudo packaging/install.sh install
 Итоговая проверка:
 
 ```bash
-sudo packaging/install.sh check     # ожидаем PASS=15 FAIL=0
+sudo packaging/install.sh check     # ожидаем PASS=19 FAIL=0
 sudo packaging/install.sh status
 ```
 
@@ -347,6 +349,7 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | нет DNS у клиентов | `dig @127.0.0.1 google.com`; `resolvectl status` (+DNSOverTLS) |
 | LAN-клиенты не ходят через VPN, masq-счётчик 0 | правило LAN→awg0 в **основной** FORWARD (`ensure-main-forward.sh`) |
 | `nozapret` пуст после перезагрузки/reload | в `/etc/nftables.conf` не должно быть `flush ruleset`; установщик добавляет `zapret2` → `After=nftables.service` |
+| после `systemctl reload nftables` растут правила `awg_split` | на nft >= 1.0.7 установщик ставит `destroy table` (идемпотентно); на старом nft — `sudo awg-split-reload.sh` |
 | `nozapret` пуст после рестарта zapret2 | это норма для nft-бэкенда (`create_ipset` c `no-update` выходит, если сет есть) — `zapret2-excludes.sh` в `ExecStartPost` наполняет его сам; проверить: `nft list set inet zapret2 nozapret` |
 | панель не открывается | `docker ps`; `docker logs smart-dpi-vpn`; порт в `/opt/smart-dpi-vpn/.env` |
 | панель 401 | пароль в `/opt/smart-dpi-vpn/secrets/web_password` |

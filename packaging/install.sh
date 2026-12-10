@@ -132,6 +132,17 @@ EOF
         || { mkdir -p /etc/nftables.d; install -m 0644 "$F/30-awg-split.nft.template" /etc/nftables.d/30-awg-split.nft; }
     sed -i "s|@WAN_IF@|$WAN_IF|g; s|@LAN_IF@|$LAN_IF|g; s|@LAN_NET@|$LAN_NET|g" \
         /etc/nftables.d/30-awg-split.nft
+    # nft >= 1.0.7: destroy в начале делает и холодную загрузку, и
+    # `systemctl reload nftables` идемпотентными (иначе правила дописываются).
+    if ! head -n1 /etc/nftables.d/30-awg-split.nft | grep -q '^destroy table inet awg_split'; then
+        nft_ver=$(nft --version 2>/dev/null | awk '{print $3}' | sed 's/^v//')
+        if [ -n "$nft_ver" ] && \
+           [ "$(printf '%s\n' 1.0.7 "$nft_ver" | sort -V | head -n1)" = "1.0.7" ]; then
+            sed -i '1i destroy table inet awg_split' /etc/nftables.d/30-awg-split.nft
+        else
+            warn "nft < 1.0.7: после 'systemctl reload nftables' запустите awg-split-reload.sh (иначе правила продублируются)"
+        fi
+    fi
     if [ -f /etc/nftables.conf ] && ! grep -qE '^[[:space:]]*include[[:space:]]+"/etc/nftables.d/\*\.nft"' /etc/nftables.conf; then
         cp -a /etc/nftables.conf "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
         printf '\ninclude "/etc/nftables.d/*.nft"\n' >> /etc/nftables.conf
@@ -194,6 +205,9 @@ EOF
     mkdir -p /etc/systemd/system/amneziawg.service.d
     install -m 0644 "$F/10-awg-prestart.conf" /etc/systemd/system/amneziawg.service.d/10-awg-prestart.conf
     systemctl daemon-reload
+    # без enabled nftables awg_split не загрузится после ребута
+    systemctl enable nftables >/dev/null 2>&1 || \
+        warn "nftables.service не включён — таблица awg_split не загрузится после ребута"
     systemctl enable vpn-smart.timer >/dev/null 2>&1
     systemctl start  vpn-smart.timer
     systemctl enable vpn-probe.timer >/dev/null 2>&1
@@ -351,9 +365,13 @@ do_check() {
     ck "NAT в туннель"            'nft list chain inet awg_split postrouting_masq | grep -q masquerade'
     ck "DoT у resolved"           'resolvectl status | grep -q +DNSOverTLS'
     ck "DNS через dnsmasq (127.0.0.1)" 'dig +short +time=3 @127.0.0.1 google.com | grep -qE "^[0-9]"'
+    ck "nftables enabled"         'systemctl is-enabled --quiet nftables'
+    ck "amneziawg enabled"        'systemctl is-enabled --quiet amneziawg'
+    ck "zapret2 enabled"          '! systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service" || systemctl is-enabled --quiet zapret2'
     ck "timer smart-vpn"          'systemctl is-active --quiet vpn-smart.timer'
     ck "timer maintenance"        'systemctl is-active --quiet vpn-probe.timer'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
+    ck "нет прямых потоков Telegram" '[ -z "$(conntrack -L 2>/dev/null | grep -E "dst=(149\.154\.|91\.108\.)" | grep -v "dst=100\.")" ]'
     echo "———"
     echo "PASS=$pass FAIL=$fail"
     [ "$fail" -eq 0 ]
