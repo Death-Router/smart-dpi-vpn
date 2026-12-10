@@ -116,8 +116,19 @@ if [ "$gw_dead" = 0 ]; then
             if [ "$rf" -ge 1 ] && [ -x /usr/local/sbin/awg-select.sh ] \
                && ls /etc/amnezia/amneziawg/servers/*.conf >/dev/null 2>&1; then
                 out=$(/usr/local/sbin/awg-select.sh next 2>&1)
+                # быстрая проверка после переключения: до 2 доборов
+                tries=0
+                while [ "$tries" -lt 2 ]; do
+                    sleep 4
+                    curl -s -o /dev/null -m 6 --interface "$VPN_IF" "$HEALTH_URL" && break
+                    /usr/local/sbin/awg-select.sh fail >/dev/null 2>&1
+                    nxt=$(/usr/local/sbin/awg-select.sh next 2>&1)
+                    [ "$nxt" = "$out" ] && break
+                    out=$nxt
+                    tries=$((tries + 1))
+                done
                 echo 0 > "$ST/rot_fails"
-                logger -t smart-vpn "туннель мёртв повторно — ротация VPN-сервера: $out"
+                logger -t smart-vpn "туннель мёртв повторно — ротация VPN-сервера: $out (проверок: $((tries + 1)))"
             else
                 echo $((rf + 1)) > "$ST/rot_fails"
                 systemctl restart amneziawg 2>/dev/null
