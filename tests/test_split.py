@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from app.split import (
+    Settings,
     SplitError,
     SplitMonitor,
-    Settings,
 )
 
 

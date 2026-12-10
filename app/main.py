@@ -52,7 +52,6 @@ from app.config_model import ConfigModel
 from app.config_schema import GROUPS, SchemaError, param_meta, validate_value
 from app.config_store import ConfigError, ConfigNotFound, ConfigStore
 from app.control import ALLOWED_ACTIONS, ControlError, ServiceControl, Settings
-from app.split import SplitError, SplitMonitor, Settings as SplitSettings
 from app.lists import (
     ListError,
     ListNotFound,
@@ -93,6 +92,8 @@ from app.presets import (
 from app.presets import (
     set_active as set_active_preset,
 )
+from app.split import Settings as SplitSettings
+from app.split import SplitError, SplitMonitor
 from app.strategies import (
     Strategy,
     StrategyError,
