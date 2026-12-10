@@ -197,6 +197,22 @@
   .svc-meta .country-select { min-width: 130px; padding: 3px 8px; font-size: 12.5px; }
   .svc-meta b { font-size: 12.5px; font-weight: 600; }
   .svc-meta-sub b { font-weight: 500; color: var(--text); }
+
+  /* Вкладка Smart VPN: кнопки-разделы и общий фрейм */
+  .split-toolbar { margin-bottom: 10px; }
+  .toolbar-tab.active {
+    border-color: var(--blue); color: var(--blue); background: rgba(88,166,255,.10);
+  }
+  .split-view {
+    border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+    background: rgba(16, 24, 33, .55); min-height: 320px;
+  }
+  .split-view-panel { display: none; }
+  .split-view-panel.active { display: block; }
+  .sv-panel-head {
+    font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--muted); font-weight: 700; margin-bottom: 10px;
+  }
   @keyframes pulse {
     0% { box-shadow: 0 0 0 0 rgba(63,185,80,.55); }
     70% { box-shadow: 0 0 0 8px rgba(63,185,80,0); }

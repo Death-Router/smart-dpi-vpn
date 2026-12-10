@@ -84,43 +84,45 @@
   </section>
 
   <section class="panel" id="panel-split">
-    <div class="toolbar">
-      <button class="btn small" id="btn-split-check">✓ Диагностика</button>
+    <div class="toolbar split-toolbar">
+      <button class="btn small toolbar-tab active" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
+      <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
+      <button class="btn small toolbar-tab" data-split-view="check" id="btn-sv-check">✓ Диагностика</button>
+      <button class="btn small toolbar-tab" data-split-view="log" id="btn-sv-log">Журнал</button>
       <button class="btn small" id="btn-split-refresh">Обновить</button>
       <span class="hint" id="split-status"></span>
     </div>
 
-    <section class="split-check hidden" id="split-check-result"></section>
-
-    <div class="split-grid">
-      <div class="split-card">
-        <div class="log-head">
-          <span>TSPU-блоки <span class="hint mono" id="split-tspu-count"></span></span>
-          <button class="link" id="btn-split-hopeless-edit">безнадёжные</button>
-        </div>
+    <section class="split-view" id="split-view">
+      <div class="split-view-panel active" id="sv-panel-tspu">
+        <div class="sv-panel-head">TSPU-блоки <span class="hint mono" id="split-tspu-count"></span></div>
         <div id="split-tspu-list" class="split-list">загрузка…</div>
-<details class="raw-block" id="split-hopeless-editor">
-          <summary>Безнадёжные (не проверять вовсе)</summary>
-          <div class="view-actions">
-            <span class="hint">Один домен на строку, '#' — комментарии</span>
-            <button class="btn small start" id="btn-split-hopeless-save" disabled>Сохранить</button>
-          </div>
-          <textarea class="editor" id="split-hopeless-text" rows="6" spellcheck="false"></textarea>
-        </details>
       </div>
-    </div>
 
-    <section class="log">
-      <div class="log-head">
-        <span>Журнал Smart VPN</span>
-        <label class="check" style="display:inline-flex;gap:4px;">
+      <div class="split-view-panel" id="sv-panel-hopeless">
+        <div class="sv-panel-head">Безнадёжные — не проверять вовсе</div>
+        <div class="view-actions">
+          <span class="hint">Один домен на строку, 
+          <button class="btn small start" id="btn-split-hopeless-save" disabled>Сохранить</button>
+        </div>
+        <textarea class="editor" id="split-hopeless-text" rows="14" spellcheck="false"></textarea>
+      </div>
+
+      <div class="split-view-panel" id="sv-panel-check">
+        <div class="sv-panel-head">Диагностика</div>
+        <div id="split-check-result"></div>
+      </div>
+
+      <div class="split-view-panel" id="sv-panel-log">
+        <div class="toolbar" style="margin-top:0">
+          <span class="sv-panel-head" style="margin:0">Журнал Smart VPN</span>
           <select id="split-log-tag" class="btn small" style="padding:4px 8px;">
             <option value="smart" selected>детектор</option>
           </select>
-          <input type="checkbox" id="split-log-auto" checked /> авто
-        </label>
+          <label class="check"><input type="checkbox" id="split-log-auto" checked /> авто</label>
+        </div>
+        <pre class="service-log" id="split-log" style="max-height:460px;">загрузка…</pre>
       </div>
-      <pre class="service-log" id="split-log" style="max-height:280px;">загрузка…</pre>
     </section>
   </section>
 

@@ -4147,13 +4147,15 @@
     }
   }
 
+  let splitView = "tspu";
+
   async function splitCheck() {
     if (splitCheckBusy) return;
     splitCheckBusy = true;
-    $("btn-split-check").disabled = true;
+    const checkBtn = $("btn-sv-check");
+    if (checkBtn) checkBtn.disabled = true;
     $("split-status").textContent = "диагностика (до минуты)…";
     const box = $("split-check-result");
-    box.classList.remove("hidden");
     box.textContent = "";
     const msg = document.createElement("div");
     msg.className = "log-empty";
@@ -4190,7 +4192,7 @@
       $("split-status").textContent = "ошибка: " + error.message;
     } finally {
       splitCheckBusy = false;
-      $("btn-split-check").disabled = false;
+      if (checkBtn) checkBtn.disabled = false;
     }
   }
 
@@ -4203,12 +4205,12 @@
       box.textContent = data.lines.length ? data.lines.join("\n") : "(пусто)";
       if (nearBottom) box.scrollTop = box.scrollHeight;
     } catch (error) {
-      // тихо: журнал — не критично
+      // журнал не критичен
     }
   }
 
   function updateSplitLogTimer() {
-    const enabled = activeTab() === "split" && $("split-log-auto").checked;
+    const enabled = activeTab() === "split" && splitView === "log" && $("split-log-auto").checked;
     if (splitLogTimer) {
       clearInterval(splitLogTimer);
       splitLogTimer = null;
@@ -4216,21 +4218,32 @@
     if (enabled) splitLogTimer = setInterval(loadSplitLog, 5000);
   }
 
-  function openhopelessEditor() {
-    const block = $("split-hopeless-editor");
-    block.open = !block.open;
+  function showSplitView(name) {
+    splitView = name;
+    document.querySelectorAll("[data-split-view]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.splitView === name);
+    });
+    document.querySelectorAll(".split-view-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === "sv-panel-" + name);
+    });
+    if (name === "tspu") loadSplit();
+    if (name === "hopeless") loadHopelessText();
+    if (name === "check") splitCheck();
+    if (name === "log") loadSplitLog();
+    updateSplitLogTimer();
   }
 
-  async function loadhopelessText() {
+  async function loadHopelessText() {
     try {
       const data = await api("/api/split/hopeless");
       $("split-hopeless-text").value = data.text;
+      $("btn-split-hopeless-save").disabled = false;
     } catch (error) {
       showToast(error.message, "err");
     }
   }
 
-  async function savehopeless() {
+  async function saveHopeless() {
     const btn = $("btn-split-hopeless-save");
     btn.disabled = true;
     try {
@@ -4241,21 +4254,22 @@
       });
       log("VPN: " + data.message, "ok");
       showToast(data.message, "ok");
-      $("split-hopeless-editor").open = false;
-      loadSplit();
+      loadHopelessText();
     } catch (error) {
       showToast(error.message, "err");
     } finally {
       btn.disabled = false;
     }
   }
-  $("btn-split-check").addEventListener("click", splitCheck);
-  $("btn-split-refresh").addEventListener("click", loadSplit);
-  $("btn-split-hopeless-edit").addEventListener("click", openhopelessEditor);
-  $("split-hopeless-editor").addEventListener("toggle", () => {
-    if ($("split-hopeless-editor").open) loadhopelessText();
+
+  document.querySelectorAll("[data-split-view]").forEach((btn) => {
+    btn.addEventListener("click", () => showSplitView(btn.dataset.splitView));
   });
-  $("btn-split-hopeless-save").addEventListener("click", savehopeless);
+  $("btn-split-refresh").addEventListener("click", () => {
+    if (splitView === "check") splitCheck();
+    else showSplitView(splitView);
+  });
+  $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   $("split-log-tag").addEventListener("change", loadSplitLog);
   $("split-server").addEventListener("change", splitSwitch);
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
