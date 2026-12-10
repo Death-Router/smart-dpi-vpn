@@ -1,0 +1,236 @@
+"""Статус служб и инфраструктурных индикаторов smart-dpi-vpn.
+
+Один запрос отдаёт состояние всех служб, которыми управляет проект:
+zapret2 (обход DPI), amneziawg + vpn-smart.timer (Smart VPN),
+dnsmasq / systemd-resolved / nftables (зависимости), плюс производные
+индикаторы: туннель, nft-таблица, DoT, сама панель.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+ALLOWED_ACTIONS = ("start", "stop", "restart")
+
+# Единый список: порядок и группировка задают вид панели.
+UNITS: tuple[dict, ...] = (
+    {
+        "unit": "zapret2",
+        "label": "zapret2",
+        "group": "Обход DPI",
+        "desc": "дурение DPI (nfqws2)",
+        "actions": ALLOWED_ACTIONS,
+    },
+    {
+        "unit": "amneziawg",
+        "label": "Туннель AmneziaWG",
+        "group": "Smart VPN",
+        "desc": "интерфейс awg0",
+        "actions": ALLOWED_ACTIONS,
+    },
+    {
+        "unit": "vpn-smart.timer",
+        "label": "TSPU-детектор",
+        "group": "Smart VPN",
+        "desc": "таймер, цикл 30 с",
+        "actions": ("restart",),
+    },
+    {
+        "unit": "dnsmasq",
+        "label": "dnsmasq",
+        "group": "Сеть и DNS",
+        "desc": "DNS для LAN",
+        "actions": ("restart",),
+    },
+    {
+        "unit": "systemd-resolved",
+        "label": "systemd-resolved",
+        "group": "Сеть и DNS",
+        "desc": "DoT-клиент (TLS:853)",
+        "actions": ("restart",),
+    },
+    {
+        "unit": "nftables",
+        "label": "nftables",
+        "group": "Сеть и DNS",
+        "desc": "правила awg_split",
+        "actions": ("restart",),
+    },
+)
+
+UNITS_BY_NAME = {item["unit"]: item for item in UNITS}
+
+_STATE_LABELS = {
+    "active": "работает",
+    "inactive": "остановлена",
+    "failed": "ошибка",
+    "activating": "запускается",
+    "deactivating": "останавливается",
+    "unknown": "неизвестно",
+}
+
+_UNIT_RE = re.compile(r"^[A-Za-z0-9@_.:-]+$")
+
+
+class ServicesError(RuntimeError):
+    """Ошибка чтения/управления службами."""
+
+
+@dataclass
+class ServicesMonitor:
+    run_host: object  # control.run_host(tool, args, timeout=None)
+
+    # --- чтение -----------------------------------------------------------
+
+    def status(self) -> dict:
+        groups: list[dict] = []
+        index: dict[str, dict] = {}
+
+        for item in UNITS:
+            entry = self._unit_status(item)
+            group = entry.pop("group")
+            if group not in index:
+                index[group] = {"name": group, "items": []}
+                groups.append(index[group])
+            index[group]["items"].append(entry)
+
+        return {
+            "groups": groups,
+            "indicators": self._indicators(),
+            "checked_at": _now(),
+        }
+
+    def _unit_status(self, item: dict) -> dict:
+        props = self._show(item["unit"])
+        state = props.get("ActiveState") or "unknown"
+        return {
+            "unit": item["unit"],
+            "label": item["label"],
+            "desc": item["desc"],
+            "group": item["group"],
+            "actions": list(item["actions"]),
+            "state": state,
+            "state_label": _STATE_LABELS.get(state, state),
+            "sub_state": props.get("SubState") or None,
+            "enabled": props.get("UnitFileState") or None,
+            "since": props.get("ActiveEnterTimestamp") or None,
+            "ok": state == "active",
+        }
+
+    def _show(self, unit: str) -> dict:
+        proc = self._run(
+            "systemctl",
+            [
+                "show",
+                "-p",
+                "ActiveState",
+                "-p",
+                "SubState",
+                "-p",
+                "UnitFileState",
+                "-p",
+                "ActiveEnterTimestamp",
+                "--",
+                unit,
+            ],
+        )
+        if proc is None or proc.returncode != 0:
+            return {}
+        props: dict[str, str] = {}
+        for line in proc.stdout.splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                props[key.strip()] = value.strip()
+        return props
+
+    def _indicators(self) -> list[dict]:
+        return [
+            self._tunnel_indicator(),
+            self._nft_indicator(),
+            self._dot_indicator(),
+            {
+                "key": "panel",
+                "label": "Панель управления",
+                "ok": True,
+                "detail": "отвечает",
+            },
+        ]
+
+    def _tunnel_indicator(self) -> dict:
+        proc = self._run("awg", ["show", "awg0", "latest-handshakes"])
+        if proc is None or proc.returncode != 0:
+            return {"key": "tunnel", "label": "Туннель awg0", "ok": False,
+                    "detail": "handshake недоступен"}
+        for line in proc.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[-1].isdigit():
+                age = max(0, int(time.time()) - int(parts[-1]))
+                return {
+                    "key": "tunnel",
+                    "label": "Туннель awg0",
+                    "ok": age < 180,
+                    "detail": f"handshake {age} с назад",
+                }
+        return {"key": "tunnel", "label": "Туннель awg0", "ok": False,
+                "detail": "нет handshake"}
+
+    def _nft_indicator(self) -> dict:
+        proc = self._run("nft", ["list", "table", "inet", "awg_split"])
+        ok = bool(proc is not None and proc.returncode == 0)
+        return {
+            "key": "nft",
+            "label": "Маршрутизация (nft)",
+            "ok": ok,
+            "detail": "table inet awg_split" if ok else "таблица отсутствует",
+        }
+
+    def _dot_indicator(self) -> dict:
+        proc = self._run("resolvectl", ["status"])
+        text = (proc.stdout or "") if proc is not None else ""
+        ok = "+DNSOverTLS" in text
+        return {
+            "key": "dot",
+            "label": "DNS-over-TLS",
+            "ok": ok,
+            "detail": "включён" if ok else "не активен",
+        }
+
+    # --- действия ---------------------------------------------------------
+
+    def action(self, unit: str, action: str) -> dict:
+        if unit not in UNITS_BY_NAME:
+            raise ServicesError(f"Служба не под управлением панели: {unit!r}")
+        if action not in ALLOWED_ACTIONS:
+            raise ServicesError(f"Недопустимое действие: {action!r}")
+        if action not in UNITS_BY_NAME[unit]["actions"]:
+            raise ServicesError(f"Действие {action!r} недоступно для {unit}")
+        if not _UNIT_RE.match(unit):
+            raise ServicesError("Некорректное имя службы")
+
+        proc = self._run("systemctl", [action, "--", unit], timeout=45)
+        if proc is None or proc.returncode != 0:
+            detail = ""
+            if proc is not None:
+                detail = (proc.stderr or proc.stdout or "").strip()
+            raise ServicesError(detail or f"systemctl {action} {unit} не удался")
+
+        time.sleep(0.2)
+        entry = self._unit_status(UNITS_BY_NAME[unit])
+        entry.pop("group", None)
+        return {"ok": True, "action": action, "unit": unit,
+                "state": entry.get("state"), "checked_at": _now()}
+
+    # --- низкий уровень ----------------------------------------------------
+
+    def _run(self, tool: str, args: list[str], timeout: float | None = None):
+        try:
+            return self.run_host(tool, args, timeout=timeout)
+        except Exception:
+            return None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")

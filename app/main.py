@@ -92,6 +92,7 @@ from app.presets import (
 from app.presets import (
     set_active as set_active_preset,
 )
+from app.services import ServicesError, ServicesMonitor
 from app.split import Settings as SplitSettings
 from app.split import SplitError, SplitMonitor
 from app.strategies import (
@@ -137,6 +138,7 @@ CONFIG_PATH = os.getenv("ZAPRET_CONFIG_PATH", "/host/opt/zapret2/config")
 settings = Settings.from_env()
 control = ServiceControl(settings)
 split = SplitMonitor(control.run_host, SplitSettings.from_env())
+services = ServicesMonitor(control.run_host)
 config_store = ConfigStore(CONFIG_PATH)
 dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
@@ -441,6 +443,19 @@ def version_info() -> dict:
     except ControlError as exc:
         payload.update({"version": None, "raw": None, "error": str(exc)})
     return payload
+
+
+@app.get("/api/services")
+def services_status() -> dict:
+    return services.status()
+
+
+@app.post("/api/services/{unit}/{action}")
+def services_action(unit: str, action: str) -> dict:
+    try:
+        return services.action(unit, action)
+    except ServicesError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/split/status")

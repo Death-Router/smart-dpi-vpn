@@ -215,6 +215,7 @@
   }
 
   function applyButtons(state) {
+    if (!$("btn-start")) return;
     $("btn-start").disabled = busy || state === "active" || state === "activating";
     $("btn-stop").disabled = busy || state === "inactive" || state === "unknown";
     $("btn-restart").disabled = busy;
@@ -223,6 +224,10 @@
   function renderStatus(status) {
     const state = status.state || "unknown";
     lastState = state;
+    if (!$("state-badge")) {
+      applyButtons(state);
+      return;
+    }
     const serviceLabel = status.service
       ? status.service + " · systemd"
       : "systemd-сервис";
@@ -323,7 +328,7 @@
   function setOffline(value) {
     offline = value;
     if (value) {
-      $("state-badge").className = "badge failed";
+      if ($("state-badge")) $("state-badge").className = "badge failed";
       $("state-text").textContent = "нет связи";
       applyButtons("unknown");
     }
@@ -347,7 +352,7 @@
       if (error.status === 401) {
         if (!authFailed) {
           authFailed = true;
-          $("state-badge").className = "badge failed";
+          if ($("state-badge")) $("state-badge").className = "badge failed";
           $("state-text").textContent = "нужен вход";
           applyButtons("unknown");
           showToast(
@@ -3847,9 +3852,9 @@
 
   // --- запуск ----------------------------------------------------------
 
-  $("btn-start").addEventListener("click", () => act("start"));
-  $("btn-stop").addEventListener("click", () => act("stop"));
-  $("btn-restart").addEventListener("click", () => act("restart"));
+  if ($("btn-start")) $("btn-start").addEventListener("click", () => act("start"));
+  if ($("btn-stop")) $("btn-stop").addEventListener("click", () => act("stop"));
+  if ($("btn-restart")) $("btn-restart").addEventListener("click", () => act("restart"));
   $("btn-clear").addEventListener("click", () => {
     $("log").innerHTML = '<div class="log-empty">пока пусто</div>';
   });
@@ -3890,7 +3895,117 @@
   resumeUpdateIfNeeded();
   setInterval(refresh, 3000);
 
-    // --- Smart VPN (split) ------------------------------------------------
+    // --- Панель статуса служб ----------------------------------------------
+
+  let servicesLoaded = false;
+
+  async function loadServices() {
+    try {
+      const data = await api("/api/services");
+      renderServices(data);
+      $("services-status").textContent =
+        "обновлено " + new Date().toLocaleTimeString("ru-RU");
+    } catch (error) {
+      $("services-status").textContent = "ошибка: " + error.message;
+    }
+  }
+
+  function renderServices(data) {
+    const box = $("services-groups");
+    box.textContent = "";
+    for (const group of data.groups) {
+      const g = document.createElement("div");
+      g.className = "svc-group";
+      const h = document.createElement("h3");
+      h.textContent = group.name;
+      g.append(h);
+      for (const item of group.items) {
+        g.append(renderServiceRow(item));
+      }
+      box.append(g);
+    }
+
+    const ind = $("services-indicators");
+    ind.textContent = "";
+    for (const item of data.indicators) {
+      const el = document.createElement("span");
+      el.className = "ind " + (item.ok ? "ok" : "no");
+      const dot = document.createElement("i");
+      dot.className = "dot";
+      const name = document.createElement("b");
+      name.textContent = item.label;
+      const detail = document.createElement("span");
+      detail.textContent = item.detail || "";
+      el.append(dot, name, detail);
+      ind.append(el);
+    }
+  }
+
+  function renderServiceRow(item) {
+    const row = document.createElement("div");
+    row.className = "svc-row";
+
+    const badge = document.createElement("span");
+    badge.className = "badge " + item.state;
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    const text = document.createElement("span");
+    text.textContent = item.state_label;
+    badge.append(dot, text);
+
+    const name = document.createElement("span");
+    name.className = "svc-name";
+    name.textContent = item.label;
+
+    const desc = document.createElement("span");
+    desc.className = "svc-desc";
+    desc.textContent = item.desc;
+
+    row.append(badge, name, desc);
+
+    if (item.actions && item.actions.length) {
+      const acts = document.createElement("span");
+      acts.className = "svc-actions";
+      for (const action of item.actions) {
+        const btn = document.createElement("button");
+        btn.className = "btn small " + (action === "start" ? "start" : action === "stop" ? "stop" : "restart");
+        btn.textContent = action === "start" ? "▶" : action === "stop" ? "■" : "⟳";
+        btn.title = action + " " + item.unit;
+        btn.addEventListener("click", () => serviceAction(item.unit, action));
+        acts.append(btn);
+      }
+      row.append(acts);
+    }
+    return row;
+  }
+
+  async function serviceAction(unit, action) {
+    if (action === "stop") {
+      const ok = await confirmDialog("Остановить " + unit + "?", {
+        title: "Остановка службы",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      const data = await api(
+        "/api/services/" + encodeURIComponent(unit) + "/" + action,
+        { method: "POST" }
+      );
+      log("Служба " + unit + ": " + action + " (" + data.state + ")", "ok");
+      showToast(unit + ": " + action, "ok");
+      setTimeout(loadServices, 800);
+    } catch (error) {
+      showToast(error.message, "err");
+      log("Служба " + unit + ": " + error.message, "err");
+    }
+  }
+
+  $("btn-services-refresh").addEventListener("click", loadServices);
+  loadServices();
+  setInterval(loadServices, 8000);
+
+  // --- Smart VPN (split) ------------------------------------------------
 
   let splitLoaded = false;
   let splitLogTimer = null;

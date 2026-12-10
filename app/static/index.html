@@ -27,26 +27,6 @@
       </div>
     </div>
 
-    <section class="header-metrics">
-      <div class="metric status-metric">
-        <div class="status-head">
-          <span>Статус</span>
-          <div class="badge" id="state-badge">
-            <span class="dot"></span>
-            <span id="state-text">загрузка…</span>
-          </div>
-        </div>
-        <div class="status-actions">
-          <button class="btn start" id="btn-start">▶ Запустить</button>
-          <button class="btn stop" id="btn-stop">■ Остановить</button>
-          <button class="btn restart" id="btn-restart">⟳ Перезапустить</button>
-        </div>
-      </div>
-      <div class="metric"><span>Автозапуск</span><b id="unit-file">—</b></div>
-      <div class="metric"><span>Активен</span><b id="active-since">—</b></div>
-      <div class="metric"><span>Режим</span><b id="mode">—</b></div>
-    </section>
-
     <div class="header-tools">
       <div class="header-tools-row">
         <button class="btn small" id="btn-update-check">Проверить обновления</button>
@@ -57,6 +37,15 @@
     </div>
   </header>
 
+  <section class="services" id="services-panel">
+    <div class="services-head">
+      <h2>Статус служб</h2>
+      <span class="hint" id="services-status"></span>
+      <button class="btn small" id="btn-services-refresh">Обновить</button>
+    </div>
+    <div class="services-groups" id="services-groups">загрузка…</div>
+    <div class="services-indicators" id="services-indicators"></div>
+  </section>
   <nav class="tabs" id="tabs">
     <button class="tab active" data-panel="control">Действия</button>
     <button class="tab" data-panel="split">Smart VPN</button>
