@@ -106,6 +106,7 @@ EOF
     install -m 0755 "$DIR/scripts/pool-export.sh" /usr/local/sbin/pool-export.sh
     install -m 0755 "$DIR/scripts/pool-import.sh" /usr/local/sbin/pool-import.sh
     install -m 0755 "$DIR/scripts/ensure-main-forward.sh" /usr/local/sbin/ensure-main-forward.sh
+    install -m 0755 "$DIR/scripts/zapret2-excludes.sh" /usr/local/sbin/zapret2-excludes.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
@@ -154,16 +155,19 @@ EOF
 
     if [ -d /opt/zapret2 ]; then
         if systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service"; then
-        log "порядок systemd: zapret2 после nftables"
-        mkdir -p /etc/systemd/system/zapret2.service.d
-        printf '[Unit]\nAfter=nftables.service\n' > /etc/systemd/system/zapret2.service.d/10-after-nftables.conf
-    fi
-    if [ -f /etc/nftables.conf ] && grep -q "flush ruleset" /etc/nftables.conf; then
-        warn "в /etc/nftables.conf есть 'flush ruleset' — при reload он стирает таблицу zapret2 (nozapret опустеет). Уберите строку."
-    fi
-    log "zapret2: IPSET_HOOK (endpoint и Telegram вне дурения)"
+            log "порядок systemd: zapret2 после nftables + исключения после старта"
+            mkdir -p /etc/systemd/system/zapret2.service.d
+            printf '[Unit]\nAfter=nftables.service\nWants=nftables.service\n' > /etc/systemd/system/zapret2.service.d/10-after-nftables.conf
+            install -m 0644 "$F/zapret2-excludes.dropin.conf" /etc/systemd/system/zapret2.service.d/20-excludes.conf
+            systemctl daemon-reload
+        fi
+        if [ -f /etc/nftables.conf ] && grep -q "flush ruleset" /etc/nftables.conf; then
+            warn "в /etc/nftables.conf есть 'flush ruleset' — при reload он стирает таблицу zapret2 (nozapret опустеет). Уберите строку."
+        fi
+        log "zapret2: IPSET_HOOK (endpoint и Telegram вне дурения)"
         install -m 0755 "$F/zapret2.ipset.hook" /etc/zapret2.ipset.hook
         cp -a /opt/zapret2/config "$BAK_ROOT/zapret2.config.$(date +%Y%m%d-%H%M%S)"
+        /usr/local/sbin/zapret2-excludes.sh 2>/dev/null || true
         grep -q "^IPSET_HOOK=" /opt/zapret2/config || \
             echo "IPSET_HOOK=\"/etc/zapret2.ipset.hook\"" >> /opt/zapret2/config
     else
@@ -260,7 +264,7 @@ do_uninstall() {
           /usr/local/sbin/awg-select.sh /usr/local/sbin/awg-split-reload.sh \
           /usr/local/sbin/vpn-smart.sh /usr/local/sbin/probe-servers.sh \
           /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh \
-          /usr/local/sbin/ensure-main-forward.sh
+          /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
           /etc/systemd/system/amneziawg.service

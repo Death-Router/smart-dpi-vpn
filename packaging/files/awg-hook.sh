@@ -54,6 +54,10 @@ up)
             nft add rule ip router postrouting ip saddr $LAN_NET oifname "awg0" counter masquerade
     fi
 
+    # 4b. Исключения zapret2: endpoint + Telegram (независимо от IPSET_HOOK)
+    if [ -x /usr/local/sbin/zapret2-excludes.sh ]; then
+        /usr/local/sbin/zapret2-excludes.sh
+    fi
     # 5. Исключаем endpoint из дурения zapret2 (nfset nozapret в table inet zapret2)
     if nft list table inet zapret2 >/dev/null 2>&1; then
         nft list set inet zapret2 nozapret 2>/dev/null | grep -q "$EP" || \

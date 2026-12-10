@@ -267,6 +267,9 @@ sudo packaging/install.sh install
 - положит скрипты, юниты, nft-шаблон и бинарники AWG;
 - настроит DNS-цепочку **DoT** (`dnsmasq → systemd-resolved → TLS:853`);
 - добавит `IPSET_HOOK` в zapret2 (endpoint и Telegram вне дурения);
+- поставит `zapret2-excludes.sh` в `ExecStartPost`, потому что в nft-бэкенде
+  `IPSET_HOOK` не вызывается, если сет `nozapret` уже существует,
+  и наполнит его исключения заново после каждого старта zapret2;
 - развернёт пул серверов и поднимет активный туннель;
 - включит таймеры `vpn-smart.timer` (детектор TSPU, цикл 30 с).
 
@@ -335,6 +338,7 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | нет DNS у клиентов | `dig @127.0.0.1 google.com`; `resolvectl status` (+DNSOverTLS) |
 | LAN-клиенты не ходят через VPN, masq-счётчик 0 | правило LAN→awg0 в **основной** FORWARD (`ensure-main-forward.sh`) |
 | `nozapret` пуст после перезагрузки/reload | в `/etc/nftables.conf` не должно быть `flush ruleset`; установщик добавляет `zapret2` → `After=nftables.service` |
+| `nozapret` пуст после рестарта zapret2 | это норма для nft-бэкенда (`create_ipset` c `no-update` выходит, если сет есть) — `zapret2-excludes.sh` в `ExecStartPost` наполняет его сам; проверить: `nft list set inet zapret2 nozapret` |
 | панель не открывается | `docker ps`; `docker logs smart-dpi-vpn`; порт в `/opt/smart-dpi-vpn/.env` |
 | панель 401 | пароль в `/opt/smart-dpi-vpn/secrets/web_password` |
 | zapret2 не дурит | панель → Zapret2 → Пресеты; `blockcheck2.sh`; `journalctl -u zapret2` |
