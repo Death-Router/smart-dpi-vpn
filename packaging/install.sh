@@ -7,6 +7,7 @@
 #   install.sh doctor      — проверка готовности машины (ничего не меняет)
 #   install.sh deps        — установить базовые пакеты (apt)
 #   install.sh zapret2     — установить zapret2 из GitHub/архива
+#   install.sh amneziawg   — установить awg/awg-quick/amneziawg-go
 #   install.sh docker      — установить Docker + Compose v2
 #   install.sh panel       — развернуть панель в Docker
 #   install.sh install     — установить/обновить роутерную часть
@@ -107,9 +108,18 @@ EOF
                   /etc/systemd/system/
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
-    install -m 0755 "$B/awg" /usr/bin/awg 2>/dev/null || true
-    install -m 0755 "$B/awg-quick" /usr/bin/awg-quick 2>/dev/null || true
-    install -m 0755 "$B/amneziawg-go" /usr/bin/amneziawg-go 2>/dev/null || true
+    if [ "$(uname -m)" = "x86_64" ]; then
+        install -m 0755 "$B/awg" /usr/bin/awg 2>/dev/null || true
+        install -m 0755 "$B/awg-quick" /usr/bin/awg-quick 2>/dev/null || true
+        install -m 0755 "$B/amneziawg-go" /usr/bin/amneziawg-go 2>/dev/null || true
+    else
+        warn "архитектура $(uname -m): бандл только для x86_64"
+    fi
+    if ! command -v awg >/dev/null 2>&1 || ! command -v amneziawg-go >/dev/null 2>&1; then
+        log "доставляю AmneziaWG (сборка/скачивание)…"
+        bash "$DIR/scripts/install-amneziawg.sh" --yes || \
+            warn "AmneziaWG не установлен — запустите: packaging/scripts/install-amneziawg.sh"
+    fi
 
     log "nftables: table inet awg_split (маркировка+FORWARD+NAT)"
     install -m 0644 "$F/30-awg-split.nft.template" /etc/nftables.d/30-awg-split.nft 2>/dev/null \
@@ -316,6 +326,7 @@ check)     do_check ;;
 doctor)    bash "$DIR/scripts/preflight.sh" ;;
 deps)      bash "$DIR/scripts/install-deps.sh" ;;
 zapret2)   shift; bash "$DIR/scripts/install-zapret2.sh" "$@" ;;
+amneziawg) shift; bash "$DIR/scripts/install-amneziawg.sh" "$@" ;;
 docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;

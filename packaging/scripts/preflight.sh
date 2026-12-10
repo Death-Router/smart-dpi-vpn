@@ -54,7 +54,7 @@ if unit_exists zapret2.service; then ok "юнит zapret2.service"; else no "ю�
 
 # --- AmneziaWG ---------------------------------------------------------------
 for b in awg awg-quick amneziawg-go; do
-    if has_cmd "$b"; then ok "бинарник $b"; else no "бинарник $b (есть в packaging/bin)"; fi
+    if has_cmd "$b"; then ok "бинарник $b"; else no "бинарник $b — поставьте: packaging/scripts/install-amneziawg.sh"; fi
 done
 
 # --- панель ------------------------------------------------------------------
@@ -86,6 +86,7 @@ else
         echo "Что делать:"
         echo "  1) базовые пакеты:      sudo packaging/scripts/install-deps.sh"
         echo "  2) zapret2 (дурение):   sudo packaging/scripts/install-zapret2.sh"
+        echo "     AmneziaWG:           sudo packaging/scripts/install-amneziawg.sh"
         echo "  3) Docker (панель):     sudo packaging/scripts/install-docker.sh"
         echo "  4) затем:               sudo packaging/install.sh install"
         echo "  Подробно: docs/INSTALL.md"

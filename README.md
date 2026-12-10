@@ -43,6 +43,7 @@
 sudo packaging/scripts/preflight.sh         # что есть, чего не хватает
 sudo packaging/scripts/install-deps.sh      # базовые пакеты
 sudo packaging/scripts/install-zapret2.sh   # zapret2 + systemd-юнит
+sudo packaging/scripts/install-amneziawg.sh # awg/awg-quick/amneziawg-go
 sudo packaging/scripts/install-docker.sh    # Docker + Compose v2
 sudo packaging/scripts/install-panel.sh     # панель (соберёт образ сам)
 

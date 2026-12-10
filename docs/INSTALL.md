@@ -81,6 +81,26 @@ sudo packaging/scripts/install-zapret2.sh
 
 Проверка: `systemctl status zapret2`, `journalctl -u zapret2 -n 50`.
 
+## 4.5. AmneziaWG (туннель)
+
+Нужны три бинарника: `awg`, `awg-quick`, `amneziawg-go` (userspace —
+ядро и DKMS не требуются).
+
+```bash
+sudo packaging/scripts/install-amneziawg.sh
+```
+
+Порядок действий скрипта:
+
+1. если всё уже стоит — выходит;
+2. `x86_64`: берёт готовые бинарники из `packaging/bin/`; если бандла нет —
+   скачивает релиз `amneziawg-tools` с GitHub (`--tools-tag v3.1…`);
+3. другая архитектура (arm64 и т.п.) или `--from-source`: собирает
+   `amneziawg-tools` (`make`) и `amneziawg-go` (Go, `CGO_ENABLED=0`);
+4. проверяет `/dev/net/tun` и печатает итог.
+
+`install.sh install` сам вызовет этот скрипт, если после раскладки бандла
+`awg`/`amneziawg-go` всё ещё отсутствуют.
 ## 5. Docker и панель управления
 
 ```bash
@@ -206,6 +226,7 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 |---|---|
 | `packaging/scripts/preflight.sh` | проверка готовности, ничего не меняет |
 | `packaging/scripts/install-deps.sh` | базовые пакеты apt |
+| `packaging/scripts/install-amneziawg.sh` | awg/awg-quick/amneziawg-go (бандл/релиз/сборка) |
 | `packaging/scripts/install-zapret2.sh` | zapret2 из GitHub/архива + юнит |
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
