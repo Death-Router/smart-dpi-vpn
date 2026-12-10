@@ -162,7 +162,6 @@
       <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
       <marker id="arG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3fb950"/></marker>
       <marker id="arV" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a78bfa"/></marker>
-      <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e3b341"/></marker>
     </defs>
 
     <rect x="14" y="176" width="176" height="104" rx="12" fill="#111c2b" stroke="#1f2f44"/>
@@ -176,8 +175,7 @@
     <text x="402" y="196" text-anchor="middle" fill="#e6edf3" font-size="12.5" class="mono">enp2s0 203.0.113.10</text>
     <text x="402" y="224" text-anchor="middle" fill="#93a4b8" font-size="12.5">zapret2 · dnsmasq+DoT · awg0</text>
     <text x="402" y="244" text-anchor="middle" fill="#93a4b8" font-size="12.5">TSPU-детектор · nftables</text>
-    <text x="402" y="268" text-anchor="middle" fill="#61748c" font-size="12">3 группы правил: 100 · 101 · mark</text>
-    <text x="402" y="300" text-anchor="middle" fill="#61748c" font-size="12">решение по каждому пакету</text>
+    <text x="402" y="272" text-anchor="middle" fill="#61748c" font-size="12">решение по каждому пакету</text>
 
     <rect x="640" y="24" width="250" height="86" rx="12" fill="#111c2b" stroke="#1f2f44"/>
     <text x="765" y="52" text-anchor="middle" fill="#e6edf3" font-size="14" font-weight="600">TSPU / DPI провайдера</text>
@@ -194,15 +192,16 @@
     <text x="1010" y="216" text-anchor="middle" fill="#61748c" font-size="11.5">одни и те же сайты</text>
 
     <line x1="190" y1="228" x2="250" y2="228" stroke="#64748b" stroke-width="2.5" marker-end="url(#ar)"/>
-    <path d="M 552 180 L 638 92" stroke="#3fb950" stroke-width="3" fill="none" marker-end="url(#arG)"/>
-    <text x="566" y="128" fill="#4ade80" font-size="12.5" font-weight="600">прямой</text>
-    <line x1="765" y1="112" x2="765" y2="150" stroke="#3fb950" stroke-width="3" marker-end="url(#arG)"/>
-    <path d="M 552 276 L 638 352" stroke="#a78bfa" stroke-width="3" fill="none" marker-end="url(#arV)"/>
-    <text x="566" y="330" fill="#a78bfa" font-size="12.5" font-weight="600">в туннель</text>
-    <line x1="890" y1="360" x2="930" y2="230" stroke="#a78bfa" stroke-width="3" stroke-dasharray="6 5" marker-end="url(#arV)"/>
-    <line x1="1010" y1="156" x2="1010" y2="112" stroke="#64748b" stroke-width="2.5" marker-end="url(#ar)"/>
-    <line x1="1010" y1="156" x2="1010" y2="112" stroke="#64748b" stroke-width="2.5"/>
-    <path d="M 640 70 C 620 20, 900 6, 1000 160" stroke="#3fb950" stroke-width="2.5" fill="none" opacity=".55"/>
+
+    <line x1="552" y1="172" x2="638" y2="106" stroke="#3fb950" stroke-width="3" marker-end="url(#arG)"/>
+    <text x="546" y="140" text-anchor="end" fill="#4ade80" font-size="12.5" font-weight="600">прямой</text>
+
+    <path d="M 890 74 L 922 166" stroke="#3fb950" stroke-width="3" marker-end="url(#arG)"/>
+
+    <line x1="552" y1="288" x2="636" y2="356" stroke="#a78bfa" stroke-width="3" marker-end="url(#arV)"/>
+    <text x="546" y="322" text-anchor="end" fill="#a78bfa" font-size="12.5" font-weight="600">в туннель</text>
+
+    <path d="M 890 356 L 922 234" stroke="#a78bfa" stroke-width="3" stroke-dasharray="6 5" marker-end="url(#arV)"/>
   </svg>
   <div class="legend">
     <span><i class="dot" style="background:var(--green)"></i>зелёный — прямой канал; проходит ~95% трафика</span>
