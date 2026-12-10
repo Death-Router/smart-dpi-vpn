@@ -18,7 +18,7 @@
       <div>
         <h1>smart-dpi-vpn control</h1>
         <p class="subtitle">
-          <span id="web-version">zapret2-web —</span>
+          <span id="web-version">smart-dpi-vpn —</span>
           <span class="sep">·</span>
           <span>zapret2 <b id="zapret-version">—</b></span>
           <span class="sep">·</span>
@@ -27,7 +27,7 @@
       </div>
     </div>
 
-    <div class="header-tools">
+    <div class="header-tools" id="update-controls">
       <div class="header-tools-row">
         <button class="btn small" id="btn-update-check">Проверить обновления</button>
         <button class="btn small restart" id="btn-update" hidden>Обновить</button>
@@ -37,11 +37,13 @@
     </div>
   </header>
 
+  <div id="update-holder" hidden></div>
+
   <section class="services" id="services-panel">
     <div class="services-head">
       <h2>Статус служб</h2>
       <span class="hint" id="services-status"></span>
-      <button class="btn small" id="btn-services-refresh">Обновить</button>
+      <button class="btn small" id="btn-services-refresh">Обновить статус</button>
     </div>
     <div class="services-groups" id="services-groups">загрузка…</div>
     <div class="services-indicators" id="services-indicators"></div>
@@ -65,27 +67,12 @@
 
   <section class="panel" id="panel-split">
     <section class="header-metrics">
-      <div class="metric status-metric">
-        <div class="status-head">
-          <span>Туннель</span>
-          <div class="badge" id="split-tunnel-badge">
-            <span class="dot"></span>
-            <span id="split-tunnel-state">загрузка…</span>
-          </div>
-        </div>
-        <div class="status-actions">
-          <button class="btn small restart" id="btn-split-restart">⟳ Рестарт туннеля</button>
-          <button class="btn small stop" id="btn-split-stop">■ Стоп</button>
-          <button class="btn small start" id="btn-split-start">▶ Старт</button>
-        </div>
-      </div>
       <div class="metric metric-country">
         <span>Страна</span>
         <div class="country-controls">
           <select id="split-server" class="country-select" title="Смена страны — переключение сразу"></select>
         </div>
       </div>
-      <div class="metric"><span>Хендшейк</span><b id="split-handshake">—</b></div>
       <div class="metric"><span>Трафик</span><b id="split-transfer">—</b></div>
       <div class="metric"><span>Endpoint</span><b id="split-tunnel">—</b></div>
     </section>

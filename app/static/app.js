@@ -3912,6 +3912,9 @@
 
   function renderServices(data) {
     const box = $("services-groups");
+    // Кнопки обновления переживают перерисовку в скрытом «якоре».
+    const holder = $("update-holder");
+    if (holder && $("update-controls")) holder.append($("update-controls"));
     box.textContent = "";
     for (const group of data.groups) {
       const g = document.createElement("div");
@@ -3923,6 +3926,16 @@
         g.append(renderServiceRow(item));
       }
       box.append(g);
+    }
+
+    // Кнопки обновления zapret2 — в строке zapret2 панели статуса.
+    const zapretRow = document.getElementById("svc-zapret2");
+    const updateControls = $("update-controls");
+    if (zapretRow && updateControls) {
+      const host = document.createElement("span");
+      host.className = "svc-update-extra";
+      host.append(updateControls);
+      zapretRow.append(host);
     }
 
     const ind = $("services-indicators");
@@ -3944,6 +3957,7 @@
   function renderServiceRow(item) {
     const row = document.createElement("div");
     row.className = "svc-row";
+    row.id = "svc-" + item.unit;
 
     const badge = document.createElement("span");
     badge.className = "badge " + item.state;
@@ -4019,12 +4033,6 @@
     return n + " B";
   }
 
-  function splitBadge(el, state) {
-    const badge = $(el);
-    badge.className = "badge " + state;
-    return badge;
-  }
-
   async function loadSplit() {
     $("split-status").textContent = "обновление…";
     try {
@@ -4039,11 +4047,13 @@
 
   function renderSplit(data) {
     const t = data.tunnel;
-    const stateEl = $("split-tunnel-state");
-    splitBadge("split-tunnel-badge", t.up ? "active" : "inactive");
-    stateEl.textContent = t.up ? "поднят" : "не поднят";
-    $("split-handshake").textContent = t.handshake_age != null ? t.handshake_age + " с" : "—";
-    $("split-transfer").textContent = t.transfer ? fmtBytes(t.transfer[0]) + " ↓ / " + fmtBytes(t.transfer[1]) + " ↑" : "—";
+    const setText = (id, value) => {
+      const el = $(id);
+      if (el) el.textContent = value;
+    };
+    setText("split-transfer", t.transfer
+      ? fmtBytes(t.transfer[0]) + " ↓ / " + fmtBytes(t.transfer[1]) + " ↑"
+      : "—");
     $("split-tunnel").textContent = t.endpoint || "—";
 
     const select = $("split-server");
@@ -4114,38 +4124,6 @@
       loadSplit();
     } finally {
       select.disabled = false;
-    }
-  }
-
-  async function splitRestart() {
-    const ok = await confirmDialog("Перезапустить туннель awg0?", {
-      title: "Рестарт туннеля",
-    });
-    if (!ok) return;
-    try {
-      const data = await api("/api/split/tunnel/restart", { method: "POST" });
-      log("VPN: " + data.message, "ok");
-      showToast(data.message, "ok");
-      setTimeout(loadSplit, 3000);
-    } catch (error) {
-      showToast(error.message, "err");
-    }
-  }
-
-  async function splitService(action) {
-    const label = action === "stop" ? "остановить" : "запустить";
-    const ok = await confirmDialog("Вы уверены, что хотите " + label + " Smart VPN?", {
-      title: action === "stop" ? "Остановка" : "Запуск",
-      danger: action === "stop",
-    });
-    if (!ok) return;
-    try {
-      const data = await api("/api/split/service/" + action, { method: "POST" });
-      log("VPN: " + data.message, "ok");
-      showToast(data.message, "ok");
-      setTimeout(loadSplit, 2000);
-    } catch (error) {
-      showToast(error.message, "err");
     }
   }
 
@@ -4265,9 +4243,6 @@
       btn.disabled = false;
     }
   }
-  $("btn-split-restart").addEventListener("click", splitRestart);
-  $("btn-split-stop").addEventListener("click", () => splitService("stop"));
-  $("btn-split-start").addEventListener("click", () => splitService("start"));
   $("btn-split-check").addEventListener("click", splitCheck);
   $("btn-split-health").addEventListener("click", splitHealth);
   $("btn-split-refresh").addEventListener("click", loadSplit);

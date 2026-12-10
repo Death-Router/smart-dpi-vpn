@@ -150,6 +150,12 @@
   .services-indicators .ind.ok .dot { background: var(--green); }
   .services-indicators .ind.no .dot { background: var(--red); }
 
+  /* Блок обновления zapret2 внутри строки zapret2 */
+  .svc-update-extra { margin-left: auto; display: flex; }
+  .svc-update-extra .header-tools { display: flex; flex-direction: column; gap: 2px; align-items: flex-end; }
+  .svc-update-extra .header-tools-row { display: flex; gap: 6px; }
+  .svc-update-extra .hint { font-size: 10.5px; max-width: 280px; text-align: right; line-height: 1.3; }
+
   .metric-country { min-width: 200px; }
   .country-controls { display: flex; align-items: center; gap: 6px; }
   .country-select {
