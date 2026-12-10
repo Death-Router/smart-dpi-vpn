@@ -105,6 +105,7 @@ EOF
     install -m 0755 "$DIR/scripts/probe-servers.sh" /usr/local/sbin/probe-servers.sh
     install -m 0755 "$DIR/scripts/pool-export.sh" /usr/local/sbin/pool-export.sh
     install -m 0755 "$DIR/scripts/pool-import.sh" /usr/local/sbin/pool-import.sh
+    install -m 0755 "$DIR/scripts/ensure-main-forward.sh" /usr/local/sbin/ensure-main-forward.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
@@ -131,6 +132,8 @@ EOF
     sed -i "s|@WAN_IF@|$WAN_IF|g; s|@LAN_IF@|$LAN_IF|g; s|@LAN_NET@|$LAN_NET|g" \
         /etc/nftables.d/30-awg-split.nft
     /usr/local/sbin/awg-split-reload.sh || die "nft: не применился шаблон"
+    bash "$DIR/scripts/ensure-main-forward.sh" "$LAN_IF" "$BAK_ROOT" || \
+        warn "не удалось добавить LAN→awg0 в основной FORWARD"
 
     log "DNS: цепочка DoT (dnsmasq -> resolved -> TLS:853)"
     cp -a /etc/dnsmasq.conf "$BAK_ROOT/dnsmasq.conf.$(date +%Y%m%d-%H%M%S)"
@@ -216,6 +219,13 @@ do_uninstall() {
     fi
     nft delete table inet awg_split 2>/dev/null
     rm -f /etc/nftables.d/30-awg-split.nft
+    # правила LAN<->awg0 в основной FORWARD (добавлялись установщиком)
+    for t in "ip filter" "inet filter"; do
+        if nft list chain $t FORWARD >/dev/null 2>&1; then
+            nft -a list chain $t FORWARD 2>/dev/null | awk '/oifname "awg0"/{print $NF}' \
+            | grep -oE "[0-9]+" | while read -r h; do nft delete rule $t FORWARD handle "$h" 2>/dev/null; done
+        fi
+    done
     # строка FORWARD awg0 в базовом конфиге (если добавлялась вручную ранее)
     if grep -q 'oifname "awg0"' /etc/nftables.conf 2>/dev/null; then
         cp -a /etc/nftables.conf "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
@@ -241,7 +251,8 @@ do_uninstall() {
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-select.sh /usr/local/sbin/awg-split-reload.sh \
           /usr/local/sbin/vpn-smart.sh /usr/local/sbin/probe-servers.sh \
-          /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh
+          /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh \
+          /usr/local/sbin/ensure-main-forward.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
           /etc/systemd/system/amneziawg.service
