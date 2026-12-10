@@ -1,0 +1,11 @@
+#!/bin/sh
+# zapret2 IPSET_HOOK: исключает из дурения то, что и так идёт в туннель.
+# Вызывается скриптами zapret2 при (пере)наполнении nfset; аргумент = имя сета.
+#  - endpoint AmneziaWG (динамически, кладёт awg-hook.sh)
+#  - подсети Telegram: при живом туннеле идут мимо NFQUEUE, при мёртвом
+#    дурение MTProto бессмысленно (IP-блок), но и вреда не будет.
+[ "$1" = "nozapret" ] || exit 0
+[ -s /var/lib/amnezia/endpoint ] && cat /var/lib/amnezia/endpoint
+printf '%s\n' 91.105.192.0/23 91.108.0.0/16 95.161.64.0/20 \
+    149.154.160.0/20 185.76.151.0/24
+exit 0

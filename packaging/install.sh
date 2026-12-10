@@ -1,0 +1,309 @@
+#!/bin/bash
+# amnezia-split: установка/удаление/управление.
+# Солянка: zapret2 (дурение DPI) + AmneziaWG-туннель + smart-vpn
+# (в VPN уходит только недоступное напрямую) + детектор хвоста + DoT-DNS.
+#
+# Действия:
+#   install.sh install      — установить/обновить (идемпотентно)
+#   install.sh uninstall     — удалить всё (--keep-dns — не откатывать DNS)
+#   install.sh stop          — остановить (туннель и таймеры, конфиги на месте)
+#   install.sh start         — запустить обратно
+#   install.sh status        — состояние
+#   install.sh check         — самодиагностика (PASS/FAIL)
+#
+# Переменные окружения (перекрывают автодетект):
+#   WAN_IF, LAN_IF, WAN_GW, LAN_NET, YES=1 (не спрашивать)
+set -u
+DIR=$(cd "$(dirname "$0")" && pwd)
+F="$DIR/files"
+B="$DIR/bin"
+ENV_DST=/etc/amnezia/split.env
+BAK_ROOT=/var/backups/amnezia-split
+YES=${YES:-0}
+
+log()  { echo -e "\e[1;32m[*]\e[0m $*"; }
+warn() { echo -e "\e[1;33m[!]\e[0m $*" >&2; }
+die()  { echo -e "\e[1;31m[x]\e[0m $*" >&2; exit 1; }
+
+require_root() { [ "$(id -u)" = 0 ] || die "запустите от root"; }
+
+detect() {
+    WAN_IF=${WAN_IF:-$(ip route show default 2>/dev/null | head -n1 | grep -oE "dev [a-z0-9@.]+" | awk '{print $2}')}
+    WAN_GW=${WAN_GW:-$(ip route show default 2>/dev/null | head -n1 | grep -oE "via [0-9.]+" | awk '{print $2}')}
+    [ -n "${WAN_IF:-}" ] || die "не смог определить WAN-интерфейс (задайте WAN_IF=...)"
+    [ -n "${WAN_GW:-}" ] || die "не смог определить шлюз (задайте WAN_GW=...)"
+    LAN_IF=${LAN_IF:-$(ip -o -4 addr show 2>/dev/null | grep -v "$WAN_IF" \
+        | awk '$4 ~ /^192\.168\./ {print $2; exit}')}
+    [ -n "${LAN_IF:-}" ] || LAN_IF=$(ip -o -4 addr show 2>/dev/null | grep -v "$WAN_IF" \
+        | awk '$4 ~ /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ {print $2; exit}')
+    [ -n "${LAN_IF:-}" ] || die "не смог определить LAN-интерфейс (задайте LAN_IF=...)"
+    LAN_NET=${LAN_NET:-$(ip route show dev "$LAN_IF" 2>/dev/null | awk '/scope link/{print $1; exit}')}
+    [ -n "${LAN_NET:-}" ] || die "не смог определить подсеть LAN (задайте LAN_NET=...)"
+}
+
+confirm() {
+    [ "$YES" = 1 ] && return 0
+    read -r -p "$1 [y/N] " a
+    case "$a" in y|Y|yes|д|Д|да) return 0;; *) return 1;; esac
+}
+
+snapshot() {
+    local d="$BAK_ROOT/preinstall-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$d"
+    cp -a /etc/dnsmasq.conf "$d/" 2>/dev/null
+    cp -a /etc/systemd/resolved.conf "$d/" 2>/dev/null
+    mkdir -p "$d/resolved.conf.d"; cp -a /etc/systemd/resolved.conf.d/*.conf "$d/resolved.conf.d/" 2>/dev/null
+    cp -a /etc/nftables.conf "$d/" 2>/dev/null
+    cp -a /opt/zapret2/config "$d/zapret2.config" 2>/dev/null
+    ls /etc/resolv.conf -l > "$d/resolv.conf.symlink" 2>/dev/null
+    readlink -f /etc/resolv.conf > "$d/resolv.conf.target" 2>/dev/null
+    echo "$d"
+}
+
+# ---------------------------------------------------------------- install
+do_install() {
+    require_root
+    detect
+    log "сеть: WAN=$WAN_IF (GW $WAN_GW) · LAN=$LAN_IF ($LAN_NET)"
+    confirm "Устанавливать?" || die "отменено"
+
+    for p in nft curl conntrack iptables dig; do
+        command -v "$p" >/dev/null || die "нет зависимости: $p"
+    done
+    [ -d /opt/zapret2 ] || warn "нет /opt/zapret2 — интеграция с дурением будет пропущена"
+    [ -x /usr/bin/awg ] || warn "нет awg/awg-quick — туннель не поднимется без них"
+
+    log "снапшот доустановочного состояния…"
+    snapshot >/dev/null
+
+    log "split.env"
+    mkdir -p /etc/amnezia
+    [ -f "$ENV_DST" ] && cp -a "$ENV_DST" "$BAK_ROOT/split.env.$(date +%Y%m%d-%H%M%S)" 2>/dev/null
+    cat > "$ENV_DST" <<EOF
+# Сгенерировано amnezia-split install.sh $(date)
+WAN_IF=$WAN_IF
+LAN_IF=$LAN_IF
+WAN_GW=$WAN_GW
+LAN_NET=$LAN_NET
+EOF
+
+    log "скрипты и юниты"
+    install -m 0755 "$F/awg-hook.sh"       /usr/local/sbin/awg-hook.sh
+    install -m 0755 "$F/awg-prestart.sh"   /usr/local/sbin/awg-prestart.sh
+    install -m 0755 "$F/awg-select.sh"     /usr/local/sbin/awg-select.sh
+    install -m 0755 "$F/awg-split-reload.sh" /usr/local/sbin/awg-split-reload.sh
+    install -m 0755 "$F/vpn-smart.sh" /usr/local/sbin/vpn-smart.sh
+    install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
+    install -m 0644 "$F/amneziawg.service" \
+                  "$F/vpn-smart.service" "$F/vpn-smart.timer" \
+                  /etc/systemd/system/
+
+    log "бинарники (awg, awg-quick, amneziawg-go)"
+    install -m 0755 "$B/awg" /usr/bin/awg 2>/dev/null || true
+    install -m 0755 "$B/awg-quick" /usr/bin/awg-quick 2>/dev/null || true
+    install -m 0755 "$B/amneziawg-go" /usr/bin/amneziawg-go 2>/dev/null || true
+
+    log "nftables: table inet awg_split (маркировка+FORWARD+NAT)"
+    install -m 0644 "$F/30-awg-split.nft.template" /etc/nftables.d/30-awg-split.nft 2>/dev/null \
+        || { mkdir -p /etc/nftables.d; install -m 0644 "$F/30-awg-split.nft.template" /etc/nftables.d/30-awg-split.nft; }
+    sed -i "s|@WAN_IF@|$WAN_IF|g; s|@LAN_IF@|$LAN_IF|g; s|@LAN_NET@|$LAN_NET|g" \
+        /etc/nftables.d/30-awg-split.nft
+    /usr/local/sbin/awg-split-reload.sh || die "nft: не применился шаблон"
+
+    log "DNS: цепочка DoT (dnsmasq -> resolved -> TLS:853)"
+    cp -a /etc/dnsmasq.conf "$BAK_ROOT/dnsmasq.conf.$(date +%Y%m%d-%H%M%S)"
+    grep -q "^bind-interfaces" /etc/dnsmasq.conf || echo "bind-interfaces" >> /etc/dnsmasq.conf
+    grep -q "^no-resolv"       /etc/dnsmasq.conf || echo "no-resolv"       >> /etc/dnsmasq.conf
+    grep -q "^server=127.0.0.53" /etc/dnsmasq.conf || echo "server=127.0.0.53" >> /etc/dnsmasq.conf
+    sed -i "/^server=1\.1\.1\.1$/d; /^server=8\.8\.8\.8$/d" /etc/dnsmasq.conf
+    cp -a /etc/systemd/resolved.conf "$BAK_ROOT/resolved.conf.$(date +%Y%m%d-%H%M%S)"
+    sed -i "s/^#\?DNSOverTLS=.*/DNSOverTLS=yes/" /etc/systemd/resolved.conf
+    grep -q "^DNSOverTLS=" /etc/systemd/resolved.conf || echo "DNSOverTLS=yes" >> /etc/systemd/resolved.conf
+    mkdir -p /etc/systemd/resolved.conf.d
+    if [ -f /etc/systemd/resolved.conf.d/disable-stub.conf ]; then
+        cp -a /etc/systemd/resolved.conf.d/disable-stub.conf "$BAK_ROOT/"
+        sed -i "s/^DNSStubListener=.*/DNSStubListener=yes/" /etc/systemd/resolved.conf.d/disable-stub.conf
+    fi
+    ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+    systemctl restart dnsmasq systemd-resolved
+
+    if [ -d /opt/zapret2 ]; then
+        log "zapret2: IPSET_HOOK (endpoint и Telegram вне дурения)"
+        install -m 0755 "$F/zapret2.ipset.hook" /etc/zapret2.ipset.hook
+        cp -a /opt/zapret2/config "$BAK_ROOT/zapret2.config.$(date +%Y%m%d-%H%M%S)"
+        grep -q "^IPSET_HOOK=" /opt/zapret2/config || \
+            echo "IPSET_HOOK=\"/etc/zapret2.ipset.hook\"" >> /opt/zapret2/config
+    else
+        warn "zapret2 не найден — дурение не интегрировано (остальное работает)"
+    fi
+
+    log "пул серверов"
+    mkdir -p /etc/amnezia/amneziawg/servers /etc/amnezia/amneziawg/servers-disabled
+    chmod 700 /etc/amnezia/amneziawg/servers /etc/amnezia/amneziawg/servers-disabled
+    shopt -s nullglob
+    for f in "$DIR"/servers/*.conf; do
+        cc=$(basename "$f" .conf)
+        install -m 0600 "$f" "/etc/amnezia/amneziawg/servers/$cc.conf"
+        log "  сервер: $cc"
+    done
+    shopt -u nullglob
+
+    log "systemd"
+    mkdir -p /etc/systemd/system/amneziawg.service.d
+    install -m 0644 "$F/10-awg-prestart.conf" /etc/systemd/system/amneziawg.service.d/10-awg-prestart.conf
+    systemctl daemon-reload
+    systemctl enable vpn-smart.timer >/dev/null 2>&1
+    systemctl start  vpn-smart.timer
+    rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
+
+    local first cc
+    first=$(ls /etc/amnezia/amneziawg/servers/*.conf 2>/dev/null | head -n1)
+    if [ -n "$first" ]; then
+        cc=$(cat /var/lib/amnezia/active_server 2>/dev/null || true)
+        [ -n "$cc" ] && [ -f "/etc/amnezia/amneziawg/servers/$cc.conf" ] \
+            || cc=$(basename "$first" .conf)
+        install -m 0600 "/etc/amnezia/amneziawg/servers/$cc.conf" /etc/amnezia/amneziawg/awg0.conf
+        mkdir -p /var/lib/amnezia && echo "$cc" > /var/lib/amnezia/active_server
+        systemctl enable amneziawg >/dev/null 2>&1
+        systemctl start  amneziawg
+    else
+        warn "в пуле нет серверов: положите awg-конфиги в $DIR/servers/ и повторите install"
+    fi
+    log "готово. Диагностика: $0 check"
+}
+
+# ------------------------------------------------------------- uninstall
+do_uninstall() {
+    require_root
+    local keep_dns=${1:-}
+    confirm "Удалить amnezia-split? (LAN вернётся на прямой+zapret)" || die "отменено"
+    log "останавливаю"
+    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
+    systemctl disable vpn-smart.timer amneziawg 2>/dev/null
+
+    log "маршруты и nft"
+    ip rule del pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null
+    ip route flush table 100 2>/dev/null
+    iptables -t mangle -D FORWARD -o awg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null
+    # masq, добавленный хуком в пользовательскую цепочку (если была)
+    if nft list chain ip router postrouting >/dev/null 2>&1; then
+        nft -a list chain ip router postrouting 2>/dev/null | awk '/oifname "awg0"/{print $NF}' \
+        | grep -oE "[0-9]+" | while read -r h; do nft delete rule ip router postrouting handle "$h" 2>/dev/null; done
+    fi
+    nft delete table inet awg_split 2>/dev/null
+    rm -f /etc/nftables.d/30-awg-split.nft
+    # строка FORWARD awg0 в базовом конфиге (если добавлялась вручную ранее)
+    if grep -q 'oifname "awg0"' /etc/nftables.conf 2>/dev/null; then
+        cp -a /etc/nftables.conf "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
+        sed -i '/oifname "awg0"/d' /etc/nftables.conf
+    fi
+
+    log "zapret2: снимаю интеграцию"
+    if [ -f /opt/zapret2/config ]; then
+        cp -a /opt/zapret2/config "$BAK_ROOT/zapret2.config.$(date +%Y%m%d-%H%M%S)"
+        sed -i "/^IPSET_HOOK=/d" /opt/zapret2/config
+        rm -f /etc/zapret2.ipset.hook
+        # наши элементы из nozapret (endpoint + подсети Telegram)
+        if nft list set inet zapret2 nozapret >/dev/null 2>&1; then
+            for ip in 91.105.192.0/23 91.108.0.0/16 95.161.64.0/20 149.154.160.0/20 185.76.151.0/24 \
+                      "$(cat /var/lib/amnezia/endpoint 2>/dev/null)"; do
+                [ -n "$ip" ] && nft delete element inet zapret2 nozapret { "$ip" } 2>/dev/null
+            done
+        fi
+        systemctl restart zapret2 2>/dev/null
+    fi
+
+    log "файлы"
+    rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
+          /usr/local/sbin/awg-select.sh /usr/local/sbin/awg-split-reload.sh \
+          /usr/local/sbin/vpn-smart.sh
+    rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
+          /etc/systemd/system/amneziawg.service
+    rm -rf /etc/systemd/system/amneziawg.service.d
+    rm -f /etc/amnezia/hopeless.txt
+    rm -f "$ENV_DST"
+    rm -rf /run/amnezia-smart
+
+    log "ключи и конфиги туннеля"
+    if [ "$keep_dns" != "--keep-dns" ]; then
+        local snap; snap=$(ls -1d "$BAK_ROOT"/preinstall-* 2>/dev/null | tail -n1)
+        if [ -n "$snap" ]; then
+            log "DNS: возврат к доустановочному состоянию ($snap)"
+            cp -a "$snap/dnsmasq.conf" /etc/dnsmasq.conf 2>/dev/null
+            cp -a "$snap/resolved.conf" /etc/systemd/resolved.conf 2>/dev/null
+            if [ -d "$snap/resolved.conf.d" ]; then cp -a "$snap/resolved.conf.d/." /etc/systemd/resolved.conf.d/ 2>/dev/null; fi
+            local tgt; tgt=$(cat "$snap/resolv.conf.target" 2>/dev/null)
+            [ -n "$tgt" ] && ln -sf "$tgt" /etc/resolv.conf
+            systemctl restart dnsmasq systemd-resolved 2>/dev/null
+        else
+            warn "снапшота DNS нет — оставляю цепочку DoT (она безопасна)"
+        fi
+    else
+        log "DNS: цепочка DoT оставлена (--keep-dns)"
+    fi
+
+    if [ -d /etc/amnezia/amneziawg ]; then
+        mv /etc/amnezia/amneziawg "$BAK_ROOT/amneziawg.keys.$(date +%Y%m%d-%H%M%S)" 2>/dev/null \
+            && log "конфиги/ключи сохранены в $BAK_ROOT (удалите сами)" \
+            || rm -rf /etc/amnezia/amneziawg
+    fi
+    systemctl daemon-reload
+    log "удалено. zapret2 продолжает работать как раньше."
+}
+
+# ------------------------------------------------------------ stop/start
+do_stop() {
+    require_root
+    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
+    rm -rf /run/amnezia-smart
+    log "остановлено: LAN на прямом+zapret, конфиги на месте"
+}
+do_start() {
+    require_root
+    [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
+    systemctl start vpn-smart.timer
+    systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
+    log "запущено"
+}
+
+# -------------------------------------------------------- status / check
+do_status() {
+    for u in amneziawg vpn-smart.timer dnsmasq zapret2; do
+        printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
+    done
+    echo "активный сервер: $(/usr/local/sbin/awg-select.sh status 2>/dev/null || echo '?')"
+    echo "пул: $(/usr/local/sbin/awg-select.sh list 2>/dev/null | tr '\n' ' ')"
+}
+do_check() {
+    require_root
+    local pass=0 fail=0
+    ck() { if eval "$2" >/dev/null 2>&1; then echo -e "\e[1;32mPASS\e[0m $1"; pass=$((pass+1));
+           else echo -e "\e[1;31mFAIL\e[0m $1"; fail=$((fail+1)); fi; }
+    ck "split.env"               '[ -r /etc/amnezia/split.env ]'
+    ck "интерфейс awg0"          'ip link show awg0'
+    ck "handshake <120с"          '[ $(( $(date +%s) - $(awg show awg0 latest-handshakes | awk "{print \$2}") )) -lt 120 ]'
+    ck "выход через awg0"         'curl -s -o /dev/null -m 8 --interface awg0 https://www.telegram.org/'
+    ck "таблица 100"              'ip route show table 100 | grep -q "default dev awg0"'
+    ck "fwmark-правило"           'ip rule show | grep -q "fwmark 0x100"'
+    ck "nft set dst_vpn"          'nft list set inet awg_split dst_vpn'
+    ck "nft set tg_always"        'nft list set inet awg_split tg_always | grep -q 149.154'
+    ck "FORWARD LAN->awg0"        'nft list chain inet awg_split forward_accept | grep -q awg0'
+    ck "NAT в туннель"            'nft list chain inet awg_split postrouting_masq | grep -q masquerade'
+    ck "DoT у resolved"           'resolvectl status | grep -q +DNSOverTLS'
+    ck "DNS через dnsmasq (127.0.0.1)" 'dig +short +time=3 @127.0.0.1 google.com | grep -qE "^[0-9]"'
+    ck "timer smart-vpn"          'systemctl is-active --quiet vpn-smart.timer'
+    ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
+    echo "———"
+    echo "PASS=$pass FAIL=$fail"
+    [ "$fail" -eq 0 ]
+}
+
+case "${1:-}" in
+install)   do_install ;;
+uninstall) do_uninstall "${2:-}" ;;
+stop)      do_stop ;;
+start)     do_start ;;
+status)    do_status ;;
+check)     do_check ;;
+*) sed -n '2,15p' "$0"; exit 1 ;;
+esac

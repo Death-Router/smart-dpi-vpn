@@ -1,0 +1,13 @@
+[Unit]
+Description=AmneziaWG tunnel (awg0, userspace amneziawg-go)
+After=network-online.target nftables.service zapret2.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/awg-quick up awg0
+ExecStop=/usr/bin/awg-quick down awg0
+
+[Install]
+WantedBy=multi-user.target

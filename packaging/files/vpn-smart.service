@@ -1,0 +1,7 @@
+[Unit]
+Description=Smart VPN TSPU-detector (conntrack + GW-canary + beacon + rotation)
+After=network-online.target dnsmasq.service amneziawg.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpn-smart.sh

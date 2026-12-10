@@ -1,0 +1,7 @@
+# Все текстовые файлы — LF (скрипты исполняются на Linux-роутере)
+* text=auto eol=lf
+
+# Бинарники не трогать
+packaging/bin/awg -text
+packaging/bin/awg-quick -text
+packaging/bin/amneziawg-go -text

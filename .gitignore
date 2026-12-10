@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+*.tar
+Thumbs.db
+Desktop.ini
+
+dist*/
+bundle/
+
+# Секреты: awg-конфиги стран (приватные ключи) — вне репозитория
+packaging/servers/*.conf
+packaging/servers/disabled/
+
+# Выгрузки Amnezia
+*.backup

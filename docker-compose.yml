@@ -1,0 +1,43 @@
+services:
+  smart-dpi-vpn:
+    build: .
+    image: smart-dpi-vpn:latest
+    container_name: smart-dpi-vpn
+    restart: unless-stopped
+
+    # Управляем systemd-сервисами хоста через nsenter:
+    # нужен доступ к PID 1 и привилегии.
+    privileged: true
+    pid: host
+
+    # Публикуем только на LAN-интерфейс роутера.
+    # В этой сети нужен публичный интерфейс, поэтому 0.0.0.0 использовать нельзя.
+    ports:
+      - "${WEB_BIND:-192.168.0.1}:${WEB_PORT:-8080}:8080"
+
+    environment:
+      ZAPRET_SERVICE: ${ZAPRET_SERVICE:-zapret2}
+      CONTROL_MODE: ${CONTROL_MODE:-nsenter}
+      CONTROL_TIMEOUT: ${CONTROL_TIMEOUT:-20}
+      WEB_USER: ${WEB_USER:-admin}
+      WEB_PASSWORD: ${WEB_PASSWORD:-}
+      WEB_PASSWORD_FILE: ${WEB_PASSWORD_FILE:-}
+      WEB_AUTH_DISABLED: ${WEB_AUTH_DISABLED:-}
+      ZAPRET_CONFIG_PATH: ${ZAPRET_CONFIG_PATH:-/host/opt/zapret2/config}
+      ZAPRET_BIN: ${ZAPRET_BIN:-/opt/zapret2/nfq2/nfqws2}
+      ZAPRET_DATA_ROOT: ${ZAPRET_DATA_ROOT:-/var/lib/zapret2}
+      ZAPRET_INSTALL_DIR: ${ZAPRET_INSTALL_DIR:-/opt/zapret2}
+      ZAPRET_UPDATE_TIMEOUT: ${ZAPRET_UPDATE_TIMEOUT:-180}
+      ZAPRET_BACKUP_ROOT: ${ZAPRET_BACKUP_ROOT:-/host/var/backups/zapret2}
+      # Smart VPN (host-пути по умолчанию — /host/...)
+      SPLIT_INSTALL_SH: ${SPLIT_INSTALL_SH:-/root/smart-dpi-vpn/packaging/install.sh}
+      SPLIT_SELECT_BIN: ${SPLIT_SELECT_BIN:-/usr/local/sbin/awg-select.sh}
+
+    volumes:
+      - /:/host:rslave
+      - /var/lib/zapret2:/var/lib/zapret2
+      - /etc/localtime:/etc/localtime:ro
+
+# secrets:
+#   web_password:
+#     file: ./secrets/web_password
