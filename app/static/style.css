@@ -40,12 +40,8 @@
   .brand { display: flex; align-items: center; gap: 14px; }
   .header-actions { position: absolute; top: 0; right: 0; display: flex; gap: 8px; }
   .logo {
-    width: 46px; height: 46px; border-radius: 12px;
-    display: grid; place-items: center;
-    font-weight: 800; letter-spacing: .3px; font-size: 14px;
-    color: #1a0d02;
-    background: linear-gradient(135deg, #ffc078, #f0883e);
-    box-shadow: 0 8px 24px rgba(240,136,62,.3);
+    width: 46px; height: 46px; display: block; flex: none;
+    filter: drop-shadow(0 6px 18px rgba(200, 24, 24, .38));
   }
   h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
   .subtitle {

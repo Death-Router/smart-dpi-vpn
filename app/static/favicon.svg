@@ -1,13 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="zapret2 web">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Красный биллиардный шар SDV, повёрнутый на 45° в плоскости просмотра и на 30° в вертикальной плоскости">
   <defs>
-    <linearGradient id="z2w" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffc078"/>
-      <stop offset="1" stop-color="#f0883e"/>
-    </linearGradient>
+    <radialGradient id="ball" cx="34%" cy="28%" r="78%">
+      <stop offset="0%"   stop-color="#ff9184"/>
+      <stop offset="12%"  stop-color="#f8503f"/>
+      <stop offset="32%"  stop-color="#e02121"/>
+      <stop offset="56%"  stop-color="#bf1414"/>
+      <stop offset="76%"  stop-color="#8d0d0d"/>
+      <stop offset="91%"  stop-color="#5c0707"/>
+      <stop offset="100%" stop-color="#380303"/>
+    </radialGradient>
+
+    <!-- кружок: градиент в локальных координатах метки -->
+    <radialGradient id="disc" cx="36%" cy="30%" r="80%">
+      <stop offset="0%"   stop-color="#ffffff"/>
+      <stop offset="68%"  stop-color="#faf8f3"/>
+      <stop offset="92%"  stop-color="#ece7dc"/>
+      <stop offset="100%" stop-color="#dad2c3"/>
+    </radialGradient>
+
+    <!-- затемнение у края: рисуется ПОВЕРХ метки, чтобы она тоже уходила в тень -->
+    <radialGradient id="rim" cx="50%" cy="50%" r="50%">
+      <stop offset="74%"  stop-color="#000000" stop-opacity="0"/>
+      <stop offset="93%"  stop-color="#2a0000" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#150000" stop-opacity="0.78"/>
+    </radialGradient>
+
+    <filter id="blurSoft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <filter id="blurShadow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="13"/>
+    </filter>
+    <filter id="blurContact" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+
+    <!--
+      Метка на сфере. Центр шара (256,256), R=212.
+      После наклона 30° и поворота 45° нормаль метки:
+        n = (0.3536, -0.3536, 0.866)
+      Проекция центра метки: 256 + 0.3536*212 = 331, 256 - 0.3536*212 = 181
+      Ракурсное сжатие вдоль направления наклона: cos30° = 0.866
+    -->
   </defs>
-  <rect width="64" height="64" rx="15" fill="url(#z2w)"/>
-  <text x="32" y="41.5" text-anchor="middle"
-        font-family="ui-sans-serif, system-ui, 'Segoe UI', Arial, sans-serif"
-        font-size="27" font-weight="800" letter-spacing="-1.2"
-        fill="#1a0d02">Z2W</text>
+
+  <!-- тень на столе (не двигается — стол и свет на месте) -->
+  <ellipse cx="272" cy="474" rx="132" ry="20" fill="#000000" opacity="0.26" filter="url(#blurShadow)"/>
+  <ellipse cx="262" cy="470" rx="96" ry="12" fill="#000000" opacity="0.30" filter="url(#blurContact)"/>
+
+  <!-- сам шар -->
+  <circle cx="256" cy="256" r="212" fill="url(#ball)"/>
+
+  <!-- метка вместо номера: смещена и развёрнута -->
+  <g transform="translate(331 181) rotate(45) scale(1 0.866)">
+    <circle r="95" fill="url(#disc)"/>
+    <circle r="95" fill="none" stroke="#9b8b72" stroke-opacity="0.18" stroke-width="2"/>
+    <text x="0" y="5" text-anchor="middle"
+          font-family="'Arial Black','Helvetica Neue',Arial,sans-serif"
+          font-weight="900" font-size="56" letter-spacing="1.5" fill="#151515">SDV</text>
+  </g>
+
+  <!-- объём: затемнение по краю поверх метки -->
+  <circle cx="256" cy="256" r="212" fill="url(#rim)"/>
+
+  <!-- блик и отсвет: остаются на своих местах -->
+  <ellipse cx="176" cy="140" rx="58" ry="36" transform="rotate(-26 176 140)" fill="#ffffff" opacity="0.48" filter="url(#blurSoft)"/>
+  <ellipse cx="157" cy="118" rx="15" ry="9" transform="rotate(-26 157 118)" fill="#ffffff" opacity="0.88"/>
+  <ellipse cx="338" cy="384" rx="44" ry="26" transform="rotate(-26 338 384)" fill="#ff9c8e" opacity="0.24" filter="url(#blurSoft)"/>
 </svg>
