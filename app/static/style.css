@@ -30,6 +30,7 @@
     padding: 22px clamp(18px, 4vw, 48px) 16px;
   }
   header {
+    position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
@@ -37,6 +38,7 @@
     padding: 0 2px;
   }
   .brand { display: flex; align-items: center; gap: 14px; }
+  .header-actions { position: absolute; top: 0; right: 0; display: flex; gap: 8px; }
   .logo {
     width: 46px; height: 46px; border-radius: 12px;
     display: grid; place-items: center;

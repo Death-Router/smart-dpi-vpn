@@ -3817,7 +3817,7 @@
   }
 
   $("btn-open-password").addEventListener("click", openPasswordModal);
-  $("btn-header-password").addEventListener("click", openPasswordModal);
+  if ($("btn-header-password")) $("btn-header-password").addEventListener("click", openPasswordModal);
   $("pw-cancel").addEventListener("click", closePasswordModal);
   $("pw-show").addEventListener("change", (event) => {
     setPasswordVisibility(event.target.checked);
