@@ -67,6 +67,15 @@ test_conf() {
     [ "$hs" != 0 ]
 }
 
+# gateway-конфиг должен нести хуки; если поле когда-нибудь пропадёт — добавим
+ensure_hooks() {
+    grep -q '^PostUp' "$1" && return 0
+    sed -i '/^\[Interface\]/a PostUp = /usr/local/sbin/awg-hook.sh up\nPostDown = /usr/local/sbin/awg-hook.sh down' "$1"
+    log "в конфиг добавлены PostUp/PostDown"
+}
+
+ensure_hooks "$TMP"
+
 if [ "$NO_TEST" = 0 ]; then
     if ! test_conf; then
         log "$CC: конфиг получен, но handshake нет — оставляю текущий сервер"
@@ -110,3 +119,4 @@ echo "$(date +%s) $CC" >> "$STATE/history"
 mark ok
 log "активен $CC (слот $SPARE), handshake есть"
 exit 0
+

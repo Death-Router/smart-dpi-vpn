@@ -65,8 +65,11 @@ done
 log "все кандидаты не отвечают — откат на last-good"
 if [ -f "$LAST_GOOD" ]; then
     install -m 600 -o root -g root "$LAST_GOOD" /etc/amnezia/amneziawg/awg0.conf
+    grep -q '^PostUp' /etc/amnezia/amneziawg/awg0.conf || \
+        sed -i '/^\[Interface\]/a PostUp = /usr/local/sbin/awg-hook.sh up\nPostDown = /usr/local/sbin/awg-hook.sh down' /etc/amnezia/amneziawg/awg0.conf
     systemctl restart amneziawg 2>/dev/null
     wait_health && { log "откат поднял туннель"; exit 0; }
 fi
 log "восстановить туннель не удалось"
 exit 1
+

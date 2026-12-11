@@ -303,11 +303,26 @@ def cmd_revoke(args) -> int:
     if not args.yes:
         print("нужен --yes: отзыв конфига освобождает слот, но ломает устройство, которое им пользуется")
         return 1
-    obj = request(key, "revoke_config", {
-        **base_payload(key, args.uuid),
-        "server_country_code": args.country,
-        "service_type": key["api"].get("service_type", "amnezia-premium"),
-    })
+    service_type = key["api"].get("service_type", "amnezia-premium")
+    if getattr(args, "native", False):
+        # native-конфиги (country_config) отзываются отдельным endpoint'ом
+        # и не привязаны к installation_uuid
+        payload = {
+            "user_country_code": key["api"].get("user_country_code", "ru"),
+            "server_country_code": args.country,
+            "service_type": service_type,
+            "service_protocol": "awg",
+            "auth_data": key["auth"],
+        }
+        endpoint = "revoke_native_config"
+    else:
+        payload = {
+            **base_payload(key, args.uuid),
+            "server_country_code": args.country,
+            "service_type": service_type,
+        }
+        endpoint = "revoke_config"
+    obj = request(key, endpoint, payload)
     print("gateway:", obj.get("_status"), obj.get("message", ""))
     return 0 if obj.get("_status") in (200, 404) else 2
 
@@ -331,6 +346,7 @@ def main() -> int:
     p = sub.add_parser("revoke", help="освободить слот")
     p.add_argument("--uuid", required=True)
     p.add_argument("--country", required=True)
+    p.add_argument("--native", action="store_true", help="отозвать native-конфиг (country_config)")
     p.add_argument("--yes", action="store_true")
     p.set_defaults(func=cmd_revoke)
 
@@ -344,6 +360,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
 
