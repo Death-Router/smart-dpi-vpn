@@ -99,19 +99,17 @@ EOF
     log "скрипты и юниты"
     install -m 0755 "$F/awg-hook.sh"       /usr/local/sbin/awg-hook.sh
     install -m 0755 "$F/awg-prestart.sh"   /usr/local/sbin/awg-prestart.sh
-    install -m 0755 "$F/awg-select.sh"     /usr/local/sbin/awg-select.sh
     install -m 0755 "$F/awg-split-reload.sh" /usr/local/sbin/awg-split-reload.sh
     install -m 0755 "$F/vpn-smart.sh" /usr/local/sbin/vpn-smart.sh
-    install -m 0755 "$DIR/scripts/probe-servers.sh" /usr/local/sbin/probe-servers.sh
-    install -m 0755 "$DIR/scripts/pool-export.sh" /usr/local/sbin/pool-export.sh
-    install -m 0755 "$DIR/scripts/pool-import.sh" /usr/local/sbin/pool-import.sh
+    install -m 0755 "$DIR/scripts/premium-switch.sh" /usr/local/sbin/premium-switch.sh
+    install -m 0755 "$DIR/scripts/premium-failover.sh" /usr/local/sbin/premium-failover.sh
+    install -m 0755 "$DIR/../tools/premium-fetch/premium_fetch.py" /usr/local/sbin/premium_fetch.py
     install -m 0755 "$DIR/scripts/ensure-main-forward.sh" /usr/local/sbin/ensure-main-forward.sh
     install -m 0755 "$DIR/scripts/reload-nftables.sh" /usr/local/sbin/reload-nftables.sh
     install -m 0755 "$DIR/scripts/zapret2-excludes.sh" /usr/local/sbin/zapret2-excludes.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
-                  "$F/vpn-probe.service" "$F/vpn-probe.timer" \
                   /etc/systemd/system/
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
@@ -199,16 +197,8 @@ EOF
         warn "zapret2 не найден — дурение не интегрировано (остальное работает)"
     fi
 
-    log "пул серверов"
-    mkdir -p /etc/amnezia/amneziawg/servers /etc/amnezia/amneziawg/servers-disabled
-    chmod 700 /etc/amnezia/amneziawg/servers /etc/amnezia/amneziawg/servers-disabled
-    shopt -s nullglob
-    for f in "$DIR"/servers/*.conf; do
-        cc=$(basename "$f" .conf)
-        install -m 0600 "$f" "/etc/amnezia/amneziawg/servers/$cc.conf"
-        log "  сервер: $cc"
-    done
-    shopt -u nullglob
+    log "серверы"
+    install -d -m 700 /etc/amnezia/amneziawg
 
     log "systemd"
     mkdir -p /etc/systemd/system/amneziawg.service.d
@@ -226,22 +216,15 @@ EOF
         warn "nftables.service не включён — таблица awg_split не загрузится после ребута"
     systemctl enable vpn-smart.timer >/dev/null 2>&1
     systemctl start  vpn-smart.timer
-    systemctl enable vpn-probe.timer >/dev/null 2>&1
-    systemctl start  vpn-probe.timer
     rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
 
-    local first cc
-    first=$(ls /etc/amnezia/amneziawg/servers/*.conf 2>/dev/null | head -n1)
-    if [ -n "$first" ]; then
-        cc=$(cat /var/lib/amnezia/active_server 2>/dev/null || true)
-        [ -n "$cc" ] && [ -f "/etc/amnezia/amneziawg/servers/$cc.conf" ] \
-            || cc=$(basename "$first" .conf)
-        install -m 0600 "/etc/amnezia/amneziawg/servers/$cc.conf" /etc/amnezia/amneziawg/awg0.conf
-        mkdir -p /var/lib/amnezia && echo "$cc" > /var/lib/amnezia/active_server
+    # Конфиг активного сервера создаёт premium-switch.sh при выборе страны
+    # в панели (Smart VPN → Серверы). Если awg0.conf уже есть — поднимаем.
+    if [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
         systemctl enable amneziawg >/dev/null 2>&1
         systemctl start  amneziawg
     else
-        warn "в пуле нет серверов: положите awg-конфиги в $DIR/servers/ и повторите install"
+        warn "нет awg0.conf — выберите страну в панели (Smart VPN → Серверы)"
     fi
     log "готово. Диагностика: $0 check"
 }
@@ -255,8 +238,8 @@ do_uninstall() {
     [ -r /etc/amnezia/split.env ] && . /etc/amnezia/split.env
     confirm "Удалить amnezia-split? (LAN вернётся на прямой+zapret)" || die "отменено"
     log "останавливаю"
-    systemctl stop vpn-smart.timer vpn-probe.timer amneziawg 2>/dev/null
-    systemctl disable vpn-smart.timer vpn-probe.timer amneziawg 2>/dev/null
+    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
+    systemctl disable vpn-smart.timer amneziawg 2>/dev/null
 
     log "маршруты и nft"
     ip rule del pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null
@@ -295,17 +278,18 @@ do_uninstall() {
 
     log "файлы"
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
-          /usr/local/sbin/awg-select.sh /usr/local/sbin/awg-split-reload.sh \
-          /usr/local/sbin/vpn-smart.sh /usr/local/sbin/probe-servers.sh \
-          /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh \
+          /usr/local/sbin/awg-split-reload.sh \
+          /usr/local/sbin/vpn-smart.sh \
+          /usr/local/sbin/premium-switch.sh /usr/local/sbin/premium-failover.sh \
+          /usr/local/sbin/premium_fetch.py \
           /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/reload-nftables.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
-          /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
           /etc/systemd/system/amneziawg.service
     rm -rf /etc/systemd/system/amneziawg.service.d
     rm -rf /etc/systemd/system/zapret2.service.d
     rm -f /etc/systemd/system/docker.service.d/20-awg-split.conf
+    rm -rf /etc/amnezia/premium /var/lib/amnezia/premium
     rm -f /etc/amnezia/hopeless.txt
     rm -f "$ENV_DST"
     rm -rf /run/amnezia-smart
@@ -340,30 +324,28 @@ do_uninstall() {
 # ------------------------------------------------------------ stop/start
 do_stop() {
     require_root
-    systemctl stop vpn-smart.timer vpn-probe.timer amneziawg 2>/dev/null
+    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
     rm -rf /run/amnezia-smart
     log "остановлено: LAN на прямом+zapret, конфиги на месте"
 }
 do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
-    systemctl start vpn-smart.timer vpn-probe.timer 2>/dev/null || systemctl start vpn-smart.timer
+    systemctl start vpn-smart.timer 2>/dev/null || true
     systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
     log "запущено"
 }
 
 # -------------------------------------------------------- status / check
 do_status() {
-    for u in amneziawg vpn-smart.timer vpn-probe.timer dnsmasq zapret2; do
+    for u in amneziawg vpn-smart.timer dnsmasq zapret2; do
         printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
     done
-    echo "активный сервер: $(/usr/local/sbin/awg-select.sh status 2>/dev/null || echo '?')"
-    echo "пул: $(/usr/local/sbin/awg-select.sh list 2>/dev/null | tr '\n' ' ')"
-    if [ -x /usr/local/sbin/awg-select.sh ]; then
-        echo "отключено: $(/usr/local/sbin/awg-select.sh disabled 2>/dev/null | tail -n +2 | awk '{print $1}' | tr '\n' ' ' | sed 's/ *$//')"
-        echo
-        /usr/local/sbin/awg-select.sh pool 2>/dev/null || true
+    echo "активная страна: $(cat /var/lib/amnezia/premium/active_country 2>/dev/null || echo '—')"
+    if [ -f /var/lib/amnezia/premium/router-slots ]; then
+        echo "слоты: $(grep -c '^SLOT_' /var/lib/amnezia/premium/router-slots 2>/dev/null)"
     fi
+    echo "избранное: $(tr '\n' ' ' < /var/lib/amnezia/premium/favorites 2>/dev/null || echo '—')"
 }
 do_check() {
     require_root
@@ -409,4 +391,7 @@ docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
+
+
+
 

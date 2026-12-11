@@ -143,197 +143,58 @@ sudo packaging/scripts/install-panel.sh
 Если Docker ставился впервые — панель будет доступна на
 `http://<LAN-IP>:8090`.
 
-## 6. Пул VPN-серверов (Amnezia Premium)
+## 6. Серверы Amnezia Premium
 
-Панель и туннель умеют работать с пулом стран. Конфиги **не лежат в git**
-(там приватные ключи).
+Модель как в приложении: один активный конфиг, страну выбирают в панели.
+Пула серверов, ночных замеров и метрик качества больше нет.
 
-1. В приложении Amnezia выберите страну и протокол **AmneziaWG**
-   (не xray/vless) и экспортируйте конфиг (backup/`.conf`).
-2. Положите файлы в `packaging/servers/<код>.conf`
-   (`gl.conf`, `ee.conf`, `md.conf`, …). Код = имя файла без `.conf`.
-3. Формат — AmneziaWG 3.x (`[Interface]`/`[Peer]` + `Jc/Jmin/Jmax`,
-   `S1-S4`, `H1-H4`, `HeaderProtectionKey`, `I1`, …). Строку `DNS=`
-   можно оставить — установщик её уберёт; `Table=off`, `MTU` и
-   `PostUp/PostDown` добавятся сами.
+### Как это работает
 
-Проверить список: `ls packaging/servers/*.conf`.
+- ключ активации (`vpn://`) вставляется в панели: **Smart VPN → Amnezia Premium**;
+- вкладка **Серверы** — 65 стран из подписки; клик по стране переключает сервер;
+- у роутера два слота `installation_uuid` (активный и запасной) в
+  `/var/lib/amnezia/premium/router-slots`;
+- `premium-switch.sh` выдаёт конфиг в запасной слот, проверяет handshake на
+  временном `awgtest` и только потом ставит его в `awg0.conf` и перезапускает
+  `amneziawg`. Мёртвая страна не трогает текущий туннель и краснеет в списке;
+- звёздочка в списке — избранное; порядок избранных задаёт failover;
+- `premium-failover.sh` при повторном «туннель down»: рестарт → перевыпуск
+  текущей страны → избранные → история успешных → `last-good.conf`.
 
-### Проверка доступности серверов
+### Состояние
 
-Пул не переключается «слепо». Каждый сервер имеет память:
-
-```bash
-awg-select.sh pool      # таблица: активен / когда был ok / когда падал / состояние
-awg-select.sh quality   # последние замеры: ping / джиттер / потери / скорость
-awg-select.sh ok [cc]   # отметить живым (делается автоматически)
-awg-select.sh fail [cc] # отметить недоступным (делается автоматически)
+```
+/var/lib/amnezia/premium/router-slots     # SLOT_A, SLOT_B, ACTIVE
+/var/lib/amnezia/premium/active_country   # текущая страна
+/var/lib/amnezia/premium/favorites        # коды стран, по строке
+/var/lib/amnezia/premium/history          # "timestamp cc" успешных переключений
+/var/lib/amnezia/premium/status-<cc>      # "ok|fail <timestamp>" для цвета в UI
+/var/lib/amnezia/premium/last-good.conf   # предыдущий рабочий конфиг
+/etc/amnezia/premium/activation.key       # ключ подписки, 600
 ```
 
-Сервер, упавший **дважды**, считается плохим на час (`BAD_TTL`): ротация
-его пропускает и берёт следующий живой. Если плохи все — выбирается тот,
-что падал раньше всех. Активный сервер при успешной проверке туннеля
-автоматически получает `ok`, поэтому «память» всегда отражает реальность.
+### Миграция со старого пула
 
-После переключения детектор делает **быструю проверку** нового сервера
-(до 2 доборов по ~10 с), не дожидаясь 30-секундного цикла.
-
-При смене выхода `awg-hook` (PostUp) сам чистит conntrack-записи на прежний
-адрес — во всех направлениях: `--reply-dst` (forwarded-потоки клиентов
-LAN/docker), `--orig-src`/`--reply-src` (локальные потоки роутера) и
-`--orig-dst` (входящие на старый адрес).
-
-Выход считается сменившимся, если изменился **адрес туннеля или endpoint**
-(host:port): у ch/gl/dk адрес общий `100.112.54.248`, но серверы разные, и по
-адресу такую смену не поймать. Кеши: `/var/lib/amnezia/awg-address` и
-`/var/lib/amnezia/endpoint-full`. Если не изменилось ни то, ни другое
-(обычный рестарт или ребут), записи **не трогаются**, клиентские сессии
-не рвутся.
-
-**Адрес туннеля у разных стран может совпадать** (`Address` в конфиге):
-`100.112.54.248` у gl, ch и стран с `201.8.67.200`, `100.110.223.4` у ee/md,
-`100.112.243.158` у dk. Поэтому решение о сбросе принимается по паре
-адрес+endpoint, а не только по адресу.
-
-### Отключённые серверы
-
-Если сервер не отвечает (порт UDP молчит даже при верном конфиге), его можно
-убрать из пула, не удаляя конфиг:
+Старые `servers/*.conf` больше не используются. При обновлении они остаются
+на месте, но детектор и панель на них не смотрят. Чтобы убрать:
 
 ```bash
-awg-select.sh disabled      # список отключённых и их endpoint'ы
-sudo awg-select.sh disable fi   # убрать из пула (кроме активного)
-sudo awg-select.sh enable fi    # вернуть в пул
-sudo awg-select.sh fi           # переключиться и проверить
+sudo mkdir -p /var/backups/amnezia-split/pool-legacy
+sudo mv /etc/amnezia/amneziawg/servers/*.conf /var/backups/amnezia-split/pool-legacy/
+sudo systemctl disable --now vpn-probe.timer premium-refresh.timer 2>/dev/null
 ```
 
-Конфиги лежат в `/etc/amnezia/amneziawg/servers-disabled/` (chmod 600).
-Проверять их стоит после смены страны в приложении Amnezia: порты и адреса
-могут «ожить» при свежем экспорте. Пример из практики: 09.12.2026 не
-отвечали `eg`, `dk`, `fi`, `no`, `se` — все на входном `201.8.67.200`.
-После свежих экспортов (плоские `.conf`, новый вход `37.235.244.17`)
-`dk` и `no` ожили с первого раза и вернулись в пул; `eg`, `fi`, `se`
-остались отключёнными. Вывод: не удаляйте конфиги — перепроверяйте их
-после обновления в приложении.
+После этого выберите страну в панели — `premium-switch.sh` создаст `awg0.conf`.
 
-### Автообновление конфигов Amnezia Premium
-
-`.backup` из приложения содержит `last_config` последнего подключения: страны,
-к которым давно не подключались, несут уже отозванные peer'ы (UDP уходит,
-сервер молчит). Вместо ручного «подключиться → экспортировать» конфиг можно
-перевыпустить через gateway API — `tools/premium-fetch/`.
+### Проверка
 
 ```bash
-# на роутере, один раз
-install -m 755 tools/premium-fetch/premium_fetch.py   /usr/local/sbin/premium_fetch.py
-install -m 755 tools/premium-fetch/premium-refresh.sh /usr/local/sbin/premium-refresh.sh
-install -d -m 700 /etc/amnezia/premium
-# activation.key — строка api_config.vpn_key из любого backup
-install -m 600 activation.key /etc/amnezia/premium/activation.key
-# slots — «страна installation_uuid» из вывода account
-premium_fetch.py account
+sudo packaging/install.sh check      # ожидаем PASS=19 FAIL=0
+cat /var/lib/amnezia/premium/active_country
+journalctl -t premium-switch -n 20
+journalctl -t premium-failover -n 20
 ```
 
-`premium-refresh.timer` раз в сутки обновляет конфиги из `slots`: получает
-свежий peer, проверяет handshake на временном `awgtest` и только потом
-обновляет `servers/<cc>.conf`. Активный сервер пропускается — его peer нельзя
-перевыпускать на ходу. Лимит устройств (`max_device_count`, обычно 7) общий с
-телефоном/ПК: новая страна занимает слот, старый можно отозвать
-(`premium_fetch.py revoke --uuid … --country … --yes`) или переиспользовать
-(`fetch --slot`).
-
-Подробности и ограничения — `tools/premium-fetch/README.md`.
-
-### Окно обслуживания: доступность + ping + скорость
-
-Всё делает один скрипт — с автоматическим откатом. Ночью он проверяет
-каждый сервер пула и каждый отключённый сервер по трём пунктам:
-
-1. **доступность** — handshake + реальный HTTPS через туннель;
-2. **отзывчивость** — TCP RTT рукопожатия через туннель по 5 замерам
-   (ближе к реальному HTTP); если TCP недоступен — ICMP-ping. Пишутся
-   среднее, джиттер и потери;
-3. **скорость** — скачивание 10 МБ (Cloudflare speed, fallback OVH)
-   и отдача 2 МБ через туннель, результат в Мбит/с (↓/↑).
-
-```bash
-sudo packaging/scripts/probe-servers.sh --dry-run      # только план
-sudo packaging/scripts/probe-servers.sh                # пул + disabled
-sudo packaging/scripts/probe-servers.sh --quality-only # только замеры пула
-sudo packaging/scripts/probe-servers.sh --no-speed     # без скачивания
-sudo packaging/scripts/probe-servers.sh fi no          # только эти
-sudo packaging/scripts/probe-servers.sh --timeout 40   # ждать дольше
-```
-
-Что происходит: сервер включается (если был в `servers-disabled`),
-туннель переключается на него, скрипт ждёт handshake и **реальный выход**
-через туннель (HTTPS), затем замеряет ping и скорость и в любом случае
-возвращается на исходный рабочий сервер. Ожившие остаются в пуле,
-неответившие отключённые — обратно в disabled; сервер пула при сбое
-помечается `fail`, но не удаляется. Длительность: ~20–40 с на живой
-сервер; туннель (Telegram, TSPU-блоки) в это время недоступен, остальной
-интернет не затрагивается.
-
-Результаты лежат в `/var/lib/amnezia/metrics/<cc>` и показываются:
-
-- в панели — строка **Качество** и метки в списке стран
-  (`23 мс · ↓87 / ↑12 Мбит/с`); недоступные серверы — **красным** с пометкой
-  «down», живые — зелёным (учитываются и ночной замер, и память детектора
-  `fail`/`failcount`).
-- в консоли — `sudo awg-select.sh quality`.
-
-```bash
-cat /var/lib/amnezia/metrics/ee
-sudo /usr/local/sbin/awg-select.sh quality
-```
-
-Если сервер не ответил, в метриках остаётся `alive=0` — панель покажет
-«последняя проверка: нет ответа», а старые значения ping/скорости не
-выдаются за свежие.
-
-**Автоматическое окно:** `vpn-probe.timer` запускает проверку каждый день
-в **02:00 по местному времени роутера** (на нашем — Europe/Moscow).
-`Persistent=true` — если машина была выключена, проверка выполнится при
-первой загрузке. На время проверки `vpn-smart` ждёт (общий flock), чтобы
-не переключать серверы параллельно.
-
-```bash
-systemctl list-timers vpn-probe.timer     # когда следующий запуск
-systemctl start vpn-probe.service         # запустить вне расписания
-systemctl disable --now vpn-probe.timer   # выключить окно
-journalctl -u vpn-probe.service -n 50     # результаты
-```
-
-## 6.5. Перенос пула на другую машину
-
-Пул (конфиги стран + отключённые + память) переносится архивом:
-
-```bash
-# на старой машине
-sudo pool-export.sh /root/awg-pool.tgz --with-state
-# → печатает размер, sha256 и команду для scp
-
-# передача (только по SSH/scp, архив содержит приватные ключи!)
-scp -i <ключ> /root/awg-pool.tgz root@НОВАЯ_МАШИНА:/root/
-
-# на новой машине (после установки проекта)
-sudo pool-import.sh /root/awg-pool.tgz --activate
-```
-
-Что делает импорт: распаковывает `servers/` и `servers-disabled/` в
-`/etc/amnezia/amneziawg/`, выставляет владельца root и права 600/700,
-восстанавливает состояние (активный сервер, память ok/fail), затем с
-`--activate` поднимает туннель на активном сервере и проверяет handshake.
-Старый пул, если был, сохраняется в `servers.bak.<дата>`.
-
-Альтернатива без скриптов: положить `.conf` в `packaging/servers/` на
-новой машине и выполнить `sudo packaging/install.sh install`.
-
-**Важно:** один и тот же конфиг (ключ) нельзя одновременно использовать
-на двух машинах — сервер увидит один публичный ключ с двух адресов и
-переключит «роуминг», сломав соединение. Если обе машины должны работать
-одновременно, экспортируйте в приложении Amnezia отдельный конфиг для
-каждого устройства.
 ## 7. Установка роутерной части
 
 ```bash
@@ -355,7 +216,7 @@ sudo packaging/install.sh install
 - поставит `zapret2-excludes.sh` в `ExecStartPost`, потому что в nft-бэкенде
   `IPSET_HOOK` не вызывается, если сет `nozapret` уже существует,
   и наполнит его исключения заново после каждого старта zapret2;
-- развернёт пул серверов и поднимет активный туннель;
+- подготовит каталог состояния серверов `/var/lib/amnezia/premium`;
 - включит таймеры `vpn-smart.timer` (детектор TSPU, цикл 30 с).
 
 Итоговая проверка:
@@ -458,5 +319,6 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
+
 
 
