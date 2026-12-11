@@ -346,7 +346,6 @@ sudo packaging/install.sh install
   WAN_GW=... LAN_NET=...`; `YES=1` — без вопросов);
 - сделает снапшот текущих конфигов в `/var/backups/amnezia-split/`;
 - положит скрипты, юниты, nft-шаблон и бинарники AWG;
-- положит скрипты, юниты, nft-шаблон и бинарники AWG;
 - добавит в `/etc/nftables.conf` `include "/etc/nftables.d/*.nft"`,
   чтобы таблица `awg_split` загружалась при старте, а не только из хука;
 - на nft >= 1.0.7 ставит `destroy table inet awg_split` в начало файла —
@@ -370,8 +369,12 @@ sudo packaging/install.sh status
 в своей таблице, но и в **основной** цепочке FORWARD (`ip filter`/`inet filter`):
 accept в отдельной base-цепочке не финален, и политика `drop` в основной
 FORWARD убивает пакет до postrouting — тогда NAT не срабатывает, хотя
-маршрутизация уже выбрала туннель. Если у вас свой firewall за пределами
-`/etc/nftables.conf`, выполните вручную:
+маршрутизация уже выбрала туннель. Правила живут только в runtime:
+установщик добавляет их сразу, `awg-hook` — при каждом подъёме туннеля, а
+drop-in `nftables.service` (`/etc/systemd/system/nftables.service.d/30-awg-forward.conf`)
+— после загрузки и `restart nftables`. `/etc/nftables.conf` установщик не
+правит (кроме `include "/etc/nftables.d/*.nft"`). Если у вас свой firewall
+за пределами `/etc/nftables.conf`, выполните вручную:
 
 ```bash
 sudo ensure-main-forward.sh <LAN_IF>
@@ -446,3 +449,4 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
+

@@ -6,19 +6,36 @@
 # с политикой drop и умирает ДО postrouting — поэтому NAT/masquerade
 # не срабатывает, а счётчик нашей forward_accept при этом растёт.
 #
-#   ensure-main-forward.sh <LAN_IF> [BACKUP_DIR]
+#   ensure-main-forward.sh <LAN_IF> [BACKUP_DIR] [--remove]
 #
-# Идемпотентность считается по каждому правилу отдельно: наличие прямого
-# LAN→awg0 не мешает добавить обратное awg0→LAN (и наоборот). Лишние копии
-# наших правил, оставшиеся от старых прогонов, схлопываются в одну.
-# AWG_NFTABLES_CONF подменяет путь к конфигу (нужно тестам).
+# Правила живут только в runtime: их добавляет установщик, повторно —
+# awg-hook при каждом подъёме туннеля и drop-in nftables.service после
+# загрузки/reload. В /etc/nftables.conf ничего не дописывается.
+# --remove снимает наши правила и заодно вычищает строки, которые
+# старые версии установщика добавляли в конфиг (точное совпадение, не по
+# подстроке — чужие правила с awg0, например NAT, не затрагиваются).
 set -u
-LAN_IF=${1:?укажите LAN-интерфейс}
+LAN_IF=${1:-}
+if [ -z "$LAN_IF" ] && [ -r /etc/amnezia/split.env ]; then
+    . /etc/amnezia/split.env
+    LAN_IF=${LAN_IF:-}
+fi
+[ -n "$LAN_IF" ] || { echo "не задан LAN-интерфейс" >&2; exit 2; }
 BAK_ROOT=${2:-/var/backups/amnezia-split}
+ACTION=ensure
+case "${3:-}" in
+    --remove) ACTION=remove ;;
+    "" ) ;;
+    *) echo "неизвестный аргумент: $3" >&2; exit 2 ;;
+esac
 CONF=${AWG_NFTABLES_CONF:-/etc/nftables.conf}
 
 FWD_RULE="iifname \"$LAN_IF\" oifname \"awg0\""
 REV_RULE="iifname \"awg0\" oifname \"$LAN_IF\""
+
+# ровно те строки, которые дописывали старые версии установщика
+FWD_LEGACY="iifname \"$LAN_IF\" oifname \"awg0\" counter accept"
+REV_LEGACY="iifname \"awg0\" oifname \"$LAN_IF\" ct state established,related counter accept"
 
 tbl=""
 for t in "ip filter" "inet filter"; do
@@ -49,6 +66,46 @@ dedupe_rule() {
     done <<< "$handles"
 }
 
+# удалить все наши правила из runtime
+remove_rules() {
+    local h removed=0
+    for h in $(rule_handles "$FWD_RULE") $(rule_handles "$REV_RULE"); do
+        if nft delete rule $tbl FORWARD handle "$h" 2>/dev/null; then
+            removed=$((removed + 1))
+        fi
+    done
+    [ "$removed" -gt 0 ] && echo "удалено правил LAN↔awg0: $removed"
+}
+
+# вычистить из /etc/nftables.conf только точные строки старых версий
+prune_legacy_config() {
+    [ -f "$CONF" ] || return 0
+    grep -qF -- "$FWD_LEGACY" "$CONF" || grep -qF -- "$REV_LEGACY" "$CONF" || return 0
+    mkdir -p "$BAK_ROOT"
+    cp -a "$CONF" "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
+    if awk -v a="$FWD_LEGACY" -v b="$REV_LEGACY" '
+        {
+            line = $0
+            sub(/^[ \t]+/, "", line)
+            sub(/[ \t]+$/, "", line)
+            if (line == a || line == b) next
+            print
+        }
+    ' "$CONF" > "$CONF.tmp"; then
+        mv "$CONF.tmp" "$CONF"
+        echo "удалены устаревшие строки awg0 из $CONF (правила теперь только в runtime)"
+    else
+        rm -f "$CONF.tmp"
+        echo "не удалось почистить $CONF — правила только в runtime" >&2
+    fi
+}
+
+if [ "$ACTION" = remove ]; then
+    remove_rules
+    prune_legacy_config
+    exit 0
+fi
+
 if [ -z "$(rule_handles "$FWD_RULE")" ]; then
     nft insert rule $tbl FORWARD iifname "$LAN_IF" oifname "awg0" counter accept \
         && echo "добавлено правило LAN→awg0 (runtime)"
@@ -60,50 +117,6 @@ if [ -z "$(rule_handles "$REV_RULE")" ]; then
 fi
 dedupe_rule "$FWD_RULE"
 dedupe_rule "$REV_RULE"
+prune_legacy_config
+exit 0
 
-if [ ! -f "$CONF" ]; then
-    echo "нет $CONF — правила только в runtime"
-    exit 0
-fi
-
-need_fwd=0
-need_rev=0
-grep -qF -- "$FWD_RULE" "$CONF" || need_fwd=1
-grep -qF -- "$REV_RULE" "$CONF" || need_rev=1
-
-if [ "$need_fwd" = 0 ] && [ "$need_rev" = 0 ]; then
-    echo "основной FORWARD уже разрешает awg0 (runtime + $CONF)"
-    exit 0
-fi
-
-if ! grep -qE 'chain[[:space:]]+FORWARD[[:space:]]*\{' "$CONF"; then
-    echo "в $CONF нет chain FORWARD — правила только в runtime"
-    exit 0
-fi
-
-mkdir -p "$BAK_ROOT"
-cp -a "$CONF" "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
-
-if awk -v lan="$LAN_IF" -v nf="$need_fwd" -v nr="$need_rev" '
-    function emit() {
-        if (nf) printf "\t\tiifname \"%s\" oifname \"awg0\" counter accept\n", lan
-        if (nr) printf "\t\tiifname \"awg0\" oifname \"%s\" ct state established,related counter accept\n", lan
-    }
-    {
-        # закрытие цепочки без объявления hook — вставляем перед ним
-        if (inch && !done && $0 ~ /^[[:space:]]*\}/) { emit(); done = 1 }
-        print
-        if (!inch && $0 ~ /chain[[:space:]]+FORWARD[[:space:]]*\{/) {
-            inch = 1
-        } else if (inch && !done && $0 ~ /type[[:space:]]+filter[[:space:]]+hook[[:space:]]+forward/) {
-            emit(); done = 1
-        }
-    }
-' "$CONF" > "$CONF.tmp"; then
-    mv "$CONF.tmp" "$CONF"
-    echo "правило(а) сохранено в $CONF (переживёт перезагрузку)"
-else
-    rm -f "$CONF.tmp"
-    echo "не удалось обновить $CONF — правила только в runtime" >&2
-    exit 1
-fi

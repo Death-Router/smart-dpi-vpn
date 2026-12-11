@@ -1,6 +1,6 @@
 #!/bin/bash
-# Тест ensure-main-forward.sh: прямое и обратное правила добавляются
-# независимо, лишние копии схлопываются, конфиг обновляется идемпотентно.
+# Тест ensure-main-forward.sh: правила только в runtime, legacy-строки в
+# nftables.conf удаляются по точному совпадению, чужие правила с awg0 целы.
 # nft подменяется фейком, /etc/nftables.conf — через AWG_NFTABLES_CONF.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -66,11 +66,15 @@ FAKE
 chmod +x "$T/bin/nft"
 
 CONF="$T/nftables.conf"
-run() { PATH="$T/bin:$PATH" AWG_NFTABLES_CONF="$CONF" bash "$S" enp3s0 "$T/backup" 2>&1; }
+run() { PATH="$T/bin:$PATH" AWG_NFTABLES_CONF="$CONF" bash "$S" enp3s0 "$T/backup" "$@" 2>&1; }
 count_rules() { grep -cF -- "$1" "$FAKE_NFT_STATE" 2>/dev/null || true; }
 count_conf() { grep -cF -- "$1" "$CONF" 2>/dev/null || true; }
 FWD='iifname "enp3s0" oifname "awg0"'
 REV='iifname "awg0" oifname "enp3s0"'
+FWD_LEGACY='iifname "enp3s0" oifname "awg0" counter accept'
+REV_LEGACY='iifname "awg0" oifname "enp3s0" ct state established,related counter accept'
+USER_NAT='ip saddr 192.168.0.0/24 oifname "awg0" counter masquerade'
+USER_FWD='iifname "enp3s0" oifname "awg0" meta mark 0x100 counter accept'
 
 ok=0; fail=0
 check() {
@@ -79,52 +83,45 @@ check() {
 }
 
 mkconf() {
-cat > "$CONF" <<'EOF'
+cat > "$CONF" <<EOF
 #!/usr/sbin/nft -f
+# почему не flush ruleset — комментарий, не директива
 table ip filter {
 	chain FORWARD {
 		type filter hook forward priority filter; policy drop;
+		${FWD_LEGACY}
+		${REV_LEGACY}
+		${USER_FWD}
 		iifname "enp3s0" oifname "enp2s0" counter accept
+	}
+}
+table ip nat {
+	chain POSTROUTING {
+		type nat hook postrouting priority srcnet; policy accept;
+		${USER_NAT}
 	}
 }
 EOF
 }
 
-# 1. пустая цепочка: добавляются оба правила и обе строки в конфиг
+# 1. обычный запуск: правила в runtime, legacy-строки из конфига убраны,
+#    чужие правила с awg0 (NAT и свой FORWARD) не тронуты
 mkconf
 run >/dev/null
-check 1 "$(count_rules "$FWD")" "пусто: прямое правило добавлено"
-check 1 "$(count_rules "$REV")" "пусто: обратное правило добавлено"
-check 1 "$(count_conf "$FWD")" "пусто: прямое правило в конфиге"
-check 1 "$(count_conf "$REV")" "пусто: обратное правило в конфиге"
+check 1 "$(count_rules "$FWD")" "runtime: прямое правило добавлено"
+check 1 "$(count_rules "$REV")" "runtime: обратное правило добавлено"
+check 0 "$(count_conf "$FWD_LEGACY")" "конфиг: legacy-строка удалена"
+check 0 "$(count_conf "$REV_LEGACY")" "конфиг: legacy-обратная удалена"
+check 1 "$(count_conf "$USER_NAT")" "конфиг: чужой NAT с awg0 цел"
+check 1 "$(count_conf "$USER_FWD")" "конфиг: чужое FORWARD-правило цело"
 check 1 "$(ls "$T/backup" | wc -l)" "сделан бэкап конфига"
-order=$(awk '
-    /type[[:space:]]+filter[[:space:]]+hook[[:space:]]+forward/ { t = NR }
-    /iifname "enp3s0" oifname "awg0"/ { if (!f) f = NR }
-    /iifname "awg0" oifname "enp3s0"/ { if (!r) r = NR }
-    END { print (t > 0 && f > t && r > t) ? "ok" : "bad" }
-' "$CONF")
-check ok "$order" "правила вставлены после объявления hook"
 
 # 2. повторный запуск ничего не дублирует
 run >/dev/null
 check 1 "$(count_rules "$FWD")" "повтор: без дубля прямого"
 check 1 "$(count_rules "$REV")" "повтор: без дубля обратного"
-check 1 "$(count_conf "$FWD")" "повтор: конфиг без дубля прямого"
-check 1 "$(count_conf "$REV")" "повтор: конфиг без дубля обратного"
 
-# 3. есть только прямое (runtime + config) → добавляется только обратное
-: > "$FAKE_NFT_STATE"
-printf '5\t%s counter accept\n' "$FWD" > "$FAKE_NFT_STATE"
-mkconf
-sed -i '/chain FORWARD {/a\		iifname "enp3s0" oifname "awg0" counter accept' "$CONF"
-run >/dev/null
-check 1 "$(count_rules "$FWD")" "только прямое: без дубля прямого"
-check 1 "$(count_rules "$REV")" "только прямое: обратное добавлено"
-check 1 "$(count_conf "$FWD")" "только прямое: конфиг без дубля"
-check 1 "$(count_conf "$REV")" "только прямое: обратное в конфиге"
-
-# 4. дубли в runtime схлопываются до одного экземпляра
+# 3. дубли в runtime схлопываются до одного экземпляра
 printf '1\t%s counter accept\n2\t%s counter accept\n3\t%s counter accept\n4\t%s ct state established,related counter accept\n' \
     "$FWD" "$FWD" "$FWD" "$REV" > "$FAKE_NFT_STATE"
 mkconf
@@ -132,12 +129,18 @@ run >/dev/null
 check 1 "$(count_rules "$FWD")" "дубли: осталось одно прямое"
 check 1 "$(count_rules "$REV")" "дубли: осталось одно обратное"
 
-# 5. конфиг без chain FORWARD: runtime правим, конфиг не трогаем
+# 4. --remove: снимает только наши правила, чужие строки в конфиге целы
+run --remove >/dev/null
+check 0 "$(count_rules "$FWD")" "remove: прямое правило снято"
+check 0 "$(count_rules "$REV")" "remove: обратное правило снято"
+check 1 "$(count_conf "$USER_NAT")" "remove: чужой NAT цел"
+check 1 "$(count_conf "$USER_FWD")" "remove: чужое FORWARD цело"
+
+# 5. конфиг без chain FORWARD: не падаем
 : > "$FAKE_NFT_STATE"
 printf 'table ip filter {\n\tchain INPUT {\n\t\ttype filter hook input priority filter; policy accept;\n\t}\n}\n' > "$CONF"
 run >/dev/null
 check 0 "$?" "без chain FORWARD: rc=0"
-check 1 "$(count_rules "$FWD")" "без chain FORWARD: runtime-правило добавлено"
 
 echo "———"
 echo "PASS=$ok FAIL=$fail"

@@ -151,6 +151,13 @@ EOF
     /usr/local/sbin/awg-split-reload.sh || die "nft: не применился шаблон"
     bash "$DIR/scripts/ensure-main-forward.sh" "$LAN_IF" "$BAK_ROOT" || \
         warn "не удалось добавить LAN→awg0 в основной FORWARD"
+    # Правила LAN↔awg0 живут только в runtime; после загрузки/рестарта
+    # nftables их возвращает ExecStartPost (и awg-hook при подъёме туннеля).
+    install -d -m 0755 /etc/systemd/system/nftables.service.d
+    printf '[Service]\nExecStartPost=/usr/local/sbin/ensure-main-forward.sh %s\n' "$LAN_IF" \
+        > /etc/systemd/system/nftables.service.d/30-awg-forward.conf
+    chmod 0644 /etc/systemd/system/nftables.service.d/30-awg-forward.conf
+    systemctl daemon-reload
 
     log "DNS: цепочка DoT (dnsmasq -> resolved -> TLS:853)"
     cp -a /etc/dnsmasq.conf "$BAK_ROOT/dnsmasq.conf.$(date +%Y%m%d-%H%M%S)"
@@ -177,7 +184,7 @@ EOF
             install -m 0644 "$F/zapret2-excludes.dropin.conf" /etc/systemd/system/zapret2.service.d/20-excludes.conf
             systemctl daemon-reload
         fi
-        if [ -f /etc/nftables.conf ] && grep -q "flush ruleset" /etc/nftables.conf; then
+        if [ -f /etc/nftables.conf ] && grep -qE '^[[:space:]]*flush[[:space:]]+ruleset' /etc/nftables.conf; then
             warn "в /etc/nftables.conf есть 'flush ruleset' — при reload он стирает таблицу zapret2 (nozapret опустеет). Уберите строку."
         fi
         log "zapret2: IPSET_HOOK (endpoint и Telegram вне дурения)"
@@ -234,6 +241,9 @@ EOF
 do_uninstall() {
     require_root
     local keep_dns=${1:-}
+    # топология нужна, чтобы снять правила LAN↔awg0 по точным именам
+    # shellcheck disable=SC1091
+    [ -r /etc/amnezia/split.env ] && . /etc/amnezia/split.env
     confirm "Удалить amnezia-split? (LAN вернётся на прямой+zapret)" || die "отменено"
     log "останавливаю"
     systemctl stop vpn-smart.timer vpn-probe.timer amneziawg 2>/dev/null
@@ -250,19 +260,14 @@ do_uninstall() {
     fi
     nft delete table inet awg_split 2>/dev/null
     rm -f /etc/nftables.d/30-awg-split.nft
-    # правила LAN<->awg0 в основной FORWARD (добавлялись установщиком):
-    # прямое помечено oifname "awg0", обратное — iifname "awg0"
-    for t in "ip filter" "inet filter"; do
-        if nft list chain $t FORWARD >/dev/null 2>&1; then
-            nft -a list chain $t FORWARD 2>/dev/null | awk '/oifname "awg0"|iifname "awg0"/{print $NF}' \
-            | grep -oE "[0-9]+" | while read -r h; do nft delete rule $t FORWARD handle "$h" 2>/dev/null; done
-        fi
-    done
-    # строки FORWARD awg0 в базовом конфиге (если добавлялись установщиком)
-    if grep -qE '(oifname|iifname) "awg0"' /etc/nftables.conf 2>/dev/null; then
-        cp -a /etc/nftables.conf "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
-        sed -i -e '/oifname "awg0"/d' -e '/iifname "awg0"/d' /etc/nftables.conf
+    # правила LAN<->awg0: снимаем только свои (точные ifname), чужие
+    # правила с awg0 в FORWARD/NAT не трогаем; заодно чистим legacy-строки,
+    # которые старые версии дописывали в /etc/nftables.conf
+    if [ -x /usr/local/sbin/ensure-main-forward.sh ]; then
+        /usr/local/sbin/ensure-main-forward.sh "${LAN_IF:-}" "$BAK_ROOT" --remove || true
     fi
+    rm -f /etc/systemd/system/nftables.service.d/30-awg-forward.conf
+    systemctl daemon-reload 2>/dev/null || true
 
     log "zapret2: снимаю интеграцию"
     if [ -f /opt/zapret2/config ]; then

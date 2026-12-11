@@ -81,6 +81,13 @@ up)
     ip rule show 2>/dev/null | grep -q "fwmark 0x100" || \
         ip rule add pref $TBL fwmark 0x100/0x100 lookup $TBL
 
+    # 2b. FORWARD LAN↔awg0 живёт в runtime и теряется при перезагрузке или
+    #     `systemctl restart nftables`; досоздаём при каждом подъёме туннеля
+    #     (drop-in nftables.service делает то же после загрузки).
+    if [ -x /usr/local/sbin/ensure-main-forward.sh ] && [ -n "${LAN_IF:-}" ]; then
+        /usr/local/sbin/ensure-main-forward.sh "$LAN_IF" >/dev/null 2>&1 || true
+    fi
+
     # 3. MSS-clamp для TCP внутри туннеля (идемпотентно)
     iptables -t mangle -C FORWARD -o awg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || \
         iptables -t mangle -A FORWARD -o awg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
