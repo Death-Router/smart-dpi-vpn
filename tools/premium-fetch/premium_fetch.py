@@ -88,7 +88,21 @@ def aes_dec(data: bytes, key: bytes, iv: bytes) -> bytes:
 
 def load_activation(path: str) -> dict:
     """Ключ активации из файла vpn:// или из любого .backup AmneziaVPN."""
-    raw = open(path, encoding="utf-8").read().strip()
+    try:
+        raw = open(path, encoding="utf-8").read().strip()
+    except FileNotFoundError:
+        print(
+            f"нет ключа: {path}\n"
+            "Укажите --key FILE или введите ключ в панели (Smart VPN → Amnezia Premium).",
+            file=sys.stderr,
+        )
+        raise SystemExit(2) from None
+    except OSError as exc:
+        print(f"не удалось прочитать ключ {path}: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+    if not raw:
+        print(f"пустой файл ключа: {path}", file=sys.stderr)
+        raise SystemExit(2)
     if raw.startswith("vpn://"):
         payload = base64.urlsafe_b64decode(raw.split("://", 1)[1] + "=" * (-len(raw.split("://", 1)[1]) % 4))
         doc = json.loads(zlib.decompress(payload[4:]))
@@ -377,6 +391,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
 
