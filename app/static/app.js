@@ -4046,6 +4046,7 @@
   let splitLogTimer = null;
   let splitCheckBusy = false;
   let splitActiveCode = null;
+  let splitSelectOpen = false;
 
   function fmtBytes(n) {
     if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GiB";
@@ -4088,6 +4089,31 @@
     return label;
   }
 
+  function syncServerOptions(select, pool, active) {
+    // Пока список открыт, его нельзя пересобирать: это закрывает dropdown.
+    if (splitSelectOpen) return;
+    const codes = pool.map((item) => item.code);
+    const same = select.options.length === codes.length &&
+      Array.from(select.options).every((opt, i) => opt.value === codes[i]);
+    if (!same) {
+      select.innerHTML = "";
+      for (const item of pool) {
+        const opt = document.createElement("option");
+        opt.value = item.code;
+        opt.textContent = qualityLabel(item);
+        select.append(opt);
+      }
+    } else {
+      pool.forEach((item, i) => {
+        const label = qualityLabel(item);
+        if (select.options[i].textContent !== label) {
+          select.options[i].textContent = label;
+        }
+      });
+    }
+    if (active && select.value !== active) select.value = active;
+  }
+
   async function loadSplit() {
     $("split-status").textContent = "обновление…";
     try {
@@ -4115,14 +4141,7 @@
 
     const select = $("split-server");
     splitActiveCode = t.active;
-    select.innerHTML = "";
-    for (const item of t.pool) {
-      const opt = document.createElement("option");
-      opt.value = item.code;
-      opt.textContent = qualityLabel(item);
-      if (item.code === t.active) opt.selected = true;
-      select.append(opt);
-    }
+    syncServerOptions(select, t.pool, t.active);
 
     const tspu = data.tspu;
     const list = $("split-tspu-list");
@@ -4323,6 +4342,17 @@
   });
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   $("split-server").addEventListener("change", splitSwitch);
+  const splitSelect = $("split-server");
+  splitSelect.addEventListener("mousedown", () => { splitSelectOpen = true; });
+  splitSelect.addEventListener("keydown", (event) => {
+    if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(event.key)) {
+      splitSelectOpen = true;
+    } else if (event.key === "Escape") {
+      splitSelectOpen = false;
+    }
+  });
+  splitSelect.addEventListener("change", () => { splitSelectOpen = false; });
+  splitSelect.addEventListener("blur", () => { splitSelectOpen = false; });
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
   const origShowTab = showTab;
