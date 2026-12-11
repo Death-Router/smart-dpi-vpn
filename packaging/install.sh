@@ -106,6 +106,7 @@ EOF
     install -m 0755 "$DIR/scripts/pool-export.sh" /usr/local/sbin/pool-export.sh
     install -m 0755 "$DIR/scripts/pool-import.sh" /usr/local/sbin/pool-import.sh
     install -m 0755 "$DIR/scripts/ensure-main-forward.sh" /usr/local/sbin/ensure-main-forward.sh
+    install -m 0755 "$DIR/scripts/reload-nftables.sh" /usr/local/sbin/reload-nftables.sh
     install -m 0755 "$DIR/scripts/zapret2-excludes.sh" /usr/local/sbin/zapret2-excludes.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
@@ -151,10 +152,11 @@ EOF
     /usr/local/sbin/awg-split-reload.sh || die "nft: не применился шаблон"
     bash "$DIR/scripts/ensure-main-forward.sh" "$LAN_IF" "$BAK_ROOT" || \
         warn "не удалось добавить LAN→awg0 в основной FORWARD"
+    /usr/local/sbin/ensure-main-forward.sh "$LAN_IF" "$BAK_ROOT" --prune-config || true
     # Правила LAN↔awg0 живут только в runtime; после загрузки/рестарта
     # nftables их возвращает ExecStartPost (и awg-hook при подъёме туннеля).
     install -d -m 0755 /etc/systemd/system/nftables.service.d
-    printf '[Service]\nExecStartPost=/usr/local/sbin/ensure-main-forward.sh %s\n' "$LAN_IF" \
+    printf '[Service]\nExecStartPost=/usr/local/sbin/ensure-main-forward.sh %s\nExecReload=\nExecReload=/usr/local/sbin/reload-nftables.sh\n' "$LAN_IF" \
         > /etc/systemd/system/nftables.service.d/30-awg-forward.conf
     chmod 0644 /etc/systemd/system/nftables.service.d/30-awg-forward.conf
     systemctl daemon-reload
@@ -289,7 +291,8 @@ do_uninstall() {
           /usr/local/sbin/awg-select.sh /usr/local/sbin/awg-split-reload.sh \
           /usr/local/sbin/vpn-smart.sh /usr/local/sbin/probe-servers.sh \
           /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh \
-          /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/zapret2-excludes.sh
+          /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/reload-nftables.sh \
+          /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
           /etc/systemd/system/amneziawg.service
@@ -398,3 +401,4 @@ docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
+

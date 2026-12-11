@@ -372,7 +372,11 @@ FORWARD убивает пакет до postrouting — тогда NAT не ср�
 маршрутизация уже выбрала туннель. Правила живут только в runtime:
 установщик добавляет их сразу, `awg-hook` — при каждом подъёме туннеля, а
 drop-in `nftables.service` (`/etc/systemd/system/nftables.service.d/30-awg-forward.conf`)
-— после загрузки и `restart nftables`. `/etc/nftables.conf` установщик не
+— после загрузки и `restart nftables`. При `systemctl reload` `ExecStartPost`
+не вызывается, поэтому в drop-in подменён и `ExecReload`:
+`/usr/local/sbin/reload-nftables.sh` применяет конфиг и сразу возвращает
+правила. Ручной `nft -f /etc/nftables.conf` в обход systemd — после него
+запустите `ensure-main-forward.sh`. `/etc/nftables.conf` установщик не
 правит (кроме `include "/etc/nftables.d/*.nft"`). Если у вас свой firewall
 за пределами `/etc/nftables.conf`, выполните вручную:
 

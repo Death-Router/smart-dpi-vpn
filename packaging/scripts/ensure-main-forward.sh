@@ -25,6 +25,7 @@ BAK_ROOT=${2:-/var/backups/amnezia-split}
 ACTION=ensure
 case "${3:-}" in
     --remove) ACTION=remove ;;
+    --prune-config) ACTION=prune ;;
     "" ) ;;
     *) echo "неизвестный аргумент: $3" >&2; exit 2 ;;
 esac
@@ -105,6 +106,10 @@ if [ "$ACTION" = remove ]; then
     prune_legacy_config
     exit 0
 fi
+if [ "$ACTION" = prune ]; then
+    prune_legacy_config
+    exit 0
+fi
 
 if [ -z "$(rule_handles "$FWD_RULE")" ]; then
     nft insert rule $tbl FORWARD iifname "$LAN_IF" oifname "awg0" counter accept \
@@ -117,6 +122,6 @@ if [ -z "$(rule_handles "$REV_RULE")" ]; then
 fi
 dedupe_rule "$FWD_RULE"
 dedupe_rule "$REV_RULE"
-prune_legacy_config
 exit 0
+
 

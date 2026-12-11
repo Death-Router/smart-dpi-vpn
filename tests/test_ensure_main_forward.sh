@@ -1,7 +1,7 @@
 #!/bin/bash
-# Тест ensure-main-forward.sh: правила только в runtime, legacy-строки в
-# nftables.conf удаляются по точному совпадению, чужие правила с awg0 целы.
-# nft подменяется фейком, /etc/nftables.conf — через AWG_NFTABLES_CONF.
+# Тест ensure-main-forward.sh: правила только в runtime; nftables.conf не
+# трогается на обычном запуске, --prune-config чистит только точные
+# legacy-строки, --remove снимает только наши правила.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 S="$ROOT/packaging/scripts/ensure-main-forward.sh"
@@ -13,8 +13,6 @@ mkdir -p "$T/bin" "$T/backup"
 
 cat > "$T/bin/nft" <<'FAKE'
 #!/bin/bash
-# Фейковый nft: одна цепочка ip filter FORWARD, состояние — файл
-# "handle<TAB>правило", новые правила вставляются в начало.
 st=${FAKE_NFT_STATE:?}
 [ -f "$st" ] || : > "$st"
 dir=${st%/*}
@@ -104,17 +102,13 @@ table ip nat {
 EOF
 }
 
-# 1. обычный запуск: правила в runtime, legacy-строки из конфига убраны,
-#    чужие правила с awg0 (NAT и свой FORWARD) не тронуты
+# 1. обычный запуск: только runtime, конфиг не трогаем
 mkconf
 run >/dev/null
 check 1 "$(count_rules "$FWD")" "runtime: прямое правило добавлено"
 check 1 "$(count_rules "$REV")" "runtime: обратное правило добавлено"
-check 0 "$(count_conf "$FWD_LEGACY")" "конфиг: legacy-строка удалена"
-check 0 "$(count_conf "$REV_LEGACY")" "конфиг: legacy-обратная удалена"
-check 1 "$(count_conf "$USER_NAT")" "конфиг: чужой NAT с awg0 цел"
-check 1 "$(count_conf "$USER_FWD")" "конфиг: чужое FORWARD-правило цело"
-check 1 "$(ls "$T/backup" | wc -l)" "сделан бэкап конфига"
+check 1 "$(count_conf "$FWD_LEGACY")" "обычный запуск: legacy-строка в конфиге остаётся"
+check 1 "$(count_conf "$USER_NAT")" "обычный запуск: чужой NAT цел"
 
 # 2. повторный запуск ничего не дублирует
 run >/dev/null
@@ -129,14 +123,22 @@ run >/dev/null
 check 1 "$(count_rules "$FWD")" "дубли: осталось одно прямое"
 check 1 "$(count_rules "$REV")" "дубли: осталось одно обратное"
 
-# 4. --remove: снимает только наши правила, чужие строки в конфиге целы
+# 4. --prune-config: удаляет только точные legacy-строки, чужие целы
+run --prune-config >/dev/null
+check 0 "$(count_conf "$FWD_LEGACY")" "prune: legacy-строка удалена"
+check 0 "$(count_conf "$REV_LEGACY")" "prune: legacy-обратная удалена"
+check 1 "$(count_conf "$USER_NAT")" "prune: чужой NAT цел"
+check 1 "$(count_conf "$USER_FWD")" "prune: чужое FORWARD цело"
+check 1 "$(ls "$T/backup" | wc -l)" "prune: сделан бэкап конфига"
+
+# 5. --remove: снимает только наши runtime-правила
 run --remove >/dev/null
 check 0 "$(count_rules "$FWD")" "remove: прямое правило снято"
 check 0 "$(count_rules "$REV")" "remove: обратное правило снято"
 check 1 "$(count_conf "$USER_NAT")" "remove: чужой NAT цел"
 check 1 "$(count_conf "$USER_FWD")" "remove: чужое FORWARD цело"
 
-# 5. конфиг без chain FORWARD: не падаем
+# 6. конфиг без chain FORWARD: не падаем
 : > "$FAKE_NFT_STATE"
 printf 'table ip filter {\n\tchain INPUT {\n\t\ttype filter hook input priority filter; policy accept;\n\t}\n}\n' > "$CONF"
 run >/dev/null
