@@ -3,8 +3,8 @@
 # Один скрипт, один таймер (30 с), один сет dst_vpn.
 #
 # Логика цикла:
-#   1. GW-канарейка: шлюз апстрима мёртв → откат TSPU-блоков на прямой канал
-#   2. Проверка туннеля: telegram.org через awg0 мёртв → рестарт туннеля,
+#   1. GW-канарейка: шлюз апстрима down → откат TSPU-блоков на прямой канал
+#   2. Проверка туннеля: telegram.org через awg0 down → рестарт туннеля,
 #      повторно → ротация сервера (awg-select next)
 #   3. TSPU-детектор: conntrack безответные коннекты → домен →
 #      два пути (прямой + VPN) → dst_vpn или безнадёжные
@@ -26,7 +26,7 @@ HEALTH_FAIL_N=2       # циклов подряд без выхода через
 TSPU_FAIL_N=2         # циклов с висящим коннектом до статуса кандидата
 TSPU_OK_N=3           # удачных проб подряд для возврата на прямой канал
 BARE_FAIL_N=5         # циклов для Tier 2 (pure IP) — выше, чтобы случайные IP не уезжали
-HOPELESS_VPNN=3       # циклов подряд «VPN тоже мёртв» до безнадёжных
+HOPELESS_VPNN=3       # циклов подряд «VPN тоже down» до безнадёжных
 TSPU_TTL=21600        # жизнь TSPU-блока без обновления (6 ч)
 BARE_TTL=3600         # жизнь pure IP (1 ч)
 HOPELESS_TTL=86400    # жизнь авто-безнадёжных (24 ч)
@@ -128,11 +128,11 @@ if [ "$gw_dead" = 0 ]; then
                     tries=$((tries + 1))
                 done
                 echo 0 > "$ST/rot_fails"
-                logger -t smart-vpn "туннель мёртв повторно — ротация VPN-сервера: $out (проверок: $((tries + 1)))"
+                logger -t smart-vpn "туннель down повторно — ротация VPN-сервера: $out (проверок: $((tries + 1)))"
             else
                 echo $((rf + 1)) > "$ST/rot_fails"
                 systemctl restart amneziawg 2>/dev/null
-                logger -t smart-vpn "туннель мёртв — откат TSPU-блоков + рестарт awg0, cooldown 300с"
+                logger -t smart-vpn "туннель down — откат TSPU-блоков + рестарт awg0, cooldown 300с"
             fi
         fi
     fi
@@ -260,7 +260,7 @@ if [ "$gw_dead" = 0 ]; then
                     continue
                 fi
                 echo $((now + HOPELESS_TTL)) > "$ST/hopeless/$dom"
-                logger -t smart-vpn "безнадёжные: $dom (мёртв оба пути) — не проверяем ${HOPELESS_TTL}с"
+                logger -t smart-vpn "безнадёжные: $dom (down оба пути) — не проверяем ${HOPELESS_TTL}с"
             fi
         done
     fi

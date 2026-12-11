@@ -339,8 +339,8 @@
       <div class="card">
         <h3><span class="num">4</span>Решение</h3>
         <p><b style="color:#86efac">жив напрямую</b> — не трогаем ·
-        <b style="color:#c4b5fd">мёртв напрямую, жив через VPN</b> — IP в <span class="mono">dst_vpn</span> ·
-        <b style="color:#fca5a5">мёртв оба</b> — «безнадёжные» на 24 ч, не тратим циклы.</p>
+        <b style="color:#c4b5fd">down напрямую, жив через VPN</b> — IP в <span class="mono">dst_vpn</span> ·
+        <b style="color:#fca5a5">down оба</b> — «безнадёжные» на 24 ч, не тратим циклы.</p>
       </div>
     </div>
   </div>
@@ -359,13 +359,13 @@
   <div class="grid3" style="margin-top:6px">
     <div class="card" style="border-color:#dc262666">
       <h3 style="color:#fca5a5">GW-канарейка</h3>
-      <p>L2-пинг шлюза апстрима каждые 30 с. Мёртв — это авария провайдера или свича,
+      <p>L2-пинг шлюза апстрима каждые 30 с. Down — это авария провайдера или свича,
       а не победа DPI: VPN не включаем, а уже включённые блоки снимаем.</p>
       <p class="mono" style="font-size:12px;color:#61748c;margin-top:6px">ping -I enp2s0 $GW</p>
     </div>
     <div class="card" style="border-color:#7c3aed66">
       <h3 style="color:#c4b5fd">Проверка туннеля</h3>
-      <p>Раз в 30 с — HTTPS через <span class="mono">awg0</span>. Мёртв 2 цикла →
+      <p>Раз в 30 с — HTTPS через <span class="mono">awg0</span>. Down 2 цикла →
       откат всех блоков и рестарт туннеля (сбрасывает задушенный UDP-flow).</p>
       <p class="mono" style="font-size:12px;color:#61748c;margin-top:6px">curl --interface awg0 telegram.org</p>
     </div>
@@ -396,7 +396,7 @@
 
       <rect x="580" y="86" width="220" height="54" rx="10" fill="#2a1214" stroke="#dc2626"/>
       <text x="690" y="108" text-anchor="middle" fill="#fca5a5" font-size="13" font-weight="600">безнадёжные · 24 ч</text>
-      <text x="690" y="128" text-anchor="middle" fill="#93a4b8" font-size="11.5">мёртв оба пути</text>
+      <text x="690" y="128" text-anchor="middle" fill="#93a4b8" font-size="11.5">down оба пути</text>
 
       <rect x="880" y="46" width="228" height="56" rx="10" fill="#111c2b" stroke="#1f2f44"/>
       <text x="994" y="70" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="600">TTL / перепроверка</text>
@@ -683,7 +683,7 @@
     <div class="col">
       <h3 style="color:#86efac">Инцидент 2 · ночное удушение</h3>
       <div class="tl">
-        <div class="ev bad"><div class="t">22:50</div><div class="b">Маяк мёртв → откат + рестарт туннеля.</div></div>
+        <div class="ev bad"><div class="t">22:50</div><div class="b">Маяк down → откат + рестарт туннеля.</div></div>
         <div class="ev bad"><div class="t">00:30</div><div class="b">Снова. Смена UDP-порта лечит.</div></div>
         <div class="ev bad"><div class="t">06:43</div><div class="b">Снова. Система отработала без участия человека.</div></div>
         <div class="ev ok"><div class="t">вывод</div><div class="b">TSPU душит долгоживущий флоу; рестарт — верное противоядие.</div></div>
@@ -717,8 +717,8 @@
     </div>
     <div class="card">
       <h3>Зависит от качества пула</h3>
-      <p>Если все серверы Amnezia мертвы, туннель не поможет. Ротация перебирает пул,
-      но не создаёт серверы. Поэтому пул из 2–3 стран. Мёртвые можно убрать
+      <p>Если все серверы Amnezia недоступны, туннель не поможет. Ротация перебирает пул,
+      но не создаёт серверы. Поэтому пул из 2–3 стран. Недоступные можно убрать
       в servers-disabled и вернуть после свежего экспорта.</p>
     </div>
     <div class="card">

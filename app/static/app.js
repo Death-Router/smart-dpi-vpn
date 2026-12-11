@@ -4107,7 +4107,7 @@
 
   function qualityLabel(item) {
     let label = item.name;
-    if (item.alive === false) return label + " · мёртв";
+    if (item.alive === false) return label + " · down";
     if (item.ping_ms != null) {
       label += " · " + Math.round(item.ping_ms) + " мс";
     }
@@ -4206,7 +4206,7 @@
       row.className = "split-item";
       const badge = document.createElement("span");
       badge.className = "badge inactive";
-      badge.textContent = "мёртв";
+      badge.textContent = "down";
       const name = document.createElement("span");
       name.className = "mono";
       name.textContent = item;
