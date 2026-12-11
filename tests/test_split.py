@@ -90,6 +90,31 @@ def test_status_tunnel_and_pool(env):
     assert data["tunnel"]["handshake_age"] >= 0
 
 
+def test_status_quality_metrics(env):
+    st = env["settings"]
+    metrics = st.state_dir / "metrics"
+    metrics.mkdir()
+    (metrics / "gl").write_text(
+        "checked_at=1765000000\n"
+        "alive=1\n"
+        "ping_ms=23.4\n"
+        "jitter_ms=1.2\n"
+        "loss_pct=0\n"
+        "down_mbps=87.5\n"
+        "method=tcp\n"
+        "endpoint=198.51.100.7:51820\n",
+        encoding="utf-8",
+    )
+    pool = {p["code"]: p for p in env["monitor"].status()["tunnel"]["pool"]}
+    assert pool["gl"]["alive"] is True
+    assert pool["gl"]["ping_ms"] == 23.4
+    assert pool["gl"]["down_mbps"] == 87.5
+    assert pool["gl"]["method"] == "tcp"
+    assert pool["gl"]["checked_at"] == 1765000000
+    assert pool["ee"]["ping_ms"] is None
+    assert pool["ee"]["alive"] is None
+
+
 def test_status_tspu_entries(env):
     st = env["settings"]
     routed = st.smart_dir / "routed"

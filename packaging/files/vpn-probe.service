@@ -1,5 +1,5 @@
 [Unit]
-Description=Smart VPN maintenance: проверка отключённых серверов
+Description=Smart VPN maintenance: доступность, ping и скорость серверов
 After=network-online.target amneziawg.service
 Wants=network-online.target
 

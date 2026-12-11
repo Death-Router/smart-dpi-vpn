@@ -4054,6 +4054,34 @@
     return n + " B";
   }
 
+  function fmtQuality(item) {
+    if (!item) return "—";
+    if (item.alive === false) {
+      return "последняя проверка: нет ответа";
+    }
+    const parts = [];
+    if (item.ping_ms != null) parts.push(Math.round(item.ping_ms) + " мс");
+    if (item.down_mbps != null) parts.push(item.down_mbps.toFixed(0) + " Мбит/с");
+    if (item.checked_at) {
+      const at = new Date(item.checked_at * 1000);
+      parts.push("проверено " + at.toLocaleTimeString("ru-RU", {
+        hour: "2-digit", minute: "2-digit"
+      }));
+    }
+    return parts.length ? parts.join(" · ") : "—";
+  }
+
+  function qualityLabel(item) {
+    let label = item.name;
+    if (item.alive !== false && item.ping_ms != null) {
+      label += " · " + Math.round(item.ping_ms) + " мс";
+    }
+    if (item.alive !== false && item.down_mbps != null) {
+      label += " · " + item.down_mbps.toFixed(0) + " Мбит/с";
+    }
+    return label;
+  }
+
   async function loadSplit() {
     $("split-status").textContent = "обновление…";
     try {
@@ -4076,6 +4104,8 @@
       ? fmtBytes(t.transfer[0]) + " ↓ / " + fmtBytes(t.transfer[1]) + " ↑"
       : "—");
     $("split-tunnel").textContent = t.endpoint || "—";
+    const activePool = t.pool.find((item) => item.code === t.active);
+    setText("split-quality", fmtQuality(activePool));
 
     const select = $("split-server");
     splitActiveCode = t.active;
@@ -4083,7 +4113,7 @@
     for (const item of t.pool) {
       const opt = document.createElement("option");
       opt.value = item.code;
-      opt.textContent = item.name;
+      opt.textContent = qualityLabel(item);
       if (item.code === t.active) opt.selected = true;
       select.append(opt);
     }

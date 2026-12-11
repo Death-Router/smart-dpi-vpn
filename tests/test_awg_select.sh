@@ -61,6 +61,24 @@ fi
 bash "$S" enable md >/dev/null
 check "yes" "$([ -f "$T/servers/md.conf" ] && echo yes || echo no)" "enable возвращает в пул"
 
+# --- качество (ночные замеры) ---
+mkdir -p "$T/state/metrics"
+cat > "$T/state/metrics/ee" <<EOF
+checked_at=$(date +%s)
+alive=1
+ping_ms=23.4
+jitter_ms=1.2
+loss_pct=0
+down_mbps=87.5
+method=tcp
+endpoint=203.0.113.1:1000
+EOF
+out=$(bash "$S" quality)
+case "$out" in
+    *ee*23.4*87.5*) echo "PASS quality: ping/скорость из metrics"; ok=$((ok+1)) ;;
+    *) echo "FAIL quality: '$out'"; fail=$((fail+1)) ;;
+esac
+
 echo "———"
 echo "PASS=$ok FAIL=$fail"
 rm -rf "$T"

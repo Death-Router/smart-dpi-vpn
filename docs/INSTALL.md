@@ -152,6 +152,7 @@ sudo packaging/scripts/install-panel.sh
 
 ```bash
 awg-select.sh pool      # таблица: активен / когда был ok / когда падал / состояние
+awg-select.sh quality   # последние замеры: ping / джиттер / потери / скорость
 awg-select.sh ok [cc]   # отметить живым (делается автоматически)
 awg-select.sh fail [cc] # отметить мёртвым (делается автоматически)
 ```
@@ -198,23 +199,49 @@ sudo awg-select.sh fi           # переключиться и проверит
 остались отключёнными. Вывод: не удаляйте конфиги — перепроверяйте их
 после обновления в приложении.
 
-### Окно обслуживания: проверка отключённых серверов
+### Окно обслуживания: доступность + ping + скорость
 
-Всё делает один скрипт — с автоматическим откатом:
+Всё делает один скрипт — с автоматическим откатом. Ночью он проверяет
+каждый сервер пула и каждый отключённый сервер по трём пунктам:
+
+1. **доступность** — handshake + реальный HTTPS через туннель;
+2. **отзывчивость** — TCP RTT рукопожатия через туннель по 5 замерам
+   (ближе к реальному HTTP); если TCP недоступен — ICMP-ping. Пишутся
+   среднее, джиттер и потери;
+3. **скорость** — скачивание 10 МБ через туннель (Cloudflare speed,
+   fallback OVH), результат в Мбит/с.
 
 ```bash
-sudo packaging/scripts/probe-servers.sh --dry-run   # только план
-sudo packaging/scripts/probe-servers.sh             # проверить все
-sudo packaging/scripts/probe-servers.sh fi no       # только эти
-sudo packaging/scripts/probe-servers.sh --timeout 40
+sudo packaging/scripts/probe-servers.sh --dry-run      # только план
+sudo packaging/scripts/probe-servers.sh                # пул + disabled
+sudo packaging/scripts/probe-servers.sh --quality-only # только замеры пула
+sudo packaging/scripts/probe-servers.sh --no-speed     # без скачивания
+sudo packaging/scripts/probe-servers.sh fi no          # только эти
+sudo packaging/scripts/probe-servers.sh --timeout 40   # ждать дольше
 ```
 
-Что происходит: сервер возвращается из `servers-disabled`, туннель
-переключается на него, скрипт ждёт handshake и **реальный выход** через
-туннель (HTTPS), затем в любом случае возвращается на исходный рабочий
-сервер. Ожившие остаются в пуле, неответившие — обратно в disabled.
-Длительность: ~30–60 с на сервер; туннель (Telegram, TSPU-блоки) в это
-время недоступен, остальной интернет не затрагивается.
+Что происходит: сервер включается (если был в `servers-disabled`),
+туннель переключается на него, скрипт ждёт handshake и **реальный выход**
+через туннель (HTTPS), затем замеряет ping и скорость и в любом случае
+возвращается на исходный рабочий сервер. Ожившие остаются в пуле,
+неответившие отключённые — обратно в disabled; сервер пула при сбое
+помечается `fail`, но не удаляется. Длительность: ~20–40 с на живой
+сервер; туннель (Telegram, TSPU-блоки) в это время недоступен, остальной
+интернет не затрагивается.
+
+Результаты лежат в `/var/lib/amnezia/metrics/<cc>` и показываются:
+
+- в панели — строка **Качество** и метки в списке стран (`23 мс · 87 Мбит/с`);
+- в консоли — `sudo awg-select.sh quality`.
+
+```bash
+cat /var/lib/amnezia/metrics/ee
+sudo /usr/local/sbin/awg-select.sh quality
+```
+
+Если сервер не ответил, в метриках остаётся `alive=0` — панель покажет
+«последняя проверка: нет ответа», а старые значения ping/скорости не
+выдаются за свежие.
 
 **Автоматическое окно:** `vpn-probe.timer` запускает проверку каждый день
 в **02:00 по местному времени роутера** (на нашем — Europe/Moscow).
@@ -367,7 +394,7 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/install-zapret2.sh` | zapret2 из GitHub/архива + юнит |
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
-| `packaging/scripts/probe-servers.sh` | проверка отключённых серверов с автооткатом |
+| `packaging/scripts/probe-servers.sh` | ночная проверка: доступность, ping, скорость; автооткат |
 | `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |

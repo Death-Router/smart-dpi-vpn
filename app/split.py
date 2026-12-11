@@ -180,11 +180,53 @@ class SplitMonitor:
             "active": active,
             "active_name": _name(active) if active else None,
             "pool": [
-                {"code": cc, "name": _name(cc)} for cc in pool
+                {"code": cc, "name": _name(cc), **self._quality(cc)} for cc in pool
             ],
             "endpoint": endpoint,
             "handshake_age": handshake_age,
             "transfer": transfer,
+        }
+
+    def _quality(self, cc: str) -> dict:
+        """Последний ночной замер probe-servers: ping/потери/скорость."""
+        raw = self._read_text(self.settings.state_dir / "metrics" / cc)
+        if not raw:
+            return {
+                "alive": None,
+                "checked_at": None,
+                "ping_ms": None,
+                "jitter_ms": None,
+                "loss_pct": None,
+                "down_mbps": None,
+                "method": None,
+            }
+        data: dict[str, str] = {}
+        for line in raw.splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                data[key.strip()] = value.strip()
+
+        def num_float(key: str) -> float | None:
+            try:
+                return float(data[key]) if data.get(key) else None
+            except (KeyError, ValueError):
+                return None
+
+        def num_int(key: str) -> int | None:
+            try:
+                return int(data[key]) if data.get(key) else None
+            except (KeyError, ValueError):
+                return None
+
+        alive = data.get("alive")
+        return {
+            "alive": None if alive is None else alive == "1",
+            "checked_at": num_int("checked_at"),
+            "ping_ms": num_float("ping_ms"),
+            "jitter_ms": num_float("jitter_ms"),
+            "loss_pct": num_float("loss_pct"),
+            "down_mbps": num_float("down_mbps"),
+            "method": data.get("method") or None,
         }
 
     def _tspu(self) -> dict:

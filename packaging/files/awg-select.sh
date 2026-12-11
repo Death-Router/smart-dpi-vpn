@@ -4,6 +4,7 @@
 #   awg-select.sh list        — коды серверов в пуле
 #   awg-select.sh status      — активная страна (код)
 #   awg-select.sh pool        — таблица: ok/fail/состояние
+#   awg-select.sh quality     — последние замеры: ping/джиттер/потери/скорость
 #   awg-select.sh disabled    — отключённые серверы (servers-disabled)
 #   awg-select.sh enable <cc> — вернуть сервер в пул
 #   awg-select.sh disable <cc>— убрать сервер из пула (кроме активного)
@@ -21,6 +22,7 @@ SRV=${AWG_SRV:-/etc/amnezia/amneziawg/servers}
 DIS=${AWG_DIS:-/etc/amnezia/amneziawg/servers-disabled}
 CONF=/etc/amnezia/amneziawg/awg0.conf
 STATE=${AWG_STATE:-/var/lib/amnezia}
+METRICS=${AWG_METRICS:-$STATE/metrics}
 ACTIVE=$STATE/active_server
 BAD_TTL=${BAD_TTL:-3600}
 ND=$(date +%s)
@@ -49,6 +51,19 @@ age() { # $1=файл -> секунды назад или пусто
     t=$(cat "$1" 2>/dev/null) || return 0
     [ -n "$t" ] && echo $((ND - t))
 }
+age_h() { # $1=epoch -> "5м"/"2ч"/"—"
+    local t=$1 d
+    [ -n "${t:-}" ] || { echo "—"; return 0; }
+    d=$((ND - t)); [ "$d" -lt 0 ] && d=0
+    if [ "$d" -lt 60 ]; then echo "${d}с"
+    elif [ "$d" -lt 3600 ]; then echo "$((d / 60))м"
+    elif [ "$d" -lt 86400 ]; then echo "$((d / 3600))ч"
+    else echo "$((d / 86400))д"; fi
+}
+metric() { # $1=cc $2=ключ
+    sed -n "s/^$2=//p" "$METRICS/$1" 2>/dev/null | head -n1
+}
+round1() { awk -v v="$1" 'BEGIN{printf "%.1f", v}' 2>/dev/null || echo "$1"; }
 is_bad() {
     local cc=$1 t n
     t=$(cat "$STATE/fail-$cc" 2>/dev/null || echo "")
@@ -78,6 +93,38 @@ pool)
             "$([ -n "$ok" ] && echo "${ok}с" || echo -)" \
             "$([ -n "$fl" ] && echo "${fl}с" || echo -)" \
             "$state"
+    done
+    exit 0 ;;
+quality)
+    if [ ! -d "$METRICS" ] || [ -z "$(ls -A "$METRICS" 2>/dev/null)" ]; then
+        echo "замеров пока нет — запустите: probe-servers.sh --quality-only"
+        exit 0
+    fi
+    printf "%-8s %-8s %-8s %-6s %-14s %s\n" \
+        "сервер" "ping" "джиттер" "потери" "скорость" "проверено"
+    for cc in $(list_cc); do
+        [ -f "$METRICS/$cc" ] || continue
+        alive=$(metric "$cc" alive)
+        ping=$(metric "$cc" ping_ms)
+        jit=$(metric "$cc" jitter_ms)
+        loss=$(metric "$cc" loss_pct)
+        down=$(metric "$cc" down_mbps)
+        ts=$(metric "$cc" checked_at)
+        if [ "${alive:-1}" = 0 ]; then
+            printf "%-8s %-8s %-8s %-6s %-14s %s\n" \
+                "$cc" "—" "—" "—" "нет ответа" "$(age_h "$ts")"
+            continue
+        fi
+        [ -n "$ping" ] && ping=$(round1 "$ping")
+        [ -n "$jit" ] && jit=$(round1 "$jit")
+        [ -n "$down" ] && down=$(round1 "$down")
+        printf "%-8s %-8s %-8s %-6s %-14s %s\n" \
+            "$cc" \
+            "$([ -n "$ping" ] && echo "${ping}мс" || echo "—")" \
+            "$([ -n "$jit" ] && echo "${jit}мс" || echo "—")" \
+            "$([ -n "$loss" ] && echo "${loss}%" || echo "—")" \
+            "$([ -n "$down" ] && echo "${down}Мбит/с" || echo "—")" \
+            "$(age_h "$ts")"
     done
     exit 0 ;;
 ok)
