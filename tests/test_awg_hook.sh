@@ -107,6 +107,13 @@ set_endpoint 203.0.113.6:3000
 run_up 100.110.223.4
 check 0 "$(ct_count)" "нет старого адреса: flush пропущен"
 
+# 7. CRLF в конфиге: \r не должен попадать в endpoint-full (иначе journal
+#    печатает сообщение как blob)
+sed -i 's/$/\r/' "$T/conf"
+run_up 100.110.223.4
+check "no" "$(case "$(cat "$T/state/endpoint-full")" in *$'\r'*) echo yes;; *) echo no;; esac)" \
+    "CR в Endpoint отброшен"
+
 echo "———"
 echo "PASS=$ok FAIL=$fail"
 [ "$fail" -eq 0 ]

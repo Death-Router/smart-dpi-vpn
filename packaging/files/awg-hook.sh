@@ -22,12 +22,12 @@ mkdir -p "$STATE"
 
 endpoint_full() {
     # host:port как в конфиге — по нему ловим смену сервера на том же хосте
-    awk '$1=="Endpoint"{print $3; exit}' "$CONF" | tr -d '[]'
+    awk '$1=="Endpoint"{print $3; exit}' "$CONF" | tr -d '[]\r\n'
 }
 
 resolve_endpoint() {
     local host
-    host=$(awk '$1=="Endpoint"{print $3}' "$CONF" | cut -d: -f1 | tr -d '[]')
+    host=$(awk '$1=="Endpoint"{print $3}' "$CONF" | cut -d: -f1 | tr -d '[]\r')
     [ -n "$host" ] || return 1
     if [[ $host =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         echo "$host"

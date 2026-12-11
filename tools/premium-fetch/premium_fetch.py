@@ -322,7 +322,7 @@ def cmd_fetch(args) -> int:
     slot = args.slot or str(uuid.uuid4())
     conf, lc = fetch_config(key, args.country, slot)
     out = args.out or f"{args.country}.conf"
-    with open(out, "w") as fh:
+    with open(out, "w", newline="\n") as fh:
         fh.write(conf)
     os.chmod(out, 0o600)
     print(f"{args.country}: {lc.get('hostName')}:{lc.get('port')} -> {out} (слот {slot})")
