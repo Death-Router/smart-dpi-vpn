@@ -199,7 +199,17 @@ EOF
 
     log "серверы"
     install -d -m 700 /etc/amnezia/amneziawg
-
+    # миграция со старого пула: его скрипты и таймеры больше не нужны
+    if ls /etc/amnezia/amneziawg/servers/*.conf >/dev/null 2>&1; then
+        warn "старый пул в /etc/amnezia/amneziawg/servers не используется — перенесите в архив"
+    fi
+    systemctl disable --now vpn-probe.timer premium-refresh.timer 2>/dev/null || true
+    rm -f /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
+          /etc/systemd/system/premium-refresh.service /etc/systemd/system/premium-refresh.timer \
+          /usr/local/sbin/awg-select.sh /usr/local/sbin/probe-servers.sh \
+          /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh
+    rm -f /var/lib/amnezia/ok-* /var/lib/amnezia/fail-*
+    systemctl daemon-reload
     log "systemd"
     mkdir -p /etc/systemd/system/amneziawg.service.d
     install -m 0644 "$F/10-awg-prestart.conf" /etc/systemd/system/amneziawg.service.d/10-awg-prestart.conf
@@ -391,6 +401,7 @@ docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
+
 
 
 

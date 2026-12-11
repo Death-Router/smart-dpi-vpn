@@ -186,6 +186,25 @@ sudo systemctl disable --now vpn-probe.timer premium-refresh.timer 2>/dev/null
 
 После этого выберите страну в панели — `premium-switch.sh` создаст `awg0.conf`.
 
+### Первый запуск на новой машине
+
+Ключ вводится в панели; для переключения нужны **два** `installation_uuid`
+(активный и запасной). Возьмите два свободных/своих uuid из
+`premium_fetch.py account` и создайте файл:
+
+```bash
+sudo install -d -m 700 /var/lib/amnezia/premium
+sudo tee /var/lib/amnezia/premium/router-slots >/dev/null <<'EOF'
+SLOT_A=<uuid-1>
+SLOT_B=<uuid-2>
+ACTIVE=A
+EOF
+sudo chmod 600 /var/lib/amnezia/premium/router-slots
+```
+
+Не используйте uuid телефона/другого устройства: один конфиг — одна машина.
+После этого выберите страну в панели.
+
 ### Проверка
 
 ```bash
@@ -319,6 +338,7 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
+
 
 
 
