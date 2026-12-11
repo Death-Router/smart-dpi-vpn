@@ -4531,16 +4531,11 @@
   }
 
   function setAwgBusy(busy) {
-    for (const id of ["btn-awg-check", "btn-awg-update", "btn-awg-refresh"]) {
+    for (const id of ["btn-awg-check", "btn-awg-update"]) {
       const button = $(id);
       if (button) button.disabled = busy;
     }
   }
-
-  $("btn-awg-refresh").addEventListener("click", async () => {
-    await loadAwgVersions();
-    awgShowInfo("");
-  });
 
   $("btn-awg-check").addEventListener("click", async () => {
     setAwgBusy(true);
@@ -4796,6 +4791,7 @@
 
   loadAwgVersions();
 })();
+
 
 
 
