@@ -4069,8 +4069,8 @@
     }
     if (item.checked_at) {
       const at = new Date(item.checked_at * 1000);
-      parts.push("проверено " + at.toLocaleTimeString("ru-RU", {
-        hour: "2-digit", minute: "2-digit"
+      parts.push("проверено " + at.toLocaleString("ru-RU", {
+        day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"
       }));
     }
     return parts.length ? parts.join(" · ") : "—";
