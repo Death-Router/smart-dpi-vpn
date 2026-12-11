@@ -141,7 +141,8 @@ def request(key: dict, endpoint: str, payload: dict) -> dict:
                 url,
                 json=body,
                 headers={"Content-Type": "application/json", "X-Client-Request-ID": str(uuid.uuid4())},
-                timeout=15,
+                # прямой gateway из РФ обычно молчит: не ждём 15 с, сразу прокси
+                timeout=5 if url == GATEWAY else 15,
             )
         except Exception as exc:  # noqa: BLE001
             last = f"{type(exc).__name__} ({url.split('/')[2]})"
@@ -334,6 +335,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
 
