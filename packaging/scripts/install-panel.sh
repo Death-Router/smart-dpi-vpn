@@ -75,11 +75,58 @@ echo "Панель: $BIND:$PORT  →  $DIR"
 [ "$YES" = 1 ] || { read -r -p "Продолжить? [y/N] " a; case "$a" in y|Y|yes|да|д) ;; *) echo отменено; exit 1 ;; esac; }
 
 # --- пароль ----------------------------------------------------------------
+# Панель отдаёт приоритет auth.json, поэтому:
+#  - без --password переиспользуем действующий пароль из auth.json;
+#  - с --password обновляем и auth.json, иначе панель его проигнорирует.
+DATA_ROOT="${ZAPRET_DATA_ROOT:-/var/lib/zapret2}"
+AUTH_JSON="$DATA_ROOT/managed/auth.json"
+REUSED=0
+EXPLICIT=0
+AUTH_UPDATED=0
+
+if [ -z "$PASSWORD" ] && [ -r "$AUTH_JSON" ]; then
+    PASSWORD=$(python3 - "$AUTH_JSON" "$WEB_USER" <<'PY'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+user = data.get("user")
+if isinstance(user, str) and user.strip() and user.strip() != sys.argv[2]:
+    sys.exit(0)
+password = data.get("password")
+if isinstance(password, str):
+    print(password, end="")
+PY
+)
+    [ -n "$PASSWORD" ] && REUSED=1
+fi
+
 if [ -z "$PASSWORD" ]; then
     PASSWORD=$(head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 12)
     GENERATED=1
 else
     GENERATED=0
+    [ "$REUSED" = 1 ] || EXPLICIT=1
+fi
+
+if [ "$EXPLICIT" = 1 ] && [ -f "$AUTH_JSON" ]; then
+    python3 - "$AUTH_JSON" "$WEB_USER" "$PASSWORD" <<'PY'
+import datetime, json, sys
+path, user, password = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    data = json.load(open(path, encoding="utf-8"))
+except Exception:
+    data = {}
+data["user"] = user
+data["password"] = password
+data["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, ensure_ascii=False, indent=2)
+    fh.write("\n")
+PY
+    chmod 600 "$AUTH_JSON"
+    AUTH_UPDATED=1
 fi
 
 mkdir -p "$DIR/secrets"
@@ -152,10 +199,15 @@ echo
 echo "Готово."
 echo "  URL:      http://$BIND:$PORT"
 echo "  логин:    $WEB_USER"
-if [ "$GENERATED" = 1 ]; then
+if [ "$REUSED" = 1 ]; then
+    echo "  пароль:   (действующий из auth.json, не менялся)"
+elif [ "$AUTH_UPDATED" = 1 ]; then
+    echo "  пароль:   задан вами   (auth.json и $DIR/secrets/web_password)"
+elif [ "$GENERATED" = 1 ]; then
     echo "  пароль:   $PASSWORD   (сохранён в $DIR/secrets/web_password)"
 else
     echo "  пароль:   задан вами   ($DIR/secrets/web_password)"
 fi
+
 
 
