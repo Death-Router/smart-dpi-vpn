@@ -189,14 +189,40 @@ def cmd_account(args) -> int:
         "public_key": new_public_key(),
     })
     if obj.get("_status") != 200:
-        print("gateway:", obj.get("_status"), obj.get("message", ""))
+        if getattr(args, "json", False):
+            print(json.dumps({
+                "ok": False,
+                "status": obj.get("_status"),
+                "message": obj.get("message", ""),
+            }, ensure_ascii=False))
+        else:
+            print("gateway:", obj.get("_status"), obj.get("message", ""))
         return 2
+    slots = [
+        {
+            "uuid": c.get("installation_uuid"),
+            "country": c.get("server_country_code"),
+            "type": c.get("source_type"),
+            "last_downloaded": c.get("last_downloaded", ""),
+            "os_version": c.get("os_version"),
+        }
+        for c in obj.get("issued_configs") or []
+    ]
+    if getattr(args, "json", False):
+        print(json.dumps({
+            "ok": True,
+            "devices": obj.get("active_device_count"),
+            "max_devices": obj.get("max_device_count"),
+            "subscription_end": obj.get("subscription_end_date"),
+            "slots": slots,
+        }, ensure_ascii=False))
+        return 0
     print(f"устройства: {obj.get('active_device_count')}/{obj.get('max_device_count')}")
     print(f"подписка до: {obj.get('subscription_end_date')}")
     print("слоты:")
-    for c in obj.get("issued_configs") or []:
-        print(f"  {c.get('installation_uuid')}  {c.get('server_country_code'):8} "
-              f"{c.get('source_type'):16} {c.get('last_downloaded', '')[:10]}  {c.get('os_version')}")
+    for c in slots:
+        print(f"  {c['uuid']}  {str(c['country']):8} {str(c['type']):16} "
+              f"{c['last_downloaded'][:10]}  {c['os_version']}")
     return 0
 
 
@@ -283,6 +309,7 @@ def main() -> int:
 
     p = sub.add_parser("account", help="лимит устройств и выданные конфиги")
     p.add_argument("--uuid")
+    p.add_argument("--json", action="store_true", help="машиночитаемый вывод")
     p.set_defaults(func=cmd_account)
 
     p = sub.add_parser("fetch", help="получить конфиг страны")
@@ -307,5 +334,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 

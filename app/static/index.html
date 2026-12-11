@@ -101,6 +101,19 @@
   </section>
 
   <section class="panel" id="panel-split">
+    <section class="premium-card">
+      <div class="premium-head">
+        <h2>Amnezia Premium</h2>
+        <span class="hint" id="premium-status">—</span>
+        <button class="btn small" id="btn-premium-check">Проверить</button>
+      </div>
+      <div class="premium-row">
+        <input type="password" id="premium-key" placeholder="vpn://…" autocomplete="off" spellcheck="false" />
+        <button class="btn small apply" id="btn-premium-save">Сохранить и проверить</button>
+      </div>
+      <div class="hint" id="premium-info"></div>
+      <div class="premium-slots" id="premium-slots" hidden></div>
+    </section>
     <div class="toolbar split-toolbar">
       <button class="btn small toolbar-tab active" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>

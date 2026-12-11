@@ -4414,6 +4414,10 @@
   showTab = function (name) {
     origShowTab(name);
     if (name === "split") {
+      if (!premiumLoaded) {
+        premiumLoaded = true;
+        loadPremium();
+      }
       if (!splitLoaded) {
         splitLoaded = true;
         loadSplit();
@@ -4572,6 +4576,118 @@
     }
   });
 
+// --- Amnezia Premium: ключ и слоты -------------------------------------
+
+  let premiumLoaded = false;
+
+  function premiumSetInfo(text) {
+    $("premium-info").textContent = text || "";
+  }
+
+  function premiumStatusText(data) {
+    if (!data.configured) return "ключ не задан";
+    const account = data.account;
+    const bits = ["ключ сохранён"];
+    if (account) {
+      bits.push((account.devices ?? "?") + "/" + (account.max_devices ?? "?") + " слотов");
+      if (account.subscription_end) {
+        bits.push("до " + account.subscription_end.slice(0, 10));
+      }
+    }
+    return bits.join(" · ");
+  }
+
+  function renderPremium(account) {
+    const box = $("premium-slots");
+    box.replaceChildren();
+    const slots = (account && account.slots) || [];
+    if (!slots.length) {
+      box.hidden = true;
+      return;
+    }
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const title of ["страна", "тип", "выдан", "uuid"]) {
+      const th = document.createElement("th");
+      th.textContent = title;
+      head.append(th);
+    }
+    table.append(head);
+    for (const slot of slots) {
+      const tr = document.createElement("tr");
+      const values = [
+        slot.country || "—",
+        slot.type === "country_config" ? "native" : "gateway",
+        (slot.last_downloaded || "").slice(0, 10),
+        (slot.uuid || "").slice(0, 8),
+      ];
+      for (const value of values) {
+        const td = document.createElement("td");
+        td.textContent = value;
+        tr.append(td);
+      }
+      table.append(tr);
+    }
+    box.append(table);
+    box.hidden = false;
+  }
+
+  async function loadPremium(refresh = false) {
+    try {
+      const data = await api("/api/premium/status" + (refresh ? "?refresh=true" : ""));
+      $("premium-status").textContent = premiumStatusText(data);
+      renderPremium(data.account);
+      if (data.error) {
+        premiumSetInfo("ошибка: " + data.error);
+      } else if (!data.configured) {
+        premiumSetInfo("вставьте ключ vpn:// из backup AmneziaVPN");
+      } else {
+        premiumSetInfo("");
+      }
+    } catch (error) {
+      $("premium-status").textContent = "недоступно";
+      premiumSetInfo("ошибка: " + error.message);
+    }
+  }
+
+  $("btn-premium-save").addEventListener("click", async () => {
+    const key = $("premium-key").value.trim();
+    if (!key) {
+      premiumSetInfo("вставьте ключ vpn://");
+      return;
+    }
+    $("btn-premium-save").disabled = true;
+    premiumSetInfo("проверяю ключ через gateway…");
+    try {
+      const data = await api("/api/premium/key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
+      });
+      $("premium-key").value = "";
+      $("premium-status").textContent = premiumStatusText({
+        configured: true,
+        account: data.account,
+      });
+      renderPremium(data.account);
+      premiumSetInfo("ключ сохранён и проверен");
+      log("Amnezia Premium: ключ сохранён", "ok");
+    } catch (error) {
+      premiumSetInfo("ошибка: " + error.message);
+    } finally {
+      $("btn-premium-save").disabled = false;
+    }
+  });
+
+  $("btn-premium-check").addEventListener("click", async () => {
+    $("btn-premium-check").disabled = true;
+    premiumSetInfo("запрашиваю gateway…");
+    await loadPremium(true);
+    premiumSetInfo("проверено");
+    $("btn-premium-check").disabled = false;
+  });
+
   loadAwgVersions();
 })();
+
 

@@ -66,6 +66,7 @@ from app.lists import (
     save_list,
     validate_content,
 )
+from app.premium import PremiumError, PremiumManager
 from app.presets import (
     DATA_ROOT,
     MAX_PRESET_BYTES,
@@ -146,6 +147,7 @@ config_store = ConfigStore(CONFIG_PATH)
 dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
 awg_updater = AwgUpdater(control)
+premium = PremiumManager(control, HOST_ROOT)
 
 
 class ConfigPayload(BaseModel):
@@ -185,6 +187,10 @@ class UpdatePayload(BaseModel):
     tag: str | None = None
     force: bool = False
     confirm: str = ""
+
+
+class PremiumKeyPayload(BaseModel):
+    key: str
 
 
 class AwgUpdatePayload(BaseModel):
@@ -608,6 +614,28 @@ def awg_update_check() -> dict:
     try:
         return awg_check(control)
     except AwgUpdateError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/premium/status")
+def premium_status(refresh: bool = False) -> dict:
+    return premium.status(refresh=refresh)
+
+
+@app.post("/api/premium/key")
+def premium_save(payload: PremiumKeyPayload) -> dict:
+    try:
+        account = premium.save_key(payload.key)
+    except PremiumError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "account": account}
+
+
+@app.post("/api/premium/check")
+def premium_check() -> dict:
+    try:
+        return {"ok": True, "account": premium.account(refresh=True)}
+    except PremiumError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
@@ -1567,6 +1595,8 @@ def backups_data_restore(payload: BackupDataRestorePayload) -> dict:
         "safety": safety,
         "status": status,
     }
+
+
 
 
 

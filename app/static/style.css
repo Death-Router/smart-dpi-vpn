@@ -1129,3 +1129,36 @@
     color: var(--muted);
     white-space: pre-wrap;
   }
+
+  /* Amnezia Premium: ключ и слоты */
+  .premium-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .premium-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .premium-head h2 { margin: 0; font-size: 14px; }
+  .premium-head .hint { margin-left: auto; }
+  .premium-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .premium-row input {
+    flex: 1 1 320px;
+    min-width: 220px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--text);
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  .premium-row input:focus { outline: 1px solid var(--blue); border-color: var(--blue); }
+  .premium-slots { margin-top: 10px; overflow-x: auto; }
+  .premium-slots table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .premium-slots th, .premium-slots td {
+    text-align: left;
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .premium-slots th { color: var(--muted); font-weight: 600; }
