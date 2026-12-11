@@ -10,6 +10,8 @@ import os
 import re
 from pathlib import Path
 
+from app.countries import ru_name
+
 _CC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 SWITCH = "/usr/local/sbin/premium-switch.sh"
 
@@ -100,13 +102,15 @@ class ServersManager:
             state = statuses.get(code) or {}
             servers.append({
                 "code": code,
-                "name": item.get("name") or code,
+                "name": ru_name(code, item.get("name") or code),
+                "name_en": item.get("name") or code,
                 "protocols": item.get("protocols") or [],
                 "status": state.get("state") or "unknown",
                 "checked_at": state.get("at"),
                 "favorite": code in favorites,
                 "active": code == active,
             })
+        servers.sort(key=lambda item: item["name"].casefold())
         return {
             "active": active,
             "servers": servers,
@@ -133,3 +137,4 @@ class ServersManager:
             detail = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), "")
             raise ServersError(detail or f"переключение завершилось с кодом {proc.returncode}")
         return {"ok": True, "active": self.active() or cc, "message": out.splitlines()[-1] if out else cc}
+

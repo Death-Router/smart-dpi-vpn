@@ -9,8 +9,8 @@ class FakePremium:
     def account(self):
         return {
             "countries": [
-                {"code": "at", "name": "Австрия", "protocols": ["awg"]},
-                {"code": "fr", "name": "Франция", "protocols": ["awg"]},
+                {"code": "at", "name": "Austria", "protocols": ["awg"]},
+                {"code": "fr", "name": "France", "protocols": ["awg"]},
             ]
         }
 
@@ -34,6 +34,7 @@ def test_list_empty_state(tmp_path):
     data = manager(tmp_path).list_servers()
     assert data["active"] is None
     assert [s["code"] for s in data["servers"]] == ["at", "fr"]
+    assert [s["name"] for s in data["servers"]] == ["Австрия", "Франция"]
     assert all(s["status"] == "unknown" for s in data["servers"])
 
 
@@ -92,3 +93,4 @@ def test_premium_error_in_list(tmp_path):
     data = mgr.list_servers()
     assert data["servers"] == []
     assert "нет ключа" in data["error"]
+

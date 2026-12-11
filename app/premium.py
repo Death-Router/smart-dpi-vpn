@@ -14,6 +14,8 @@ import threading
 import time
 from pathlib import Path
 
+from app.countries import ru_name
+
 _KEY_RE = re.compile(r"^vpn://[A-Za-z0-9_\-+/=]+$")
 _MAX_KEY = 8192
 TOOL = "/usr/local/sbin/premium_fetch.py"
@@ -62,7 +64,10 @@ class PremiumManager:
             "max_devices": data.get("max_devices"),
             "subscription_end": data.get("subscription_end"),
             "slots": data.get("slots") or [],
-            "countries": data.get("countries") or [],
+            "countries": [
+                {**item, "name": ru_name(item.get("code") or "", item.get("name") or "")}
+                for item in (data.get("countries") or [])
+            ],
         }
 
     def account(self, refresh: bool = False) -> dict:
@@ -118,5 +123,6 @@ class PremiumManager:
         except PremiumError as exc:
             payload["error"] = str(exc)
         return payload
+
 
 
