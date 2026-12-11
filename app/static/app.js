@@ -3587,9 +3587,10 @@
       $("web-version").textContent = data.web_version
         ? "v" + data.web_version + revSuffix
         : "—";
-      $("footer-version").textContent = data.web_version
-        ? "v" + data.web_version + revSuffix
-        : "";
+      const footer = $("footer-version");
+      if (footer) {
+        footer.textContent = data.web_version ? "v" + data.web_version + revSuffix : "";
+      }
       if (data.user && $("password-user")) {
         $("password-user").textContent = data.user;
       }
@@ -4791,6 +4792,7 @@
 
   loadAwgVersions();
 })();
+
 
 
 
