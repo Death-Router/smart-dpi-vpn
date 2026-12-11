@@ -3898,6 +3898,13 @@
     // --- Панель статуса служб ----------------------------------------------
 
   let servicesLoaded = false;
+  // Открытый <select> стран нельзя трогать: любое перемещение/пересборка
+  // его узла или родителя закрывает native-dropdown. Поэтому:
+  //  - список служб пересобирается только при реальном изменении состояния;
+  //  - если он изменился, пока список открыт, пересборка ждёт закрытия.
+  let splitSelectOpen = false;
+  let servicesGroupsSig = "";
+  let pendingServicesData = null;
 
   async function loadServices() {
     try {
@@ -3910,49 +3917,71 @@
     }
   }
 
+  function servicesSignature(data) {
+    // Состав и состояние строк, без меток времени «обновлено …».
+    return JSON.stringify((data.groups || []).map((group) => ({
+      name: group.name,
+      items: (group.items || []).map((item) => [
+        item.unit, item.state, item.state_label, item.label, item.desc,
+        (item.actions || []).join(","),
+      ]),
+    })));
+  }
+
   function renderServices(data) {
     const box = $("services-groups");
-    // Кнопки обновления переживают перерисовку в скрытом «якоре».
-    const holder = $("update-holder");
-    if (holder && $("update-controls")) holder.append($("update-controls"));
-    const metaHolder = $("split-meta-holder");
-    if (metaHolder && $("split-meta")) metaHolder.append($("split-meta"));
-    box.textContent = "";
-    for (const group of data.groups) {
-      const g = document.createElement("div");
-      g.className = "svc-group";
-      const h = document.createElement("h3");
-      h.textContent = group.name;
-      g.append(h);
-      for (const item of group.items) {
-        g.append(renderServiceRow(item));
+    const sig = servicesSignature(data);
+    const meta = $("split-meta");
+    const unchanged = sig === servicesGroupsSig && meta && box.contains(meta);
+    if (unchanged) {
+      // Состояние служб то же — DOM не трогаем: любое перемещение узлов
+      // (в т.ч. перенос split-meta) закрывает открытый список стран.
+    } else if (splitSelectOpen) {
+      // Список стран открыт: пересборку отложим до его закрытия.
+      pendingServicesData = data;
+    } else {
+      servicesGroupsSig = sig;
+      // Кнопки обновления переживают перерисовку в скрытом «якоре».
+      const holder = $("update-holder");
+      if (holder && $("update-controls")) holder.append($("update-controls"));
+      const metaHolder = $("split-meta-holder");
+      if (metaHolder && meta) metaHolder.append(meta);
+      box.textContent = "";
+      for (const group of data.groups) {
+        const g = document.createElement("div");
+        g.className = "svc-group";
+        const h = document.createElement("h3");
+        h.textContent = group.name;
+        g.append(h);
+        for (const item of group.items) {
+          g.append(renderServiceRow(item));
+        }
+        box.append(g);
       }
-      box.append(g);
-    }
 
-    // Кнопки обновления zapret2 — отдельной строкой под статусом zapret2.
-    const zapretRow = document.getElementById("svc-zapret2");
-    const updateControls = $("update-controls");
-    if (zapretRow && updateControls) {
-      let host = document.getElementById("svc-update-row");
-      if (!host) {
-        host = document.createElement("div");
-        host.id = "svc-update-row";
-        host.className = "svc-update-row";
+      // Кнопки обновления zapret2 — отдельной строкой под статусом zapret2.
+      const zapretRow = document.getElementById("svc-zapret2");
+      const updateControls = $("update-controls");
+      if (zapretRow && updateControls) {
+        let host = document.getElementById("svc-update-row");
+        if (!host) {
+          host = document.createElement("div");
+          host.id = "svc-update-row";
+          host.className = "svc-update-row";
+        }
+        host.append(updateControls);
+        zapretRow.after(host);
       }
-      host.append(updateControls);
-      zapretRow.after(host);
-    }
 
-    // Блок «Страна / Endpoint / Трафик» — в колонку Smart VPN.
-    const splitMeta = $("split-meta");
-    if (splitMeta) {
-      const smartGroup = [...box.querySelectorAll(".svc-group")].find(
-        (g) => g.querySelector("h3") && g.querySelector("h3").textContent === "Smart VPN"
-      );
-      if (smartGroup) {
-        splitMeta.hidden = false;
-        smartGroup.append(splitMeta);
+      // Блок «Страна / Качество / Endpoint / Трафик» — в колонку Smart VPN.
+      if (meta) {
+        const smartGroup = [...box.querySelectorAll(".svc-group")].find(
+          (g) => g.querySelector("h3") && g.querySelector("h3").textContent === "Smart VPN"
+        );
+        if (smartGroup) {
+          meta.hidden = false;
+          smartGroup.append(meta);
+        }
       }
     }
 
@@ -4046,7 +4075,6 @@
   let splitLogTimer = null;
   let splitCheckBusy = false;
   let splitActiveCode = null;
-  let splitSelectOpen = false;
 
   function fmtBytes(n) {
     if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GiB";
@@ -4343,16 +4371,29 @@
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   $("split-server").addEventListener("change", splitSwitch);
   const splitSelect = $("split-server");
+  function flushPendingServices() {
+    if (!pendingServicesData) return;
+    const data = pendingServicesData;
+    pendingServicesData = null;
+    renderServices(data);
+  }
   splitSelect.addEventListener("mousedown", () => { splitSelectOpen = true; });
   splitSelect.addEventListener("keydown", (event) => {
     if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(event.key)) {
       splitSelectOpen = true;
     } else if (event.key === "Escape") {
       splitSelectOpen = false;
+      flushPendingServices();
     }
   });
-  splitSelect.addEventListener("change", () => { splitSelectOpen = false; });
-  splitSelect.addEventListener("blur", () => { splitSelectOpen = false; });
+  splitSelect.addEventListener("change", () => {
+    splitSelectOpen = false;
+    flushPendingServices();
+  });
+  splitSelect.addEventListener("blur", () => {
+    splitSelectOpen = false;
+    flushPendingServices();
+  });
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
   const origShowTab = showTab;
