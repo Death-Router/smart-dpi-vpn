@@ -59,15 +59,17 @@ class PremiumManager:
         if proc.returncode != 0 or not data.get("ok"):
             message = str(data.get("message") or data.get("status") or "").strip()
             raise PremiumError(message or "gateway отклонил ключ")
+        countries = [
+            {**item, "name": ru_name(item.get("code") or "", item.get("name") or "")}
+            for item in (data.get("countries") or [])
+        ]
+        countries.sort(key=lambda item: item["name"].casefold())
         return {
             "devices": data.get("devices"),
             "max_devices": data.get("max_devices"),
             "subscription_end": data.get("subscription_end"),
             "slots": data.get("slots") or [],
-            "countries": [
-                {**item, "name": ru_name(item.get("code") or "", item.get("name") or "")}
-                for item in (data.get("countries") or [])
-            ],
+            "countries": countries,
         }
 
     def account(self, refresh: bool = False) -> dict:
@@ -123,6 +125,7 @@ class PremiumManager:
         except PremiumError as exc:
             payload["error"] = str(exc)
         return payload
+
 
 
 
