@@ -4,4 +4,7 @@ After=network-online.target dnsmasq.service amneziawg.service
 
 [Service]
 Type=oneshot
+# failover может перевыпускать конфиг и пробовать несколько стран
+TimeoutStartSec=600
 ExecStart=/usr/local/sbin/vpn-smart.sh
+

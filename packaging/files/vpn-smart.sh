@@ -113,7 +113,17 @@ if [ "$gw_dead" = 0 ]; then
             echo 0 > "$ST/health_fails"
             echo $((now + 300)) > "$ST/cooldown_until"
             rf=$(cat "$ST/rot_fails" 2>/dev/null || echo 0)
-            if [ "$rf" -ge 1 ] && [ -x /usr/local/sbin/awg-select.sh ] \
+            if [ -x /usr/local/sbin/premium-failover.sh ]; then
+                out=$(/usr/local/sbin/premium-failover.sh 2>&1)
+                rc=$?
+                if [ "$rc" -eq 0 ]; then
+                    echo 0 > "$ST/rot_fails"
+                    logger -t smart-vpn "туннель down повторно — failover: $(printf '%s' "$out" | tail -n 1)"
+                else
+                    echo $((rf + 1)) > "$ST/rot_fails"
+                    logger -t smart-vpn "туннель down — failover не удался: $(printf '%s' "$out" | tail -n 1)"
+                fi
+            elif [ "$rf" -ge 1 ] && [ -x /usr/local/sbin/awg-select.sh ] \
                && ls /etc/amnezia/amneziawg/servers/*.conf >/dev/null 2>&1; then
                 out=$(/usr/local/sbin/awg-select.sh next 2>&1)
                 # быстрая проверка после переключения: до 2 доборов
@@ -361,3 +371,4 @@ if [ $(( ${n:-0} + ${nb:-0} )) -gt "$TSPU_MAX" ]; then
 fi
 
 exit 0
+

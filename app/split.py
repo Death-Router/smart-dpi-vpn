@@ -142,7 +142,11 @@ class SplitMonitor:
 
     def _tunnel_info(self) -> dict:
         st = self.settings
-        active = (self._read_text(st.state_dir / "active_server") or "").strip() or None
+        # app-like режим: активная страна живёт в состоянии premium-switch;
+        # active_server оставлен как fallback для старого пула.
+        active = (self._read_text(st.state_dir / "premium" / "active_country") or "").strip() or None
+        if not active:
+            active = (self._read_text(st.state_dir / "active_server") or "").strip() or None
         try:
             pool = sorted(f.stem for f in st.servers_dir.glob("*.conf"))
         except OSError:
@@ -439,3 +443,5 @@ def _backup_and_write(path: Path, text: str) -> None:
         atomic_write_bytes(path, text.encode("utf-8"), mode=0o644)
     except OSError as exc:
         raise SplitError(f"Не удалось записать {path}: {exc}") from exc
+
+

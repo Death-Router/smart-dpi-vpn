@@ -386,7 +386,7 @@ do_check() {
     ck "amneziawg enabled"        'systemctl is-enabled --quiet amneziawg'
     ck "zapret2 enabled"          '! systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service" || systemctl is-enabled --quiet zapret2'
     ck "timer smart-vpn"          'systemctl is-active --quiet vpn-smart.timer'
-    ck "timer maintenance"        'systemctl is-active --quiet vpn-probe.timer'
+    ck "premium: 2 слота"         '[ ! -s /etc/amnezia/premium/activation.key ] || grep -q "^SLOT_B=" /var/lib/amnezia/premium/router-slots'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     ck "нет прямых потоков Telegram" '[ -z "$(conntrack -L 2>/dev/null | grep -E "dst=(149\.154\.|91\.108\.)" | grep -v "dst=100\.")" ]'
     echo "———"
@@ -409,3 +409,4 @@ docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
+
