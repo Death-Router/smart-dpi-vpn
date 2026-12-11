@@ -21,6 +21,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 import uuid
 import zlib
@@ -181,13 +182,29 @@ def new_public_key() -> str:
     return b64(priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
 
 
+def public_key_from_conf(path: str) -> str | None:
+    """Публичный ключ устройства из существующего awg-конфига."""
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return None
+    match = re.search(r"(?m)^PrivateKey\s*=\s*(\S+)", text)
+    if not match:
+        return None
+    try:
+        priv = x25519.X25519PrivateKey.from_private_bytes(base64.b64decode(match.group(1)))
+    except Exception:  # noqa: BLE001
+        return None
+    return b64(priv.public_key().public_bytes(serialization.Encoding.Raw,
+                                              serialization.PublicFormat.Raw))
+
+
 def cmd_account(args) -> int:
     key = load_activation(args.key)
     obj = request(key, "account_info", {
         **base_payload(key, args.uuid or str(uuid.uuid4())),
         "cli_version": "5.0.3.0",
         "subscription_status": "active",
-        "public_key": new_public_key(),
     })
     if obj.get("_status") != 200:
         if getattr(args, "json", False):
@@ -360,6 +377,9 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+
 
 
 
