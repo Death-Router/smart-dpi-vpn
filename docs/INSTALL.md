@@ -411,6 +411,10 @@ sudo packaging/install.sh install      # роутерная часть, идем
 sudo packaging/scripts/install-panel.sh --yes   # пересборка панели
 ```
 
+Панель собирается с `--network host`: на части стендов DNS внутри
+build-контейнера не работает, и `pip install` падает. Переопределить:
+`--build-network bridge` или `BUILD_NETWORK=` (пусто — без `--network`).
+
 ## 10. Удаление
 
 ```bash
@@ -432,6 +436,7 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | LAN-клиенты не ходят через VPN, masq-счётчик 0 | правило LAN→awg0 в **основной** FORWARD (`ensure-main-forward.sh`) |
 | `nozapret` пуст после перезагрузки/reload | в `/etc/nftables.conf` не должно быть `flush ruleset`; установщик добавляет `zapret2` → `After=nftables.service` |
 | после `systemctl reload nftables` растут правила `awg_split` | на nft >= 1.0.7 установщик ставит `destroy table` (идемпотентно); на старом nft — `sudo awg-split-reload.sh` |
+| после `systemctl restart docker` пропали метки, Telegram пошёл напрямую | Docker пересоздаёт свои цепочки; drop-in `docker.service.d/20-awg-split.conf` возвращает `awg_split` и FORWARD после старта; вручную — `awg-split-reload.sh` + `ensure-main-forward.sh` |
 | `nozapret` пуст после рестарта zapret2 | это норма для nft-бэкенда (`create_ipset` c `no-update` выходит, если сет есть) — `zapret2-excludes.sh` в `ExecStartPost` наполняет его сам; проверить: `nft list set inet zapret2 nozapret` |
 | панель не открывается | `docker ps`; `docker logs smart-dpi-vpn`; порт в `/opt/smart-dpi-vpn/.env` |
 | панель healthy, но с LAN «страница недоступна» | порт не пропущен в `INPUT` при `policy drop`: `ss -lntp \| grep 8090`; `nft list chain ip filter INPUT`; `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8090/` |
@@ -453,4 +458,5 @@ sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 | `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
+
 

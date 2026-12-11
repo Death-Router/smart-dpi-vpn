@@ -213,6 +213,13 @@ EOF
     log "systemd"
     mkdir -p /etc/systemd/system/amneziawg.service.d
     install -m 0644 "$F/10-awg-prestart.conf" /etc/systemd/system/amneziawg.service.d/10-awg-prestart.conf
+    # Docker при restart пересоздаёт свои цепочки и может снести наши метки —
+    # после старта возвращаем таблицу awg_split и правила LAN↔awg0.
+    if systemctl list-unit-files 2>/dev/null | grep -q "^docker.service"; then
+        mkdir -p /etc/systemd/system/docker.service.d
+        printf '[Service]\nExecStartPost=/usr/local/sbin/awg-split-reload.sh\nExecStartPost=/usr/local/sbin/ensure-main-forward.sh\n' \
+            > /etc/systemd/system/docker.service.d/20-awg-split.conf
+    fi
     systemctl daemon-reload
     # без enabled nftables awg_split не загрузится после ребута
     systemctl enable nftables >/dev/null 2>&1 || \
@@ -298,6 +305,7 @@ do_uninstall() {
           /etc/systemd/system/amneziawg.service
     rm -rf /etc/systemd/system/amneziawg.service.d
     rm -rf /etc/systemd/system/zapret2.service.d
+    rm -f /etc/systemd/system/docker.service.d/20-awg-split.conf
     rm -f /etc/amnezia/hopeless.txt
     rm -f "$ENV_DST"
     rm -rf /run/amnezia-smart
@@ -401,4 +409,5 @@ docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
+
 

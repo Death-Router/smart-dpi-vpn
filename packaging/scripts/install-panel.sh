@@ -11,6 +11,7 @@
 #   --port N          порт (по умолчанию 8090)
 #   --user NAME       логин (по умолчанию admin)
 #   --password PASS    пароль (по умолчанию генерируется)
+#   --build-network N  сеть docker build (по умолчанию host; "" — без --network)
 #   --yes             без подтверждений
 set -u
 DIR=/opt/smart-dpi-vpn
@@ -22,6 +23,7 @@ SOURCE=""
 IMAGE_TAR=""
 YES=0
 IMAGE=smart-dpi-vpn:latest
+BUILD_NETWORK=${BUILD_NETWORK:-host}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 DEFAULT_SOURCE=$(cd "$SCRIPT_DIR/../.." && pwd)
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
         --port) PORT="$2"; shift ;;
         --user) WEB_USER="$2"; shift ;;
         --password) PASSWORD="$2"; shift ;;
+        --build-network) BUILD_NETWORK="$2"; shift ;;
         --yes|-y) YES=1 ;;
         -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "неизвестный аргумент: $1"; exit 1 ;;
@@ -127,7 +130,9 @@ if [ -n "$IMAGE_TAR" ]; then
 else
     [ -f "$SOURCE/Dockerfile" ] || { echo "в $SOURCE нет Dockerfile"; exit 1; }
     echo "собираем образ…"
-    docker build --build-arg "APP_REVISION=${APP_REVISION:-$(git -C "$SOURCE" rev-parse --short HEAD 2>/dev/null || echo unknown)}" -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
+    build_args=(--build-arg "APP_REVISION=${APP_REVISION:-$(git -C "$SOURCE" rev-parse --short HEAD 2>/dev/null || echo unknown)}")
+    [ -n "$BUILD_NETWORK" ] && build_args+=(--network "$BUILD_NETWORK")
+    docker build "${build_args[@]}" -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
 fi
 
 # --- запуск ----------------------------------------------------------------
@@ -152,4 +157,5 @@ if [ "$GENERATED" = 1 ]; then
 else
     echo "  пароль:   задан вами   ($DIR/secrets/web_password)"
 fi
+
 

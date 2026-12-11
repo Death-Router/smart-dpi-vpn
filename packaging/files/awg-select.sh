@@ -190,6 +190,13 @@ next)
     cc=$chosen
     ;;
 *)
+    # Защита от «молчаливого» fallback: если в этой копии нет ветки для
+    # известной команды (старый скрипт), не трактуем её как имя страны.
+    case "${1:-}" in
+        quality|list|status|pool|disabled|ok|fail|next|enable|disable)
+            echo "команда '$1' не поддерживается этой версией awg-select.sh" >&2
+            exit 2 ;;
+    esac
     cc="${1:-}"
     [ -n "$cc" ] || { echo "укажите страну"; exit 1; }
     [ -f "$SRV/$cc.conf" ] || { echo "нет $SRV/$cc.conf"; echo "пул:"; list_cc; exit 1; }
@@ -202,3 +209,4 @@ install -m 0600 "$SRV/$cc.conf" "$CONF"
 # смену адреса туннеля и сброс conntrack на прежний адрес делает awg-hook (PostUp)
 systemctl restart amneziawg
 echo "$cc ($(grep -m1 "^Endpoint" "$CONF" | awk "{print \$3}"))"
+
