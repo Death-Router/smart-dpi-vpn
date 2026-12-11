@@ -1174,3 +1174,37 @@
     color: var(--muted);
   }
   .premium-country.slot { border-color: var(--green); color: var(--green); }
+
+  /* Серверы Amnezia Premium */
+  .servers-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 52vh; overflow: auto; }
+  .server-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+  }
+  .server-row:hover { border-color: var(--blue); }
+  .server-row.active { border-color: var(--green); }
+  .server-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
+  .server-row.down .server-dot { background: var(--red); }
+  .server-name { flex: 1; }
+  .server-code { color: var(--muted); font-size: 11px; }
+  .server-star { color: var(--muted); font-size: 15px; padding: 0 2px; }
+  .server-star.on { color: var(--amber); }
+  #servers-search {
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--text);
+    font: inherit;
+    min-width: 180px;
+  }

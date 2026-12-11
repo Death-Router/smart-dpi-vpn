@@ -95,6 +95,7 @@ from app.presets import (
 from app.presets import (
     set_active as set_active_preset,
 )
+from app.servers import ServersError, ServersManager
 from app.services import ServicesError, ServicesMonitor
 from app.split import Settings as SplitSettings
 from app.split import SplitError, SplitMonitor
@@ -148,6 +149,7 @@ dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
 awg_updater = AwgUpdater(control)
 premium = PremiumManager(control, HOST_ROOT)
+servers = ServersManager(control, premium, HOST_ROOT)
 
 
 class ConfigPayload(BaseModel):
@@ -187,6 +189,15 @@ class UpdatePayload(BaseModel):
     tag: str | None = None
     force: bool = False
     confirm: str = ""
+
+
+class ServerPayload(BaseModel):
+    cc: str
+
+
+class FavoritePayload(BaseModel):
+    cc: str
+    favorite: bool = True
 
 
 class PremiumKeyPayload(BaseModel):
@@ -615,6 +626,27 @@ def awg_update_check() -> dict:
         return awg_check(control)
     except AwgUpdateError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/servers")
+def servers_list() -> dict:
+    return servers.list_servers()
+
+
+@app.post("/api/servers/connect")
+def servers_connect(payload: ServerPayload) -> dict:
+    try:
+        return servers.connect(payload.cc)
+    except ServersError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/servers/favorite")
+def servers_favorite(payload: FavoritePayload) -> dict:
+    try:
+        return servers.set_favorite(payload.cc, payload.favorite)
+    except ServersError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/premium/status")
@@ -1595,6 +1627,7 @@ def backups_data_restore(payload: BackupDataRestorePayload) -> dict:
         "safety": safety,
         "status": status,
     }
+
 
 
 

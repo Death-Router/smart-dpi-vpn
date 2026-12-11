@@ -4178,12 +4178,7 @@
       ? fmtBytes(t.transfer[0]) + " ↓ / " + fmtBytes(t.transfer[1]) + " ↑"
       : "—");
     $("split-tunnel").textContent = t.endpoint || "—";
-    const activePool = t.pool.find((item) => item.code === t.active);
-    setText("split-quality", fmtQuality(activePool));
-
-    const select = $("split-server");
-    splitActiveCode = t.active;
-    syncServerOptions(select, t.pool, t.active);
+    setText("split-active-country", t.active_name || t.active || "—");
 
     const tspu = data.tspu;
     const list = $("split-tspu-list");
@@ -4339,6 +4334,7 @@
       panel.classList.toggle("active", panel.id === "sv-panel-" + name);
     });
     if (name === "tspu") loadSplit();
+    if (name === "servers") loadServers();
     if (name === "hopeless") loadHopelessText();
     if (name === "check") splitCheck();
     if (name === "log") loadSplitLog();
@@ -4383,31 +4379,112 @@
     else showSplitView(splitView);
   });
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
-  $("split-server").addEventListener("change", splitSwitch);
-  const splitSelect = $("split-server");
-  function flushPendingServices() {
-    if (!pendingServicesData) return;
-    const data = pendingServicesData;
-    pendingServicesData = null;
-    renderServices(data);
+  // --- Серверы Amnezia Premium -------------------------------------------
+
+  let serversData = null;
+  let serversBusy = false;
+
+  function serversInfo(text) {
+    const el = $("servers-info");
+    if (el) el.textContent = text || "";
   }
-  splitSelect.addEventListener("mousedown", () => { splitSelectOpen = true; });
-  splitSelect.addEventListener("keydown", (event) => {
-    if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(event.key)) {
-      splitSelectOpen = true;
-    } else if (event.key === "Escape") {
-      splitSelectOpen = false;
-      flushPendingServices();
+
+  function renderServers() {
+    const box = $("servers-list");
+    if (!box) return;
+    box.replaceChildren();
+    const data = serversData || { servers: [] };
+    const query = ($("servers-search").value || "").trim().toLowerCase();
+    const all = data.servers || [];
+    const items = query
+      ? all.filter((item) => (item.name || "").toLowerCase().includes(query) ||
+          (item.code || "").includes(query))
+      : all;
+    $("servers-count").textContent = all.length ? "(" + items.length + " из " + all.length + ")" : "";
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = data.error ? "список недоступен" : "ничего не найдено";
+      box.append(empty);
+      return;
     }
-  });
-  splitSelect.addEventListener("change", () => {
-    splitSelectOpen = false;
-    flushPendingServices();
-  });
-  splitSelect.addEventListener("blur", () => {
-    splitSelectOpen = false;
-    flushPendingServices();
-  });
+    for (const server of items) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "server-row" + (server.active ? " active" : "") +
+        (server.status === "fail" ? " down" : "");
+      const dot = document.createElement("span");
+      dot.className = "server-dot";
+      const name = document.createElement("span");
+      name.className = "server-name";
+      name.textContent = server.name || server.code;
+      const code = document.createElement("span");
+      code.className = "server-code mono";
+      code.textContent = server.code;
+      const star = document.createElement("span");
+      star.className = "server-star" + (server.favorite ? " on" : "");
+      star.textContent = server.favorite ? "★" : "☆";
+      star.title = "в избранное";
+      star.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleFavorite(server.code, !server.favorite);
+      });
+      row.append(dot, name, code, star);
+      row.addEventListener("click", () => connectServer(server));
+      box.append(row);
+    }
+  }
+
+  async function loadServers() {
+    serversInfo("обновляю…");
+    try {
+      serversData = await api("/api/servers");
+      renderServers();
+      serversInfo(serversData.error ? "ошибка: " + serversData.error
+        : "обновлено " + new Date().toLocaleTimeString("ru-RU"));
+    } catch (error) {
+      serversInfo("ошибка: " + error.message);
+    }
+  }
+
+  async function connectServer(server) {
+    if (serversBusy || server.active) return;
+    serversBusy = true;
+    serversInfo("переключаю на " + server.name + "… проверка до ~40 с");
+    try {
+      const data = await api("/api/servers/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cc: server.code }),
+      });
+      showToast("VPN: " + data.message, "ok");
+      log("VPN: " + data.message, "ok");
+      await loadServers();
+      await loadSplit();
+    } catch (error) {
+      serversInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+      await loadServers();
+    } finally {
+      serversBusy = false;
+    }
+  }
+
+  async function toggleFavorite(cc, on) {
+    try {
+      await api("/api/servers/favorite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cc, favorite: on }),
+      });
+      await loadServers();
+    } catch (error) {
+      serversInfo("ошибка: " + error.message);
+    }
+  }
+
+  $("btn-servers-refresh").addEventListener("click", loadServers);
+  $("servers-search").addEventListener("input", renderServers);
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
   const origShowTab = showTab;
@@ -4715,6 +4792,9 @@
 
   loadAwgVersions();
 })();
+
+
+
 
 
 

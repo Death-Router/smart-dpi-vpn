@@ -54,15 +54,11 @@
   <div id="split-meta" class="svc-meta" hidden>
     <div class="svc-meta-row">
       <span class="svc-meta-label">Страна</span>
-      <select id="split-server" class="country-select" title="Смена страны — переключение сразу"></select>
+      <b id="split-active-country">—</b>
     </div>
     <div class="svc-meta-row svc-meta-sub">
       <span class="svc-meta-label">Endpoint</span>
       <b class="mono" id="split-tunnel">—</b>
-    </div>
-    <div class="svc-meta-row svc-meta-sub">
-      <span class="svc-meta-label">Качество</span>
-      <b id="split-quality">—</b>
     </div>
     <div class="svc-meta-row">
       <span class="svc-meta-label">Трафик</span>
@@ -119,6 +115,7 @@
       </details>
     </section>
     <div class="toolbar split-toolbar">
+      <button class="btn small toolbar-tab" data-split-view="servers" id="btn-sv-servers">Серверы</button>
       <button class="btn small toolbar-tab active" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
       <button class="btn small toolbar-tab" data-split-view="check" id="btn-sv-check">✓ Диагностика</button>
@@ -128,6 +125,16 @@
     </div>
 
     <section class="split-view" id="split-view">
+      <div class="split-view-panel" id="sv-panel-servers">
+        <div class="sv-panel-head">Серверы <span class="hint" id="servers-count"></span></div>
+        <div class="view-actions">
+          <input type="search" id="servers-search" placeholder="поиск страны" autocomplete="off" />
+          <button class="btn small" id="btn-servers-refresh">Обновить</button>
+          <span class="hint" id="servers-info"></span>
+        </div>
+        <div id="servers-list" class="servers-list">загрузка…</div>
+      </div>
+
       <div class="split-view-panel active" id="sv-panel-tspu">
         <div class="sv-panel-head">TSPU-блоки <span class="hint mono" id="split-tspu-count"></span></div>
         <div id="split-tspu-list" class="split-list">загрузка…</div>
@@ -413,4 +420,5 @@
 <script src="/static/app.js?v={{APP_VERSION}}"></script>
 </body>
 </html>
+
 
