@@ -3585,8 +3585,8 @@
       $("zapret-version").textContent = zapretVersion;
       const revSuffix = data.web_revision ? " (" + data.web_revision + ")" : "";
       $("web-version").textContent = data.web_version
-        ? "zapret2-web v" + data.web_version + revSuffix
-        : "zapret2-web —";
+        ? "v" + data.web_version + revSuffix
+        : "—";
       $("footer-version").textContent = data.web_version
         ? "v" + data.web_version + revSuffix
         : "";
@@ -3600,7 +3600,7 @@
       }
     } catch (error) {
       $("zapret-version").textContent = "недоступно";
-      $("web-version").textContent = "zapret2-web —";
+      $("web-version").textContent = "—";
     }
   }
 
@@ -4796,6 +4796,7 @@
 
   loadAwgVersions();
 })();
+
 
 
 
