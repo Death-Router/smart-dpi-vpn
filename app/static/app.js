@@ -3583,11 +3583,12 @@
       versionData = data;
       const zapretVersion = data.version || "недоступно";
       $("zapret-version").textContent = zapretVersion;
+      const revSuffix = data.web_revision ? " (" + data.web_revision + ")" : "";
       $("web-version").textContent = data.web_version
-        ? "zapret2-web v" + data.web_version
+        ? "zapret2-web v" + data.web_version + revSuffix
         : "zapret2-web —";
       $("footer-version").textContent = data.web_version
-        ? "v" + data.web_version
+        ? "v" + data.web_version + revSuffix
         : "";
       if (data.user && $("password-user")) {
         $("password-user").textContent = data.user;
@@ -4573,3 +4574,4 @@
 
   loadAwgVersions();
 })();
+

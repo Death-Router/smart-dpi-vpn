@@ -110,6 +110,7 @@ from app.strategies import (
 )
 from app.update import UpdateError, Updater, check_updates
 from app.validator import DryRunError, DryRunValidator
+from app.version import WEB_VERSION, revision
 
 logging.basicConfig(
     level=logging.INFO,
@@ -280,7 +281,7 @@ async def lifespan(_: FastAPI):
     await run_in_threadpool(updater.wait_for_shutdown)
 
 
-app = FastAPI(title="smart-dpi-vpn", version="1.0.18", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="smart-dpi-vpn", version=WEB_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount(
     "/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static"
 )
@@ -444,7 +445,8 @@ def logs(lines: int = 200) -> dict:
 def version_info() -> dict:
     payload: dict = {
         "updater_available": True,
-        "web_version": app.version,
+        "web_version": WEB_VERSION,
+        "web_revision": revision(),
         "user": AUTH.user,
         "auth_enabled": AUTH.enabled,
     }
@@ -1565,5 +1567,6 @@ def backups_data_restore(payload: BackupDataRestorePayload) -> dict:
         "safety": safety,
         "status": status,
     }
+
 
 

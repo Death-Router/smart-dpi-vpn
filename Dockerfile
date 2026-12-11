@@ -11,6 +11,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# Короткий git-хэш, передаётся при сборке (см. install-panel.sh/compose).
+ARG APP_REVISION=unknown
+ENV APP_REVISION=${APP_REVISION}
+
 # util-linux даёт nsenter — через него управляем systemd хоста.
 # bash/mawk нужны конвертеру виндовых пресетов.
 RUN apt-get update \
@@ -34,3 +38,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)" || exit 1
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+

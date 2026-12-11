@@ -1,6 +1,9 @@
 services:
   smart-dpi-vpn:
-    build: .
+    build:
+      context: .
+      args:
+        APP_REVISION: ${APP_REVISION:-unknown}
     image: smart-dpi-vpn:latest
     container_name: smart-dpi-vpn
     restart: unless-stopped
@@ -41,3 +44,4 @@ services:
 # secrets:
 #   web_password:
 #     file: ./secrets/web_password
+

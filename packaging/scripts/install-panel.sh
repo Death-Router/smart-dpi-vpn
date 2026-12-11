@@ -94,7 +94,7 @@ if [ -n "$SOURCE" ] && [ -f "$SOURCE/packaging/install.sh" ]; then
 fi
 
 cat > "$DIR/.env" <<EOF
-APP_VERSION=1.0.0
+APP_REVISION=${APP_REVISION:-unknown}
 TARGET_PLATFORM=linux/amd64
 IMAGE_NAME=$IMAGE
 CONTAINER_NAME=smart-dpi-vpn
@@ -127,7 +127,7 @@ if [ -n "$IMAGE_TAR" ]; then
 else
     [ -f "$SOURCE/Dockerfile" ] || { echo "в $SOURCE нет Dockerfile"; exit 1; }
     echo "собираем образ…"
-    docker build -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
+    docker build --build-arg "APP_REVISION=${APP_REVISION:-$(git -C "$SOURCE" rev-parse --short HEAD 2>/dev/null || echo unknown)}" -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
 fi
 
 # --- запуск ----------------------------------------------------------------
@@ -152,3 +152,4 @@ if [ "$GENERATED" = 1 ]; then
 else
     echo "  пароль:   задан вами   ($DIR/secrets/web_password)"
 fi
+
