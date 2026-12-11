@@ -203,6 +203,34 @@ sudo awg-select.sh fi           # переключиться и проверит
 остались отключёнными. Вывод: не удаляйте конфиги — перепроверяйте их
 после обновления в приложении.
 
+### Автообновление конфигов Amnezia Premium
+
+`.backup` из приложения содержит `last_config` последнего подключения: страны,
+к которым давно не подключались, несут уже отозванные peer'ы (UDP уходит,
+сервер молчит). Вместо ручного «подключиться → экспортировать» конфиг можно
+перевыпустить через gateway API — `tools/premium-fetch/`.
+
+```bash
+# на роутере, один раз
+install -m 755 tools/premium-fetch/premium_fetch.py   /usr/local/sbin/premium_fetch.py
+install -m 755 tools/premium-fetch/premium-refresh.sh /usr/local/sbin/premium-refresh.sh
+install -d -m 700 /etc/amnezia/premium
+# activation.key — строка api_config.vpn_key из любого backup
+install -m 600 activation.key /etc/amnezia/premium/activation.key
+# slots — «страна installation_uuid» из вывода account
+premium_fetch.py account
+```
+
+`premium-refresh.timer` раз в сутки обновляет конфиги из `slots`: получает
+свежий peer, проверяет handshake на временном `awgtest` и только потом
+обновляет `servers/<cc>.conf`. Активный сервер пропускается — его peer нельзя
+перевыпускать на ходу. Лимит устройств (`max_device_count`, обычно 7) общий с
+телефоном/ПК: новая страна занимает слот, старый можно отозвать
+(`premium_fetch.py revoke --uuid … --country … --yes`) или переиспользовать
+(`fetch --slot`).
+
+Подробности и ограничения — `tools/premium-fetch/README.md`.
+
 ### Окно обслуживания: доступность + ping + скорость
 
 Всё делает один скрипт — с автоматическим откатом. Ночью он проверяет

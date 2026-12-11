@@ -1,0 +1,10 @@
+[Unit]
+Description=Ежедневное обновление конфигов Amnezia Premium
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target
