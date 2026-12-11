@@ -1240,3 +1240,18 @@
   .server-tile .server-code { font-size: 11px; }
   .server-tile .server-star { position: absolute; top: 4px; right: 8px; }
   .server-tile .server-dot { margin-bottom: 2px; }
+
+  /* AmneziaWG — одной строкой в колонке Smart VPN */
+  .awg-status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 2px 0 6px;
+    margin: 0 0 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .awg-status-title { font-size: 12px; }
+  .awg-status-row .hint { font-size: 11px; }
+  .awg-status-row .btn.small { padding: 3px 8px; font-size: 11px; }
+  .awg-status-row .awg-log { flex-basis: 100%; max-height: 160px; overflow: auto; }

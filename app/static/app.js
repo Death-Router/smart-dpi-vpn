@@ -3947,6 +3947,9 @@
       if (holder && $("update-controls")) holder.append($("update-controls"));
       const metaHolder = $("split-meta-holder");
       if (metaHolder && meta) metaHolder.append(meta);
+      const awgHolder = $("awg-holder");
+      const awgRow = $("awg-status-row");
+      if (awgHolder && awgRow) awgHolder.append(awgRow);
       box.textContent = "";
       for (const group of data.groups) {
         const g = document.createElement("div");
@@ -3982,6 +3985,10 @@
         if (smartGroup) {
           meta.hidden = false;
           smartGroup.append(meta);
+          if (awgRow) {
+            const h = smartGroup.querySelector("h3");
+            if (h) h.after(awgRow); else smartGroup.prepend(awgRow);
+          }
         }
       }
     }
@@ -4789,6 +4796,7 @@
 
   loadAwgVersions();
 })();
+
 
 
 
