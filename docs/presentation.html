@@ -676,7 +676,7 @@
       <div class="tl">
         <div class="ev info"><div class="t">15:12</div><div class="b">Тест: остановили zapret2, имитируя победу DPI.</div></div>
         <div class="ev vpn"><div class="t">15:14</div><div class="b">Ранняя версия увела в VPN всю сеть.</div></div>
-        <div class="ev bad"><div class="t">15:15</div><div class="b">Поток UDP → анти-флуд свича срезал порт роутера.</div></div>
+        <div class="ev bad"><div class="t">15:15</div><div class="b">Порт потерял линк; анти-флуд свича не подтвердился.</div></div>
         <div class="ev bad"><div class="t">→15:31</div><div class="b">15 минут без интернета. Вывод: маршрутизировать ресурсы, а не сеть.</div></div>
       </div>
     </div>
@@ -724,8 +724,8 @@
     <div class="card">
       <h3>Требует аккуратной сети</h3>
       <p>Смена LAN/WAN, шлюза или адресов — через <span class="mono">split.env</span>
-      и переустановку. Анти-флуд на промежуточном оборудовании может резать UDP —
-      лечится настройкой порога.</p>
+      и переустановку. Транспорт провайдера может душить долгоживущие UDP-флоу —
+      лечится рестартом туннеля (автоматика уже стоит).</p>
     </div>
   </div>
   <div class="card" style="margin-top:6px">
