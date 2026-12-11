@@ -217,7 +217,7 @@ EOF
     # после старта возвращаем таблицу awg_split и правила LAN↔awg0.
     if systemctl list-unit-files 2>/dev/null | grep -q "^docker.service"; then
         mkdir -p /etc/systemd/system/docker.service.d
-        printf '[Service]\nExecStartPost=/usr/local/sbin/awg-split-reload.sh\nExecStartPost=/usr/local/sbin/ensure-main-forward.sh\n' \
+        printf '[Service]\nExecStartPost=-/usr/local/sbin/awg-split-reload.sh\nExecStartPost=-/usr/local/sbin/ensure-main-forward.sh\n' \
             > /etc/systemd/system/docker.service.d/20-awg-split.conf
     fi
     systemctl daemon-reload
@@ -409,5 +409,3 @@ docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
-
-

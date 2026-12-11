@@ -49,6 +49,15 @@ mkdir -p "$DEST"
 for d in servers servers-disabled; do
     [ -d "$TMP/$d" ] && { mkdir -p "$DEST/$d"; cp -a "$TMP/$d/." "$DEST/$d/"; }
 done
+# Чужой/старый пул может быть без хуков. Без PostUp не создаются table 100
+# и маршруты — туннель поднимается, а LAN остаётся без связи. Дозаполняем.
+for f in "$DEST"/servers/*.conf "$DEST"/servers-disabled/*.conf; do
+    [ -f "$f" ] || continue
+    grep -q '^PostUp' "$f" && continue
+    sed -i '/^\[Interface\]/a PostUp = /usr/local/sbin/awg-hook.sh up\nPostDown = /usr/local/sbin/awg-hook.sh down' "$f"
+    echo "  + хуки: $(basename "$f")"
+done
+
 chown -R root:root "$DEST"
 find "$DEST" -type d -exec chmod 700 {} +
 find "$DEST" -type f -exec chmod 600 {} +
@@ -79,3 +88,4 @@ if [ "$ACT" = 1 ]; then
         echo "ВНИМАНИЕ: handshake не получен (проверьте journalctl -u amneziawg)"
     fi
 fi
+
