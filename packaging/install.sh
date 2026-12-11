@@ -250,17 +250,18 @@ do_uninstall() {
     fi
     nft delete table inet awg_split 2>/dev/null
     rm -f /etc/nftables.d/30-awg-split.nft
-    # правила LAN<->awg0 в основной FORWARD (добавлялись установщиком)
+    # правила LAN<->awg0 в основной FORWARD (добавлялись установщиком):
+    # прямое помечено oifname "awg0", обратное — iifname "awg0"
     for t in "ip filter" "inet filter"; do
         if nft list chain $t FORWARD >/dev/null 2>&1; then
-            nft -a list chain $t FORWARD 2>/dev/null | awk '/oifname "awg0"/{print $NF}' \
+            nft -a list chain $t FORWARD 2>/dev/null | awk '/oifname "awg0"|iifname "awg0"/{print $NF}' \
             | grep -oE "[0-9]+" | while read -r h; do nft delete rule $t FORWARD handle "$h" 2>/dev/null; done
         fi
     done
-    # строка FORWARD awg0 в базовом конфиге (если добавлялась вручную ранее)
-    if grep -q 'oifname "awg0"' /etc/nftables.conf 2>/dev/null; then
+    # строки FORWARD awg0 в базовом конфиге (если добавлялись установщиком)
+    if grep -qE '(oifname|iifname) "awg0"' /etc/nftables.conf 2>/dev/null; then
         cp -a /etc/nftables.conf "$BAK_ROOT/nftables.conf.$(date +%Y%m%d-%H%M%S)"
-        sed -i '/oifname "awg0"/d' /etc/nftables.conf
+        sed -i -e '/oifname "awg0"/d' -e '/iifname "awg0"/d' /etc/nftables.conf
     fi
 
     log "zapret2: снимаю интеграцию"
