@@ -1208,3 +1208,35 @@
     font: inherit;
     min-width: 180px;
   }
+
+  /* Плиточный список серверов */
+  .servers-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+    max-height: 56vh;
+    overflow: auto;
+  }
+  .server-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-height: 54px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel-2);
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+  }
+  .server-tile:hover { border-color: var(--blue); }
+  .server-tile.active { border-color: var(--green); background: rgba(63,185,80,.08); }
+  .server-tile .server-name { font-size: 13px; line-height: 1.25; }
+  .server-tile .server-code { font-size: 11px; }
+  .server-tile .server-star { position: absolute; top: 4px; right: 8px; }
+  .server-tile .server-dot { margin-bottom: 2px; }

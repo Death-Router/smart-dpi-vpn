@@ -4335,6 +4335,7 @@
     });
     if (name === "tspu") loadSplit();
     if (name === "servers") loadServers();
+    if (name === "premium") loadPremium();
     if (name === "hopeless") loadHopelessText();
     if (name === "check") splitCheck();
     if (name === "log") loadSplitLog();
@@ -4411,7 +4412,7 @@
     for (const server of items) {
       const row = document.createElement("button");
       row.type = "button";
-      row.className = "server-row" + (server.active ? " active" : "") +
+      row.className = "server-tile" + (server.active ? " active" : "") +
         (server.status === "fail" ? " down" : "");
       const dot = document.createElement("span");
       dot.className = "server-dot";
@@ -4491,10 +4492,6 @@
   showTab = function (name) {
     origShowTab(name);
     if (name === "split") {
-      if (!premiumLoaded) {
-        premiumLoaded = true;
-        loadPremium();
-      }
       if (!splitLoaded) {
         splitLoaded = true;
         loadSplit();
@@ -4792,6 +4789,7 @@
 
   loadAwgVersions();
 })();
+
 
 
 

@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import os
 
-WEB_VERSION = "1.0.22"
+WEB_VERSION = "1.0.23"
 
 
 def revision() -> str:
     return (os.getenv("APP_REVISION") or "").strip()
+
 
 
 
