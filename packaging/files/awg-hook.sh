@@ -2,18 +2,28 @@
 # Настройка маршрутизации/NAT для failover-туннеля AmneziaWG (awg0).
 # Вызывается из PostUp/PostDown в awg0.conf.
 # Сеть берётся из /etc/amnezia/split.env (генерирует install.sh).
+#
+# Пути переопределяются переменными (нужно тестам, в бою не задаются):
+#   AWG_ENV_FILE, AWG_CONF_FILE, AWG_STATE_DIR
 set -u
-ENV=/etc/amnezia/split.env
+ENV=${AWG_ENV_FILE:-/etc/amnezia/split.env}
 [ -r "$ENV" ] || { echo "awg-hook: нет $ENV — запустите install.sh" >&2; exit 1; }
 . "$ENV"
 : "${WAN_IF:?}" "${WAN_GW:?}" "${LAN_NET:?}"
 
-CONF=/etc/amnezia/amneziawg/awg0.conf
+CONF=${AWG_CONF_FILE:-/etc/amnezia/amneziawg/awg0.conf}
 TBL=100
-EP_CACHE=/var/lib/amnezia/endpoint
-ADDR_CACHE=/var/lib/amnezia/awg-address
+STATE=${AWG_STATE_DIR:-/var/lib/amnezia}
+EP_CACHE=$STATE/endpoint
+EP_FULL_CACHE=$STATE/endpoint-full
+ADDR_CACHE=$STATE/awg-address
 
-mkdir -p /var/lib/amneziawg
+mkdir -p "$STATE"
+
+endpoint_full() {
+    # host:port как в конфиге — по нему ловим смену сервера на том же хосте
+    awk '$1=="Endpoint"{print $3; exit}' "$CONF" | tr -d '[]'
+}
 
 resolve_endpoint() {
     local host
@@ -36,21 +46,30 @@ up)
     OLD=$(cat "$EP_CACHE" 2>/dev/null)
     echo "$EP" > "$EP_CACHE"
 
-    # 0. При смене внутреннего адреса туннеля (в пуле у стран разные Address)
-    #    сбрасываем conntrack на прежний адрес. Нужны ВСЕ направления:
+    # 0. Сброс conntrack при смене выхода: внутренний адрес туннеля
+    #    (у стран разные Address) ИЛИ endpoint (у ch/gl/dk адрес общий
+    #    100.112.54.248, но сервер другой — по адресу смену не поймать).
+    #    Нужны ВСЕ направления:
     #      --reply-dst — forwarded-потоки клиентов LAN/docker (их большинство);
     #      --orig-src / --reply-src — локальные потоки роутера;
     #      --orig-dst — входящие на прежний адрес (например, торрент-порт).
-    #    Если адрес не изменился (обычный рестарт/ребут) — ничего не трогаем.
+    #    Если не изменилось ни то, ни другое (обычный рестарт/ребут) —
+    #    ничего не трогаем, сессии живы.
     NEW_ADDR=$(ip -4 -o addr show dev awg0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
     OLD_ADDR=$(cat "$ADDR_CACHE" 2>/dev/null)
-    if [ -n "${NEW_ADDR:-}" ] && [ -n "${OLD_ADDR:-}" ] && \
-       [ "$NEW_ADDR" != "$OLD_ADDR" ] && command -v conntrack >/dev/null 2>&1; then
+    EP_FULL=$(endpoint_full)
+    OLD_FULL=$(cat "$EP_FULL_CACHE" 2>/dev/null)
+    [ -n "$EP_FULL" ] && echo "$EP_FULL" > "$EP_FULL_CACHE"
+
+    flush=0
+    [ -n "${NEW_ADDR:-}" ] && [ -n "${OLD_ADDR:-}" ] && [ "$NEW_ADDR" != "$OLD_ADDR" ] && flush=1
+    [ -n "${EP_FULL:-}" ] && [ -n "${OLD_FULL:-}" ] && [ "$EP_FULL" != "$OLD_FULL" ] && flush=1
+    if [ "$flush" = 1 ] && [ -n "${OLD_ADDR:-}" ] && command -v conntrack >/dev/null 2>&1; then
         conntrack -D --orig-dst  "$OLD_ADDR" >/dev/null 2>&1 || true
         conntrack -D --orig-src  "$OLD_ADDR" >/dev/null 2>&1 || true
         conntrack -D --reply-dst "$OLD_ADDR" >/dev/null 2>&1 || true
         conntrack -D --reply-src "$OLD_ADDR" >/dev/null 2>&1 || true
-        logger -t awg-hook "conntrack flush: $OLD_ADDR -> $NEW_ADDR" 2>/dev/null || true
+        logger -t awg-hook "conntrack flush: $OLD_ADDR -> ${NEW_ADDR:-?} (endpoint ${OLD_FULL:-?} -> ${EP_FULL:-?})" 2>/dev/null || true
     fi
     [ -n "${NEW_ADDR:-}" ] && echo "$NEW_ADDR" > "$ADDR_CACHE"
 
