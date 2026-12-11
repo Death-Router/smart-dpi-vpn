@@ -101,6 +101,7 @@ def test_status_quality_metrics(env):
         "jitter_ms=1.2\n"
         "loss_pct=0\n"
         "down_mbps=87.5\n"
+        "up_mbps=12.5\n"
         "method=tcp\n"
         "endpoint=198.51.100.7:51820\n",
         encoding="utf-8",
@@ -109,6 +110,7 @@ def test_status_quality_metrics(env):
     assert pool["gl"]["alive"] is True
     assert pool["gl"]["ping_ms"] == 23.4
     assert pool["gl"]["down_mbps"] == 87.5
+    assert pool["gl"]["up_mbps"] == 12.5
     assert pool["gl"]["method"] == "tcp"
     assert pool["gl"]["checked_at"] == 1765000000
     assert pool["ee"]["ping_ms"] is None

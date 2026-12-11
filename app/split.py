@@ -198,6 +198,7 @@ class SplitMonitor:
                 "jitter_ms": None,
                 "loss_pct": None,
                 "down_mbps": None,
+                "up_mbps": None,
                 "method": None,
             }
         data: dict[str, str] = {}
@@ -226,6 +227,7 @@ class SplitMonitor:
             "jitter_ms": num_float("jitter_ms"),
             "loss_pct": num_float("loss_pct"),
             "down_mbps": num_float("down_mbps"),
+            "up_mbps": num_float("up_mbps"),
             "method": data.get("method") or None,
         }
 

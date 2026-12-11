@@ -70,12 +70,13 @@ ping_ms=23.4
 jitter_ms=1.2
 loss_pct=0
 down_mbps=87.5
+up_mbps=12.5
 method=tcp
 endpoint=203.0.113.1:1000
 EOF
 out=$(bash "$S" quality)
 case "$out" in
-    *ee*23.4*87.5*) echo "PASS quality: ping/скорость из metrics"; ok=$((ok+1)) ;;
+    *ee*23.4*87.5*12.5*) echo "PASS quality: ping/скорость из metrics"; ok=$((ok+1)) ;;
     *) echo "FAIL quality: '$out'"; fail=$((fail+1)) ;;
 esac
 

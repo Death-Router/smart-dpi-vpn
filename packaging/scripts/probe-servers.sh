@@ -4,7 +4,7 @@
 # Проверяет серверы пула и отключённые серверы:
 #   1) доступность — handshake + реальный HTTPS через туннель;
 #   2) отзывчивость — ping через туннель (TCP RTT, иначе ICMP);
-#   3) скорость — скачивание 10 МБ через туннель, Мбит/с.
+#   3) скорость — скачивание 10 МБ и отдача 2 МБ через туннель, Мбит/с.
 # Результаты пишутся в /var/lib/amnezia/metrics/<cc>, показываются в панели
 # и командой `awg-select.sh quality`.
 #
@@ -27,6 +27,9 @@ LIST=""
 SPEED_BYTES=${SPEED_BYTES:-10000000}
 SPEED_URL=${SPEED_URL:-"https://speed.cloudflare.com/__down?bytes=$SPEED_BYTES"}
 SPEED_FALLBACK=${SPEED_FALLBACK:-"https://proof.ovh.net/files/10Mb.dat"}
+UPLOAD_URL=${UPLOAD_URL:-"https://speed.cloudflare.com/__up"}
+UPLOAD_BYTES=${UPLOAD_BYTES:-2000000}
+UPLOAD_FILE=${UPLOAD_FILE:-/run/probe-servers.up}
 PING_URL=${PING_URL:-"https://speed.cloudflare.com/__down?bytes=1"}
 
 while [ $# -gt 0 ]; do
@@ -54,6 +57,11 @@ DIS=/etc/amnezia/amneziawg/servers-disabled
 mkdir -p /run/amnezia-smart "$METRICS"
 exec 9>"$LOCK"
 flock -w 120 9 || { echo "не дождался блокировки (идёт цикл детектора)"; exit 1; }
+
+if [ "$NO_SPEED" = 0 ] && [ "$DRY" = 0 ]; then
+    dd if=/dev/zero of="$UPLOAD_FILE" bs="$UPLOAD_BYTES" count=1 status=none 2>/dev/null || true
+    trap 'rm -f "$UPLOAD_FILE"' EXIT
+fi
 
 original=$($SELECT status)
 [ -n "$original" ] || { echo "нет активного сервера"; exit 1; }
@@ -85,9 +93,9 @@ wait_health() {
     return 1
 }
 
-save_metrics() { # cc alive ping jitter loss down bytes method
+save_metrics() { # cc alive ping jitter loss down bytes up upbytes method
     local cc=$1 alive=$2 ping=${3:-} jitter=${4:-} loss=${5:-}
-    local down=${6:-} bytes=${7:-} method=${8:-}
+    local down=${6:-} bytes=${7:-} up=${8:-} upbytes=${9:-} method=${10:-}
     local tmp="$METRICS/.$cc.tmp"
     {
         echo "checked_at=$(date +%s)"
@@ -97,6 +105,8 @@ save_metrics() { # cc alive ping jitter loss down bytes method
         echo "loss_pct=$loss"
         echo "down_mbps=$down"
         echo "bytes=$bytes"
+        echo "up_mbps=$up"
+        echo "up_bytes=$upbytes"
         echo "method=$method"
         echo "endpoint=$(endpoint_of "$cc")"
     } > "$tmp" && mv -f "$tmp" "$METRICS/$cc"
@@ -156,8 +166,24 @@ speed_test() { # → "mbps bytes"; Cloudflare, затем OVH
     return 1
 }
 
+upload_test() { # → "mbps bytes"; 2 МБ POST через туннель
+    [ -s "$UPLOAD_FILE" ] || return 1
+    local out up bytes sec code mbps
+    out=$(curl -s -o /dev/null -m 25 --interface awg0 \
+        --data-binary @"$UPLOAD_FILE" \
+        -w '%{speed_upload} %{size_upload} %{time_total} %{http_code}' "$UPLOAD_URL" 2>/dev/null) || true
+    up=""; bytes=""; sec=""; code=""
+    read -r up bytes sec code <<< "$out" || true
+    if [ "${code:-000}" = "200" ] && [ "${bytes:-0}" -gt 100000 ] && [ "${up:-0}" -gt 0 ]; then
+        mbps=$(awk -v b="$up" 'BEGIN{printf "%.1f", b*8/1000000}')
+        echo "$mbps $bytes"
+        return 0
+    fi
+    return 1
+}
+
 measure() { # cc
-    local cc=$1 p="" j="" l="" m="" down="" bytes=""
+    local cc=$1 p="" j="" l="" m="" down="" bytes="" up="" upb=""
     # TCP RTT ближе к реальному HTTP; ICMP на VPS часто rate-limited/заблокирован.
     if read -r p j l m < <(ping_tcp); then
         :
@@ -168,10 +194,11 @@ measure() { # cc
     fi
     if [ "$NO_SPEED" = 0 ]; then
         read -r down bytes < <(speed_test) || { down=""; bytes=""; }
+        read -r up upb < <(upload_test) || { up=""; upb=""; }
     fi
-    save_metrics "$cc" 1 "$p" "$j" "$l" "$down" "$bytes" "${m:-none}"
-    printf "   %-4s ping=%s мс · jitter=%s · loss=%s%% · скорость=%s Мбит/с\n" \
-        "$cc" "${p:--}" "${j:--}" "${l:--}" "${down:--}"
+    save_metrics "$cc" 1 "$p" "$j" "$l" "$down" "$bytes" "$up" "$upb" "${m:-none}"
+    printf "   %-4s ping=%s мс · jitter=%s · loss=%s%% · ↓%s / ↑%s Мбит/с\n" \
+        "$cc" "${p:--}" "${j:--}" "${l:--}" "${down:--}" "${up:--}"
 }
 
 restore() {

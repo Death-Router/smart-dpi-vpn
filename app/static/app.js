@@ -4061,7 +4061,12 @@
     }
     const parts = [];
     if (item.ping_ms != null) parts.push(Math.round(item.ping_ms) + " мс");
-    if (item.down_mbps != null) parts.push(item.down_mbps.toFixed(0) + " Мбит/с");
+    if (item.down_mbps != null && item.up_mbps != null) {
+      parts.push("↓" + item.down_mbps.toFixed(0) + " / ↑" +
+        item.up_mbps.toFixed(0) + " Мбит/с");
+    } else if (item.down_mbps != null) {
+      parts.push("↓" + item.down_mbps.toFixed(0) + " Мбит/с");
+    }
     if (item.checked_at) {
       const at = new Date(item.checked_at * 1000);
       parts.push("проверено " + at.toLocaleTimeString("ru-RU", {
@@ -4077,7 +4082,8 @@
       label += " · " + Math.round(item.ping_ms) + " мс";
     }
     if (item.alive !== false && item.down_mbps != null) {
-      label += " · " + item.down_mbps.toFixed(0) + " Мбит/с";
+      const up = item.up_mbps != null ? "/" + item.up_mbps.toFixed(0) : "";
+      label += " · " + item.down_mbps.toFixed(0) + up + " Мбит/с";
     }
     return label;
   }

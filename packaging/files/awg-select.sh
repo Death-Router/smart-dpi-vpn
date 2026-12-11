@@ -100,8 +100,8 @@ quality)
         echo "замеров пока нет — запустите: probe-servers.sh --quality-only"
         exit 0
     fi
-    printf "%-8s %-8s %-8s %-6s %-14s %s\n" \
-        "сервер" "ping" "джиттер" "потери" "скорость" "проверено"
+    printf "%-8s %-8s %-8s %-6s %-12s %-12s %s\n" \
+        "сервер" "ping" "джиттер" "потери" "↓" "↑" "проверено"
     for cc in $(list_cc); do
         [ -f "$METRICS/$cc" ] || continue
         alive=$(metric "$cc" alive)
@@ -109,21 +109,24 @@ quality)
         jit=$(metric "$cc" jitter_ms)
         loss=$(metric "$cc" loss_pct)
         down=$(metric "$cc" down_mbps)
+        up=$(metric "$cc" up_mbps)
         ts=$(metric "$cc" checked_at)
         if [ "${alive:-1}" = 0 ]; then
-            printf "%-8s %-8s %-8s %-6s %-14s %s\n" \
-                "$cc" "—" "—" "—" "нет ответа" "$(age_h "$ts")"
+            printf "%-8s %-8s %-8s %-6s %-12s %-12s %s\n" \
+                "$cc" "—" "—" "—" "нет ответа" "—" "$(age_h "$ts")"
             continue
         fi
         [ -n "$ping" ] && ping=$(round1 "$ping")
         [ -n "$jit" ] && jit=$(round1 "$jit")
         [ -n "$down" ] && down=$(round1 "$down")
-        printf "%-8s %-8s %-8s %-6s %-14s %s\n" \
+        [ -n "$up" ] && up=$(round1 "$up")
+        printf "%-8s %-8s %-8s %-6s %-12s %-12s %s\n" \
             "$cc" \
             "$([ -n "$ping" ] && echo "${ping}мс" || echo "—")" \
             "$([ -n "$jit" ] && echo "${jit}мс" || echo "—")" \
             "$([ -n "$loss" ] && echo "${loss}%" || echo "—")" \
             "$([ -n "$down" ] && echo "${down}Мбит/с" || echo "—")" \
+            "$([ -n "$up" ] && echo "${up}Мбит/с" || echo "—")" \
             "$(age_h "$ts")"
     done
     exit 0 ;;
