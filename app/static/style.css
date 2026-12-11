@@ -1162,3 +1162,15 @@
     white-space: nowrap;
   }
   .premium-slots th { color: var(--muted); font-weight: 600; }
+
+  .premium-countries { margin-top: 8px; }
+  .premium-countries summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .premium-country-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .premium-country {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .premium-country.slot { border-color: var(--green); color: var(--green); }

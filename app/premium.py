@@ -62,6 +62,7 @@ class PremiumManager:
             "max_devices": data.get("max_devices"),
             "subscription_end": data.get("subscription_end"),
             "slots": data.get("slots") or [],
+            "countries": data.get("countries") or [],
         }
 
     def account(self, refresh: bool = False) -> dict:
@@ -117,4 +118,5 @@ class PremiumManager:
         except PremiumError as exc:
             payload["error"] = str(exc)
         return payload
+
 

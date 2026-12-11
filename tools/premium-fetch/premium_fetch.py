@@ -209,6 +209,14 @@ def cmd_account(args) -> int:
         }
         for c in obj.get("issued_configs") or []
     ]
+    countries = [
+        {
+            "code": c.get("server_country_code"),
+            "name": c.get("server_country_name"),
+            "protocols": c.get("available_protocols") or [],
+        }
+        for c in obj.get("available_countries") or []
+    ]
     if getattr(args, "json", False):
         print(json.dumps({
             "ok": True,
@@ -216,6 +224,7 @@ def cmd_account(args) -> int:
             "max_devices": obj.get("max_device_count"),
             "subscription_end": obj.get("subscription_end_date"),
             "slots": slots,
+            "countries": countries,
         }, ensure_ascii=False))
         return 0
     print(f"устройства: {obj.get('active_device_count')}/{obj.get('max_device_count')}")
@@ -335,6 +344,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
 

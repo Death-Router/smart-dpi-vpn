@@ -30,6 +30,10 @@ def account_payload():
              "type": "gateway_account", "last_downloaded": "2026-12-11T09:00:00Z",
              "os_version": "android"},
         ],
+        "countries": [
+            {"code": "at", "name": "Австрия", "protocols": ["awg"]},
+            {"code": "nl", "name": "Нидерланды", "protocols": ["awg"]},
+        ],
     }
 
 
@@ -63,6 +67,7 @@ def test_save_writes_key_and_returns_account(tmp_path):
     manager = make_manager(tmp_path, control)
     data = manager.save_key("vpn://AAAA_3icdY1")
     assert data["devices"] == 7
+    assert [c["code"] for c in data["countries"]] == ["at", "nl"]
     assert data["max_devices"] == 7
     assert manager.key_path.read_text(encoding="utf-8").strip() == "vpn://AAAA_3icdY1"
     assert oct(manager.key_path.stat().st_mode & 0o777) == "0o600"
@@ -90,3 +95,4 @@ def test_status_reports_gateway_error(tmp_path):
     assert data["configured"] is True
     assert data["account"] is None
     assert "bad key" in data["error"]
+

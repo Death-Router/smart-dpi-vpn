@@ -4590,11 +4590,35 @@
     const bits = ["ключ сохранён"];
     if (account) {
       bits.push((account.devices ?? "?") + "/" + (account.max_devices ?? "?") + " слотов");
+      const countries = (account.countries || []).length;
+      if (countries) bits.push(countries + " стран");
       if (account.subscription_end) {
         bits.push("до " + account.subscription_end.slice(0, 10));
       }
     }
     return bits.join(" · ");
+  }
+
+  function renderPremiumCountries(account) {
+    const box = $("premium-countries");
+    const list = $("premium-country-list");
+    const countries = (account && account.countries) || [];
+    list.replaceChildren();
+    if (!countries.length) {
+      box.hidden = true;
+      return;
+    }
+    const inSlots = new Set(((account && account.slots) || []).map((slot) => slot.country));
+    for (const country of countries) {
+      const chip = document.createElement("span");
+      chip.className = "premium-country" + (inSlots.has(country.code) ? " slot" : "");
+      chip.textContent = country.name || country.code || "?";
+      chip.title = (country.code || "") +
+        (country.protocols && country.protocols.length ? " · " + country.protocols.join("/") : "");
+      list.append(chip);
+    }
+    $("premium-countries-summary").textContent = "страны подписки: " + countries.length;
+    box.hidden = false;
   }
 
   function renderPremium(account) {
@@ -4637,6 +4661,7 @@
       const data = await api("/api/premium/status" + (refresh ? "?refresh=true" : ""));
       $("premium-status").textContent = premiumStatusText(data);
       renderPremium(data.account);
+      renderPremiumCountries(data.account);
       if (data.error) {
         premiumSetInfo("ошибка: " + data.error);
       } else if (!data.configured) {
@@ -4670,6 +4695,7 @@
         account: data.account,
       });
       renderPremium(data.account);
+      renderPremiumCountries(data.account);
       premiumSetInfo("ключ сохранён и проверен");
       log("Amnezia Premium: ключ сохранён", "ok");
     } catch (error) {
@@ -4689,5 +4715,6 @@
 
   loadAwgVersions();
 })();
+
 
 
