@@ -36,6 +36,8 @@ from app.auth import (
     load_auth_settings,
     save_persisted_password,
 )
+from app.awg_update import AwgUpdateError, AwgUpdater, installed_versions
+from app.awg_update import check as awg_check
 from app.backups import (
     BackupError,
     create_config_backup,
@@ -142,6 +144,7 @@ services = ServicesMonitor(control.run_host)
 config_store = ConfigStore(CONFIG_PATH)
 dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
+awg_updater = AwgUpdater(control)
 
 
 class ConfigPayload(BaseModel):
@@ -180,6 +183,13 @@ class StrategiesValidatePayload(BaseModel):
 class UpdatePayload(BaseModel):
     tag: str | None = None
     force: bool = False
+    confirm: str = ""
+
+
+class AwgUpdatePayload(BaseModel):
+    tools_tag: str | None = None
+    go_tag: str | None = None
+    tools_sha: str | None = None
     confirm: str = ""
 
 
@@ -270,7 +280,7 @@ async def lifespan(_: FastAPI):
     await run_in_threadpool(updater.wait_for_shutdown)
 
 
-app = FastAPI(title="smart-dpi-vpn", version="1.0.17", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="smart-dpi-vpn", version="1.0.18", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount(
     "/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static"
 )
@@ -589,6 +599,34 @@ def update_run(payload: UpdatePayload) -> dict:
     except UpdateError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"started": True, "tag": payload.tag, "force": payload.force}
+
+
+@app.get("/api/awg/update/check")
+def awg_update_check() -> dict:
+    try:
+        return awg_check(control)
+    except AwgUpdateError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/awg/versions")
+def awg_versions() -> dict:
+    return installed_versions(control)
+
+
+@app.get("/api/awg/update/status")
+def awg_update_status() -> dict:
+    return awg_updater.status()
+
+
+@app.post("/api/awg/update", status_code=202)
+def awg_update_run(payload: AwgUpdatePayload) -> dict:
+    if payload.confirm != "UPDATE":
+        raise HTTPException(status_code=400, detail="Для обновления введите UPDATE")
+    try:
+        return awg_updater.start(payload.tools_tag, payload.go_tag, payload.tools_sha)
+    except AwgUpdateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/config")
@@ -1527,3 +1565,5 @@ def backups_data_restore(payload: BackupDataRestorePayload) -> dict:
         "safety": safety,
         "status": status,
     }
+
+

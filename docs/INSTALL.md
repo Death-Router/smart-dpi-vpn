@@ -101,6 +101,19 @@ sudo packaging/scripts/install-amneziawg.sh
 
 `install.sh install` сам вызовет этот скрипт, если после раскладки бандла
 `awg`/`amneziawg-go` всё ещё отсутствуют.
+
+### Обновление AmneziaWG из панели
+
+В панели на вкладке «Действия» есть карточка **AmneziaWG**: текущие версии
+`awg` и `amneziawg-go`, кнопка «Проверить обновления» (сравнение с тегами
+GitHub) и «Обновить». Обновление выполняет host-скрипт
+`/usr/local/sbin/awg-update.sh`: качает `ubuntu-22.04-amneziawg-tools.zip`
+(сверяет sha256), собирает `amneziawg-go` из исходников нужного тега
+(Go 1.25 скачивается при необходимости), делает бэкап бинарников в
+`/var/backups/amnezia-split/awg-bin-*`, перезапускает `amneziawg` и
+проверяет handshake; при ошибке — откат. Журнал: `/var/lib/zapret2/awg-update.log`.
+
+`apt upgrade` эти бинарники не обновляет — они не пакеты.
 ## 5. Docker и панель управления
 
 ```bash

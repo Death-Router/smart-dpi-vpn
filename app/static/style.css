@@ -1104,3 +1104,28 @@
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
   }
+
+  /* AmneziaWG: карточка обновления */
+  .awg-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    padding: 14px 16px;
+    margin-bottom: 14px;
+  }
+  .awg-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .awg-head h2 { margin: 0; font-size: 15px; }
+  .awg-head .hint { margin-left: auto; }
+  .awg-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .awg-log {
+    margin: 10px 0 0;
+    max-height: 220px;
+    overflow: auto;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+    color: var(--muted);
+    white-space: pre-wrap;
+  }

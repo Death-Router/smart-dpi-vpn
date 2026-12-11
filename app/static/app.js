@@ -4421,4 +4421,155 @@
     }
     updateSplitLogTimer();
   };
+
+  // --- AmneziaWG: версии и обновление ------------------------------------
+
+  let awgCheck = null;
+
+  function awgShowInfo(text) {
+    const el = $("awg-info");
+    if (el) el.textContent = text || "";
+  }
+
+  async function loadAwgVersions() {
+    try {
+      const data = await api("/api/awg/versions");
+      const tools = data.tools || "—";
+      const go = data.go || "—";
+      $("awg-versions").textContent = "awg " + tools + " · amneziawg-go " + go;
+      $("awg-versions").title = data.error || "";
+    } catch (error) {
+      $("awg-versions").textContent = "версии недоступны";
+      $("awg-versions").title = error.message;
+    }
+  }
+
+  function setAwgBusy(busy) {
+    for (const id of ["btn-awg-check", "btn-awg-update", "btn-awg-refresh"]) {
+      const button = $(id);
+      if (button) button.disabled = busy;
+    }
+  }
+
+  $("btn-awg-refresh").addEventListener("click", async () => {
+    await loadAwgVersions();
+    awgShowInfo("");
+  });
+
+  $("btn-awg-check").addEventListener("click", async () => {
+    setAwgBusy(true);
+    $("btn-awg-update").hidden = true;
+    awgShowInfo("проверка GitHub…");
+    try {
+      const data = await api("/api/awg/update/check");
+      awgCheck = data;
+      await loadAwgVersions();
+      const tools = data.tools || {};
+      const go = data.go || {};
+      const parts = [];
+      if (tools.update_available) {
+        parts.push("awg " + (tools.installed || "—") + " → " + tools.latest);
+      }
+      if (go.update_available) {
+        parts.push("amneziawg-go " + (go.installed || "—") + " → " + go.latest);
+      }
+      if (parts.length) {
+        awgShowInfo("Доступно обновление: " + parts.join(" · "));
+        $("btn-awg-update").hidden = false;
+      } else {
+        awgShowInfo(
+          "Установлены последние версии: awg " +
+            (tools.installed || tools.latest || "—") +
+            ", amneziawg-go " +
+            (go.installed || go.latest || "—")
+        );
+      }
+      if (!data.script) {
+        awgShowInfo(
+          (parts.length ? "Доступно обновление, но " : "") +
+            "на хосте нет /usr/local/sbin/awg-update.sh — установка из панели недоступна"
+        );
+      }
+    } catch (error) {
+      awgShowInfo("ошибка: " + error.message);
+      log("Проверка обновлений AmneziaWG: " + error.message, "err");
+    } finally {
+      setAwgBusy(false);
+    }
+  });
+
+  async function waitForAwgUpdate() {
+    const deadline = Date.now() + 20 * 60 * 1000;
+    const box = $("awg-log");
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const state = await api("/api/awg/update/status");
+      if (state.log) {
+        box.textContent = state.log;
+        box.scrollTop = box.scrollHeight;
+      }
+      if (state.running) continue;
+      if (state.error) throw new Error(state.error);
+      const tags = state.tags || {};
+      const bits = [];
+      if (tags.tools) bits.push("awg " + tags.tools);
+      if (tags.go) bits.push("amneziawg-go " + tags.go);
+      awgShowInfo("Готово: " + (bits.join(" · ") || "обновлено") + " · сервис перезапущен");
+      return;
+    }
+    throw new Error("обновление не завершилось за 20 минут; смотрите журнал");
+  }
+
+  $("btn-awg-update").addEventListener("click", async () => {
+    if (!awgCheck) return;
+    const tools = awgCheck.tools || {};
+    const go = awgCheck.go || {};
+    const targets = [];
+    if (tools.update_available) targets.push("awg " + tools.latest);
+    if (go.update_available) targets.push("amneziawg-go " + go.latest);
+    const answer = await promptDialog(
+      "Введите UPDATE, чтобы обновить " +
+        targets.join(" и ") +
+        ".\n\nСервис amneziawg перезапустится на несколько секунд; amneziawg-go собирается из исходников (первый раз — несколько минут). При неудаче бинарники откатятся.",
+      {
+        title: "Обновление AmneziaWG",
+        expected: "UPDATE",
+        placeholder: "UPDATE",
+        okLabel: "Запустить",
+      }
+    );
+    if (answer !== "UPDATE") {
+      awgShowInfo("обновление отменено");
+      return;
+    }
+    setAwgBusy(true);
+    $("btn-awg-update").hidden = true;
+    awgShowInfo("обновление… это может занять несколько минут");
+    $("awg-log").hidden = false;
+    $("awg-log").textContent = "";
+    log("Обновление AmneziaWG: " + targets.join(", ") + "…", "info");
+    try {
+      await api("/api/awg/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tools_tag: tools.update_available ? tools.latest : null,
+          go_tag: go.update_available ? go.latest : null,
+          tools_sha: tools.update_available ? tools.sha256 : null,
+          confirm: "UPDATE",
+        }),
+      });
+      await waitForAwgUpdate();
+      log("AmneziaWG обновлён", "ok");
+      awgCheck = null;
+      await loadAwgVersions();
+    } catch (error) {
+      awgShowInfo("ошибка: " + error.message);
+      log("Обновление AmneziaWG: " + error.message, "err");
+    } finally {
+      setAwgBusy(false);
+    }
+  });
+
+  loadAwgVersions();
 })();
