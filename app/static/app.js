@@ -4107,14 +4107,21 @@
 
   function qualityLabel(item) {
     let label = item.name;
-    if (item.alive !== false && item.ping_ms != null) {
+    if (item.alive === false) return label + " · мёртв";
+    if (item.ping_ms != null) {
       label += " · " + Math.round(item.ping_ms) + " мс";
     }
-    if (item.alive !== false && item.down_mbps != null) {
+    if (item.down_mbps != null) {
       const up = item.up_mbps != null ? "/" + item.up_mbps.toFixed(0) : "";
       label += " · " + item.down_mbps.toFixed(0) + up + " Мбит/с";
     }
     return label;
+  }
+
+  function optionClass(item) {
+    if (item.status === "down") return "opt-down";
+    if (item.status === "up") return "opt-up";
+    return "";
   }
 
   function syncServerOptions(select, pool, active) {
@@ -4128,14 +4135,20 @@
       for (const item of pool) {
         const opt = document.createElement("option");
         opt.value = item.code;
+        opt.className = optionClass(item);
         opt.textContent = qualityLabel(item);
         select.append(opt);
       }
     } else {
       pool.forEach((item, i) => {
+        const opt = select.options[i];
         const label = qualityLabel(item);
-        if (select.options[i].textContent !== label) {
-          select.options[i].textContent = label;
+        if (opt.textContent !== label) {
+          opt.textContent = label;
+        }
+        const cls = optionClass(item);
+        if (opt.className !== cls) {
+          opt.className = cls;
         }
       });
     }

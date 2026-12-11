@@ -173,6 +173,11 @@
   .country-select option:checked {
     background: #1f3b5c; color: #ffffff;
   }
+  .country-select option.opt-up { color: var(--green); }
+  .country-select option.opt-down { color: var(--red); }
+  .country-select:has(option.opt-down:checked) {
+    color: var(--red); border-color: rgba(248,81,73,.35);
+  }
   .country-endpoint {
     display: flex; align-items: baseline; gap: 8px; margin-top: 6px;
     font-size: 11.5px; color: var(--muted);

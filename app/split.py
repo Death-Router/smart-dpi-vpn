@@ -174,18 +174,47 @@ class SplitMonitor:
                     transfer = [int(parts[1]), int(parts[2])]
                     break
 
+        pool_items: list[dict] = []
+        for cc in pool:
+            quality = self._quality(cc)
+            state = self._pool_state(cc)
+            metric_alive = quality.get("alive")
+            if state == "bad" or metric_alive is False:
+                status = "down"
+            elif metric_alive is True or state == "ok":
+                status = "up"
+            else:
+                status = None
+            pool_items.append({
+                "code": cc,
+                "name": _name(cc),
+                "pool_state": state,
+                "status": status,
+                **quality,
+            })
+
         return {
             "iface": st.iface,
             "up": up,
             "active": active,
             "active_name": _name(active) if active else None,
-            "pool": [
-                {"code": cc, "name": _name(cc), **self._quality(cc)} for cc in pool
-            ],
+            "pool": pool_items,
             "endpoint": endpoint,
             "handshake_age": handshake_age,
             "transfer": transfer,
         }
+
+    def _pool_state(self, cc: str) -> str | None:
+        """ok/bad по памяти детектора (fail-<cc>, failcount-<cc>, BAD_TTL=3600)."""
+        st = self.settings
+        fail = self._read_int(st.state_dir / f"fail-{cc}")
+        count = self._read_int(st.state_dir / f"failcount-{cc}")
+        if fail is not None and (count or 0) >= 2 and \
+                max(0, int(time.time()) - fail) < 3600:
+            return "bad"
+        if (st.state_dir / f"ok-{cc}").exists():
+            return "ok"
+        return None
 
     def _quality(self, cc: str) -> dict:
         """Последний ночной замер probe-servers: ping/потери/скорость."""

@@ -1,6 +1,7 @@
 """Тесты SplitMonitor: парсинг состояния, валидация, действия, HTTP-маршруты."""
 
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -113,8 +114,18 @@ def test_status_quality_metrics(env):
     assert pool["gl"]["up_mbps"] == 12.5
     assert pool["gl"]["method"] == "tcp"
     assert pool["gl"]["checked_at"] == 1765000000
+    assert pool["gl"]["status"] == "up"
     assert pool["ee"]["ping_ms"] is None
     assert pool["ee"]["alive"] is None
+
+
+def test_status_pool_state_bad_marks_down(env):
+    st = env["settings"]
+    (st.state_dir / "fail-ee").write_text(str(int(time.time()) - 60))
+    (st.state_dir / "failcount-ee").write_text("2")
+    pool = {p["code"]: p for p in env["monitor"].status()["tunnel"]["pool"]}
+    assert pool["ee"]["pool_state"] == "bad"
+    assert pool["ee"]["status"] == "down"
 
 
 def test_status_tspu_entries(env):
