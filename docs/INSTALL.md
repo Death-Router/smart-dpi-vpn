@@ -148,6 +148,12 @@ sudo packaging/scripts/install-panel.sh
 Модель как в приложении: один активный конфиг, страну выбирают в панели.
 Пула серверов, ночных замеров и метрик качества больше нет.
 
+> **Порядок важен.** Этот раздел настраивает уже установленную систему:
+> `premium-switch.sh`, `premium-failover.sh`, `premium_fetch.py` и
+> `/etc/amnezia/split.env` ставит [§7](#7-установка-роутерной-части), а
+> панель — §5. На новой машине сначала выполните §7, затем действия ниже;
+> иначе `check` даст FAIL, а `premium-switch.sh` не найдётся.
+
 ### Как это работает
 
 - ключ активации (`vpn://`) вставляется в панели: **Smart VPN → Amnezia Premium**;
@@ -188,9 +194,17 @@ sudo systemctl disable --now vpn-probe.timer premium-refresh.timer 2>/dev/null
 
 ### Первый запуск на новой машине
 
-Ключ вводится в панели; для переключения нужны **два** `installation_uuid`
-(активный и запасной). Возьмите два свободных/своих uuid из
-`premium_fetch.py account` и создайте файл:
+Ключ вводится в панели; для переключения нужны **два** своих
+`installation_uuid` (активный и запасной). `premium_fetch.py account`
+печатает только **уже выданные** слоты — свободных uuid там нет, поэтому
+новые создаются одним из двух способов:
+
+- `uuidgen` (или любой генератор UUID v4) — слоты займутся при первом
+  переключении;
+- `premium_fetch.py fetch <cc> --out /tmp/x.conf` без `--slot` — команда
+  создаст uuid и напечатает его в выводе.
+
+Затем создайте файл:
 
 ```bash
 sudo install -d -m 700 /var/lib/amnezia/premium
@@ -206,6 +220,9 @@ sudo chmod 600 /var/lib/amnezia/premium/router-slots
 После этого выберите страну в панели.
 
 ### Проверка
+
+Выполняется после §7: `install.sh check` требует `split.env`, `awg0` и
+наборы `awg_split`.
 
 ```bash
 sudo packaging/install.sh check      # ожидаем PASS=19 FAIL=0
@@ -302,9 +319,16 @@ sudo packaging/install.sh uninstall            # полное удаление
 sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 ```
 
-Ключи и конфиги туннеля переносятся в `/var/backups/amnezia-split/`
-(не удаляются автоматически). DNS возвращается к доустановочному
+Ключи и конфиги туннеля **и состояние Amnezia Premium** переносятся в
+`/var/backups/amnezia-split/` (не удаляются автоматически): ключ подписки
+`vpn://`, слоты, `last-good.conf`. DNS возвращается к доустановочному
 состоянию по снапшоту.
+
+Панель снимается отдельно — `uninstall` её не трогает:
+
+```bash
+cd /opt/smart-dpi-vpn && sudo docker compose down
+```
 
 ## 11. Если что-то не так
 

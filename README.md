@@ -52,11 +52,16 @@ sudo packaging/scripts/install-deps.sh      # базовые пакеты
 sudo packaging/scripts/install-zapret2.sh   # zapret2 + systemd-юнит
 sudo packaging/scripts/install-amneziawg.sh # awg/awg-quick/amneziawg-go
 sudo packaging/scripts/install-docker.sh    # Docker + Compose v2
-sudo packaging/scripts/install-panel.sh     # панель (соберёт образ сам)
 
-sudo packaging/install.sh install           # роутерная часть
+sudo packaging/install.sh install           # роутерная часть (создаёт split.env)
+sudo packaging/scripts/install-panel.sh     # панель (соберёт образ сам)
 sudo packaging/install.sh check             # PASS/FAIL
 ```
+
+Порядок важен: `install.sh install` создаёт `/etc/amnezia/split.env`, из
+которого панель берёт LAN-адрес для привязки. Панель умеет определить его и
+сама, но тогда она предупредит в выводе; надёжнее ставить её после роутерной
+части или задать `--bind <LAN-IP>`.
 
 `install.sh` также понимает: `doctor`, `deps`, `zapret2`, `docker`,
 `panel`, `stop`, `start`, `status`, `uninstall`.
