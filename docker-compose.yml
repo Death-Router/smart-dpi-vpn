@@ -41,7 +41,15 @@ services:
       - /var/lib/zapret2:/var/lib/zapret2
       - /etc/localtime:/etc/localtime:ro
 
-# secrets:
-#   web_password:
-#     file: ./secrets/web_password
+    # Пароль панели: install-panel.sh пишет его в ./secrets/web_password и
+    # оставляет WEB_PASSWORD_FILE=/run/secrets/web_password. Без этого
+    # монтирования панель на чистой машине (когда managed/auth.json ещё нет)
+    # падает с AuthConfigError и уходит в рестарт-луп.
+    # Запасной вариант — задать WEB_PASSWORD в .env.
+    secrets:
+      - web_password
+
+secrets:
+  web_password:
+    file: ./secrets/web_password
 
