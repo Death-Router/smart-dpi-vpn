@@ -1128,7 +1128,15 @@ def _preview_preset(name: str, set_id: str = "local") -> dict:
         dry = dry_run.validate(
             candidate.global_lines, strategy_text.splitlines()
         )
-        lua = dry_run.validate_lua(candidate.global_lines)
+        # Предпросмотр не исполняет Lua из пресета: `--lua-init=@…` — это
+        # выполнение кода от root на роутере, а предпросмотр должен быть
+        # без побочных эффектов. Lua проверяется при применении/импорте.
+        lua = {
+            "ok": True,
+            "skipped": True,
+            "label": "lua-init",
+            "output": "в предпросмотре Lua не исполняется (проверка — при применении)",
+        }
     except DryRunError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
