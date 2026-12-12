@@ -66,6 +66,21 @@ snapshot() {
     echo "$d"
 }
 
+# Состояние Premium (ключ подписки vpn://, слоты, last-good): восстановлению
+# без почты подписки не подлежит, поэтому при удалении переносим его в
+# архив, а не удаляем. Каталоги перекрываемы — это нужно тестам.
+PREMIUM_ETC_DIR=${PREMIUM_ETC_DIR:-/etc/amnezia/premium}
+PREMIUM_VAR_DIR=${PREMIUM_VAR_DIR:-/var/lib/amnezia/premium}
+
+backup_premium_state() {
+    local bak="$1"
+    [ -d "$PREMIUM_ETC_DIR" ] || [ -d "$PREMIUM_VAR_DIR" ] || return 1
+    mkdir -p "$bak" || return 1
+    [ -d "$PREMIUM_ETC_DIR" ] && mv "$PREMIUM_ETC_DIR" "$bak/etc-premium" 2>/dev/null
+    [ -d "$PREMIUM_VAR_DIR" ] && mv "$PREMIUM_VAR_DIR" "$bak/var-lib-premium" 2>/dev/null
+    return 0
+}
+
 # ---------------------------------------------------------------- install
 do_install() {
     require_root
@@ -299,7 +314,10 @@ do_uninstall() {
     rm -rf /etc/systemd/system/amneziawg.service.d
     rm -rf /etc/systemd/system/zapret2.service.d
     rm -f /etc/systemd/system/docker.service.d/20-awg-split.conf
-    rm -rf /etc/amnezia/premium /var/lib/amnezia/premium
+    # состояние Premium не удаляем, а уносим в архив (как ключи ниже)
+    local prem_bak; prem_bak="$BAK_ROOT/premium.$(date +%Y%m%d-%H%M%S)"
+    backup_premium_state "$prem_bak" \
+        && log "состояние Premium сохранено в $prem_bak (ключ vpn:// и слоты)"
     rm -f /etc/amnezia/hopeless.txt
     rm -f "$ENV_DST"
     rm -rf /run/amnezia-smart
