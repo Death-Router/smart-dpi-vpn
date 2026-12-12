@@ -17,11 +17,6 @@ FAV=$STATE/favorites
 HIST=$STATE/history
 log() { logger -t premium-failover "$*" 2>/dev/null || true; echo "$*"; }
 
-if [ -f "$STATE/freeze" ]; then
-    log "failover заморожен: $(cat "$STATE/freeze")"
-    exit 1
-fi
-
 wait_health() {
     local hs=0
     for _ in $(seq 1 15); do
@@ -44,6 +39,16 @@ restore_last_good() {
 }
 
 HEALTH_URL=${HEALTH_URL:-https://www.telegram.org/}
+
+if [ -f "$STATE/freeze" ]; then
+    log "failover заморожен: $(cat "$STATE/freeze"); пробую только last-good"
+    if restore_last_good; then
+        log "last-good поднял туннель без запроса к gateway"
+        exit 0
+    fi
+    log "last-good не поднял туннель"
+    exit 1
+fi
 CURRENT=$(cat "$ACTIVE_FILE" 2>/dev/null || true)
 
 log "туннель down — перезапуск amneziawg"
@@ -84,6 +89,7 @@ done
 
 log "восстановить туннель не удалось (last-good уже пробовали)"
 exit 1
+
 
 
 
