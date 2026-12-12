@@ -55,10 +55,34 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
 fi
 
 # --- адрес прослушивания ----------------------------------------------------
+# split.env создаёт роутерная часть (install.sh install). Панель часто ставят
+# раньше, поэтому интерфейс определяем сами, а не падаем в 192.168.1.1.
+lan_if_from_addr() {
+    # первый приватный адрес не на WAN-интерфейсе
+    WAN_IF=$(ip route show default 2>/dev/null | head -n1 \
+        | grep -oE 'dev [a-z0-9@.]+' | awk '{print $2}')
+    ip -o -4 addr show 2>/dev/null | grep -v " ${WAN_IF:-none} " \
+        | awk '$4 ~ /^192\.168\./ {print $2; exit}'
+}
+
 if [ -z "$BIND" ]; then
-    LAN_IF=$(grep -E '^LAN_IF=' /etc/amnezia/split.env 2>/dev/null | cut -d= -f2)
+    # значение может содержать inline-комментарий: "enp3s0  # LAN"
+    LAN_IF=$(grep -E '^LAN_IF=' /etc/amnezia/split.env 2>/dev/null \
+        | cut -d= -f2 | cut -d'#' -f1 | tr -d ' ')
     if [ -n "${LAN_IF:-}" ]; then
         BIND=$(ip -4 -o addr show dev "$LAN_IF" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+    else
+        LAN_IF=$(lan_if_from_addr)
+        if [ -z "${LAN_IF:-}" ]; then
+            LAN_IF=$(ip -o -4 addr show 2>/dev/null \
+                | grep -v " ${WAN_IF:-none} " \
+                | awk '$4 ~ /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ {print $2; exit}')
+        fi
+        if [ -n "${LAN_IF:-}" ]; then
+            BIND=$(ip -4 -o addr show dev "$LAN_IF" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+            echo "[!] /etc/amnezia/split.env не найден — LAN-интерфейс определён как $LAN_IF." >&2
+            echo "[!] Если это неверно, задайте явно: --bind <IP> (роутерную часть лучше ставить первой)." >&2
+        fi
     fi
 fi
 [ -n "${BIND:-}" ] || BIND=192.168.1.1
