@@ -94,6 +94,7 @@ if [ "$NO_TEST" = 0 ]; then
 fi
 
 cp -a "$CONF" "$LAST_GOOD" 2>/dev/null || true
+[ -s "$STATE/active_country" ] && cp "$STATE/active_country" "$STATE/last-good.country"
 install -m 600 -o root -g root "$TMP" "$CONF"
 if ! systemctl restart amneziawg; then
     log "amneziawg не перезапустился — откат"
@@ -127,6 +128,7 @@ echo "$(date +%s) $CC" >> "$STATE/history"
 mark ok
 log "активен $CC (слот $SPARE), handshake есть"
 exit 0
+
 
 
 

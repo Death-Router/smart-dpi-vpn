@@ -12,6 +12,7 @@ set -u
 STATE=${PREMIUM_STATE:-/var/lib/amnezia/premium}
 SWITCH=/usr/local/sbin/premium-switch.sh
 LAST_GOOD=$STATE/last-good.conf
+LAST_GOOD_COUNTRY=$STATE/last-good.country
 ACTIVE_FILE=$STATE/active_country
 FAV=$STATE/favorites
 HIST=$STATE/history
@@ -35,7 +36,11 @@ restore_last_good() {
     grep -q '^PostUp' /etc/amnezia/amneziawg/awg0.conf || \
         sed -i '/^\[Interface\]/a PostUp = /usr/local/sbin/awg-hook.sh up\nPostDown = /usr/local/sbin/awg-hook.sh down' /etc/amnezia/amneziawg/awg0.conf
     systemctl restart amneziawg 2>/dev/null
-    wait_health
+    if wait_health; then
+        [ -s "$LAST_GOOD_COUNTRY" ] && cp "$LAST_GOOD_COUNTRY" "$ACTIVE_FILE"
+        return 0
+    fi
+    return 1
 }
 
 HEALTH_URL=${HEALTH_URL:-https://www.telegram.org/}
@@ -89,6 +94,7 @@ done
 
 log "восстановить туннель не удалось (last-good уже пробовали)"
 exit 1
+
 
 
 
