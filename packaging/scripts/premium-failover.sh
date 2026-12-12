@@ -1,11 +1,11 @@
 #!/bin/bash
 # premium-failover: восстановить туннель по «лестнице» приложения.
-#
+# 
 #   1. перезапустить amneziawg (быстрый шанс);
-#   2. перевыпустить конфиг текущей страны (peer мог быть отозван);
-#   3. следующая страна из избранных (порядок в файле favorites);
-#   4. последние успешные из history;
-#   5. откат на last-good и сдаться.
+#   2. откат на last-good — единственный шаг без запроса к gateway;
+#   3. перевыпустить конфиг текущей страны (peer мог быть отозван);
+#   4. следующая страна из избранных (порядок в файле favorites);
+#   5. последние успешные из history; иначе сдаться.
 #
 # Вызывается детектором vpn-smart.sh вместо awg-select next.
 set -u
@@ -33,6 +33,16 @@ wait_health() {
     return 1
 }
 
+restore_last_good() {
+    [ -f "$LAST_GOOD" ] || return 1
+    log "откат на last-good (без запроса к gateway)"
+    install -m 600 -o root -g root "$LAST_GOOD" /etc/amnezia/amneziawg/awg0.conf
+    grep -q '^PostUp' /etc/amnezia/amneziawg/awg0.conf || \
+        sed -i '/^\[Interface\]/a PostUp = /usr/local/sbin/awg-hook.sh up\nPostDown = /usr/local/sbin/awg-hook.sh down' /etc/amnezia/amneziawg/awg0.conf
+    systemctl restart amneziawg 2>/dev/null
+    wait_health
+}
+
 HEALTH_URL=${HEALTH_URL:-https://www.telegram.org/}
 CURRENT=$(cat "$ACTIVE_FILE" 2>/dev/null || true)
 
@@ -40,6 +50,11 @@ log "туннель down — перезапуск amneziawg"
 systemctl restart amneziawg 2>/dev/null
 if wait_health; then
     log "после рестарта туннель жив"
+    exit 0
+fi
+
+if restore_last_good; then
+    log "last-good поднял туннель"
     exit 0
 fi
 
@@ -67,15 +82,8 @@ for cc in $candidates; do
     fi
 done
 
-log "все кандидаты не отвечают — откат на last-good"
-if [ -f "$LAST_GOOD" ]; then
-    install -m 600 -o root -g root "$LAST_GOOD" /etc/amnezia/amneziawg/awg0.conf
-    grep -q '^PostUp' /etc/amnezia/amneziawg/awg0.conf || \
-        sed -i '/^\[Interface\]/a PostUp = /usr/local/sbin/awg-hook.sh up\nPostDown = /usr/local/sbin/awg-hook.sh down' /etc/amnezia/amneziawg/awg0.conf
-    systemctl restart amneziawg 2>/dev/null
-    wait_health && { log "откат поднял туннель"; exit 0; }
-fi
-log "восстановить туннель не удалось"
+log "восстановить туннель не удалось (last-good уже пробовали)"
 exit 1
+
 
 
