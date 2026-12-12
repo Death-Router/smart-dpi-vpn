@@ -52,9 +52,17 @@ def test_gen_password_runs_cleanly_under_pipefail(name):
     text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
     body = "gen_password() {" + text.split("gen_password() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
     cmd = f"set -euo pipefail\n{body}gen_password\n"
-    result = subprocess.run(
-        ["bash", "-c", cmd], capture_output=True, text=True, check=False
-    )
+    try:
+        result = subprocess.run(
+            ["bash", "-c", cmd],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        # например, WSL-шим System32\bash.exe сам раскрывает $… в аргументе -c
+        pytest.fail(f"bash -c не завершился за 60 с: {exc}")
     assert result.returncode == 0, result.stderr
     assert len(result.stdout) == 12
     assert result.stdout.isalnum()

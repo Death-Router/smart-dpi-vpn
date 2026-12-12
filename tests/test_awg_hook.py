@@ -14,5 +14,6 @@ def test_awg_hook_unit_suite():
         capture_output=True,
         text=True,
         check=False,
+        timeout=300,
     )
     assert result.returncode == 0, result.stdout + result.stderr
