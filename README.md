@@ -4,8 +4,9 @@
 
 - **zapret2-web** — веб-интерфейс для обхода DPI (zapret2): стратегии,
   пресеты, списки, бэкапы, журналы;
-- **amnezia-split** — «Smart VPN»: пул серверов AmneziaWG с авторотацией,
-  TSPU-детектор по conntrack, DoT-DNS и точечная маршрутизация в туннель.
+- **amnezia-split** — «Smart VPN»: серверы Amnezia Premium (65 стран, два
+  слота, failover), TSPU-детектор по conntrack, DoT-DNS и точечная
+  маршрутизация в туннель.
 
 Идея: **в VPN уходит только то, что не открывается напрямую** (дурение
 бессильно), всё остальное — напрямую с реальным IP.
@@ -42,6 +43,7 @@
 
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
 Презентация проекта со схемами — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
+Краткая выжимка по архитектуре и урокам — **[docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md)**.
 Короткий путь на чистой машине:
 
 ```bash
@@ -64,15 +66,17 @@ sudo packaging/install.sh check             # PASS/FAIL
 Бинарники AmneziaWG (`awg`, `awg-quick`, `amneziawg-go`) — в
 `packaging/bin/` для установки без интернета.
 
-Конфиги стран: `packaging/servers/<cc>.conf` (в git не попадают —
-там приватные ключи). Формат — AmneziaWG 3.x, см. `packaging/servers/README.md`.
+Ключ Amnezia Premium вводится в панели и хранится только на роутере
+(`/etc/amnezia/premium/activation.key`, 600). Активный `awg0.conf`
+собирается `premium-switch.sh`; в git секретов нет.
 
 ## Управление
 
 ```bash
 sudo packaging/install.sh stop|start|status
 sudo packaging/install.sh uninstall [--keep-dns]
-awg-select.sh list|status|<страна>|next
+/usr/local/sbin/premium-switch.sh <cc>     # переключить страну
+/usr/local/sbin/premium-failover.sh        # восстановить туннель
 ```
 
 Журналы:
@@ -85,11 +89,11 @@ awg-select.sh list|status|<страна>|next
 app/                FastAPI + статика панели (zapret2 + Smart VPN)
   split.py          монитор/управление Smart VPN
   main.py           HTTP-маршруты
-  static/           интерфейс (вкладки «Действия», «Smart VPN», «Настройки», «Журнал»)
+  static/           интерфейс (вкладки «Действия», «Smart VPN», «Zapret2», «Журнал службы»)
 packaging/          роутерная часть (install.sh, vpn-smart.sh, nft-шаблон, юниты)
   scripts/          установка зависимостей, zapret2, docker, панели
-  servers/          пул стран (без секретов в git)
 docs/INSTALL.md     подробная инструкция установки
+docs/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (публичная выжимка)
 scripts/            сборка/деплой образа
 tests/              pytest (API, парсеры, валидация, фронтенд-гарды)
 ```
@@ -103,4 +107,5 @@ tests/              pytest (API, парсеры, валидация, фронт�
 ## Лицензия
 
 MIT (см. `LICENSE`).
+
 
