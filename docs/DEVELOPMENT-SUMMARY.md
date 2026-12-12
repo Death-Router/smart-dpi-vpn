@@ -231,9 +231,17 @@ premium: 2 слота       слоты созданы, ключ есть
 ip rule show; ip route show table 100
 nft list table inet awg_split
 conntrack -L | grep 149.154 | grep -o 'dst=100\.[0-9.]*' | sort | uniq -c
+# ^ показывает только туннельные адреса; для проверки «нет прямых» — форма ниже:
+# сколько потоков Telegram идут НЕ через туннель: 0 = прямых нет
+conntrack -L | grep -E 'dst=(149\.154\.|91\.108\.)' | grep -vc 'dst=100\.'
 journalctl -t premium-switch -n 20
 journalctl -t premium-failover -n 20
 ```
+
+`grep -o 'dst=100…'` видит **только** туннельные адреса: прямой поток в такой
+вывод не попадёт, и сумма строк не будет равна числу потоков Telegram.
+Критерий «нет прямых» — форма с `grep -vc 'dst=100\.'`; расхождение сумм —
+сигнал, что появился прямой поток.
 
 ---
 
