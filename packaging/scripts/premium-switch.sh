@@ -23,6 +23,10 @@ LAST_GOOD=$STATE/last-good.conf
 IF=awgtest
 
 mkdir -p "$STATE"
+if [ -f "$STATE/freeze" ]; then
+    echo "переключение заморожено: $(cat "$STATE/freeze")"
+    exit 7
+fi
 # shellcheck disable=SC1090
 . "$SLOTS" 2>/dev/null || true
 : "${SLOT_A:?нет SLOT_A в $SLOTS}" "${SLOT_B:?нет SLOT_B в $SLOTS}"
@@ -48,6 +52,10 @@ if ! python3 "$TOOL" fetch "$CC" --slot "$SPARE" --out "$TMP" >>/tmp/premium-swi
     mark fail
     exit 3
 fi
+
+# endpoint страны — для фоновых пингов (сам конфиг может и не подняться)
+EP=$(awk '$1=="Endpoint"{print $3; exit}' "$TMP" | tr -d '[]\r\n')
+[ -n "$EP" ] && echo "$EP" > "$STATE/endpoint-$CC"
 
 test_conf() {
     local hs=0
@@ -119,4 +127,6 @@ echo "$(date +%s) $CC" >> "$STATE/history"
 mark ok
 log "активен $CC (слот $SPARE), handshake есть"
 exit 0
+
+
 

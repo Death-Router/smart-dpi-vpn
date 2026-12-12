@@ -17,6 +17,11 @@ FAV=$STATE/favorites
 HIST=$STATE/history
 log() { logger -t premium-failover "$*" 2>/dev/null || true; echo "$*"; }
 
+if [ -f "$STATE/freeze" ]; then
+    log "failover заморожен: $(cat "$STATE/freeze")"
+    exit 1
+fi
+
 wait_health() {
     local hs=0
     for _ in $(seq 1 15); do
@@ -72,4 +77,5 @@ if [ -f "$LAST_GOOD" ]; then
 fi
 log "восстановить туннель не удалось"
 exit 1
+
 
