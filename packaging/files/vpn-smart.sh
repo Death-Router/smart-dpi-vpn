@@ -12,7 +12,8 @@
 #   5. TTL: безнадёжные и pure IP снимаются по времени
 #   6. nozapret: endpoint всегда в исключениях дурения
 set -u
-ENV=/etc/amnezia/split.env
+# Пути перекрываемы переменными окружения — это нужно автотестам.
+ENV=${VPN_SMART_ENV:-/etc/amnezia/split.env}
 [ -r "$ENV" ] || { echo "vpn-smart: нет $ENV — запустите install.sh" >&2; exit 0; }
 . "$ENV"
 : "${WAN_IF:?}" "${WAN_GW:?}"
@@ -32,10 +33,10 @@ BARE_TTL=3600         # жизнь pure IP (1 ч)
 HOPELESS_TTL=86400    # жизнь авто-безнадёжных (24 ч)
 TSPU_MAX=40           # лимит TSPU-блоков
 
-ST=/run/amnezia-smart
+ST=${VPN_SMART_STATE_DIR:-/run/amnezia-smart}
 NFT_SET="dst_vpn"     # единый сет в table inet awg_split
-HOPELESS_FILE=/etc/amnezia/hopeless.txt
-EP_CACHE=/var/lib/amnezia/endpoint
+HOPELESS_FILE=${VPN_SMART_HOPELESS:-/etc/amnezia/hopeless.txt}
+EP_CACHE=${VPN_SMART_EP_CACHE:-/var/lib/amnezia/endpoint}
 
 # CDN/сервисные домены, которые не отвечают на «голый» GET ни напрямую,
 # ни через VPN. Проверять их бессмысленно — не пускаем в безнадёжные.
@@ -149,11 +150,39 @@ if [ "$gw_dead" = 0 ]; then
 fi
 
 # ================================================================
+# 2б. Восстановление dst_vpn после reload nftables
+# ================================================================
+# `awg-split-reload.sh` (и `reload-nftables.sh`) пересоздают таблицу из
+# шаблона, где dst_vpn пуст, а state-файлы TSPU-блоков остаются на диске.
+# Без досыпки такие домены уходят напрямую до истечения TTL: блок 3 их
+# пропускает, потому что «уже маршрутизированы». Досыпаем идемпотентно.
+NFT_READY=0
+if nft list table inet awg_split >/dev/null 2>&1; then
+    NFT_READY=1
+    resynced=0
+    for f in "$ST"/routed/*.ips; do
+        [ -f "$f" ] || continue
+        while read -r rip; do
+            [ -n "$rip" ] || continue
+            nft get element inet awg_split "$NFT_SET" \{ "$rip" \} >/dev/null 2>&1 && continue
+            if nft add element inet awg_split "$NFT_SET" \{ "$rip" \} 2>/dev/null; then
+                resynced=$((resynced + 1))
+            fi
+        done < "$f"
+    done
+    if [ "$resynced" -gt 0 ]; then
+        logger -t smart-vpn "dst_vpn: восстановлено $resynced адресов после reload nftables"
+    fi
+else
+    logger -t smart-vpn "таблица inet awg_split недоступна — детектор пропускает цикл"
+fi
+
+# ================================================================
 # 3. TSPU-детектор: безответные коннекты → кандидаты
 # ================================================================
 cooldown_until=$(cat "$ST/cooldown_until" 2>/dev/null || echo 0)
 
-if [ "$gw_dead" = 0 ]; then
+if [ "$gw_dead" = 0 ] && [ "$NFT_READY" = 1 ]; then
     # 3а. срез безответных
     sample=$( {
         conntrack -L -p tcp 2>/dev/null | grep "SYN_SENT" \
