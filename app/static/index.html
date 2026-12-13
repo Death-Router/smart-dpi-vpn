@@ -97,21 +97,22 @@
 
   <section class="panel" id="panel-split">
 
-    <div class="vpn-level" id="vpn-level">
+    <div class="toolbar split-topbar" id="split-topbar">
       <button class="btn small toolbar-tab active" data-vpn-level="amnezia" id="btn-lvl-amnezia">Amnezia Premium</button>
       <button class="btn small toolbar-tab" data-vpn-level="xray" id="btn-lvl-xray">XRAY</button>
-    </div>
-
-    <div id="level-amnezia">
-    <div class="toolbar split-toolbar">
-      <button class="btn small toolbar-tab" data-split-view="servers" id="btn-sv-servers">Серверы</button>
-      <button class="btn small toolbar-tab" data-split-view="premium" id="btn-sv-premium">Amnezia Premium</button>
-      <button class="btn small toolbar-tab active" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
+      <span class="topbar-sep"></span>
+      <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
       <button class="btn small toolbar-tab" data-split-view="check" id="btn-sv-check">✓ Диагностика</button>
       <button class="btn small toolbar-tab" data-split-view="log" id="btn-sv-log">Журнал</button>
       <button class="btn small" id="btn-split-refresh">Обновить</button>
       <span class="hint" id="split-status"></span>
+    </div>
+
+    <div id="level-amnezia">
+    <div class="toolbar split-toolbar">
+      <button class="btn small toolbar-tab active" data-amnezia-view="servers" id="btn-av-servers">Серверы</button>
+      <button class="btn small toolbar-tab" data-amnezia-view="premium" id="btn-av-premium">Ключ подписки</button>
     </div>
 
     <section class="split-view" id="split-view">
@@ -130,7 +131,7 @@
         </details>
       </div>
 
-      <div class="split-view-panel" id="sv-panel-servers">
+      <div class="split-view-panel active" id="sv-panel-servers">
         <div class="sv-panel-head">Серверы <span class="hint" id="servers-count"></span></div>
         <div class="view-actions">
           <input type="search" id="servers-search" placeholder="поиск страны" autocomplete="off" />
@@ -138,33 +139,6 @@
           <span class="hint" id="servers-info"></span>
         </div>
         <div id="servers-list" class="servers-grid">загрузка…</div>
-      </div>
-
-      <div class="split-view-panel active" id="sv-panel-tspu">
-        <div class="sv-panel-head">TSPU-блоки <span class="hint mono" id="split-tspu-count"></span></div>
-        <div id="split-tspu-list" class="split-list">загрузка…</div>
-      </div>
-
-      <div class="split-view-panel" id="sv-panel-hopeless">
-        <div class="sv-panel-head">Безнадёжные — не проверять вовсе</div>
-        <div class="view-actions">
-          <span class="hint">Один домен на строку, 
-          <button class="btn small start" id="btn-split-hopeless-save" disabled>Сохранить</button>
-        </div>
-        <textarea class="editor" id="split-hopeless-text" rows="14" spellcheck="false"></textarea>
-      </div>
-
-      <div class="split-view-panel" id="sv-panel-check">
-        <div class="sv-panel-head">Диагностика</div>
-        <div id="split-check-result"></div>
-      </div>
-
-      <div class="split-view-panel" id="sv-panel-log">
-        <div class="toolbar" style="margin-top:0">
-          <span class="sv-panel-head" style="margin:0">Журнал Smart VPN</span>
-          <label class="check"><input type="checkbox" id="split-log-auto" checked /> авто</label>
-        </div>
-        <pre class="service-log" id="split-log" style="max-height:460px;">загрузка…</pre>
       </div>
     </section>
     </div>
@@ -189,6 +163,37 @@
           <span class="hint" id="xray-probe"></span>
         </div>
         <div id="xray-servers" class="servers-grid">загрузка…</div>
+      </section>
+    </div>
+
+    <div id="level-common" hidden>
+      <section class="split-view" id="common-view">
+        <div class="split-view-panel active" id="sv-panel-tspu">
+          <div class="sv-panel-head">TSPU-блоки <span class="hint mono" id="split-tspu-count"></span></div>
+          <div id="split-tspu-list" class="split-list">загрузка…</div>
+        </div>
+
+        <div class="split-view-panel" id="sv-panel-hopeless">
+          <div class="sv-panel-head">Безнадёжные — не проверять вовсе</div>
+          <div class="view-actions">
+            <span class="hint">Один домен на строку,
+            <button class="btn small start" id="btn-split-hopeless-save" disabled>Сохранить</button>
+          </div>
+          <textarea class="editor" id="split-hopeless-text" rows="14" spellcheck="false"></textarea>
+        </div>
+
+        <div class="split-view-panel" id="sv-panel-check">
+          <div class="sv-panel-head">Диагностика</div>
+          <div id="split-check-result"></div>
+        </div>
+
+        <div class="split-view-panel" id="sv-panel-log">
+          <div class="toolbar" style="margin-top:0">
+            <span class="sv-panel-head" style="margin:0">Журнал Smart VPN</span>
+            <label class="check"><input type="checkbox" id="split-log-auto" checked /> авто</label>
+          </div>
+          <pre class="service-log" id="split-log" style="max-height:460px;">загрузка…</pre>
+        </div>
       </section>
     </div>
   </section>
@@ -447,5 +452,4 @@
 <script src="/static/app.js?v={{APP_VERSION}}"></script>
 </body>
 </html>
-
 

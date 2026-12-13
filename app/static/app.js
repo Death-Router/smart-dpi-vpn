@@ -4076,7 +4076,7 @@
   setInterval(loadServices, 8000);
   loadSplit();
   setInterval(loadSplit, 15000);
-  window.addEventListener("resize", fitSplitView);
+  window.addEventListener("resize", fitCurrent);
 
   // --- Smart VPN (split) ------------------------------------------------
 
@@ -4248,7 +4248,10 @@
     }
   }
 
-  let splitView = "tspu";
+  // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + общие разделы
+  let sourcePane = "amnezia";   // amnezia | xray
+  let amneziaView = "servers";  // servers | premium
+  let commonView = null;        // null | tspu | hopeless | check | log
 
   async function splitCheck() {
     if (splitCheckBusy) return;
@@ -4311,7 +4314,7 @@
   }
 
   function updateSplitLogTimer() {
-    const enabled = activeTab() === "split" && splitView === "log" && $("split-log-auto").checked;
+    const enabled = activeTab() === "split" && commonView === "log" && $("split-log-auto").checked;
     if (splitLogTimer) {
       clearInterval(splitLogTimer);
       splitLogTimer = null;
@@ -4319,66 +4322,109 @@
     if (enabled) splitLogTimer = setInterval(loadSplitLog, 5000);
   }
 
-  function fitSplitView() {
-    const view = $("split-view");
-    if (!view) return;
-    const top = view.getBoundingClientRect().top;
-    const height = Math.max(220, window.innerHeight - top - 20);
-    view.style.maxHeight = height + "px";
-    view.style.overflow = "auto";
-    const textarea = $("split-hopeless-text");
-    if (textarea) {
-      textarea.style.height = Math.max(140, height - 120) + "px";
-      textarea.style.maxHeight = (height - 120) + "px";
-    }
-  }
-
-  let vpnLevel = "amnezia";
-
-  function fitXrayView() {
-    const view = $("xray-view");
-    if (!view) return;
+  function fitScrollView(id) {
+    const view = $(id);
+    if (!view || view.hidden) return;
     const top = view.getBoundingClientRect().top;
     view.style.maxHeight = Math.max(220, window.innerHeight - top - 20) + "px";
     view.style.overflow = "auto";
   }
 
-  function showVpnLevel(name) {
-    vpnLevel = name === "xray" ? "xray" : "amnezia";
-    document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.vpnLevel === vpnLevel);
-    });
-    const amnezia = $("level-amnezia");
-    const xray = $("level-xray");
-    if (amnezia) amnezia.hidden = vpnLevel !== "amnezia";
-    if (xray) xray.hidden = vpnLevel !== "xray";
-    if (vpnLevel === "xray") {
-      loadXray();
-      fitXrayView();
-    } else {
-      showSplitView(splitView);
-      fitSplitView();
-    }
-    updateXrayTimer();
+  function fitHopeless() {
+    const textarea = $("split-hopeless-text");
+    const view = $("common-view") || $("split-view");
+    if (!textarea || !view || view.hidden) return;
+    const top = view.getBoundingClientRect().top;
+    const height = Math.max(220, window.innerHeight - top - 20);
+    textarea.style.height = Math.max(140, height - 120) + "px";
+    textarea.style.maxHeight = (height - 120) + "px";
   }
 
-  function showSplitView(name) {
-    splitView = name;
-    document.querySelectorAll("[data-split-view]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.splitView === name);
-    });
-    document.querySelectorAll(".split-view-panel").forEach((panel) => {
-      panel.classList.toggle("active", panel.id === "sv-panel-" + name);
-    });
-    if (name === "tspu") loadSplit();
+  function fitSplitView() {
+    fitScrollView("split-view");
+    fitHopeless();
+  }
+
+  function fitCommonView() {
+    fitScrollView("common-view");
+    fitHopeless();
+  }
+
+  function fitXrayView() {
+    fitScrollView("xray-view");
+  }
+
+  function fitCurrent() {
+    if (commonView) fitCommonView();
+    else if (sourcePane === "xray") fitXrayView();
+    else fitSplitView();
+  }
+
+  function loadAmneziaView(name) {
     if (name === "servers") loadServers();
     if (name === "premium") loadPremium();
+  }
+
+  function loadCommonView(name) {
+    if (name === "tspu") loadSplit();
     if (name === "hopeless") loadHopelessText();
     if (name === "check") splitCheck();
     if (name === "log") loadSplitLog();
+  }
+
+  function showPane() {
+    const isCommon = Boolean(commonView);
+    document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
+      btn.classList.toggle("active", !isCommon && btn.dataset.vpnLevel === sourcePane);
+    });
+    document.querySelectorAll("[data-split-view]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.splitView === commonView);
+    });
+    document.querySelectorAll("[data-amnezia-view]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.amneziaView === amneziaView);
+    });
+    const amnezia = $("level-amnezia");
+    const xray = $("level-xray");
+    const common = $("level-common");
+    if (amnezia) amnezia.hidden = isCommon || sourcePane !== "amnezia";
+    if (xray) xray.hidden = isCommon || sourcePane !== "xray";
+    if (common) common.hidden = !isCommon;
+    if (isCommon) {
+      document.querySelectorAll("#common-view .split-view-panel").forEach((panel) => {
+        panel.classList.toggle("active", panel.id === "sv-panel-" + commonView);
+      });
+      loadCommonView(commonView);
+      fitCommonView();
+    } else if (sourcePane === "xray") {
+      loadXray();
+      fitXrayView();
+    } else {
+      document.querySelectorAll("#split-view .split-view-panel").forEach((panel) => {
+        panel.classList.toggle("active", panel.id === "sv-panel-" + amneziaView);
+      });
+      loadAmneziaView(amneziaView);
+      fitSplitView();
+    }
     updateSplitLogTimer();
     updateXrayTimer();
-    fitSplitView();
+  }
+
+  function selectSource(name) {
+    sourcePane = name === "xray" ? "xray" : "amnezia";
+    commonView = null;
+    showPane();
+  }
+
+  function selectAmneziaView(name) {
+    amneziaView = name === "premium" ? "premium" : "servers";
+    commonView = null;
+    sourcePane = "amnezia";
+    showPane();
+  }
+
+  function selectCommonView(name) {
+    commonView = name;
+    showPane();
   }
 
   async function loadHopelessText() {
@@ -4411,11 +4457,13 @@
   }
 
   document.querySelectorAll("[data-split-view]").forEach((btn) => {
-    btn.addEventListener("click", () => showSplitView(btn.dataset.splitView));
+    btn.addEventListener("click", () => selectCommonView(btn.dataset.splitView));
   });
   $("btn-split-refresh").addEventListener("click", () => {
-    if (splitView === "check") splitCheck();
-    else showSplitView(splitView);
+    if (commonView === "check") splitCheck();
+    else if (commonView) selectCommonView(commonView);
+    else if (sourcePane === "xray") loadXray(true);
+    else selectAmneziaView(amneziaView);
   });
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   // --- Серверы Amnezia Premium -------------------------------------------
@@ -4597,7 +4645,7 @@
   let xrayTimer = null;
 
   function updateXrayTimer() {
-    const enabled = activeTab() === "split" && vpnLevel === "xray";
+    const enabled = activeTab() === "split" && !commonView && sourcePane === "xray";
     if (xrayTimer) {
       clearInterval(xrayTimer);
       xrayTimer = null;
@@ -4736,7 +4784,10 @@
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
   document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
-    btn.addEventListener("click", () => showVpnLevel(btn.dataset.vpnLevel));
+    btn.addEventListener("click", () => selectSource(btn.dataset.vpnLevel));
+  });
+  document.querySelectorAll("[data-amnezia-view]").forEach((btn) => {
+    btn.addEventListener("click", () => selectAmneziaView(btn.dataset.amneziaView));
   });
   $("btn-xray-save").addEventListener("click", saveXraySub);
   $("btn-xray-refresh").addEventListener("click", refreshXrayList);
@@ -4756,10 +4807,11 @@
     if (name === "split") {
       if (!splitLoaded) {
         splitLoaded = true;
-        loadSplit();
+        loadSplit();  // заголовок/сводка Smart VPN
+        showPane();
+      } else {
+        fitCurrent();
       }
-      fitSplitView();
-      if (vpnLevel === "xray") fitXrayView();
     }
     updateSplitLogTimer();
     updateXrayTimer();

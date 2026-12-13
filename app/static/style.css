@@ -205,13 +205,16 @@
   .toolbar-tab.active {
     border-color: var(--blue); color: var(--blue); background: rgba(88,166,255,.10);
   }
-  /* Верхний уровень Smart VPN: Amnezia Premium / XRAY */
-  .vpn-level {
+  /* Верхний уровень Smart VPN: источники (Amnezia/XRAY) + общие разделы */
+  .split-topbar {
     display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
     padding-bottom: 10px; border-bottom: 1px solid var(--border);
   }
-  .vpn-level .toolbar-tab {
+  .split-topbar .toolbar-tab {
     padding: 7px 16px; font-size: 13.5px; font-weight: 600;
+  }
+  .split-topbar .topbar-sep {
+    width: 1px; height: 18px; background: var(--border); margin: 0 6px;
   }
   .xray-block {
     margin-bottom: 10px; padding: 10px 12px;
