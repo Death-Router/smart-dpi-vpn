@@ -13,6 +13,7 @@ from app.xray import (
     HOST_LIST,
     HOST_URL,
     OFF,
+    SINGBOX,
     SWITCH,
     TOOL,
     XrayError,
@@ -231,6 +232,28 @@ def test_detect_countries_runs_host_script(tmp_path):
     assert result["ok"] is True
     assert control.calls == [("bash", [EXIT_GEO])]
     assert "servers" in result
+
+
+def test_versions_parses_singbox_output(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl(
+        result=(0, "sing-box version 1.14.9\nEnvironment: go1.24\n", "")
+    )
+    mgr = make_manager(tmp_path, control)
+    info = mgr.versions()
+    assert info["installed"] is True
+    assert info["version"] == "1.14.9"
+    assert info["engine"] == "sing-box"
+    assert info["transport"] == "vless"
+    assert info["active"] == "DE#1"
+    assert control.calls == [(SINGBOX, ["version"])]
+
+
+def test_versions_without_engine(tmp_path):
+    mgr = make_manager(tmp_path, FakeControl(raise_on={SINGBOX}))
+    info = mgr.versions()
+    assert info["installed"] is False
+    assert info["version"] is None
 
 
 def test_refresh_pings_parses_host_json(tmp_path):

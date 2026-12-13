@@ -79,6 +79,16 @@ def test_geo_requires_subscription(client):
     assert "подписк" in response.json()["detail"]
 
 
+def test_versions_requires_auth(client):
+    assert client.get("/api/xray/versions").status_code == 401
+
+
+def test_versions_without_engine(client):
+    response = client.get("/api/xray/versions", headers=auth_header())
+    assert response.status_code == 200
+    assert response.json()["installed"] is False
+
+
 def test_endpoints_delegate_to_manager(client, monkeypatch):
     class FakeManager:
         def save_subscription(self, url):

@@ -4887,6 +4887,28 @@
     }
   }
 
+  async function loadXrayVersions() {
+    const el = $("xray-versions");
+    if (!el) return;
+    try {
+      const data = await api("/api/xray/versions");
+      if (!data.installed) {
+        el.textContent = "VLESS sing-box не установлен";
+        el.title = "Движок VLESS-транспорта ставится: install.sh vless";
+        return;
+      }
+      el.textContent = "VLESS sing-box v" + (data.version || "—");
+      let where = "транспорт AmneziaWG";
+      if (data.transport === "vless") {
+        where = data.active ? "активен: " + data.active : "активен";
+      }
+      el.title = "Движок VLESS (sing-box); " + where;
+    } catch (error) {
+      el.textContent = "VLESS версия недоступна";
+      el.title = error.message;
+    }
+  }
+
   function setAwgBusy(busy) {
     for (const id of ["btn-awg-check", "btn-awg-update"]) {
       const button = $(id);
@@ -5147,4 +5169,5 @@
   });
 
   loadAwgVersions();
+  loadXrayVersions();
 })();

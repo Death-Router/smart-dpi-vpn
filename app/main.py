@@ -780,6 +780,11 @@ def xray_geo() -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/api/xray/versions")
+def xray_versions() -> dict:
+    return xray.versions()
+
+
 @app.get("/api/awg/versions")
 def awg_versions() -> dict:
     return installed_versions(control)

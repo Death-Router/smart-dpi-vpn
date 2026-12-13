@@ -21,6 +21,7 @@ TOOL = "/usr/local/sbin/vless-tool.py"
 SWITCH = "/usr/local/sbin/vless-switch.sh"
 OFF = "/usr/local/sbin/vless-off.sh"
 EXIT_GEO = "/usr/local/sbin/vless-exit-geo.sh"
+SINGBOX = "/opt/sing-box/sing-box"
 HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
 # пути С ХОСТА (для аргументов host-скриптов); self.*_path — через /host
 HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
@@ -167,6 +168,26 @@ class XrayManager:
             "active_name": self.active_name(),
             "probe": self.cached_probe(),
         }
+
+    def versions(self) -> dict:
+        """Версия движка VLESS (sing-box) + активный сервер для заголовка."""
+        payload = {
+            "engine": "sing-box",
+            "version": None,
+            "installed": False,
+            "transport": self.transport(),
+            "active": self.active_name(),
+        }
+        try:
+            proc = self.control.run_host(SINGBOX, ["version"], timeout=10)
+        except Exception:  # noqa: BLE001 - нет движка/нет nsenter
+            return payload
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        match = re.search(r"version\s+(\d+\.\d+\.\d+)", out)
+        if proc.returncode == 0 and match:
+            payload["installed"] = True
+            payload["version"] = match.group(1)
+        return payload
 
     # --- действия ---------------------------------------------------------
 
