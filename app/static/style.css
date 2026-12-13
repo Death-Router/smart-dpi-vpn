@@ -1285,6 +1285,13 @@
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   }
   .brand-title-row h1 { margin: 0; }
+  /* Кнопка обновлений не должна сжиматься/обрезаться рядом с заголовком */
+  #btn-upgrades {
+    white-space: nowrap;
+    flex: 0 0 auto;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
 
   /* Модалка единого центра обновлений */
   #upgrades-overlay { z-index: 85; }
