@@ -144,6 +144,18 @@ printf 'table ip filter {\n\tchain INPUT {\n\t\ttype filter hook input priority 
 run >/dev/null
 check 0 "$?" "без chain FORWARD: rc=0"
 
+# 7. --iface vless0: правила для VLESS-транспорта, awg0 не трогаем
+mkconf
+: > "$FAKE_NFT_STATE"
+run --iface vless0 >/dev/null
+check 1 "$(count_rules 'iifname "enp3s0" oifname "vless0"')" \
+    "vless0: прямое правило добавлено"
+check 1 "$(count_rules 'iifname "vless0" oifname "enp3s0"')" \
+    "vless0: обратное правило добавлено"
+check 0 "$(count_rules 'oifname "awg0"')" "vless0: правила awg0 не добавлены"
+run --remove --iface vless0 >/dev/null
+check 0 "$(count_rules 'vless0')" "vless0: правила сняты по --remove"
+
 echo "———"
 echo "PASS=$ok FAIL=$fail"
 [ "$fail" -eq 0 ]

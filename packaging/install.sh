@@ -8,6 +8,7 @@
 #   install.sh deps        — установить базовые пакеты (apt)
 #   install.sh zapret2     — установить zapret2 из GitHub/архива
 #   install.sh amneziawg   — установить awg/awg-quick/amneziawg-go
+#   install.sh vless       — установить движок VLESS-транспорта (sing-box)
 #   install.sh docker      — установить Docker + Compose v2
 #   install.sh panel       — развернуть панель в Docker
 #   install.sh install     — установить/обновить роутерную часть
@@ -122,9 +123,13 @@ EOF
     install -m 0755 "$DIR/scripts/ensure-main-forward.sh" /usr/local/sbin/ensure-main-forward.sh
     install -m 0755 "$DIR/scripts/reload-nftables.sh" /usr/local/sbin/reload-nftables.sh
     install -m 0755 "$DIR/scripts/zapret2-excludes.sh" /usr/local/sbin/zapret2-excludes.sh
+    install -m 0755 "$DIR/scripts/vless-switch.sh" /usr/local/sbin/vless-switch.sh
+    install -m 0755 "$DIR/scripts/vless-off.sh" /usr/local/sbin/vless-off.sh
+    install -m 0755 "$DIR/scripts/vless-tool.py" /usr/local/sbin/vless-tool.py
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
+                  "$F/vless-client.service" \
                   /etc/systemd/system/
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
@@ -139,6 +144,11 @@ EOF
         log "доставляю AmneziaWG (сборка/скачивание)…"
         bash "$DIR/scripts/install-amneziawg.sh" --yes || \
             warn "AmneziaWG не установлен — запустите: packaging/scripts/install-amneziawg.sh"
+    fi
+    if [ -x /opt/sing-box/sing-box ]; then
+        log "VLESS: движок sing-box на месте"
+    else
+        warn "VLESS-движок не установлен: sudo packaging/install.sh vless (нужен только для VLESS-транспорта)"
     fi
 
     log "nftables: table inet awg_split (маркировка+FORWARD+NAT)"
@@ -263,8 +273,8 @@ do_uninstall() {
     [ -r /etc/amnezia/split.env ] && . /etc/amnezia/split.env
     confirm "Удалить amnezia-split? (LAN вернётся на прямой+zapret)" || die "отменено"
     log "останавливаю"
-    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
-    systemctl disable vpn-smart.timer amneziawg 2>/dev/null
+    systemctl stop vpn-smart.timer amneziawg vless-client 2>/dev/null
+    systemctl disable vpn-smart.timer amneziawg vless-client 2>/dev/null
 
     log "маршруты и nft"
     ip rule del pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null
@@ -308,9 +318,11 @@ do_uninstall() {
           /usr/local/sbin/premium-switch.sh /usr/local/sbin/premium-failover.sh \
           /usr/local/sbin/premium_fetch.py \
           /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/reload-nftables.sh \
+          /usr/local/sbin/vless-switch.sh /usr/local/sbin/vless-off.sh \
+          /usr/local/sbin/vless-tool.py \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
-          /etc/systemd/system/amneziawg.service
+          /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service
     rm -rf /etc/systemd/system/amneziawg.service.d
     rm -rf /etc/systemd/system/zapret2.service.d
     rm -f /etc/systemd/system/docker.service.d/20-awg-split.conf
@@ -318,6 +330,10 @@ do_uninstall() {
     local prem_bak; prem_bak="$BAK_ROOT/premium.$(date +%Y%m%d-%H%M%S)"
     backup_premium_state "$prem_bak" \
         && log "состояние Premium сохранено в $prem_bak (ключ vpn:// и слоты)"
+    if [ -d /var/lib/amnezia/vless ]; then
+        mv /var/lib/amnezia/vless "$BAK_ROOT/vless.$(date +%Y%m%d-%H%M%S)" 2>/dev/null \
+            && log "состояние VLESS сохранено в $BAK_ROOT (удалите сами)"
+    fi
     rm -f /etc/amnezia/hopeless.txt
     rm -f "$ENV_DST"
     rm -rf /run/amnezia-smart
@@ -352,7 +368,7 @@ do_uninstall() {
 # ------------------------------------------------------------ stop/start
 do_stop() {
     require_root
-    systemctl stop vpn-smart.timer amneziawg 2>/dev/null
+    systemctl stop vpn-smart.timer amneziawg vless-client 2>/dev/null
     rm -rf /run/amnezia-smart
     log "остановлено: LAN на прямом+zapret, конфиги на месте"
 }
@@ -360,15 +376,23 @@ do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
     systemctl start vpn-smart.timer 2>/dev/null || true
-    systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
+    if [ "$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)" = vless ]; then
+        systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
+    else
+        systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
+    fi
     log "запущено"
 }
 
 # -------------------------------------------------------- status / check
 do_status() {
-    for u in amneziawg vpn-smart.timer dnsmasq zapret2; do
+    for u in amneziawg vless-client vpn-smart.timer dnsmasq zapret2; do
         printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
     done
+    echo "транспорт: $(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)"
+    if [ -f /var/lib/amnezia/vless/active ]; then
+        echo "VLESS: $(cat /var/lib/amnezia/vless/active 2>/dev/null)"
+    fi
     echo "активная страна: $(cat /var/lib/amnezia/premium/active_country 2>/dev/null || echo '—')"
     if [ -f /var/lib/amnezia/premium/router-slots ]; then
         echo "слоты: $(grep -c '^SLOT_' /var/lib/amnezia/premium/router-slots 2>/dev/null)"
@@ -380,25 +404,36 @@ do_check() {
     local pass=0 fail=0
     ck() { if eval "$2" >/dev/null 2>&1; then echo -e "\e[1;32mPASS\e[0m $1"; pass=$((pass+1));
            else echo -e "\e[1;31mFAIL\e[0m $1"; fail=$((fail+1)); fi; }
+    local transport
+    transport=$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)
     ck "split.env"               '[ -r /etc/amnezia/split.env ]'
-    ck "интерфейс awg0"          'ip link show awg0'
-    ck "handshake <120с"          '[ $(( $(date +%s) - $(awg show awg0 latest-handshakes | awk "{print \$2}") )) -lt 120 ]'
-    ck "выход через awg0"         'curl -s -o /dev/null -m 8 --interface awg0 https://www.telegram.org/'
-    ck "таблица 100"              'ip route show table 100 | grep -q "default dev awg0"'
     ck "fwmark-правило"           'ip rule show | grep -q "fwmark 0x100"'
     ck "nft set dst_vpn"          'nft list set inet awg_split dst_vpn'
     ck "nft set tg_always"        'nft list set inet awg_split tg_always | grep -q 149.154'
-    ck "FORWARD LAN->awg0"        'nft list chain inet awg_split forward_accept | grep -q awg0'
-    ck "NAT в туннель"            'nft list chain inet awg_split postrouting_masq | grep -q masquerade'
     ck "DoT у resolved"           'resolvectl status | grep -q +DNSOverTLS'
     ck "DNS через dnsmasq (127.0.0.1)" 'dig +short +time=3 @127.0.0.1 google.com | grep -qE "^[0-9]"'
     ck "nftables enabled"         'systemctl is-enabled --quiet nftables'
-    ck "amneziawg enabled"        'systemctl is-enabled --quiet amneziawg'
     ck "zapret2 enabled"          '! systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service" || systemctl is-enabled --quiet zapret2'
     ck "timer smart-vpn"          'systemctl is-active --quiet vpn-smart.timer'
     ck "premium: 2 слота"         '[ ! -s /etc/amnezia/premium/activation.key ] || grep -q "^SLOT_B=" /var/lib/amnezia/premium/router-slots'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
-    ck "нет прямых потоков Telegram" '[ -z "$(conntrack -L 2>/dev/null | grep -E "dst=(149\.154\.|91\.108\.)" | grep -v "dst=100\.")" ]'
+    if [ "$transport" = vless ]; then
+        ck "транспорт vless"          '[ "$(cat /var/lib/amnezia/premium/transport)" = vless ]'
+        ck "TUN vless0"               'ip link show vless0'
+        ck "vless-client active"      'systemctl is-active --quiet vless-client'
+        ck "выход через VLESS (socks)" 'curl -s -o /dev/null -m 8 --socks5-hostname 127.0.0.1:10809 https://www.google.com/generate_204'
+        ck "таблица 100 -> vless0"    'ip route show table 100 | grep -q "default dev vless0"'
+        ck "FORWARD LAN->vless0"      'nft list chain ip filter FORWARD 2>/dev/null | grep -q vless0 || nft list chain inet filter FORWARD 2>/dev/null | grep -q vless0'
+    else
+        ck "интерфейс awg0"          'ip link show awg0'
+        ck "handshake <120с"          '[ $(( $(date +%s) - $(awg show awg0 latest-handshakes | awk "{print \$2}") )) -lt 120 ]'
+        ck "выход через awg0"         'curl -s -o /dev/null -m 8 --interface awg0 https://www.telegram.org/'
+        ck "таблица 100"              'ip route show table 100 | grep -q "default dev awg0"'
+        ck "FORWARD LAN->awg0"        'nft list chain inet awg_split forward_accept | grep -q awg0'
+        ck "NAT в туннель"            'nft list chain inet awg_split postrouting_masq | grep -q masquerade'
+        ck "amneziawg enabled"        'systemctl is-enabled --quiet amneziawg'
+        ck "нет прямых потоков Telegram" '[ -z "$(conntrack -L 2>/dev/null | grep -E "dst=(149\.154\.|91\.108\.)" | grep -v "dst=100\.")" ]'
+    fi
     echo "———"
     echo "PASS=$pass FAIL=$fail"
     [ "$fail" -eq 0 ]
@@ -415,12 +450,8 @@ doctor)    bash "$DIR/scripts/preflight.sh" ;;
 deps)      bash "$DIR/scripts/install-deps.sh" ;;
 zapret2)   shift; bash "$DIR/scripts/install-zapret2.sh" "$@" ;;
 amneziawg) shift; bash "$DIR/scripts/install-amneziawg.sh" "$@" ;;
+vless)     shift; bash "$DIR/scripts/install-vless.sh" "$@" ;;
 docker)    shift; bash "$DIR/scripts/install-docker.sh" "$@" ;;
 panel)     shift; bash "$DIR/scripts/install-panel.sh" "$@" ;;
 *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
-
-
-
-
-

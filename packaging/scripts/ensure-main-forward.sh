@@ -6,7 +6,7 @@
 # с политикой drop и умирает ДО postrouting — поэтому NAT/masquerade
 # не срабатывает, а счётчик нашей forward_accept при этом растёт.
 #
-#   ensure-main-forward.sh <LAN_IF> [BACKUP_DIR] [--remove]
+#   ensure-main-forward.sh <LAN_IF> [BACKUP_DIR] [--remove] [--iface NAME]
 #
 # Правила живут только в runtime: их добавляет установщик, повторно —
 # awg-hook при каждом подъёме туннеля и drop-in nftables.service после
@@ -14,25 +14,38 @@
 # --remove снимает наши правила и заодно вычищает строки, которые
 # старые версии установщика добавляли в конфиг (точное совпадение, не по
 # подстроке — чужие правила с awg0, например NAT, не затрагиваются).
+# --iface переключает интерфейс туннеля (по умолчанию awg0; vless-switch
+# использует --iface vless0 для VLESS-транспорта).
 set -u
-LAN_IF=${1:-}
+LAN_IF=""
+BAK_ROOT=/var/backups/amnezia-split
+IFACE=awg0
+ACTION=ensure
+_bak_given=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --remove) ACTION=remove ;;
+        --prune-config) ACTION=prune ;;
+        --iface) shift; IFACE=${1:-} ;;
+        *)
+            if [ -z "$LAN_IF" ]; then LAN_IF=$1
+            elif [ "$_bak_given" = 0 ]; then BAK_ROOT=$1; _bak_given=1
+            else echo "неизвестный аргумент: $1" >&2; exit 2
+            fi
+            ;;
+    esac
+    shift
+done
 if [ -z "$LAN_IF" ] && [ -r /etc/amnezia/split.env ]; then
     . /etc/amnezia/split.env
     LAN_IF=${LAN_IF:-}
 fi
 [ -n "$LAN_IF" ] || { echo "не задан LAN-интерфейс" >&2; exit 2; }
-BAK_ROOT=${2:-/var/backups/amnezia-split}
-ACTION=ensure
-case "${3:-}" in
-    --remove) ACTION=remove ;;
-    --prune-config) ACTION=prune ;;
-    "" ) ;;
-    *) echo "неизвестный аргумент: $3" >&2; exit 2 ;;
-esac
+[ -n "$IFACE" ] || { echo "пустое имя интерфейса (--iface)" >&2; exit 2; }
 CONF=${AWG_NFTABLES_CONF:-/etc/nftables.conf}
 
-FWD_RULE="iifname \"$LAN_IF\" oifname \"awg0\""
-REV_RULE="iifname \"awg0\" oifname \"$LAN_IF\""
+FWD_RULE="iifname \"$LAN_IF\" oifname \"$IFACE\""
+REV_RULE="iifname \"$IFACE\" oifname \"$LAN_IF\""
 
 # ровно те строки, которые дописывали старые версии установщика
 FWD_LEGACY="iifname \"$LAN_IF\" oifname \"awg0\" counter accept"
@@ -103,25 +116,24 @@ prune_legacy_config() {
 
 if [ "$ACTION" = remove ]; then
     remove_rules
-    prune_legacy_config
+    [ "$IFACE" = awg0 ] && prune_legacy_config
     exit 0
 fi
 if [ "$ACTION" = prune ]; then
-    prune_legacy_config
+    [ "$IFACE" = awg0 ] && prune_legacy_config
     exit 0
 fi
 
 if [ -z "$(rule_handles "$FWD_RULE")" ]; then
-    nft insert rule $tbl FORWARD iifname "$LAN_IF" oifname "awg0" counter accept \
-        && echo "добавлено правило LAN→awg0 (runtime)"
+    nft insert rule $tbl FORWARD iifname "$LAN_IF" oifname "$IFACE" counter accept \
+        && echo "добавлено правило LAN→$IFACE (runtime)"
 fi
 if [ -z "$(rule_handles "$REV_RULE")" ]; then
-    nft insert rule $tbl FORWARD iifname "awg0" oifname "$LAN_IF" \
+    nft insert rule $tbl FORWARD iifname "$IFACE" oifname "$LAN_IF" \
         ct state established,related counter accept \
-        && echo "добавлено правило awg0→LAN (runtime)"
+        && echo "добавлено правило $IFACE→LAN (runtime)"
 fi
 dedupe_rule "$FWD_RULE"
 dedupe_rule "$REV_RULE"
 exit 0
-
 

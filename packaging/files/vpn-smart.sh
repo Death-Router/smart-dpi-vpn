@@ -37,6 +37,9 @@ ST=${VPN_SMART_STATE_DIR:-/run/amnezia-smart}
 NFT_SET="dst_vpn"     # единый сет в table inet awg_split
 HOPELESS_FILE=${VPN_SMART_HOPELESS:-/etc/amnezia/hopeless.txt}
 EP_CACHE=${VPN_SMART_EP_CACHE:-/var/lib/amnezia/endpoint}
+# Транспорт: awg (amneziawg/awg0) или vless (sing-box, проверки через socks).
+TRANSPORT=$(cat "${VPN_SMART_TRANSPORT:-/var/lib/amnezia/premium/transport}" 2>/dev/null || echo awg)
+VLESS_SOCKS=127.0.0.1:10809
 
 # CDN/сервисные домены, которые не отвечают на «голый» GET ни напрямую,
 # ни через VPN. Проверять их бессмысленно — не пускаем в безнадёжные.
@@ -100,21 +103,37 @@ fi
 # ================================================================
 # 2. Проверка туннеля (данные ходят?)
 # ================================================================
+# Проба выхода через текущий транспорт: awg0 или VLESS (socks sing-box).
+tunnel_probe() {
+    local url="$1" timeout="$2"
+    if [ "$TRANSPORT" = vless ]; then
+        curl -s -o /dev/null -m "$timeout" --socks5-hostname "$VLESS_SOCKS" "$url"
+    else
+        curl -s -o /dev/null -m "$timeout" --interface "$VPN_IF" "$url"
+    fi
+}
+
 if [ "$gw_dead" = 0 ]; then
-    if curl -s -o /dev/null -m $HEALTH_TIMEOUT --interface "$VPN_IF" "$HEALTH_URL"; then
+    if tunnel_probe "$HEALTH_URL" "$HEALTH_TIMEOUT"; then
         echo 0 > "$ST/health_fails" 2>/dev/null
         echo 0 > "$ST/rot_fails" 2>/dev/null
-        [ -x /usr/local/sbin/awg-select.sh ] && /usr/local/sbin/awg-select.sh ok 2>/dev/null
+        [ "$TRANSPORT" = awg ] && [ -x /usr/local/sbin/awg-select.sh ] \
+            && /usr/local/sbin/awg-select.sh ok 2>/dev/null
     else
         bf=$(( $(cat "$ST/health_fails" 2>/dev/null || echo 0) + 1 ))
         echo "$bf" > "$ST/health_fails"
         if [ "$bf" -ge "$HEALTH_FAIL_N" ]; then
             _revert_all
-            [ -x /usr/local/sbin/awg-select.sh ] && /usr/local/sbin/awg-select.sh fail 2>/dev/null
+            [ "$TRANSPORT" = awg ] && [ -x /usr/local/sbin/awg-select.sh ] \
+                && /usr/local/sbin/awg-select.sh fail 2>/dev/null
             echo 0 > "$ST/health_fails"
             echo $((now + 300)) > "$ST/cooldown_until"
             rf=$(cat "$ST/rot_fails" 2>/dev/null || echo 0)
-            if [ -x /usr/local/sbin/premium-failover.sh ]; then
+            if [ "$TRANSPORT" = vless ]; then
+                echo $((rf + 1)) > "$ST/rot_fails"
+                systemctl restart vless-client 2>/dev/null
+                logger -t smart-vpn "VLESS down — рестарт vless-client, cooldown 300с"
+            elif [ -x /usr/local/sbin/premium-failover.sh ]; then
                 out=$(/usr/local/sbin/premium-failover.sh 2>&1)
                 rc=$?
                 if [ "$rc" -eq 0 ]; then
@@ -241,8 +260,13 @@ if [ "$gw_dead" = 0 ] && [ "$NFT_READY" = 1 ]; then
      || curl -s -o /dev/null -m 8 --interface "$WAN_IF" "https://$1/"
     }
     probe_vpn() {
-        curl -s -o /dev/null -m 8 --interface "$VPN_IF" "https://$1/" \
-     || curl -s -o /dev/null -m 8 --interface "$VPN_IF" "https://$1/"
+        if [ "$TRANSPORT" = vless ]; then
+            curl -s -o /dev/null -m 8 --socks5-hostname "$VLESS_SOCKS" "https://$1/" \
+         || curl -s -o /dev/null -m 8 --socks5-hostname "$VLESS_SOCKS" "https://$1/"
+        else
+            curl -s -o /dev/null -m 8 --interface "$VPN_IF" "https://$1/" \
+         || curl -s -o /dev/null -m 8 --interface "$VPN_IF" "https://$1/"
+        fi
     }
 
     # 3г. маршрутизация кандидатов
@@ -315,7 +339,7 @@ if [ "$gw_dead" = 0 ] && [ "$NFT_READY" = 1 ]; then
         done
         wait
         tunnel_ok=0
-        curl -s -o /dev/null -m 8 --interface "$VPN_IF" "$HEALTH_URL" && tunnel_ok=1
+        tunnel_probe "$HEALTH_URL" 8 && tunnel_ok=1
         for dom in $routed_list; do
             read -r lf oks vf < "$ST/routed/$dom" 2>/dev/null || { rm -f "$ST/routed/$dom"; continue; }
             oks=${oks:-0}; vf=${vf:-0}
@@ -400,4 +424,3 @@ if [ $(( ${n:-0} + ${nb:-0} )) -gt "$TSPU_MAX" ]; then
 fi
 
 exit 0
-
