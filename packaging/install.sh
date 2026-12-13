@@ -253,9 +253,25 @@ EOF
     systemctl start  vpn-smart.timer
     rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
 
-    # Конфиг активного сервера создаёт premium-switch.sh при выборе страны
-    # в панели (Smart VPN → Серверы). Если awg0.conf уже есть — поднимаем.
-    if [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
+    # Транспорт: awg (по умолчанию) или vless. В VLESS-режиме awg0 не
+    # поднимаем — его PostUp перезаписал бы маршрут table 100 на awg0.
+    transport=$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)
+    if [ "$transport" = vless ]; then
+        systemctl disable amneziawg >/dev/null 2>&1 || true
+        systemctl stop amneziawg 2>/dev/null || true
+        if [ -f /var/lib/amnezia/vless/config.json ]; then
+            systemctl enable vless-client >/dev/null 2>&1 || true
+            systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал"
+            ip route replace default dev vless0 table 100 2>/dev/null || true
+            ip rule show 2>/dev/null | grep -q 'fwmark 0x100/0x100 lookup 100' \
+                || ip rule add pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null || true
+            [ -x /usr/local/sbin/ensure-main-forward.sh ] && \
+                /usr/local/sbin/ensure-main-forward.sh "$LAN_IF" "$BAK_ROOT" --iface vless0 || true
+            log "транспорт VLESS: awg0 не поднимаю, маршрут vless0 восстановлен"
+        else
+            warn "transport=vless, но нет /var/lib/amnezia/vless/config.json — переключите VLESS в панели"
+        fi
+    elif [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
         systemctl enable amneziawg >/dev/null 2>&1
         systemctl start  amneziawg
     else

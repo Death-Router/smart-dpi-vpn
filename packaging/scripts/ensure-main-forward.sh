@@ -135,5 +135,11 @@ if [ -z "$(rule_handles "$REV_RULE")" ]; then
 fi
 dedupe_rule "$FWD_RULE"
 dedupe_rule "$REV_RULE"
-exit 0
 
+# VLESS-транспорт: правила LAN<->vless0 тоже живут только в runtime,
+# поэтому при обычном ensure для awg0 возвращаем и их.
+if [ "$IFACE" = awg0 ] \
+   && [ "$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)" = vless ]; then
+    bash "$0" "$LAN_IF" "$BAK_ROOT" --iface vless0 >/dev/null 2>&1 || true
+fi
+exit 0

@@ -216,6 +216,9 @@ fi
 
 echo vless > "$PREMIUM_STATE/transport"
 echo "$ACTIVE_LABEL" > "$STATE/active"
+# загрузка должна поднимать именно VLESS-транспорт
+systemctl enable vless-client >/dev/null 2>&1 || true
+systemctl disable amneziawg >/dev/null 2>&1 || true
 
 code=$(curl -s -o /dev/null -m 12 -w '%{http_code}' --socks5-hostname 127.0.0.1:10809 "$PROBE_URL" 2>/dev/null)
 log "транспорт переключён на VLESS ($ACTIVE_LABEL), проверка: HTTP $code"
