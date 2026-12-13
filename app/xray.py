@@ -112,6 +112,14 @@ class XrayManager:
                 )
                 item["flag"] = flag(code)
             result.append(item)
+        # по стране (русское название), затем по имени; без страны — в конце
+        result.sort(
+            key=lambda item: (
+                0 if item.get("country_name") else 1,
+                (item.get("country_name") or "").casefold(),
+                (item.get("name") or "").casefold(),
+            )
+        )
         return result
 
     def configured(self) -> bool:

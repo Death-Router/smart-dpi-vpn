@@ -120,6 +120,28 @@ def test_servers_get_country_name_and_flag(tmp_path):
     assert "country_name" not in servers[1]
 
 
+def test_servers_sorted_by_country_then_name(tmp_path):
+    state = tmp_path / "var/lib/amnezia/vless"
+    state.mkdir(parents=True)
+    entries = [
+        {"index": 0, "name": "LTE#4", "supported": True,
+         "exit_country_code": "de", "exit_country": "Germany"},
+        {"index": 1, "name": "Резервный", "supported": True},
+        {"index": 2, "name": "Франция#42", "supported": True,
+         "exit_country_code": "fr", "exit_country": "France"},
+        {"index": 3, "name": "LTE#12", "supported": True,
+         "exit_country_code": "de", "exit_country": "Germany"},
+        {"index": 4, "name": "LTE#9", "supported": True,
+         "exit_country_code": "nl", "exit_country": "Netherlands"},
+    ]
+    (state / "subscription.json").write_text(
+        json.dumps({"entries": entries}), encoding="utf-8"
+    )
+    mgr = make_manager(tmp_path, FakeControl())
+    names = [item["name"] for item in mgr.servers()]
+    assert names == ["LTE#12", "LTE#4", "LTE#9", "Франция#42", "Резервный"]
+
+
 def test_active_name_none_for_premium(tmp_path):
     write_state(tmp_path, active="premium/kz")
     mgr = make_manager(tmp_path, FakeControl())
