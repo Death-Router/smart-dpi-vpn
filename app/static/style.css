@@ -170,6 +170,29 @@
   .svc-actions .btn {
     padding: 1px 7px; font-size: 11px; border-radius: 7px; white-space: nowrap;
   }
+  /* Кнопки управления службами: стоп — красная, старт — зелёная,
+     перезапуск — оранжевая (в остальных панелях кнопки остаются нейтральными). */
+  .svc-actions .btn.start {
+    color: var(--green); border-color: rgba(63,185,80,.55);
+    background: rgba(63,185,80,.12);
+  }
+  .svc-actions .btn.start:hover:not(:disabled) {
+    border-color: rgba(63,185,80,.8); background: rgba(63,185,80,.2);
+  }
+  .svc-actions .btn.stop {
+    color: var(--red); border-color: rgba(248,81,73,.55);
+    background: rgba(248,81,73,.12);
+  }
+  .svc-actions .btn.stop:hover:not(:disabled) {
+    border-color: rgba(248,81,73,.8); background: rgba(248,81,73,.2);
+  }
+  .svc-actions .btn.restart {
+    color: var(--amber); border-color: rgba(210,153,34,.55);
+    background: rgba(210,153,34,.12);
+  }
+  .svc-actions .btn.restart:hover:not(:disabled) {
+    border-color: rgba(210,153,34,.8); background: rgba(210,153,34,.2);
+  }
   .services-indicators {
     display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px;
     padding-top: 10px; border-top: 1px dashed var(--border); font-size: 12px;
