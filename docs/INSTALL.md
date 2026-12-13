@@ -231,6 +231,50 @@ journalctl -t premium-switch -n 20
 journalctl -t premium-failover -n 20
 ```
 
+## 6.5. VLESS-транспорт (альтернатива AmneziaWG)
+
+Когда gateway провайдера отдаёт нерабочие AWG-конфиги (или нужен второй
+транспорт), туннель можно поднять через VLESS (sing-box, VLESS+REALITY/TLS).
+Маркировка `dst_vpn`/`tg_always` остаётся прежней — меняется только то,
+куда уходят помеченные пакеты: TUN `vless0` вместо `awg0`.
+
+1. Движок (один раз):
+
+```bash
+sudo packaging/install.sh vless      # скачает sing-box в /opt/sing-box
+```
+
+2. В панели: **Smart VPN → Серверы** → переключатель **AmneziaWG / VLESS**
+   (перед кнопкой «Серверы»).
+   - выбрать страну — конфиг будет запрошен у подписки Premium;
+   - или вставить рабочую ссылку `vless://…` в поле импорта — не зависит
+     от gateway и работает даже при поломке выдачи у провайдера.
+
+Перед переключением скрипт поднимает sing-box и **проверяет реальный трафик**
+через socks `127.0.0.1:10809`; только после успеха останавливает `amneziawg`,
+ставит маршрут `default dev vless0` в table 100 и правила LAN↔vless0 в
+основной FORWARD. При неудаче прежний транспорт продолжает работать.
+
+Из консоли:
+
+```bash
+sudo vless-switch.sh link 'vless://uuid@host:443?...'   # по ссылке
+sudo vless-switch.sh file /path/to/link.txt             # ссылка или outbound.json
+sudo vless-switch.sh premium kz                          # конфиг страны из подписки
+sudo vless-off.sh                                        # вернуться на AmneziaWG
+```
+
+Состояние:
+
+```
+/var/lib/amnezia/premium/transport    # awg | vless
+/var/lib/amnezia/vless/active         # premium/<cc> или link
+/var/lib/amnezia/vless/config.json    # sing-box конфиг (600)
+```
+
+В VLESS-режиме `install.sh check` проверяет TUN `vless0`, юнит
+`vless-client`, маршрут table 100 и реальный выход через socks.
+
 ## 7. Установка роутерной части
 
 ```bash
@@ -362,7 +406,6 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
-
 
 
 
