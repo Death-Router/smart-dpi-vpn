@@ -996,10 +996,11 @@
     backdrop-filter: blur(2px);
   }
   .overlay.hidden { display: none; }
-  /* Порядок слоёв: сеть < пароль < подтверждение < тосты */
+  /* Порядок слоёв: сеть < обновления < пароль < подтверждение < тосты */
   #net-update-overlay { z-index: 50; }
+  #upgrades-overlay { z-index: 60; }
   #password-overlay { z-index: 70; }
-  #dialog-overlay { z-index: 80; }
+  #dialog-overlay { z-index: 85; }
   .dialog-card {
     width: 100%;
     max-width: 440px;
@@ -1357,7 +1358,9 @@
   }
 
   /* Модалка единого центра обновлений */
-  #upgrades-overlay { z-index: 85; }
+  /* Модалка обновлений ниже диалогов подтверждения (#dialog-overlay: 90),
+     чтобы «Введите UPDATE…» не оказывался за ней. */
+  #upgrades-overlay { z-index: 60; }
   .upgrades-card { max-width: 720px; }
   .upgrades-head {
     display: flex; align-items: center; justify-content: space-between;

@@ -5165,7 +5165,7 @@
       upgradesBusy = true;
       upgradesStatusText("выполняется…");
       updateUpgradesApply();
-      if (!upgradesTimer) upgradesTimer = setInterval(loadUpgradesStatus, 2500);
+      if (!upgradesTimer) upgradesTimer = setInterval(loadUpgradesStatus, 1000);
       return;
     }
     upgradesBusy = false;
@@ -5209,7 +5209,7 @@
       });
       showToast("Обновления запущены", "ok");
       await loadUpgradesStatus();
-      if (!upgradesTimer) upgradesTimer = setInterval(loadUpgradesStatus, 2500);
+      if (!upgradesTimer) upgradesTimer = setInterval(loadUpgradesStatus, 1000);
     } catch (error) {
       upgradesBusy = false;
       updateUpgradesApply();

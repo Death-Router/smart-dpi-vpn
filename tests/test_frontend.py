@@ -191,9 +191,12 @@ def test_overlay_layers_keep_confirm_above_network_modal():
         return int(match.group(1))
 
     network = z_index("#net-update-overlay")
+    upgrades = z_index("#upgrades-overlay")
     password = z_index("#password-overlay")
     confirm = z_index("#dialog-overlay")
     toasts = z_index(".toasts")
+    assert network < upgrades
+    assert upgrades < confirm
     assert network < confirm
     assert password < confirm
     assert toasts > confirm

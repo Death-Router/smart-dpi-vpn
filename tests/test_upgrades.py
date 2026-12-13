@@ -41,14 +41,21 @@ class FakeXray:
 
 
 class FakeUpdater:
-    def __init__(self, result=None, error=None):
-        self.result = result if result is not None else {"version": "v1.0.9"}
+    def __init__(self, result=None, error=None, log=None):
+        self.result = result if result is not None else {"to": "v1.0.9"}
         self.error = error
+        self.log = log if log is not None else ["скачивание", "установка"]
 
-    def update(self, tag=None):
-        if self.error:
-            raise self.error
-        return self.result
+    def start(self, tag=None):
+        return None
+
+    def status(self):
+        return {
+            "running": False,
+            "result": None if self.error else self.result,
+            "error": str(self.error) if self.error else None,
+            "log": list(self.log),
+        }
 
 
 class FakeAwgUpdater:
@@ -224,6 +231,17 @@ def test_runner_vless_updates_engine_and_restarts_unit(tmp_path, monkeypatch):
 
 
 def test_runner_zapret2_and_awg(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "app.awg_update.check",
+        lambda control: {
+            "tools": {
+                "installed": "v1", "latest": "v2",
+                "update_available": True, "sha256": "abc",
+            },
+            "go": {"installed": "g1", "latest": "g2", "update_available": False},
+            "error": None,
+        },
+    )
     runner = make_runner(tmp_path, monkeypatch)
     runner.start(["zapret2", "awg"])
     runner._thread.join(timeout=10)
@@ -231,6 +249,16 @@ def test_runner_zapret2_and_awg(tmp_path, monkeypatch):
     assert status["running"] is False
     states = {item["id"]: item["state"] for item in status["components"]}
     assert states == {"zapret2": "done", "awg": "done"}
+
+
+def test_runner_streams_component_log(tmp_path, monkeypatch):
+    updater = FakeUpdater(log=["шаг 1", "шаг 2"])
+    runner = make_runner(tmp_path, monkeypatch, updater=updater)
+    runner.start(["zapret2"])
+    runner._thread.join(timeout=10)
+    log = "\n".join(runner.status()["log"])
+    assert "[zapret2] шаг 1" in log
+    assert "[zapret2] шаг 2" in log
 
 
 def test_runner_stops_on_error(tmp_path, monkeypatch):

@@ -340,21 +340,9 @@ class UpgradeRunner:
 
     def _run_component(self, comp_id: str) -> str:
         if comp_id == "zapret2":
-            result = self.updater.update(None)
-            if not isinstance(result, dict):
-                return "обновлено"
-            return f"версия {result.get('version') or result.get('tag') or '—'}"
+            return self._run_zapret2()
         if comp_id == "awg":
-            self.awg_updater.start(None, None, None)
-            deadline = time.time() + 1800
-            while time.time() < deadline:
-                status = self.awg_updater.status()
-                if not status.get("running"):
-                    if status.get("error"):
-                        raise UpgradeError(str(status["error"]))
-                    return str(status.get("result") or "обновлено")
-                time.sleep(3)
-            raise UpgradeError("обновление AWG не завершилось за 30 минут")
+            return self._run_awg()
         if comp_id == "vless":
             latest = _latest_singbox()
             proc = self.control.run_host(
@@ -372,6 +360,80 @@ class UpgradeRunner:
                 pass
             return f"sing-box {latest}"
         raise UpgradeError(f"неизвестный компонент: {comp_id}")
+
+    # --- обновление с трансляцией лога в модалку --------------------------
+
+    def _append_log(self, comp_id: str, lines: list[str]) -> None:
+        for line in lines:
+            text = str(line).strip()
+            if text:
+                self._log(f"[{comp_id}] {text}")
+
+    def _run_zapret2(self) -> str:
+        """Обновление zapret2 с живым логом из Updater.status()."""
+        self.updater.start(None)
+        seen = 0
+        deadline = time.time() + 1800
+        status: dict = {}
+        while time.time() < deadline:
+            status = self.updater.status()
+            log = status.get("log") or []
+            self._append_log("zapret2", log[seen:])
+            seen = len(log)
+            if not status.get("running"):
+                if status.get("error"):
+                    raise UpgradeError(str(status["error"]))
+                break
+            time.sleep(1)
+        else:
+            raise UpgradeError("обновление zapret2 не завершилось за 30 минут")
+        log = status.get("log") or []
+        self._append_log("zapret2", log[seen:])
+        result = status.get("result") or {}
+        if isinstance(result, dict):
+            target = result.get("to") or result.get("version") or result.get("tag")
+            if target:
+                return f"версия {target}"
+        return "обновлено"
+
+    @staticmethod
+    def _new_tail_lines(previous: list[str], tail: str) -> list[str]:
+        lines = [line for line in (tail or "").splitlines() if line.strip()]
+        if lines[: len(previous)] == previous:
+            return lines[len(previous):]
+        if lines == previous:
+            return []
+        return lines
+
+    def _run_awg(self) -> str:
+        """Обновление AWG с живым логом из AwgUpdater.status() (tail-строка)."""
+        from app.awg_update import check as awg_check
+
+        info = awg_check(self.control)
+        tools = info.get("tools") or {}
+        go = info.get("go") or {}
+        tools_tag = tools.get("latest") if tools.get("update_available") else None
+        go_tag = go.get("latest") if go.get("update_available") else None
+        if not tools_tag and not go_tag:
+            return "уже актуально"
+        self.awg_updater.start(
+            tools_tag, go_tag, tools.get("sha256") if tools_tag else None
+        )
+        previous: list[str] = []
+        deadline = time.time() + 1800
+        status: dict = {}
+        while time.time() < deadline:
+            status = self.awg_updater.status()
+            self._append_log("awg", self._new_tail_lines(previous, status.get("log") or ""))
+            previous = [line for line in (status.get("log") or "").splitlines() if line.strip()]
+            if not status.get("running"):
+                if status.get("error"):
+                    raise UpgradeError(str(status["error"]))
+                break
+            time.sleep(1)
+        else:
+            raise UpgradeError("обновление AWG не завершилось за 30 минут")
+        return str(status.get("result") or "обновлено")
 
     def _run_project(self) -> None:
         self._set_component("project", "running", "запуск обновления проекта…")
