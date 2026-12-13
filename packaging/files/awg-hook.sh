@@ -4,7 +4,7 @@
 # Сеть берётся из /etc/amnezia/split.env (генерирует install.sh).
 #
 # Пути переопределяются переменными (нужно тестам, в бою не задаются):
-#   AWG_ENV_FILE, AWG_CONF_FILE, AWG_STATE_DIR
+#   AWG_ENV_FILE, AWG_CONF_FILE, AWG_STATE_DIR, AWG_TRANSPORT_FILE
 set -u
 ENV=${AWG_ENV_FILE:-/etc/amnezia/split.env}
 [ -r "$ENV" ] || { echo "awg-hook: нет $ENV — запустите install.sh" >&2; exit 1; }
@@ -14,11 +14,17 @@ ENV=${AWG_ENV_FILE:-/etc/amnezia/split.env}
 CONF=${AWG_CONF_FILE:-/etc/amnezia/amneziawg/awg0.conf}
 TBL=100
 STATE=${AWG_STATE_DIR:-/var/lib/amnezia}
+TRANSPORT_FILE=${AWG_TRANSPORT_FILE:-/var/lib/amnezia/premium/transport}
 EP_CACHE=$STATE/endpoint
 EP_FULL_CACHE=$STATE/endpoint-full
 ADDR_CACHE=$STATE/awg-address
 
 mkdir -p "$STATE"
+
+# Какой транспорт активен: vless (XRAY) или awg. При vless таблица 100
+# принадлежит vless0, и поднятие awg0 не должно её перезаписывать —
+# иначе рабочий XRAY-маршрут заменится на мёртвый awg0.
+transport() { cat "$TRANSPORT_FILE" 2>/dev/null || echo awg; }
 
 endpoint_full() {
     # host:port как в конфиге — по нему ловим смену сервера на том же хосте
@@ -38,6 +44,10 @@ resolve_endpoint() {
 
 case "${1:-}" in
 up)
+    if [ "$(transport)" = "vless" ]; then
+        logger -t awg-hook "awg0 поднят, но транспорт VLESS — маршрут/table 100 не трогаю" 2>/dev/null || true
+        exit 0
+    fi
     EP=$(resolve_endpoint)
     if [ -z "$EP" ]; then
         echo "awg-hook: cannot resolve endpoint" >&2
@@ -113,7 +123,12 @@ up)
     fi
     ;;
 down)
-    ip route flush table $TBL
+    # Убираем только маршрут через awg0; при VLESS table 100 принадлежит
+    # vless0, поэтому ничего не флашим.
+    ip route del default dev awg0 table $TBL 2>/dev/null || true
+    if [ "$(transport)" != "vless" ]; then
+        ip route flush table $TBL
+    fi
     iptables -t mangle -D FORWARD -o awg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null
     # NAT и nozapret оставляем — без туннеля они безвредны
     ;;

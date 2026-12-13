@@ -44,7 +44,10 @@ log "транспорт переключён обратно на AmneziaWG"
 # amneziawg поднимет awg-hook, который вернёт маршрут и NAT в table 100
 systemctl enable amneziawg >/dev/null 2>&1 || true
 systemctl disable vless-client >/dev/null 2>&1 || true
-systemctl start amneziawg 2>/dev/null || log "предупреждение: amneziawg не запустился"
+# restart, а не start: если amneziawg уже был запущен вручную при активном
+# XRAY (awg-hook тогда не трогал table 100), start ничего не сделает и
+# маршрут остался бы на vless0. restart гарантированно прогонит hook up.
+systemctl restart amneziawg 2>/dev/null || log "предупреждение: amneziawg не запустился"
 sleep 1
 logger -t vless-switch "VLESS выключен, amneziawg: $(systemctl is-active amneziawg 2>/dev/null)" 2>/dev/null || true
 exit 0

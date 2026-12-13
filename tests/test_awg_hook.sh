@@ -32,6 +32,7 @@ if [ "${1:-}" = "-4" ]; then
     echo "7: awg0    inet ${FAKE_ADDR}/32 scope global awg0"
     exit 0
 fi
+echo "$*" >> "${IP_LOG:?}"
 exit 0
 FAKE
 
@@ -57,12 +58,25 @@ chmod +x "$T/bin/"*
 
 export CT_LOG="$T/ct.log"
 export LOG_LOG="$T/log.log"
+export IP_LOG="$T/ip.log"
+TRANSPORT="$T/transport"
+echo awg > "$TRANSPORT"
 run_up() { # addr
     : > "$CT_LOG"
     : > "$LOG_LOG"
+    : > "$IP_LOG"
     PATH="$T/bin:$PATH" FAKE_ADDR="$1" \
     AWG_ENV_FILE="$T/env" AWG_CONF_FILE="$T/conf" AWG_STATE_DIR="$T/state" \
+    AWG_TRANSPORT_FILE="$TRANSPORT" \
         bash "$S" up >/dev/null 2>&1
+}
+run_down() {
+    : > "$LOG_LOG"
+    : > "$IP_LOG"
+    PATH="$T/bin:$PATH" FAKE_ADDR=100.110.223.4 \
+    AWG_ENV_FILE="$T/env" AWG_CONF_FILE="$T/conf" AWG_STATE_DIR="$T/state" \
+    AWG_TRANSPORT_FILE="$TRANSPORT" \
+        bash "$S" down >/dev/null 2>&1
 }
 set_endpoint() { sed -i "s|^Endpoint = .*|Endpoint = $1|" "$T/conf"; }
 ct_count() { wc -l < "$CT_LOG" | tr -d ' '; }
@@ -113,6 +127,34 @@ sed -i 's/$/\r/' "$T/conf"
 run_up 100.110.223.4
 check "no" "$(case "$(cat "$T/state/endpoint-full")" in *$'\r'*) echo yes;; *) echo no;; esac)" \
     "CR в Endpoint отброшен"
+
+# 8. транспорт VLESS: поднятие awg0 не переписывает table 100 (XRAY важнее)
+echo vless > "$TRANSPORT"
+run_up 100.110.223.4
+check "no" "$(grep -q 'table 100' "$IP_LOG" && echo yes || echo no)" \
+    "VLESS: up не трогает table 100"
+check "yes" "$(grep -q 'транспорт VLESS' "$LOG_LOG" && echo yes || echo no)" \
+    "VLESS: предупреждение в лог"
+
+# 9. транспорт AWG: table 100 переключается на awg0 как раньше
+echo awg > "$TRANSPORT"
+run_up 100.110.223.4
+check "yes" "$(grep -q 'route replace default dev awg0 table 100' "$IP_LOG" && echo yes || echo no)" \
+    "AWG: up ставит awg0 в table 100"
+
+# 10. down при VLESS не флашит table 100 (там маршрут vless0)
+echo vless > "$TRANSPORT"
+run_down
+check "no" "$(grep -q 'flush table 100' "$IP_LOG" && echo yes || echo no)" \
+    "VLESS: down не флашит table 100"
+check "yes" "$(grep -q 'route del default dev awg0 table 100' "$IP_LOG" && echo yes || echo no)" \
+    "VLESS: down убирает только awg-маршрут"
+
+# 11. down при AWG по-прежнему очищает table 100
+echo awg > "$TRANSPORT"
+run_down
+check "yes" "$(grep -q 'flush table 100' "$IP_LOG" && echo yes || echo no)" \
+    "AWG: down флашит table 100"
 
 echo "———"
 echo "PASS=$ok FAIL=$fail"
