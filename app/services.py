@@ -39,6 +39,13 @@ UNITS: tuple[dict, ...] = (
         "actions": ("restart",),
     },
     {
+        "unit": "vless-client",
+        "label": "VLESS",
+        "group": "Smart VPN",
+        "desc": "sing-box, TUN vless0",
+        "actions": ("restart",),
+    },
+    {
         "unit": "dnsmasq",
         "label": "dnsmasq",
         "group": "Сеть и DNS",
@@ -101,7 +108,49 @@ class ServicesMonitor:
         return {
             "groups": groups,
             "indicators": self._indicators(),
+            "preset": self._preset_info(),
+            "vless": self._vless_info(),
             "checked_at": _now(),
+        }
+
+    def _preset_info(self) -> dict:
+        """Активный пресет zapret2 (set/name) для строки статуса."""
+        try:
+            from app.presets import SET_TITLES, get_active
+
+            active = get_active()
+        except Exception:  # noqa: BLE001 - пресет не критичен для статуса
+            return {"id": None, "name": None, "set": None}
+        if not active:
+            return {"id": None, "name": None, "set": None}
+        set_id, _, name = active.partition("/")
+        return {
+            "id": active,
+            "name": name or active,
+            "set": SET_TITLES.get(set_id, set_id) or set_id,
+        }
+
+    def _vless_info(self) -> dict:
+        """Краткая сводка VLESS-транспорта для ячейки метаданных."""
+        if self.xray_status is None:
+            return {}
+        try:
+            info = self.xray_status() or {}
+        except Exception:  # noqa: BLE001
+            return {}
+        country = info.get("active_country") or {}
+        probe = info.get("probe") or {}
+        health = info.get("health") or {}
+        return {
+            "transport": info.get("transport"),
+            "active_name": info.get("active_name"),
+            "country": country.get("name"),
+            "flag": country.get("flag") or "",
+            "ping": info.get("active_ping"),
+            "probe_ok": probe.get("ok"),
+            "fails": health.get("fails") or 0,
+            "failover_enabled": bool(health.get("enabled")),
+            "last_failover": health.get("last_failover"),
         }
 
     def _unit_status(self, item: dict) -> dict:

@@ -120,13 +120,27 @@
     color: var(--muted); font-weight: 700;
   }
   .services-head .hint { margin-left: auto; }
-  .services-groups {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
-    gap: 12px 22px;
+  .services-groups { margin: 0; }
+  /* Таблица статуса: слева служба, в середине её метаданные, справа сеть/DNS */
+  .svc-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 0.9fr);
+    gap: 8px 26px; align-items: start;
   }
-  .svc-group h3 {
-    margin: 0 0 6px; font-size: 11px; letter-spacing: .07em;
-    text-transform: uppercase; color: var(--muted); font-weight: 600;
+  .svc-info {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 5px 9px; border-radius: 8px;
+  }
+  .svc-info-label {
+    font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--muted); font-weight: 600;
+  }
+  .svc-info-value { font-size: 13px; font-weight: 600; }
+  .svc-info-hint { font-size: 11.5px; color: var(--muted); }
+  .svc-meta-cell { min-width: 0; }
+  @media (max-width: 1100px) {
+    .svc-grid { grid-template-columns: 1fr; gap: 6px; }
+    .svc-grid > * { grid-column: 1 !important; grid-row: auto !important; }
   }
   .svc-row {
     display: flex; align-items: center; gap: 8px; padding: 5px 9px;

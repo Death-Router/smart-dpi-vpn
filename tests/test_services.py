@@ -46,6 +46,7 @@ def test_status_groups_and_items():
         "zapret2",
         "amneziawg",
         "vpn-smart.timer",
+        "vless-client",
         "dnsmasq",
         "systemd-resolved",
         "nftables",
@@ -72,6 +73,40 @@ def test_status_survives_missing_systemd():
     assert item["state"] == "unknown"
     assert item["ok"] is False
     assert data["indicators"]
+
+
+def test_status_includes_preset_and_vless():
+    monitor = ServicesMonitor(
+        FakeHost({("systemctl", "show"): show_output()}),
+        xray_status=lambda: {
+            "transport": "vless",
+            "active_name": "LTE#10",
+            "active_country": {"name": "Нидерланды", "flag": "🇳🇱"},
+            "active_ping": 29,
+            "probe": {"ok": True, "code": "204"},
+            "health": {"enabled": True, "fails": 0, "last_failover": None},
+        },
+    )
+    data = monitor.status()
+    assert data["preset"] == {"id": None, "name": None, "set": None}
+    vless = data["vless"]
+    assert vless["transport"] == "vless"
+    assert vless["country"] == "Нидерланды"
+    assert vless["flag"] == "🇳🇱"
+    assert vless["ping"] == 29
+    assert vless["probe_ok"] is True
+    assert vless["failover_enabled"] is True
+
+
+def test_status_reads_active_preset(monkeypatch):
+    import app.presets as presets
+
+    monkeypatch.setattr(presets, "get_active", lambda: "zapretgui/Default")
+    monitor = make()
+    data = monitor.status()
+    assert data["preset"]["id"] == "zapretgui/Default"
+    assert data["preset"]["name"] == "Default"
+    assert data["preset"]["set"] == "Zapret2 GUI"
 
 
 def test_indicators_all_ok():
