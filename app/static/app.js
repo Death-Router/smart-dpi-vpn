@@ -3949,6 +3949,11 @@
         restart.className = "btn small restart";
         restart.textContent = "⟳";
         restart.title = "перезапустить " + item.unit;
+        if (!running) {
+          // Остановленную службу сначала нужно запустить.
+          restart.disabled = true;
+          restart.title = "служба остановлена — сначала запустите (" + item.unit + ")";
+        }
         restart.addEventListener("click", () =>
           serviceAction(item.unit, "restart"));
         acts.append(restart);
