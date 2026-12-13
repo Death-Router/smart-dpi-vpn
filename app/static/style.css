@@ -253,9 +253,16 @@
   }
   .xray-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .xray-row input {
-    flex: 1; min-width: 220px; padding: 6px 9px; font-size: 12.5px;
+    flex: 1; min-width: 220px; padding: 7px 10px; font-size: 12.5px;
     font-family: var(--mono, monospace);
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color-scheme: dark;
   }
+  .xray-row input::placeholder { color: var(--muted); opacity: .85; }
+  .xray-row input:focus { outline: 1px solid var(--blue); border-color: var(--blue); }
   #xray-block-info { margin-top: 6px; }
   /* Пинг сервера в плитке XRAY-подписки */
   .server-ping {
