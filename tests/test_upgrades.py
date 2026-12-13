@@ -45,8 +45,10 @@ class FakeUpdater:
         self.result = result if result is not None else {"to": "v1.0.9"}
         self.error = error
         self.log = log if log is not None else ["скачивание", "установка"]
+        self.force = False
 
-    def start(self, tag=None):
+    def start(self, tag=None, *, force=False):
+        self.force = force
         return None
 
     def status(self):
@@ -228,6 +230,54 @@ def test_runner_vless_updates_engine_and_restarts_unit(tmp_path, monkeypatch):
     assert status["components"][0]["state"] == "done"
     assert ("bash", [up.SINGBOX_INSTALL, "--ref", "1.16.0"]) in control.calls
     assert ("systemctl", ["restart", "vless-client"]) in control.calls
+
+
+def test_runner_force_passes_force_to_zapret2(tmp_path, monkeypatch):
+    updater = FakeUpdater()
+    runner = make_runner(tmp_path, monkeypatch, updater=updater)
+    runner.start(["zapret2"], force=True)
+    runner._thread.join(timeout=10)
+    assert updater.force is True
+    assert runner.status()["force"] is True
+
+
+def test_runner_awg_force_uses_latest_tags(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "app.awg_update.check",
+        lambda control: {
+            "tools": {
+                "installed": "v1", "latest": "v2",
+                "update_available": False, "sha256": "abc",
+            },
+            "go": {"installed": "g1", "latest": "g2", "update_available": False},
+            "error": None,
+        },
+    )
+    awg = FakeAwgUpdater()
+    monkeypatch.setattr(up, "STATE_PATH", tmp_path / "upgrades.json")
+    runner = up.UpgradeRunner(FakeControl(), FakeUpdater(), awg, FakeXray())
+    runner.start(["awg"], force=True)
+    runner._thread.join(timeout=10)
+    assert awg.started == ("v2", "g2", "abc")
+
+
+def test_runner_vless_skips_when_actual_without_force(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.14.9")
+    control = FakeControl()
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["vless"])
+    runner._thread.join(timeout=10)
+    assert control.calls == []
+    assert runner.status()["components"][0]["detail"] == "уже актуально"
+
+
+def test_runner_vless_force_reinstalls_even_if_actual(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.14.9")
+    control = FakeControl()
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["vless"], force=True)
+    runner._thread.join(timeout=10)
+    assert ("bash", [up.SINGBOX_INSTALL, "--ref", "1.14.9"]) in control.calls
 
 
 def test_runner_zapret2_and_awg(tmp_path, monkeypatch):

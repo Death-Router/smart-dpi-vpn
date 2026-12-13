@@ -5063,6 +5063,8 @@
     }
     const states = {};
     for (const comp of (live && live.components) || []) states[comp.id] = comp;
+    const forceMode = Boolean($("upgrades-force") && $("upgrades-force").checked);
+    const allMode = Boolean($("upgrades-all") && $("upgrades-all").checked);
     for (const item of items) {
       const comp = states[item.id];
       const row = document.createElement("div");
@@ -5071,7 +5073,10 @@
       cb.type = "checkbox";
       cb.dataset.id = item.id;
       cb.disabled = upgradesBusy;
-      cb.checked = Boolean(item.update_available) && item.id !== "project" && !item.error;
+      cb.checked = !item.error && (
+        forceMode || allMode ||
+        (Boolean(item.update_available) && item.id !== "project")
+      );
       const name = document.createElement("div");
       name.className = "upg-name";
       name.textContent = item.label;
@@ -5192,10 +5197,15 @@
       upgradesStatusText("выберите хотя бы один компонент");
       return;
     }
+    const force = Boolean($("upgrades-force") && $("upgrades-force").checked);
     const ok = await confirmDialog(
-      "Обновить: " + ids.join(", ") + "?\n\n" +
+      (force ? "Принудительно переустановить: " : "Обновить: ") +
+      ids.join(", ") + "?\n\n" +
+      (force
+        ? "Версии будут скачаны и установлены заново, даже если уже актуальны. "
+        : "") +
       "Сервисы кратко перезапустятся. Обновление проекта перезапустит панель.",
-      { okLabel: "Обновить" }
+      { okLabel: force ? "Переустановить" : "Обновить" }
     );
     if (!ok) return;
     upgradesBusy = true;
@@ -5205,7 +5215,7 @@
       await api("/api/upgrades/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ components: ids, confirm: "UPDATE" }),
+        body: JSON.stringify({ components: ids, confirm: "UPDATE", force }),
       });
       showToast("Обновления запущены", "ok");
       await loadUpgradesStatus();
@@ -5235,6 +5245,12 @@
   $("btn-upgrades-close").addEventListener("click", closeUpgrades);
   $("btn-upgrades-check").addEventListener("click", checkUpgrades);
   $("btn-upgrades-apply").addEventListener("click", applyUpgrades);
+  for (const id of ["upgrades-force", "upgrades-all"]) {
+    $(id).addEventListener("change", () => {
+      if (upgradesData) renderUpgrades();
+      else checkUpgrades();
+    });
+  }
   $("upgrades-overlay").addEventListener("click", (event) => {
     if (event.target === $("upgrades-overlay")) closeUpgrades();
   });

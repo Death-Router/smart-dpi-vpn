@@ -73,9 +73,9 @@ def test_apply_starts_job(client, monkeypatch):
     started = []
 
     class FakeRunner:
-        def start(self, components):
-            started.append(components)
-            return {"started": True, "components": components}
+        def start(self, components, force=False):
+            started.append((components, force))
+            return {"started": True, "components": components, "force": force}
 
     monkeypatch.setattr(main, "upgrades", FakeRunner())
     response = client.post(
@@ -84,4 +84,22 @@ def test_apply_starts_job(client, monkeypatch):
         headers=auth_header(),
     )
     assert response.status_code == 202
-    assert started == [["zapret2", "vless"]]
+    assert started == [(["zapret2", "vless"], False)]
+
+
+def test_apply_force_flag_passed(client, monkeypatch):
+    started = []
+
+    class FakeRunner:
+        def start(self, components, force=False):
+            started.append((components, force))
+            return {"started": True}
+
+    monkeypatch.setattr(main, "upgrades", FakeRunner())
+    response = client.post(
+        "/api/upgrades/apply",
+        json={"components": ["zapret2"], "confirm": "UPDATE", "force": True},
+        headers=auth_header(),
+    )
+    assert response.status_code == 202
+    assert started == [(["zapret2"], True)]

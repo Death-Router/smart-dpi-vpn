@@ -217,6 +217,7 @@ class VlessCountryPayload(BaseModel):
 class UpgradeApplyPayload(BaseModel):
     components: list[str]
     confirm: str = ""
+    force: bool = False
 
 
 class VlessLinkPayload(BaseModel):
@@ -681,7 +682,7 @@ def upgrades_apply(payload: UpgradeApplyPayload) -> dict:
     if payload.confirm != "UPDATE":
         raise HTTPException(status_code=400, detail="Для обновления введите UPDATE")
     try:
-        return upgrades.start(payload.components)
+        return upgrades.start(payload.components, force=payload.force)
     except UpgradeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

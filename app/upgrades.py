@@ -249,7 +249,7 @@ class UpgradeRunner:
 
     # --- запуск -----------------------------------------------------------
 
-    def start(self, components: list[str]) -> dict:
+    def start(self, components: list[str], force: bool = False) -> dict:
         ids = [item for item in components if item in COMPONENTS]
         if not ids:
             raise UpgradeError("не выбран ни один компонент")
@@ -262,6 +262,7 @@ class UpgradeRunner:
                 "started_at": _now(),
                 "finished_at": None,
                 "error": None,
+                "force": bool(force),
                 "log": [f"{_now()} начало: {', '.join(ordered)}"],
                 "components": [
                     {
@@ -275,7 +276,7 @@ class UpgradeRunner:
             }
             self._save(state)
             worker = threading.Thread(
-                target=self._run, args=(ordered,), name="upgrades", daemon=True
+                target=self._run, args=(ordered, force), name="upgrades", daemon=True
             )
             self._thread = worker
             try:
@@ -315,7 +316,7 @@ class UpgradeRunner:
     def _log(self, message: str) -> None:
         self._update(log_line=f"{_now()} {message}")
 
-    def _run(self, components: list[str]) -> None:
+    def _run(self, components: list[str], force: bool = False) -> None:
         try:
             for comp_id in components:
                 if comp_id == "project":
@@ -324,7 +325,7 @@ class UpgradeRunner:
                 self._set_component(comp_id, "running", "обновление…")
                 self._log(f"{comp_id}: начало")
                 try:
-                    detail = self._run_component(comp_id)
+                    detail = self._run_component(comp_id, force)
                 except Exception as exc:  # noqa: BLE001
                     self._set_component(comp_id, "error", str(exc))
                     self._log(f"{comp_id}: ошибка: {exc}")
@@ -338,13 +339,16 @@ class UpgradeRunner:
             self._update(running=False, finished_at=_now(), error=str(exc))
             self._log(f"общая ошибка: {exc}")
 
-    def _run_component(self, comp_id: str) -> str:
+    def _run_component(self, comp_id: str, force: bool = False) -> str:
         if comp_id == "zapret2":
-            return self._run_zapret2()
+            return self._run_zapret2(force)
         if comp_id == "awg":
-            return self._run_awg()
+            return self._run_awg(force)
         if comp_id == "vless":
             latest = _latest_singbox()
+            current = str(self.xray.versions().get("version") or "")
+            if not force and current and _version_tuple(latest) <= _version_tuple(current):
+                return "уже актуально"
             proc = self.control.run_host(
                 "bash", [SINGBOX_INSTALL, "--ref", latest], timeout=900
             )
@@ -369,9 +373,9 @@ class UpgradeRunner:
             if text:
                 self._log(f"[{comp_id}] {text}")
 
-    def _run_zapret2(self) -> str:
+    def _run_zapret2(self, force: bool = False) -> str:
         """Обновление zapret2 с живым логом из Updater.status()."""
-        self.updater.start(None)
+        self.updater.start(None, force=force)
         seen = 0
         deadline = time.time() + 1800
         status: dict = {}
@@ -405,16 +409,18 @@ class UpgradeRunner:
             return []
         return lines
 
-    def _run_awg(self) -> str:
+    def _run_awg(self, force: bool = False) -> str:
         """Обновление AWG с живым логом из AwgUpdater.status() (tail-строка)."""
         from app.awg_update import check as awg_check
 
         info = awg_check(self.control)
         tools = info.get("tools") or {}
         go = info.get("go") or {}
-        tools_tag = tools.get("latest") if tools.get("update_available") else None
-        go_tag = go.get("latest") if go.get("update_available") else None
-        if not tools_tag and not go_tag:
+        need_tools = force or bool(tools.get("update_available"))
+        need_go = force or bool(go.get("update_available"))
+        tools_tag = tools.get("latest") if need_tools else None
+        go_tag = go.get("latest") if need_go else None
+        if not force and not tools_tag and not go_tag:
             return "уже актуально"
         self.awg_updater.start(
             tools_tag, go_tag, tools.get("sha256") if tools_tag else None
