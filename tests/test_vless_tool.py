@@ -115,3 +115,110 @@ def test_load_outbound_rejects_other_json(tmp_path):
     path.write_text('{"type": "hysteria2"}', encoding="utf-8")
     with pytest.raises(tool.ToolError):
         tool.load_outbound(str(path))
+
+
+def xray_config(network="tcp", security="reality", extra=None, settings=None):
+    stream = {"network": network, "security": security}
+    if security == "reality":
+        stream["realitySettings"] = {
+            "serverName": "coveo.com",
+            "fingerprint": "firefox",
+            "publicKey": "pk",
+            "shortId": "sid",
+        }
+    stream.update(extra or {})
+    return {
+        "remarks": "test",
+        "outbounds": [
+            {
+                "tag": "proxy",
+                "protocol": "vless",
+                "settings": {
+                    "vnext": [
+                        {
+                            "address": "1.2.3.4",
+                            "port": 443,
+                            "users": [{"id": UUID, "encryption": "none"}],
+                        }
+                    ]
+                },
+                "streamSettings": stream,
+            }
+        ],
+    }
+
+
+def test_xray_tcp_reality_to_singbox():
+    outbound = tool.xray_outbound_to_singbox(xray_config())
+    assert outbound["type"] == "vless"
+    assert outbound["server"] == "1.2.3.4"
+    assert "transport" not in outbound
+    assert outbound["tls"]["reality"] == {
+        "enabled": True,
+        "public_key": "pk",
+        "short_id": "sid",
+    }
+
+
+def test_xray_grpc_to_singbox():
+    cfg = xray_config("grpc", extra={"grpcSettings": {"serviceName": "grpc"}})
+    outbound = tool.xray_outbound_to_singbox(cfg)
+    assert outbound["transport"] == {"type": "grpc", "service_name": "grpc"}
+
+
+def test_xray_ws_tls_to_singbox():
+    cfg = {
+        "outbounds": [
+            {
+                "protocol": "vless",
+                "settings": {
+                    "vnext": [
+                        {
+                            "address": "edge.example.com",
+                            "port": 443,
+                            "users": [{"id": UUID}],
+                        }
+                    ]
+                },
+                "streamSettings": {
+                    "network": "ws",
+                    "security": "tls",
+                    "tlsSettings": {"serverName": "edge.example.com"},
+                    "wsSettings": {"path": "/store/orders"},
+                },
+            }
+        ]
+    }
+    outbound = tool.xray_outbound_to_singbox(cfg)
+    assert outbound["transport"] == {"type": "ws", "path": "/store/orders"}
+    assert outbound["tls"]["server_name"] == "edge.example.com"
+    assert "reality" not in outbound["tls"]
+
+
+def test_xray_xhttp_is_unsupported():
+    cfg = xray_config("xhttp", security="reality")
+    with pytest.raises(tool.UnsupportedTransport):
+        tool.xray_outbound_to_singbox(cfg)
+
+
+def test_load_subscription_mixed_entries(tmp_path):
+    data = [
+        xray_config("tcp"),
+        xray_config("xhttp"),
+        xray_config("grpc", extra={"grpcSettings": {"serviceName": "grpc"}}),
+    ]
+    path = tmp_path / "list.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    entries = tool.load_subscription(str(path))
+    assert [item["supported"] for item in entries] == [True, False, True]
+    assert entries[0]["transport"] == "tcp"
+    assert entries[0]["security"] == "reality"
+    assert "xhttp" in entries[1]["error"]
+    assert entries[2]["transport"] == "grpc"
+
+
+def test_load_subscription_rejects_empty(tmp_path):
+    path = tmp_path / "list.json"
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(tool.ToolError):
+        tool.load_subscription(str(path))

@@ -59,6 +59,16 @@ def test_off_in_mock_mode_reports_error(client):
     assert "mock" in response.json()["detail"].lower()
 
 
+def test_subscribe_rejects_bad_url(client):
+    response = client.post(
+        "/api/vless/subscribe",
+        json={"url": "file:///etc/passwd"},
+        headers=auth_header(),
+    )
+    assert response.status_code == 400
+    assert "http" in response.json()["detail"]
+
+
 def test_connect_delegates_to_manager(client, monkeypatch):
     class FakeManager:
         def connect_premium(self, cc):
@@ -66,6 +76,9 @@ def test_connect_delegates_to_manager(client, monkeypatch):
 
         def import_link(self, link):
             return {"ok": True, "link": link, "message": "по ссылке"}
+
+        def import_subscription(self, url):
+            return {"ok": True, "url": url, "message": "из подписки"}
 
         def off(self):
             return {"ok": True, "message": "awg"}
@@ -88,3 +101,11 @@ def test_connect_delegates_to_manager(client, monkeypatch):
     response = client.post("/api/vless/off", headers=auth_header())
     assert response.status_code == 200
     assert response.json()["message"] == "awg"
+
+    response = client.post(
+        "/api/vless/subscribe",
+        json={"url": "https://example.com/list.json"},
+        headers=auth_header(),
+    )
+    assert response.status_code == 200
+    assert response.json()["ok"] is True

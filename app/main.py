@@ -214,6 +214,10 @@ class VlessLinkPayload(BaseModel):
     link: str
 
 
+class VlessSubPayload(BaseModel):
+    url: str
+
+
 class AwgUpdatePayload(BaseModel):
     tools_tag: str | None = None
     go_tag: str | None = None
@@ -709,6 +713,14 @@ def vless_import(payload: VlessLinkPayload) -> dict:
 def vless_off() -> dict:
     try:
         return vless.off()
+    except VlessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vless/subscribe")
+def vless_subscribe(payload: VlessSubPayload) -> dict:
+    try:
+        return vless.import_subscription(payload.url)
     except VlessError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1677,6 +1689,5 @@ def backups_data_restore(payload: BackupDataRestorePayload) -> dict:
         "safety": safety,
         "status": status,
     }
-
 
 

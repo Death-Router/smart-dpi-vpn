@@ -154,3 +154,25 @@ def test_off_runs_script_and_reports_failure(tmp_path):
     with pytest.raises(VlessError, match="amneziawg"):
         mgr.off()
     assert control.calls == [("bash", [OFF])]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["", "ftp://example.com/list.json", "file:///etc/passwd", "vless://x", "https://"],
+)
+def test_subscription_rejects_bad_url(tmp_path, url):
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(VlessError):
+        mgr.import_subscription(url)
+    assert control.calls == []
+
+
+def test_subscription_runs_switch(tmp_path):
+    control = FakeControl(result=(0, "транспорт переключён на VLESS (sub/DE)\n", ""))
+    mgr = make_manager(tmp_path, control)
+    result = mgr.import_subscription("https://example.com/list.json?format=xray-list")
+    assert result["ok"] is True
+    assert control.calls == [
+        ("bash", [SWITCH, "sub", "https://example.com/list.json?format=xray-list"])
+    ]

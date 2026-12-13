@@ -4589,6 +4589,36 @@
     }
   }
 
+  async function vlessSubscribe() {
+    const input = $("vless-sub-url");
+    const url = (input && input.value ? input.value : "").trim();
+    if (!url) {
+      vlessInfo("вставьте URL подписки (xray-list)");
+      return;
+    }
+    if (serversBusy) return;
+    serversBusy = true;
+    vlessInfo("читаю подписку и проверяю серверы… до пары минут");
+    try {
+      const data = await api("/api/vless/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      showToast("VPN: " + data.message, "ok");
+      log("VPN: VLESS по подписке — " + data.message, "ok");
+      transportMode = "vless";
+      await loadVlessStatus(true);
+      await loadServers();
+      await loadSplit();
+    } catch (error) {
+      vlessInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+    } finally {
+      serversBusy = false;
+    }
+  }
+
   async function toggleFavorite(cc, on) {
     try {
       await api("/api/servers/favorite", {
@@ -4605,9 +4635,13 @@
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
   $("btn-vless-import").addEventListener("click", vlessImport);
+  $("btn-vless-sub").addEventListener("click", vlessSubscribe);
   $("btn-vless-off").addEventListener("click", vlessOff);
   $("vless-link").addEventListener("keydown", (event) => {
     if (event.key === "Enter") vlessImport();
+  });
+  $("vless-sub-url").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") vlessSubscribe();
   });
   document.querySelectorAll('input[name="vpn-transport"]').forEach((radio) => {
     radio.addEventListener("change", () => {
@@ -4920,7 +4954,6 @@
 
   loadAwgVersions();
 })();
-
 
 
 

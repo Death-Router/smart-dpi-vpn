@@ -249,6 +249,9 @@ sudo packaging/install.sh vless      # скачает sing-box в /opt/sing-box
    - выбрать страну — конфиг будет запрошен у подписки Premium;
    - или вставить рабочую ссылку `vless://…` в поле импорта — не зависит
      от gateway и работает даже при поломке выдачи у провайдера.
+   - или вставить URL **подписки в формате xray-list** (JSON-массив
+     конфигов) — панель переберёт серверы (tcp/grpc/ws; `xhttp` sing-box
+     не поддерживает) и подключит первый рабочий.
 
 Перед переключением скрипт поднимает sing-box и **проверяет реальный трафик**
 через socks `127.0.0.1:10809`; только после успеха останавливает `amneziawg`,
@@ -261,6 +264,8 @@ sudo packaging/install.sh vless      # скачает sing-box в /opt/sing-box
 sudo vless-switch.sh link 'vless://uuid@host:443?...'   # по ссылке
 sudo vless-switch.sh file /path/to/link.txt             # ссылка или outbound.json
 sudo vless-switch.sh premium kz                          # конфиг страны из подписки
+sudo vless-switch.sh sub 'https://…/list.json'           # подписка xray-list
+sudo vless-tool.py sub 'https://…/list.json' --list      # что есть в подписке
 sudo vless-off.sh                                        # вернуться на AmneziaWG
 ```
 
@@ -406,6 +411,4 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
 | `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
-
-
 

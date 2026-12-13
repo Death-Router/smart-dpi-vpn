@@ -21,15 +21,23 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from urllib.parse import unquote, urlparse
 
 DEFAULT_STATE = "/var/lib/amnezia/vless"
 TUN_IF = "vless0"
 TUN_ADDR = "172.19.0.1/30"
 SOCKS_PORT = 10809
+MAX_SUB_BYTES = 4 * 1024 * 1024
+SUB_TIMEOUT = 20
 
 
 class ToolError(RuntimeError):
+    pass
+
+
+class UnsupportedTransport(ToolError):
     pass
 
 
@@ -103,18 +111,165 @@ def parse_vless_link(link: str) -> dict:
     return outbound
 
 
-def load_outbound(source: str) -> dict:
-    """Прочитать outbound из файла (JSON или текст с vless://)."""
+def _read_text(source: str) -> str:
+    """Прочитать локальный файл или скачать http(s) URL."""
+    if source.startswith(("http://", "https://")):
+        req = urllib.request.Request(source, headers={"User-Agent": "vless-tool/1"})
+        try:
+            with urllib.request.urlopen(req, timeout=SUB_TIMEOUT) as resp:
+                data = resp.read(MAX_SUB_BYTES + 1)
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise ToolError(f"не удалось скачать подписку: {exc}") from exc
+        if len(data) > MAX_SUB_BYTES:
+            raise ToolError("подписка слишком большая")
+        return data.decode("utf-8", errors="replace").strip()
     try:
-        text = open(source, encoding="utf-8").read().strip()
+        return open(source, encoding="utf-8").read().strip()
     except OSError as exc:
         raise ToolError(f"не читается {source}: {exc}") from exc
+
+
+def xray_outbound_to_singbox(config: dict) -> dict:
+    """xray-конфиг (dict с outbounds) → sing-box vless outbound.
+
+    Поддерживаются tcp/raw, grpc, ws, httpupgrade. Транспорт xhttp
+    (splithttp) sing-box не умеет — такие конфиги пропускаются.
+    """
+    if config.get("protocol") == "vless":
+        outbounds = [config]
+    else:
+        outbounds = config.get("outbounds") or []
+    proxy = next((o for o in outbounds if o.get("protocol") == "vless"), None)
+    if proxy is None:
+        raise ToolError("в конфиге нет vless-outbound")
+    try:
+        vnext = proxy["settings"]["vnext"][0]
+        user = (vnext.get("users") or [{}])[0]
+    except (KeyError, IndexError) as exc:
+        raise ToolError(f"неразборчивый vless-outbound: {exc}") from exc
+    if not vnext.get("address") or not user.get("id"):
+        raise ToolError("в outbound нет address/uuid")
+
+    stream = proxy.get("streamSettings") or {}
+    reality = stream.get("realitySettings") or {}
+    tls_settings = stream.get("tlsSettings") or {}
+    outbound = {
+        "type": "vless",
+        "tag": "proxy",
+        "server": vnext["address"],
+        "server_port": int(vnext.get("port") or 443),
+        "uuid": user["id"],
+    }
+    if user.get("flow"):
+        outbound["flow"] = user["flow"]
+
+    security = (stream.get("security") or "none").lower()
+    if security in ("reality", "tls"):
+        sni = reality.get("serverName") or tls_settings.get("serverName") or ""
+        tls = {"enabled": True}
+        if sni:
+            tls["server_name"] = sni
+        fingerprint = reality.get("fingerprint") or tls_settings.get("fingerprint")
+        if fingerprint:
+            tls["utls"] = {"enabled": True, "fingerprint": fingerprint}
+        if security == "reality":
+            public_key = reality.get("publicKey") or ""
+            if not public_key:
+                raise ToolError("REALITY-конфиг без publicKey")
+            tls["reality"] = {
+                "enabled": True,
+                "public_key": public_key,
+                "short_id": reality.get("shortId") or "",
+            }
+        else:
+            alpn = tls_settings.get("alpn")
+            if alpn:
+                tls["alpn"] = list(alpn)
+            if _bool(tls_settings.get("allowInsecure")):
+                tls["insecure"] = True
+        outbound["tls"] = tls
+
+    network = (stream.get("network") or "tcp").lower()
+    if network in ("tcp", "raw"):
+        pass
+    elif network == "grpc":
+        grpc = stream.get("grpcSettings") or {}
+        outbound["transport"] = {
+            "type": "grpc",
+            "service_name": grpc.get("serviceName") or "",
+        }
+    elif network == "ws":
+        ws = stream.get("wsSettings") or {}
+        transport = {"type": "ws", "path": ws.get("path") or "/"}
+        headers = ws.get("headers") or {}
+        if headers:
+            transport["headers"] = headers
+        outbound["transport"] = transport
+    elif network == "httpupgrade":
+        hu = stream.get("httpupgradeSettings") or {}
+        transport = {"type": "httpupgrade", "path": hu.get("path") or "/"}
+        if hu.get("host"):
+            transport["host"] = hu["host"]
+        outbound["transport"] = transport
+    else:
+        raise UnsupportedTransport(f"транспорт {network} не поддерживается sing-box")
+    return outbound
+
+
+def load_subscription(source: str) -> list[dict]:
+    """Подписка xray-list: строки JSON-массива конфигов → описания серверов."""
+    text = _read_text(source)
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ToolError(f"подписка не JSON: {exc}") from exc
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list) or not data:
+        raise ToolError("подписка пуста или не список конфигов")
+    entries: list[dict] = []
+    for index, item in enumerate(data):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("remarks") or item.get("name") or f"config-{index}").strip()
+        try:
+            outbound = xray_outbound_to_singbox(item)
+        except ToolError as exc:
+            entries.append(
+                {"index": index, "name": name, "supported": False, "error": str(exc)}
+            )
+            continue
+        transport = (outbound.get("transport") or {}).get("type") or "tcp"
+        tls = outbound.get("tls") or {}
+        security = "none"
+        if tls.get("enabled"):
+            security = "reality" if tls.get("reality") else "tls"
+        entries.append(
+            {
+                "index": index,
+                "name": name,
+                "supported": True,
+                "server": outbound["server"],
+                "port": outbound["server_port"],
+                "transport": transport,
+                "security": security,
+                "outbound": outbound,
+            }
+        )
+    return entries
+
+
+def load_outbound(source: str) -> dict:
+    """Прочитать outbound из файла (JSON/outbound, xray-конфиг или vless://)."""
+    text = _read_text(source)
     if text.startswith("vless://"):
         return parse_vless_link(text)
     try:
         data = json.loads(text)
     except ValueError as exc:
         raise ToolError(f"не JSON и не vless://: {exc}") from exc
+    if isinstance(data, dict) and "outbounds" in data:
+        return xray_outbound_to_singbox(data)
     if data.get("type") != "vless":
         raise ToolError("в файле не vless-outbound")
     return data
@@ -185,6 +340,62 @@ def cmd_build(args) -> int:
     return 0
 
 
+def cmd_sub(args) -> int:
+    entries = load_subscription(args.source)
+    if args.list:
+        payload = [
+            {key: value for key, value in entry.items() if key != "outbound"}
+            for entry in entries
+        ]
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    if args.candidates:
+        for entry in entries:
+            if entry["supported"]:
+                print(
+                    f'{entry["index"]}\t{entry["name"]}\t{entry["transport"]}'
+                    f'\t{entry["server"]}\t{entry["port"]}'
+                )
+        return 0
+
+    supported = [entry for entry in entries if entry["supported"]]
+    chosen = None
+    if args.index is not None:
+        chosen = next((item for item in entries if item["index"] == args.index), None)
+        if chosen is None or not chosen["supported"]:
+            raise ToolError(f"конфиг #{args.index} не найден или не поддерживается")
+    elif args.name:
+        needle = args.name.casefold()
+        chosen = next((item for item in supported if needle in item["name"].casefold()), None)
+        if chosen is None:
+            raise ToolError(f"нет сервера с именем «{args.name}»")
+    elif supported:
+        chosen = supported[0]
+    if chosen is None:
+        raise ToolError("в подписке нет поддерживаемых конфигов")
+
+    outbound = chosen["outbound"]
+    _write(args.outbound, outbound)
+    _write(args.config, build_config(outbound))
+    if args.meta:
+        _write(
+            args.meta,
+            {
+                "index": chosen["index"],
+                "name": chosen["name"],
+                "server": chosen["server"],
+                "port": chosen["port"],
+                "transport": chosen["transport"],
+                "security": chosen["security"],
+            },
+        )
+    print(
+        f'sub#{chosen["index"]}: {chosen["name"]} — '
+        f'{chosen["server"]}:{chosen["port"]} ({chosen["transport"]}) -> {args.config}'
+    )
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="sing-box конфиг для VLESS-транспорта")
     ap.add_argument("--state", default=DEFAULT_STATE, help="каталог состояния")
@@ -209,6 +420,17 @@ def main() -> int:
     p.add_argument("--outbound-file", default=default_outbound)
     p.add_argument("--config", default=default_config)
     p.set_defaults(func=cmd_build)
+
+    p = sub.add_parser("sub", help="подписка xray-list (URL или файл)")
+    p.add_argument("source", help="https://…/list.json или путь к файлу")
+    p.add_argument("--list", action="store_true", help="показать все серверы (JSON)")
+    p.add_argument("--candidates", action="store_true", help="индекс<TAB>имя<TAB>транспорт")
+    p.add_argument("--index", type=int, help="номер конфига в подписке")
+    p.add_argument("--name", help="подстрока имени сервера")
+    p.add_argument("--outbound", default=default_outbound)
+    p.add_argument("--config", default=default_config)
+    p.add_argument("--meta", help="куда записать сведения о выбранном сервере")
+    p.set_defaults(func=cmd_sub)
 
     args = ap.parse_args()
     try:

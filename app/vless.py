@@ -26,6 +26,7 @@ PROBE_URL = "https://www.google.com/generate_204"
 
 _CC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _LINK_RE = re.compile(r"^vless://[^\s\x00-\x1f]{8,8192}$")
+_SUB_RE = re.compile(r"^https?://[^\s\x00-\x1f]{8,4096}$")
 _MAX_LINK = 8192
 
 
@@ -174,3 +175,14 @@ class VlessManager:
 
     def off(self) -> dict:
         return self._run_script([OFF], timeout=180)
+
+    def import_subscription(self, url: str) -> dict:
+        """Подписка xray-list: скачать и подключить первый рабочий сервер."""
+        raw = (url or "").strip()
+        if not raw:
+            raise VlessError("URL подписки не задан")
+        if len(raw) > 4096:
+            raise VlessError("URL подписки слишком длинный")
+        if not _SUB_RE.match(raw):
+            raise VlessError("ожидается http(s):// ссылка на подписку")
+        return self._run_script([SWITCH, "sub", raw], timeout=600)
