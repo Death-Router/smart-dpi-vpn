@@ -658,11 +658,14 @@ def servers_list() -> dict:
 @app.post("/api/servers/connect")
 def servers_connect(payload: ServerPayload) -> dict:
     try:
-        # Amnezia-серверы поднимаются на AWG: если сейчас активен VLESS-транспорт
-        # (например, XRAY-подписка), сначала возвращаемся на AmneziaWG.
-        if vless.transport() == "vless":
+        was_vless = vless.transport() == "vless"
+        # Сначала пытаемся поднять AWG: premium-switch не трогает рабочий
+        # awg0 до успешной проверки. Только после успеха гасим VLESS/XRAY,
+        # иначе неудачное переключение оставило бы роутер без VPN вовсе.
+        result = servers.connect(payload.cc)
+        if was_vless:
             vless.off()
-        return servers.connect(payload.cc)
+        return result
     except (ServersError, VlessError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

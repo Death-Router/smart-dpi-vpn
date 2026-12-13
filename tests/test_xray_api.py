@@ -142,7 +142,8 @@ def test_servers_connect_switches_back_to_awg(client, monkeypatch):
         "/api/servers/connect", json={"cc": "kz"}, headers=auth_header()
     )
     assert response.status_code == 200
-    assert calls == ["off", "connect:kz"]
+    # сначала успешное переключение AWG, только потом гасим VLESS
+    assert calls == ["connect:kz", "off"]
 
 
 def test_servers_connect_awg_transport_does_not_off(client, monkeypatch):
@@ -167,3 +168,27 @@ def test_servers_connect_awg_transport_does_not_off(client, monkeypatch):
     )
     assert response.status_code == 200
     assert calls == ["connect:de"]
+
+
+def test_failed_awg_switch_keeps_xray(client, monkeypatch):
+    calls: list[str] = []
+
+    class FakeVless:
+        def transport(self):
+            return "vless"
+
+        def off(self):
+            calls.append("off")
+
+    class FakeServers:
+        def connect(self, cc):
+            calls.append("connect:" + cc)
+            raise main.ServersError("gateway не выдал конфиг")
+
+    monkeypatch.setattr(main, "vless", FakeVless())
+    monkeypatch.setattr(main, "servers", FakeServers())
+    response = client.post(
+        "/api/servers/connect", json={"cc": "kz"}, headers=auth_header()
+    )
+    assert response.status_code == 400
+    assert calls == ["connect:kz"], "при неудаче XRAY не должен выключаться"
