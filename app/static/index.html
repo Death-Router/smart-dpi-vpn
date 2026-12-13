@@ -96,15 +96,16 @@
   </section>
 
   <section class="panel" id="panel-split">
-    
+
+    <div class="vpn-level" id="vpn-level">
+      <button class="btn small toolbar-tab active" data-vpn-level="amnezia" id="btn-lvl-amnezia">Amnezia Premium</button>
+      <button class="btn small toolbar-tab" data-vpn-level="xray" id="btn-lvl-xray">XRAY</button>
+    </div>
+
+    <div id="level-amnezia">
     <div class="toolbar split-toolbar">
-      <div class="transport-switch" id="transport-switch" title="Транспорт VPN">
-        <label class="transport-opt"><input type="radio" name="vpn-transport" value="awg" checked /><span>AmneziaWG</span></label>
-        <label class="transport-opt"><input type="radio" name="vpn-transport" value="vless" /><span>VLESS</span></label>
-      </div>
       <button class="btn small toolbar-tab" data-split-view="servers" id="btn-sv-servers">Серверы</button>
       <button class="btn small toolbar-tab" data-split-view="premium" id="btn-sv-premium">Amnezia Premium</button>
-      <button class="btn small toolbar-tab" data-split-view="xray" id="btn-sv-xray">XRAY подписка</button>
       <button class="btn small toolbar-tab active" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
       <button class="btn small toolbar-tab" data-split-view="check" id="btn-sv-check">✓ Диагностика</button>
@@ -131,37 +132,12 @@
 
       <div class="split-view-panel" id="sv-panel-servers">
         <div class="sv-panel-head">Серверы <span class="hint" id="servers-count"></span></div>
-        <div class="vless-block" id="vless-block" hidden>
-          <div class="hint" id="vless-info">—</div>
-        </div>
         <div class="view-actions">
           <input type="search" id="servers-search" placeholder="поиск страны" autocomplete="off" />
           <button class="btn small" id="btn-servers-refresh">Обновить</button>
-          <button class="btn small" id="btn-vless-off" hidden>Вернуть AmneziaWG</button>
           <span class="hint" id="servers-info"></span>
         </div>
         <div id="servers-list" class="servers-grid">загрузка…</div>
-      </div>
-
-      <div class="split-view-panel" id="sv-panel-xray">
-        <div class="sv-panel-head">XRAY подписка <span class="hint" id="xray-info">—</span></div>
-        <div class="vless-block">
-          <div class="vless-row">
-            <input type="text" id="xray-sub-url" placeholder="https://…/list.json — URL подписки xray-list" autocomplete="off" spellcheck="false" />
-            <button class="btn small apply" id="btn-xray-save">Сохранить и обновить</button>
-            <button class="btn small" id="btn-xray-refresh" disabled>Обновить список</button>
-            <button class="btn small" id="btn-xray-off">Вернуть AmneziaWG</button>
-          </div>
-          <div class="vless-row" style="margin-top:8px">
-            <input type="text" id="xray-link" placeholder="vless://… — подключить одну ссылку (необязательно)" autocomplete="off" spellcheck="false" />
-            <button class="btn small" id="btn-xray-import">Подключить по ссылке</button>
-          </div>
-        </div>
-        <div class="view-actions">
-          <span class="hint" id="xray-active">активный сервер: —</span>
-          <span class="hint" id="xray-probe"></span>
-        </div>
-        <div id="xray-servers" class="servers-grid">загрузка…</div>
       </div>
 
       <div class="split-view-panel active" id="sv-panel-tspu">
@@ -191,6 +167,30 @@
         <pre class="service-log" id="split-log" style="max-height:460px;">загрузка…</pre>
       </div>
     </section>
+    </div>
+
+    <div id="level-xray" hidden>
+      <section class="split-view" id="xray-view">
+        <div class="sv-panel-head">XRAY подписка <span class="hint" id="xray-info">—</span></div>
+        <div class="xray-block">
+          <div class="xray-row">
+            <input type="text" id="xray-sub-url" placeholder="https://…/list.json — URL подписки xray-list" autocomplete="off" spellcheck="false" />
+            <button class="btn small apply" id="btn-xray-save">Сохранить и обновить</button>
+            <button class="btn small" id="btn-xray-refresh" disabled>Обновить список</button>
+            <button class="btn small" id="btn-xray-off">Вернуть AmneziaWG</button>
+          </div>
+          <div class="xray-row" style="margin-top:8px">
+            <input type="text" id="xray-link" placeholder="vless://… — подключить одну ссылку (необязательно)" autocomplete="off" spellcheck="false" />
+            <button class="btn small" id="btn-xray-import">Подключить по ссылке</button>
+          </div>
+        </div>
+        <div class="view-actions">
+          <span class="hint" id="xray-active">активный сервер: —</span>
+          <span class="hint" id="xray-probe"></span>
+        </div>
+        <div id="xray-servers" class="servers-grid">загрузка…</div>
+      </section>
+    </div>
   </section>
 
   <section class="panel" id="panel-logs">
@@ -447,6 +447,5 @@
 <script src="/static/app.js?v={{APP_VERSION}}"></script>
 </body>
 </html>
-
 
 

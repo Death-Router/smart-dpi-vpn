@@ -4333,6 +4333,35 @@
     }
   }
 
+  let vpnLevel = "amnezia";
+
+  function fitXrayView() {
+    const view = $("xray-view");
+    if (!view) return;
+    const top = view.getBoundingClientRect().top;
+    view.style.maxHeight = Math.max(220, window.innerHeight - top - 20) + "px";
+    view.style.overflow = "auto";
+  }
+
+  function showVpnLevel(name) {
+    vpnLevel = name === "xray" ? "xray" : "amnezia";
+    document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.vpnLevel === vpnLevel);
+    });
+    const amnezia = $("level-amnezia");
+    const xray = $("level-xray");
+    if (amnezia) amnezia.hidden = vpnLevel !== "amnezia";
+    if (xray) xray.hidden = vpnLevel !== "xray";
+    if (vpnLevel === "xray") {
+      loadXray();
+      fitXrayView();
+    } else {
+      showSplitView(splitView);
+      fitSplitView();
+    }
+    updateXrayTimer();
+  }
+
   function showSplitView(name) {
     splitView = name;
     document.querySelectorAll("[data-split-view]").forEach((btn) => {
@@ -4344,7 +4373,6 @@
     if (name === "tspu") loadSplit();
     if (name === "servers") loadServers();
     if (name === "premium") loadPremium();
-    if (name === "xray") loadXray();
     if (name === "hopeless") loadHopelessText();
     if (name === "check") splitCheck();
     if (name === "log") loadSplitLog();
@@ -4392,62 +4420,12 @@
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   // --- Серверы Amnezia Premium -------------------------------------------
 
-  let vlessData = null;
-  let transportMode = "awg";
   let serversData = null;
   let serversBusy = false;
 
   function serversInfo(text) {
     const el = $("servers-info");
     if (el) el.textContent = text || "";
-  }
-
-  function vlessInfo(text) {
-    const el = $("vless-info");
-    if (el) el.textContent = text || "";
-  }
-
-  function applyTransportUi() {
-    const actual = (vlessData && vlessData.transport) || "awg";
-    document.querySelectorAll('input[name="vpn-transport"]').forEach((radio) => {
-      radio.checked = radio.value === transportMode;
-    });
-    const block = $("vless-block");
-    if (block) block.hidden = transportMode !== "vless";
-    const offBtn = $("btn-vless-off");
-    if (offBtn) offBtn.hidden = transportMode !== "vless";
-    const probe = vlessData && vlessData.probe;
-    let text;
-    if (transportMode === "vless") {
-      if (actual !== "vless") {
-        text = "VLESS (Amnezia Premium) не активен: выберите страну ниже.";
-      } else {
-        const country = vlessData && vlessData.active_country;
-        const traffic = probe ? (probe.ok ? "трафик ok" : "трафика нет (" + (probe.code || "?") + ")") : "статус проверки неизвестен";
-        if (country) {
-          text = "VLESS (Amnezia Premium): страна " + country + ", " + traffic + ".";
-        } else {
-          text = "сейчас активен не Amnezia, а XRAY-подписка — см. вкладку «XRAY подписка».";
-        }
-      }
-    } else if (actual === "vless") {
-      text = "";
-    } else {
-      text = "";
-    }
-    vlessInfo(text);
-  }
-
-  async function loadVlessStatus(probe) {
-    try {
-      vlessData = await api("/api/vless/status" + (probe ? "?probe=1" : ""));
-      const premiumActive = (vlessData.active || "").startsWith("premium/");
-      if (vlessData.transport === "vless" && premiumActive) transportMode = "vless";
-      applyTransportUi();
-    } catch (error) {
-      vlessData = null;
-      if (transportMode === "vless") vlessInfo("статус VLESS недоступен: " + error.message);
-    }
   }
 
   function renderServers() {
@@ -4470,10 +4448,6 @@
       return;
     }
     for (const server of items) {
-      if (transportMode === "vless" && vlessData && vlessData.transport === "vless") {
-        server.active = server.code === vlessData.active_country;
-        server.status = server.active ? "ok" : server.status;
-      }
       const row = document.createElement("button");
       row.type = "button";
       row.className = "server-tile" + (server.active ? " active" : "") +
@@ -4503,17 +4477,7 @@
   async function loadServers() {
     serversInfo("обновляю…");
     try {
-      const [serversPayload, vlessPayload] = await Promise.all([
-        api("/api/servers"),
-        api("/api/vless/status").catch(() => null),
-      ]);
-      serversData = serversPayload;
-      if (vlessPayload) {
-        vlessData = vlessPayload;
-        const premiumActive = (vlessData.active || "").startsWith("premium/");
-        if (vlessData.transport === "vless" && premiumActive) transportMode = "vless";
-      }
-      applyTransportUi();
+      serversData = await api("/api/servers");
       renderServers();
       serversInfo(serversData.error ? "ошибка: " + serversData.error
         : "обновлено " + new Date().toLocaleTimeString("ru-RU"));
@@ -4525,18 +4489,15 @@
   async function connectServer(server) {
     if (serversBusy) return;
     serversBusy = true;
-    const viaVless = transportMode === "vless";
-    serversInfo((viaVless ? "VLESS: переключаю на " : "переключаю на ") +
-      server.name + "… проверка до ~40 с");
+    serversInfo("переключаю на " + server.name + "… проверка до ~40 с");
     try {
-      const data = await api(viaVless ? "/api/vless/connect" : "/api/servers/connect", {
+      const data = await api("/api/servers/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cc: server.code }),
       });
       showToast("VPN: " + data.message, "ok");
       log("VPN: " + data.message, "ok");
-      await loadVlessStatus(true);
       await loadServers();
       await loadSplit();
     } catch (error) {
@@ -4545,22 +4506,6 @@
       await loadServers();
     } finally {
       serversBusy = false;
-    }
-  }
-
-  async function vlessOff() {
-    serversInfo("возвращаю AmneziaWG…");
-    try {
-      await api("/api/vless/off", { method: "POST" });
-      showToast("VPN: возврат на AmneziaWG", "ok");
-      log("VPN: транспорт AmneziaWG", "ok");
-      transportMode = "awg";
-      await loadVlessStatus(true);
-      await loadServers();
-      await loadSplit();
-    } catch (error) {
-      serversInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
     }
   }
 
@@ -4652,7 +4597,7 @@
   let xrayTimer = null;
 
   function updateXrayTimer() {
-    const enabled = activeTab() === "split" && splitView === "xray";
+    const enabled = activeTab() === "split" && vpnLevel === "xray";
     if (xrayTimer) {
       clearInterval(xrayTimer);
       xrayTimer = null;
@@ -4673,7 +4618,6 @@
       showToast("XRAY: " + data.message, "ok");
       log("XRAY: " + data.message, "ok");
       await loadXray(true);
-      await loadVlessStatus(false);
       await loadSplit();
     } catch (error) {
       xrayInfo("ошибка: " + error.message);
@@ -4736,8 +4680,6 @@
       await api("/api/xray/off", { method: "POST" });
       showToast("XRAY: возврат на AmneziaWG", "ok");
       log("XRAY: транспорт AmneziaWG", "ok");
-      transportMode = "awg";
-      await loadVlessStatus(true);
       await loadXray(true);
       await loadServers();
       await loadSplit();
@@ -4769,7 +4711,6 @@
       log("XRAY: " + data.message, "ok");
       if (input) input.value = "";
       await loadXray(true);
-      await loadVlessStatus(false);
       await loadSplit();
     } catch (error) {
       xrayInfo("ошибка: " + error.message);
@@ -4794,7 +4735,9 @@
 
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
-  $("btn-vless-off").addEventListener("click", vlessOff);
+  document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
+    btn.addEventListener("click", () => showVpnLevel(btn.dataset.vpnLevel));
+  });
   $("btn-xray-save").addEventListener("click", saveXraySub);
   $("btn-xray-refresh").addEventListener("click", refreshXrayList);
   $("btn-xray-off").addEventListener("click", xrayOff);
@@ -4804,19 +4747,6 @@
   });
   $("xray-link").addEventListener("keydown", (event) => {
     if (event.key === "Enter") importXrayLink();
-  });
-  document.querySelectorAll('input[name="vpn-transport"]').forEach((radio) => {
-    radio.addEventListener("change", () => {
-      if (!radio.checked) return;
-      if (radio.value === "vless") {
-        transportMode = "vless";
-        applyTransportUi();
-        return;
-      }
-      transportMode = "awg";
-      applyTransportUi();
-      if (vlessData && vlessData.transport === "vless") vlessOff();
-    });
   });
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
@@ -4829,6 +4759,7 @@
         loadSplit();
       }
       fitSplitView();
+      if (vpnLevel === "xray") fitXrayView();
     }
     updateSplitLogTimer();
     updateXrayTimer();

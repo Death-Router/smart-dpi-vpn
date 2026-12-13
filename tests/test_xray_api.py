@@ -110,3 +110,52 @@ def test_endpoints_delegate_to_manager(client, monkeypatch):
 
     response = client.post("/api/xray/off", headers=auth_header())
     assert response.status_code == 200
+
+
+def test_servers_connect_switches_back_to_awg(client, monkeypatch):
+    calls: list[str] = []
+
+    class FakeVless:
+        def transport(self):
+            return "vless"
+
+        def off(self):
+            calls.append("off")
+            return {"ok": True, "message": "awg"}
+
+    class FakeServers:
+        def connect(self, cc):
+            calls.append("connect:" + cc)
+            return {"ok": True, "cc": cc, "message": "amnezia"}
+
+    monkeypatch.setattr(main, "vless", FakeVless())
+    monkeypatch.setattr(main, "servers", FakeServers())
+    response = client.post(
+        "/api/servers/connect", json={"cc": "kz"}, headers=auth_header()
+    )
+    assert response.status_code == 200
+    assert calls == ["off", "connect:kz"]
+
+
+def test_servers_connect_awg_transport_does_not_off(client, monkeypatch):
+    calls: list[str] = []
+
+    class FakeVless:
+        def transport(self):
+            return "awg"
+
+        def off(self):
+            calls.append("off")
+
+    class FakeServers:
+        def connect(self, cc):
+            calls.append("connect:" + cc)
+            return {"ok": True, "cc": cc, "message": "amnezia"}
+
+    monkeypatch.setattr(main, "vless", FakeVless())
+    monkeypatch.setattr(main, "servers", FakeServers())
+    response = client.post(
+        "/api/servers/connect", json={"cc": "de"}, headers=auth_header()
+    )
+    assert response.status_code == 200
+    assert calls == ["connect:de"]

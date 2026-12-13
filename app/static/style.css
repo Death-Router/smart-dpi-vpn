@@ -204,34 +204,25 @@
   .toolbar-tab.active {
     border-color: var(--blue); color: var(--blue); background: rgba(88,166,255,.10);
   }
-  /* Переключатель транспорта: AmneziaWG / VLESS */
-  .transport-switch {
-    display: inline-flex; align-items: center; gap: 2px; margin-right: 10px;
-    padding: 2px; border: 1px solid var(--border); border-radius: 9px;
-    background: rgba(88,166,255,.05); vertical-align: middle;
+  /* Верхний уровень Smart VPN: Amnezia Premium / XRAY */
+  .vpn-level {
+    display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border);
   }
-  .transport-opt {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 4px 9px; border-radius: 7px; cursor: pointer;
-    font-size: 12.5px; color: var(--muted); user-select: none;
+  .vpn-level .toolbar-tab {
+    padding: 7px 16px; font-size: 13.5px; font-weight: 600;
   }
-  .transport-opt:hover { color: var(--text); }
-  .transport-opt input { margin: 0; accent-color: var(--blue); cursor: pointer; }
-  .transport-opt:has(input:checked) {
-    color: var(--blue); background: rgba(88,166,255,.12);
-    box-shadow: inset 0 0 0 1px rgba(88,166,255,.25);
-  }
-  .vless-block {
+  .xray-block {
     margin-bottom: 10px; padding: 10px 12px;
     border: 1px dashed var(--border); border-radius: 10px;
     background: rgba(88,166,255,.04);
   }
-  .vless-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .vless-row input {
+  .xray-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .xray-row input {
     flex: 1; min-width: 220px; padding: 6px 9px; font-size: 12.5px;
     font-family: var(--mono, monospace);
   }
-  #vless-info { margin-top: 6px; }
+  #xray-block-info { margin-top: 6px; }
   /* Пинг сервера в плитке XRAY-подписки */
   .server-ping {
     margin-left: auto; padding-left: 8px; white-space: nowrap;
