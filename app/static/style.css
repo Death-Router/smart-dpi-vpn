@@ -126,7 +126,8 @@
     display: grid;
     /* слева службы и справа сеть — по содержимому, метаданные — по остатку */
     grid-template-columns: max-content minmax(0, 1.2fr) max-content;
-    gap: 2px 24px; align-items: start;
+    /* по центру: иначе текст во второй колонке визуально «выше» строк служб */
+    gap: 2px 24px; align-items: center;
   }
   .svc-info {
     display: flex; flex-direction: row; align-items: baseline; gap: 8px;
