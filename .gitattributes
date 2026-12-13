@@ -5,3 +5,7 @@
 packaging/bin/awg -text
 packaging/bin/awg-quick -text
 packaging/bin/amneziawg-go -text
+
+# Короткий git-хэш для архивов: `git archive` подставит его в REVISION,
+# install-panel.sh возьмёт оттуда ревизию, если каталог распакован без .git.
+REVISION export-subst

@@ -167,6 +167,25 @@ if [ -n "$SOURCE" ] && [ -f "$SOURCE/packaging/install.sh" ]; then
     INSTALL_SH="$SOURCE/packaging/install.sh"
 fi
 
+# Ревизия: git-хэш из клона, иначе — из файла REVISION (его подставляет
+# `git archive` через export-subst, т.к. на роутере исходники без .git).
+detect_revision() {
+    local rev=""
+    if [ -d "$SOURCE/.git" ]; then
+        rev=$(git -C "$SOURCE" rev-parse --short HEAD 2>/dev/null || true)
+    fi
+    if [ -z "$rev" ] && [ -r "$SOURCE/REVISION" ]; then
+        rev=$(head -n1 "$SOURCE/REVISION" | tr -d '[:space:]')
+        case "$rev" in
+            ""|*'$Format'*) rev="" ;;
+        esac
+    fi
+    printf '%s' "${rev:-unknown}"
+}
+if [ -z "${APP_REVISION:-}" ]; then
+    APP_REVISION=$(detect_revision)
+fi
+
 cat > "$DIR/.env" <<EOF
 APP_REVISION=${APP_REVISION:-unknown}
 TARGET_PLATFORM=linux/amd64
@@ -201,7 +220,7 @@ if [ -n "$IMAGE_TAR" ]; then
 else
     [ -f "$SOURCE/Dockerfile" ] || { echo "в $SOURCE нет Dockerfile"; exit 1; }
     echo "собираем образ…"
-    build_args=(--build-arg "APP_REVISION=${APP_REVISION:-$(git -C "$SOURCE" rev-parse --short HEAD 2>/dev/null || echo unknown)}")
+    build_args=(--build-arg "APP_REVISION=${APP_REVISION}")
     [ -n "$BUILD_NETWORK" ] && build_args+=(--network "$BUILD_NETWORK")
     docker build "${build_args[@]}" -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
 fi
@@ -232,6 +251,5 @@ elif [ "$GENERATED" = 1 ]; then
 else
     echo "  пароль:   задан вами   ($DIR/secrets/web_password)"
 fi
-
 
 
