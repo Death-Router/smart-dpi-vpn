@@ -79,6 +79,19 @@ class XrayManager:
             return active.split("/", 1)[1] or None
         return None
 
+    def active_country(self) -> dict | None:
+        """Страна выхода активного сервера (если уже определена)."""
+        active = self.active_name()
+        if not active:
+            return None
+        for entry in self.servers():
+            if entry.get("name") == active and entry.get("country_name"):
+                return {
+                    "name": entry["country_name"],
+                    "flag": entry.get("flag") or "",
+                }
+        return None
+
     def servers(self) -> list[dict]:
         try:
             data = json.loads(self.list_path.read_text(encoding="utf-8"))
@@ -166,6 +179,7 @@ class XrayManager:
         return {
             "transport": self.transport(),
             "active_name": self.active_name(),
+            "active_country": self.active_country(),
             "probe": self.cached_probe(),
         }
 

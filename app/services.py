@@ -202,15 +202,21 @@ class ServicesMonitor:
             return {"key": "xray", "label": "XRAY", "ok": None,
                     "detail": "не используется"}
         active = info.get("active_name")
+        country = info.get("active_country") or {}
+        where = (
+            ((country.get("flag") or "") + " " + country["name"]).strip()
+            if country.get("name")
+            else (active or "")
+        )
         probe = info.get("probe") or {}
         if probe.get("ok") is True:
             return {"key": "xray", "label": "XRAY", "ok": True,
-                    "detail": f"активен: {active}" if active else "активен"}
+                    "detail": f"активен: {where}" if where else "активен"}
         if probe.get("ok") is False:
             return {"key": "xray", "label": "XRAY", "ok": False,
-                    "detail": f"нет трафика: {active}" if active else "нет трафика"}
+                    "detail": f"нет трафика: {where}" if where else "нет трафика"}
         return {"key": "xray", "label": "XRAY", "ok": True,
-                "detail": f"активен: {active}" if active else "активен (по ссылке)"}
+                "detail": f"активен: {where}" if where else "активен (по ссылке)"}
 
     def _nft_indicator(self) -> dict:
         proc = self._run("nft", ["list", "table", "inet", "awg_split"])

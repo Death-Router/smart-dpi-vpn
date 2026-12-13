@@ -306,14 +306,34 @@ def test_indicator_uses_cached_probe(tmp_path):
     write_state(tmp_path)
     control = FakeControl(result=(0, "204", ""))
     mgr = make_manager(tmp_path, control)
-    assert mgr.indicator() == {
-        "transport": "vless",
-        "active_name": "DE#1",
-        "probe": None,
-    }
+    indicator = mgr.indicator()
+    assert indicator["transport"] == "vless"
+    assert indicator["active_name"] == "DE#1"
+    assert indicator["probe"] is None
+    assert indicator["active_country"] is None  # страна ещё не определена
     mgr.probe()  # заполняет кэш
     indicator = mgr.indicator()
     assert indicator["probe"]["ok"] is True
     calls_before = len(control.calls)
     mgr.indicator()  # не должен ходить на хост
     assert len(control.calls) == calls_before
+
+
+def test_active_country_from_exit_geo(tmp_path):
+    write_state(tmp_path)
+    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["entries"][0].update(
+        {"exit_country_code": "de", "exit_country": "Germany"}
+    )
+    path.write_text(json.dumps(data), encoding="utf-8")
+    mgr = make_manager(tmp_path, FakeControl())
+    country = mgr.active_country()
+    assert country == {"name": "Германия", "flag": "🇩🇪"}
+    assert mgr.indicator()["active_country"] == country
+
+
+def test_active_country_none_when_unknown(tmp_path):
+    write_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl())
+    assert mgr.active_country() is None

@@ -164,6 +164,35 @@ def test_xray_indicator_active_without_traffic():
     assert xray["detail"] == "нет трафика: LTE#4"
 
 
+def test_xray_indicator_shows_country_instead_of_name():
+    monitor = ServicesMonitor(
+        FakeHost({("awg", "show"): completed("")}),
+        xray_status=lambda: {
+            "transport": "vless",
+            "active_name": "LTE#4",
+            "active_country": {"name": "Германия", "flag": "🇩🇪"},
+            "probe": {"ok": True, "code": "204"},
+        },
+    )
+    xray = next(i for i in monitor._indicators() if i["key"] == "xray")
+    assert xray["ok"] is True
+    assert xray["detail"] == "активен: 🇩🇪 Германия"
+
+
+def test_xray_indicator_country_without_traffic():
+    monitor = ServicesMonitor(
+        FakeHost({("awg", "show"): completed("")}),
+        xray_status=lambda: {
+            "transport": "vless",
+            "active_name": "LTE#4",
+            "active_country": {"name": "Германия", "flag": "🇩🇪"},
+            "probe": {"ok": False, "code": "000"},
+        },
+    )
+    xray = next(i for i in monitor._indicators() if i["key"] == "xray")
+    assert xray["detail"] == "нет трафика: 🇩🇪 Германия"
+
+
 def test_xray_indicator_survives_provider_error():
     def boom():
         raise RuntimeError("нет данных")

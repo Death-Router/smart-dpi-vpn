@@ -4641,7 +4641,19 @@
       if (geoBtn) geoBtn.disabled = !xrayData.configured || xrayBusy;
       const activeEl = $("xray-active");
       if (activeEl) {
-        activeEl.textContent = "активный сервер: " + (xrayData.active_name || "—");
+        const activeName = xrayData.active_name;
+        let label = activeName || "—";
+        if (activeName) {
+          const activeServer = (xrayData.servers || []).find(
+            (item) => item.name === activeName
+          );
+          if (activeServer && activeServer.country_name) {
+            const geo = ((activeServer.flag || "") + " " +
+              activeServer.country_name).trim();
+            label = geo + " (" + activeName + ")";
+          }
+        }
+        activeEl.textContent = "активный сервер: " + label;
       }
       const probeEl = $("xray-probe");
       const result = xrayData.probe;
