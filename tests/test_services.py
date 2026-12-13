@@ -107,6 +107,75 @@ def test_indicators_degraded():
     assert indicators["dot"]["ok"] is False
 
 
+def test_tunnel_indicator_without_handshake_hides_age():
+    monitor = make({("awg", "show"): completed("peer\t0\n")})
+    tunnel = next(i for i in monitor._indicators() if i["key"] == "tunnel")
+    assert tunnel["ok"] is False
+    assert tunnel["detail"] == "нет соединения"
+    assert "handshake" not in tunnel["detail"]
+    assert not any(ch.isdigit() for ch in tunnel["detail"])
+
+
+def test_tunnel_indicator_stale_handshake_hides_age():
+    import time
+
+    old = int(time.time()) - 3600
+    monitor = make({("awg", "show"): completed(f"peer\t{old}\n")})
+    tunnel = next(i for i in monitor._indicators() if i["key"] == "tunnel")
+    assert tunnel["ok"] is False
+    assert tunnel["detail"] == "нет соединения"
+
+
+def test_xray_indicator_idle_when_not_used():
+    monitor = ServicesMonitor(
+        FakeHost({("awg", "show"): completed("")}),
+        xray_status=lambda: {"transport": "awg", "active_name": None, "probe": None},
+    )
+    xray = next(i for i in monitor._indicators() if i["key"] == "xray")
+    assert xray["ok"] is None
+    assert xray["detail"] == "не используется"
+
+
+def test_xray_indicator_active_with_traffic():
+    monitor = ServicesMonitor(
+        FakeHost({("awg", "show"): completed("")}),
+        xray_status=lambda: {
+            "transport": "vless",
+            "active_name": "LTE#4",
+            "probe": {"ok": True, "code": "204"},
+        },
+    )
+    xray = next(i for i in monitor._indicators() if i["key"] == "xray")
+    assert xray["ok"] is True
+    assert xray["detail"] == "активен: LTE#4"
+
+
+def test_xray_indicator_active_without_traffic():
+    monitor = ServicesMonitor(
+        FakeHost({("awg", "show"): completed("")}),
+        xray_status=lambda: {
+            "transport": "vless",
+            "active_name": "LTE#4",
+            "probe": {"ok": False, "code": "000"},
+        },
+    )
+    xray = next(i for i in monitor._indicators() if i["key"] == "xray")
+    assert xray["ok"] is False
+    assert xray["detail"] == "нет трафика: LTE#4"
+
+
+def test_xray_indicator_survives_provider_error():
+    def boom():
+        raise RuntimeError("нет данных")
+
+    monitor = ServicesMonitor(
+        FakeHost({("awg", "show"): completed("")}), xray_status=boom
+    )
+    xray = next(i for i in monitor._indicators() if i["key"] == "xray")
+    assert xray["ok"] is False
+    assert "недоступен" in xray["detail"]
+
+
 def test_action_rejects_unknown_unit():
     with pytest.raises(ServicesError, match="не под управлением"):
         make().action("docker", "restart")

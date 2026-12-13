@@ -3998,7 +3998,7 @@
     ind.textContent = "";
     for (const item of data.indicators) {
       const el = document.createElement("span");
-      el.className = "ind " + (item.ok ? "ok" : "no");
+      el.className = "ind " + (item.ok === null ? "idle" : (item.ok ? "ok" : "no"));
       const dot = document.createElement("i");
       dot.className = "dot";
       const name = document.createElement("b");

@@ -82,6 +82,7 @@ class ServicesError(RuntimeError):
 @dataclass
 class ServicesMonitor:
     run_host: object  # control.run_host(tool, args, timeout=None)
+    xray_status: object | None = None  # callable -> dict (XrayManager.indicator)
 
     # --- чтение -----------------------------------------------------------
 
@@ -147,35 +148,69 @@ class ServicesMonitor:
         return props
 
     def _indicators(self) -> list[dict]:
-        return [
-            self._tunnel_indicator(),
-            self._nft_indicator(),
-            self._dot_indicator(),
-            {
-                "key": "panel",
-                "label": "Панель управления",
-                "ok": True,
-                "detail": "отвечает",
-            },
-        ]
+        items = [self._tunnel_indicator()]
+        xray = self._xray_indicator()
+        if xray is not None:
+            items.append(xray)
+        items.extend(
+            [
+                self._nft_indicator(),
+                self._dot_indicator(),
+                {
+                    "key": "panel",
+                    "label": "Панель управления",
+                    "ok": True,
+                    "detail": "отвечает",
+                },
+            ]
+        )
+        return items
 
     def _tunnel_indicator(self) -> dict:
+        def down() -> dict:
+            # Если туннеля нет — никаких цифр handshake: «его нет».
+            return {"key": "tunnel", "label": "Туннель awg0", "ok": False,
+                    "detail": "нет соединения"}
+
         proc = self._run("awg", ["show", "awg0", "latest-handshakes"])
         if proc is None or proc.returncode != 0:
-            return {"key": "tunnel", "label": "Туннель awg0", "ok": False,
-                    "detail": "handshake недоступен"}
+            return down()
+        handshake = 0
         for line in proc.stdout.splitlines():
             parts = line.split()
             if len(parts) >= 2 and parts[-1].isdigit():
-                age = max(0, int(time.time()) - int(parts[-1]))
-                return {
-                    "key": "tunnel",
-                    "label": "Туннель awg0",
-                    "ok": age < 180,
-                    "detail": f"handshake {age} с назад",
-                }
-        return {"key": "tunnel", "label": "Туннель awg0", "ok": False,
-                "detail": "нет handshake"}
+                handshake = int(parts[-1])
+                break
+        if handshake <= 0:
+            return down()
+        age = max(0, int(time.time()) - handshake)
+        if age >= 180:
+            return down()
+        return {"key": "tunnel", "label": "Туннель awg0", "ok": True,
+                "detail": f"handshake {age} с назад"}
+
+    def _xray_indicator(self) -> dict | None:
+        """Строка про XRAY: активен ли, какой сервер, проходит ли трафик."""
+        if self.xray_status is None:
+            return None
+        try:
+            info = self.xray_status() or {}
+        except Exception:  # noqa: BLE001 - индикатор не должен ронять статус
+            return {"key": "xray", "label": "XRAY", "ok": False,
+                    "detail": "статус недоступен"}
+        if info.get("transport") != "vless":
+            return {"key": "xray", "label": "XRAY", "ok": None,
+                    "detail": "не используется"}
+        active = info.get("active_name")
+        probe = info.get("probe") or {}
+        if probe.get("ok") is True:
+            return {"key": "xray", "label": "XRAY", "ok": True,
+                    "detail": f"активен: {active}" if active else "активен"}
+        if probe.get("ok") is False:
+            return {"key": "xray", "label": "XRAY", "ok": False,
+                    "detail": f"нет трафика: {active}" if active else "нет трафика"}
+        return {"key": "xray", "label": "XRAY", "ok": True,
+                "detail": f"активен: {active}" if active else "активен (по ссылке)"}
 
     def _nft_indicator(self) -> dict:
         proc = self._run("nft", ["list", "table", "inet", "awg_split"])

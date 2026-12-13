@@ -147,6 +147,7 @@
   .services-indicators .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
   .services-indicators .ind.ok .dot { background: var(--green); }
   .services-indicators .ind.no .dot { background: var(--red); }
+  .services-indicators .ind.idle .dot { background: var(--muted); opacity: .55; }
 
   /* Блок обновления zapret2 — строкой под статусом zapret2 */
   .svc-update-row {

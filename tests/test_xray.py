@@ -229,3 +229,20 @@ def test_status_includes_pings(tmp_path):
     status = mgr.status()
     assert status["pings_at"] == 1700000000
     assert status["pings"]["0"]["ms"] == 7
+
+
+def test_indicator_uses_cached_probe(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl(result=(0, "204", ""))
+    mgr = make_manager(tmp_path, control)
+    assert mgr.indicator() == {
+        "transport": "vless",
+        "active_name": "DE#1",
+        "probe": None,
+    }
+    mgr.probe()  # заполняет кэш
+    indicator = mgr.indicator()
+    assert indicator["probe"]["ok"] is True
+    calls_before = len(control.calls)
+    mgr.indicator()  # не должен ходить на хост
+    assert len(control.calls) == calls_before

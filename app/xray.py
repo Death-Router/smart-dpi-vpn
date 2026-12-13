@@ -138,6 +138,19 @@ class XrayManager:
             payload["probe"] = self.probe(force=probe)
         return payload
 
+    def cached_probe(self) -> dict | None:
+        """Последний известный результат проверки трафика (без новых запросов)."""
+        with self._lock:
+            return dict(self._probe_cache) if self._probe_cache else None
+
+    def indicator(self) -> dict:
+        """Короткая сводка для строки индикаторов статуса служб."""
+        return {
+            "transport": self.transport(),
+            "active_name": self.active_name(),
+            "probe": self.cached_probe(),
+        }
+
     # --- действия ---------------------------------------------------------
 
     def _run(self, args: list[str], timeout: float) -> dict:

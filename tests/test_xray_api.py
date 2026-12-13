@@ -35,6 +35,14 @@ def test_status_empty_by_default(client):
     assert body["pings_at"] == 0
 
 
+def test_status_page_has_xray_indicator(client):
+    response = client.get("/api/services", headers=auth_header())
+    assert response.status_code == 200
+    indicators = {item["key"]: item for item in response.json()["indicators"]}
+    assert "xray" in indicators
+    assert indicators["tunnel"]["detail"] == "нет соединения"
+
+
 def test_subscription_rejects_bad_url(client):
     response = client.post(
         "/api/xray/subscription",
