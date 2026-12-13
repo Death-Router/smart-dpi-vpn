@@ -81,7 +81,10 @@
     <button class="tab active" data-panel="control">Действия</button>
     <button class="tab" data-panel="split">Smart VPN</button>
     <button class="tab" data-panel="config">Zapret2</button>
+    <button class="tab" data-panel="diagnostics">Диагностика</button>
+    <button class="tab" data-panel="smartlog">Журнал Smart VPN</button>
     <button class="tab" data-panel="logs">Журнал службы</button>
+    <button class="btn small tab-refresh" id="btn-global-refresh">Обновить</button>
   </nav>
 
   <section class="panel active" id="panel-control">
@@ -103,9 +106,6 @@
       <span class="topbar-sep"></span>
       <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
-      <button class="btn small toolbar-tab" data-split-view="check" id="btn-sv-check">✓ Диагностика</button>
-      <button class="btn small toolbar-tab" data-split-view="log" id="btn-sv-log">Журнал</button>
-      <button class="btn small" id="btn-split-refresh">Обновить</button>
       <span class="hint" id="split-status"></span>
     </div>
 
@@ -182,20 +182,24 @@
           <textarea class="editor" id="split-hopeless-text" rows="14" spellcheck="false"></textarea>
         </div>
 
-        <div class="split-view-panel" id="sv-panel-check">
-          <div class="sv-panel-head">Диагностика</div>
-          <div id="split-check-result"></div>
-        </div>
-
-        <div class="split-view-panel" id="sv-panel-log">
-          <div class="toolbar" style="margin-top:0">
-            <span class="sv-panel-head" style="margin:0">Журнал Smart VPN</span>
-            <label class="check"><input type="checkbox" id="split-log-auto" checked /> авто</label>
-          </div>
-          <pre class="service-log" id="split-log" style="max-height:460px;">загрузка…</pre>
-        </div>
       </section>
     </div>
+  </section>
+
+  <section class="panel" id="panel-diagnostics">
+    <div class="toolbar">
+      <span class="sv-panel-head" style="margin:0">Диагностика Smart VPN</span>
+      <span class="hint" id="split-status-top"></span>
+    </div>
+    <div id="split-check-result"></div>
+  </section>
+
+  <section class="panel" id="panel-smartlog">
+    <div class="toolbar">
+      <span class="sv-panel-head" style="margin:0">Журнал Smart VPN</span>
+      <label class="check"><input type="checkbox" id="split-log-auto" checked /> авто</label>
+    </div>
+    <pre class="service-log" id="split-log" style="max-height:calc(100vh - 220px); min-height:240px;">загрузка…</pre>
   </section>
 
   <section class="panel" id="panel-logs">
@@ -452,4 +456,3 @@
 <script src="/static/app.js?v={{APP_VERSION}}"></script>
 </body>
 </html>
-

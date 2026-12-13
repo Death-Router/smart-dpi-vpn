@@ -440,6 +440,8 @@
     });
     if (name === "logs") loadLogs();
     if (name === "config" && !configLoaded) loadConfig();
+    if (name === "diagnostics") splitCheck();
+    if (name === "smartlog") loadSplitLog();
     updateLogTimer();
   }
 
@@ -4165,13 +4167,13 @@
   }
 
   async function loadSplit() {
-    $("split-status").textContent = "обновление…";
+    setSplitStatus("обновление…");
     try {
       const data = await api("/api/split/status");
       renderSplit(data);
-      $("split-status").textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");
+        setSplitStatus("обновлено " + new Date().toLocaleTimeString("ru-RU"));
     } catch (error) {
-      $("split-status").textContent = "ошибка: " + error.message;
+      setSplitStatus("ошибка: " + error.message);
       showToast("Smart VPN: " + error.message, "err");
     }
   }
@@ -4231,7 +4233,7 @@
     const name = select.options[select.selectedIndex]?.textContent || cc;
     if (!cc) return;
     if (cc === splitActiveCode) return;
-    $("split-status").textContent = "переключение на " + name + "…";
+    setSplitStatus("переключение на " + name + "…");
     select.disabled = true;
     try {
       const data = await api("/api/split/server/" + encodeURIComponent(cc), { method: "POST" });
@@ -4240,7 +4242,7 @@
       showToast(data.message, "ok");
       setTimeout(loadSplit, 2000);
     } catch (error) {
-      $("split-status").textContent = "ошибка: " + error.message;
+      setSplitStatus("ошибка: " + error.message);
       showToast(error.message, "err");
       loadSplit();
     } finally {
@@ -4248,17 +4250,22 @@
     }
   }
 
-  // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + общие разделы
+  // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
   let sourcePane = "amnezia";   // amnezia | xray
   let amneziaView = "servers";  // servers | premium
-  let commonView = null;        // null | tspu | hopeless | check | log
+  let commonView = null;        // null | tspu | hopeless
+
+  function setSplitStatus(text) {
+    const el = $("split-status");
+    if (el) el.textContent = text || "";
+    const top = $("split-status-top");
+    if (top) top.textContent = text || "";
+  }
 
   async function splitCheck() {
     if (splitCheckBusy) return;
     splitCheckBusy = true;
-    const checkBtn = $("btn-sv-check");
-    if (checkBtn) checkBtn.disabled = true;
-    $("split-status").textContent = "диагностика (до минуты)…";
+    setSplitStatus("диагностика (до минуты)…");
     const box = $("split-check-result");
     box.textContent = "";
     const msg = document.createElement("div");
@@ -4286,17 +4293,16 @@
       box.append(summary);
       log("VPN: диагностика PASS=" + data.passed + " FAIL=" + data.failed,
           data.failed === 0 ? "ok" : "err");
-      $("split-status").textContent = "PASS=" + data.passed + " FAIL=" + data.failed;
+      setSplitStatus("PASS=" + data.passed + " FAIL=" + data.failed);
     } catch (error) {
       box.textContent = "";
       const msg = document.createElement("div");
       msg.className = "log-empty";
       msg.textContent = "ошибка: " + error.message;
       box.append(msg);
-      $("split-status").textContent = "ошибка: " + error.message;
+      setSplitStatus("ошибка: " + error.message);
     } finally {
       splitCheckBusy = false;
-      if (checkBtn) checkBtn.disabled = false;
     }
   }
 
@@ -4314,7 +4320,7 @@
   }
 
   function updateSplitLogTimer() {
-    const enabled = activeTab() === "split" && commonView === "log" && $("split-log-auto").checked;
+    const enabled = activeTab() === "smartlog" && $("split-log-auto").checked;
     if (splitLogTimer) {
       clearInterval(splitLogTimer);
       splitLogTimer = null;
@@ -4368,8 +4374,6 @@
   function loadCommonView(name) {
     if (name === "tspu") loadSplit();
     if (name === "hopeless") loadHopelessText();
-    if (name === "check") splitCheck();
-    if (name === "log") loadSplitLog();
   }
 
   function showPane() {
@@ -4459,11 +4463,19 @@
   document.querySelectorAll("[data-split-view]").forEach((btn) => {
     btn.addEventListener("click", () => selectCommonView(btn.dataset.splitView));
   });
-  $("btn-split-refresh").addEventListener("click", () => {
-    if (commonView === "check") splitCheck();
-    else if (commonView) selectCommonView(commonView);
+  function refreshSplitPane() {
+    if (commonView) selectCommonView(commonView);
     else if (sourcePane === "xray") loadXray(true);
     else selectAmneziaView(amneziaView);
+  }
+  $("btn-global-refresh").addEventListener("click", () => {
+    const tab = activeTab();
+    if (tab === "split") refreshSplitPane();
+    else if (tab === "diagnostics") splitCheck();
+    else if (tab === "smartlog") loadSplitLog();
+    else if (tab === "logs") loadLogs();
+    else if (tab === "config") loadConfig();
+    else if (tab === "control") loadServices();
   });
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   // --- Серверы Amnezia Premium -------------------------------------------

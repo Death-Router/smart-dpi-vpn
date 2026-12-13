@@ -279,6 +279,7 @@
   }
   .tab:hover { color: var(--text); }
   .tab.active { color: var(--text); border-bottom-color: var(--blue); }
+  .tabs .tab-refresh { margin-left: auto; align-self: center; margin-bottom: 4px; }
   .panel { display: none; padding-top: 4px; }
   .panel.active { display: block; }
 
