@@ -19,6 +19,9 @@ TOOL = "/usr/local/sbin/vless-tool.py"
 SWITCH = "/usr/local/sbin/vless-switch.sh"
 OFF = "/usr/local/sbin/vless-off.sh"
 HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
+# пути С ХОСТА (для аргументов host-скриптов); self.*_path — через /host
+HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
+HOST_URL = "/var/lib/amnezia/vless/subscription.url"
 PROBE_URL = "https://www.google.com/generate_204"
 
 _SUB_RE = re.compile(r"^https?://[^\s\x00-\x1f]{8,4096}$")
@@ -149,8 +152,8 @@ class XrayManager:
                 "python3",
                 [
                     TOOL, "sub", source,
-                    "--save-list", str(self.list_path),
-                    "--save-url", str(self.url_path),
+                    "--save-list", HOST_LIST,
+                    "--save-url", HOST_URL,
                 ],
                 timeout=120,
             )
@@ -185,7 +188,7 @@ class XrayManager:
     def refresh(self) -> dict:
         if not self.url_path.is_file():
             raise XrayError("URL подписки не сохранён")
-        self._refresh_list(str(self.url_path))
+        self._refresh_list(HOST_URL)
         return self.status()
 
     def switch(self, index: int) -> dict:
@@ -194,7 +197,7 @@ class XrayManager:
         if not self.url_path.is_file():
             raise XrayError("сначала сохраните URL подписки")
         result = self._run(
-            [SWITCH, "sub", str(self.url_path), "--index", str(index)], timeout=300
+            [SWITCH, "sub", HOST_URL, "--index", str(index)], timeout=300
         )
         return {**result, "index": index}
 

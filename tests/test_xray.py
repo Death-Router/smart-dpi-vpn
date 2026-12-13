@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.xray import OFF, SWITCH, TOOL, XrayError, XrayManager
+from app.xray import HOST_LIST, HOST_URL, OFF, SWITCH, TOOL, XrayError, XrayManager
 
 
 class FakeControl:
@@ -117,7 +117,7 @@ def test_save_subscription_runs_tool_and_cleans_temp(tmp_path):
     assert args[0] == TOOL
     assert args[1] == "sub"
     assert args[2].endswith("xray-sub.url.tmp")  # URL передан файлом, не argv
-    assert "--save-list" in args and "--save-url" in args
+    assert HOST_LIST in args and HOST_URL in args
     assert not mgr.tmp_url.exists(), "временный файл с URL должен удаляться"
 
 
@@ -143,7 +143,7 @@ def test_refresh_uses_saved_url_file(tmp_path):
     mgr.refresh()
     tool, args = control.calls[0]
     assert tool == "python3"
-    assert str(mgr.url_path) in args
+    assert HOST_URL in args
 
 
 def test_switch_validates_index(tmp_path):
@@ -162,9 +162,7 @@ def test_switch_runs_script_with_saved_url(tmp_path):
     mgr = make_manager(tmp_path, control)
     result = mgr.switch(0)
     assert result["ok"] is True
-    assert control.calls == [
-        ("bash", [SWITCH, "sub", str(mgr.url_path), "--index", "0"])
-    ]
+    assert control.calls == [("bash", [SWITCH, "sub", HOST_URL, "--index", "0"])]
 
 
 def test_import_link_validates_and_runs(tmp_path):
