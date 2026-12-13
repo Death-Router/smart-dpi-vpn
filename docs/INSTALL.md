@@ -287,6 +287,11 @@ sudo vless-off.sh                                        # вернуться н
 В VLESS-режиме `install.sh check` проверяет TUN `vless0`, юнит
 `vless-client`, маршрут table 100 и реальный выход через socks.
 
+Одновременная работа AmneziaWG и XRAY (две метки/таблицы, фейловер между
+транспортами) — пока не реализована; архитектурный план и порядок работ:
+**[DUAL-TRANSPORT-PLAN.md](DUAL-TRANSPORT-PLAN.md)**. Старт — после
+восстановления канала Amnezia Premium.
+
 ## 7. Установка роутерной части
 
 ```bash

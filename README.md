@@ -50,6 +50,8 @@
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
 Презентация проекта со схемами — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
 Краткая выжимка по архитектуре и урокам — **[docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md)**.
+План совместной работы AmneziaWG и XRAY (отложен до починки канала) —
+**[docs/DUAL-TRANSPORT-PLAN.md](docs/DUAL-TRANSPORT-PLAN.md)**.
 Короткий путь на чистой машине:
 
 ```bash
@@ -118,4 +120,3 @@ tests/              pytest (API, парсеры, валидация, фронт�
 ## Лицензия
 
 MIT (см. `LICENSE`).
-
