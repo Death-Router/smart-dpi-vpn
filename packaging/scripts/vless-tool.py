@@ -113,6 +113,15 @@ def parse_vless_link(link: str) -> dict:
 
 def _read_text(source: str) -> str:
     """Прочитать локальный файл или скачать http(s) URL."""
+    if not source.startswith(("http://", "https://")):
+        try:
+            text = open(source, encoding="utf-8").read().strip()
+        except OSError as exc:
+            raise ToolError(f"не читается {source}: {exc}") from exc
+        # файл может содержать просто URL подписки (панель пишет его без argv)
+        if text.startswith(("http://", "https://")) and len(text) <= 4096 and "\n" not in text:
+            return _read_text(text)
+        return text
     if source.startswith(("http://", "https://")):
         req = urllib.request.Request(source, headers={"User-Agent": "vless-tool/1"})
         try:
@@ -123,10 +132,6 @@ def _read_text(source: str) -> str:
         if len(data) > MAX_SUB_BYTES:
             raise ToolError("подписка слишком большая")
         return data.decode("utf-8", errors="replace").strip()
-    try:
-        return open(source, encoding="utf-8").read().strip()
-    except OSError as exc:
-        raise ToolError(f"не читается {source}: {exc}") from exc
 
 
 def xray_outbound_to_singbox(config: dict) -> dict:
@@ -259,6 +264,19 @@ def load_subscription(source: str) -> list[dict]:
     return entries
 
 
+def source_url(source: str) -> str | None:
+    """URL подписки, если source — это он сам или файл с ним."""
+    if source.startswith(("http://", "https://")):
+        return source
+    try:
+        text = open(source, encoding="utf-8").read().strip()
+    except OSError:
+        return None
+    if text.startswith(("http://", "https://")) and len(text) <= 4096 and "\n" not in text:
+        return text
+    return None
+
+
 def load_outbound(source: str) -> dict:
     """Прочитать outbound из файла (JSON/outbound, xray-конфиг или vless://)."""
     text = _read_text(source)
@@ -342,6 +360,32 @@ def cmd_build(args) -> int:
 
 def cmd_sub(args) -> int:
     entries = load_subscription(args.source)
+    if args.save_list or args.save_url:
+        if args.save_list:
+            _write(
+                args.save_list,
+                {
+                    "url": source_url(args.source) or "",
+                    "entries": [
+                        {key: value for key, value in entry.items() if key != "outbound"}
+                        for entry in entries
+                    ],
+                },
+            )
+        if args.save_url:
+            url = source_url(args.source)
+            if not url:
+                raise ToolError("не удалось определить URL подписки")
+            directory = os.path.dirname(args.save_url) or "."
+            os.makedirs(directory, exist_ok=True)
+            tmp = f"{args.save_url}.tmp"
+            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(url + "\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, args.save_url)
+        supported = sum(1 for entry in entries if entry["supported"])
+        print(f"подписка: серверов {len(entries)}, поддерживаемых {supported}")
+        return 0
     if args.list:
         payload = [
             {key: value for key, value in entry.items() if key != "outbound"}
@@ -430,6 +474,8 @@ def main() -> int:
     p.add_argument("--outbound", default=default_outbound)
     p.add_argument("--config", default=default_config)
     p.add_argument("--meta", help="куда записать сведения о выбранном сервере")
+    p.add_argument("--save-list", help="сохранить список серверов (JSON, без секретов)")
+    p.add_argument("--save-url", help="сохранить URL подписки (600)")
     p.set_defaults(func=cmd_sub)
 
     args = ap.parse_args()

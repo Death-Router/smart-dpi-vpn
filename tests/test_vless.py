@@ -1,4 +1,4 @@
-"""Тесты VlessManager: состояние транспорта и вызов host-скриптов."""
+"""Тесты VlessManager: состояние транспорта и AMNEZIA-Premium переключение."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.vless import HOST_TMP_LINK, OFF, SWITCH, VlessError, VlessManager
+from app.vless import OFF, SWITCH, VlessError, VlessManager
 
 
 class FakeControl:
@@ -60,9 +60,8 @@ def test_transport_and_active_country(tmp_path):
 def test_link_active_has_no_country(tmp_path):
     state = tmp_path / "var/lib/amnezia/vless"
     state.mkdir(parents=True)
-    (state / "active").write_text("link\n", encoding="utf-8")
+    (state / "active").write_text("sub/DE#1\n", encoding="utf-8")
     mgr = make_manager(tmp_path, FakeControl())
-    assert mgr.active() == "link"
     assert mgr.active_country() is None
 
 
@@ -79,39 +78,6 @@ def test_probe_parses_http_code(tmp_path):
     assert mgr.probe()["ok"] is True
     mgr2 = make_manager(tmp_path, FakeControl(result=(0, "000", "")))
     assert mgr2.probe()["ok"] is False
-
-
-@pytest.mark.parametrize(
-    "link",
-    ["", "https://example.com/sub", "vless://short", "vless://bad link", " "],
-)
-def test_import_rejects_bad_link(tmp_path, link):
-    control = FakeControl()
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(VlessError):
-        mgr.import_link(link)
-    assert control.calls == []
-
-
-def test_import_calls_switch_and_cleans_temp(tmp_path):
-    tmp = tmp_path / "var/lib/zapret2/vless-link.tmp"
-    control = FakeControl()
-    mgr = make_manager(tmp_path, control)
-    link = "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=reality&pbk=abc"
-    result = mgr.import_link(link)
-    assert result["ok"] is True
-    assert control.calls == [("bash", [SWITCH, "file", HOST_TMP_LINK])]
-    assert not tmp.exists(), "временный файл со ссылкой должен удаляться"
-
-
-def test_import_surfaces_script_error(tmp_path):
-    control = FakeControl(result=(4, "проверка не прошла\n", ""))
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(VlessError) as exc:
-        mgr.import_link(
-            "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=reality&pbk=abc"
-        )
-    assert "проверка не прошла" in str(exc.value)
 
 
 def test_connect_premium_requires_slots(tmp_path):
@@ -154,25 +120,3 @@ def test_off_runs_script_and_reports_failure(tmp_path):
     with pytest.raises(VlessError, match="amneziawg"):
         mgr.off()
     assert control.calls == [("bash", [OFF])]
-
-
-@pytest.mark.parametrize(
-    "url",
-    ["", "ftp://example.com/list.json", "file:///etc/passwd", "vless://x", "https://"],
-)
-def test_subscription_rejects_bad_url(tmp_path, url):
-    control = FakeControl()
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(VlessError):
-        mgr.import_subscription(url)
-    assert control.calls == []
-
-
-def test_subscription_runs_switch(tmp_path):
-    control = FakeControl(result=(0, "транспорт переключён на VLESS (sub/DE)\n", ""))
-    mgr = make_manager(tmp_path, control)
-    result = mgr.import_subscription("https://example.com/list.json?format=xray-list")
-    assert result["ok"] is True
-    assert control.calls == [
-        ("bash", [SWITCH, "sub", "https://example.com/list.json?format=xray-list"])
-    ]

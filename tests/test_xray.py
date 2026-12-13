@@ -1,0 +1,187 @@
+"""Тесты XrayManager: отдельная XRAY-подписка (xray-list)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.xray import OFF, SWITCH, TOOL, XrayError, XrayManager
+
+
+class FakeControl:
+    def __init__(
+        self,
+        result: tuple[int, str, str] = (0, "", ""),
+        raise_on: set[str] | None = None,
+    ) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+        self.result = result
+        self.raise_on: set[str] = raise_on or set()
+
+    def run_host(self, tool: str, args: list[str], timeout=None):
+        self.calls.append((tool, list(args)))
+        if tool in self.raise_on:
+            raise RuntimeError("mock-режим не выполняет команды")
+        code, out, err = self.result
+        return subprocess.CompletedProcess([tool, *args], code, out, err)
+
+
+def make_manager(tmp_path: Path, control: FakeControl) -> XrayManager:
+    return XrayManager(control, tmp_path)
+
+
+def write_state(tmp_path: Path, active: str = "sub/DE#1") -> None:
+    state = tmp_path / "var/lib/amnezia/vless"
+    state.mkdir(parents=True)
+    (state / "active").write_text(active + "\n", encoding="utf-8")
+    (state / "subscription.url").write_text(
+        "https://example.com/list.json\n", encoding="utf-8"
+    )
+    (state / "subscription.json").write_text(
+        json.dumps(
+            {
+                "url": "https://example.com/list.json",
+                "entries": [
+                    {
+                        "index": 0,
+                        "name": "DE#1",
+                        "supported": True,
+                        "transport": "tcp",
+                        "server": "1.2.3.4",
+                        "port": 443,
+                        "security": "reality",
+                    },
+                    {
+                        "index": 1,
+                        "name": "XX",
+                        "supported": False,
+                        "error": "транспорт xhttp не поддерживается sing-box",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    prem = tmp_path / "var/lib/amnezia/premium"
+    prem.mkdir(parents=True)
+    (prem / "transport").write_text("vless\n", encoding="utf-8")
+
+
+def test_status_empty(tmp_path):
+    mgr = make_manager(tmp_path, FakeControl())
+    status = mgr.status()
+    assert status["configured"] is False
+    assert status["servers"] == []
+    assert status["transport"] == "awg"
+
+
+def test_status_reads_list_and_active(tmp_path):
+    write_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl())
+    status = mgr.status()
+    assert status["configured"] is True
+    assert status["transport"] == "vless"
+    assert status["active_name"] == "DE#1"
+    assert len(status["servers"]) == 2
+    assert mgr.active() == "sub/DE#1"
+
+
+def test_active_name_none_for_premium(tmp_path):
+    write_state(tmp_path, active="premium/kz")
+    mgr = make_manager(tmp_path, FakeControl())
+    assert mgr.active_name() is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["", "ftp://x", "file:///etc/passwd", "https://", "not-a-url"],
+)
+def test_save_subscription_rejects_bad_url(tmp_path, url):
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError):
+        mgr.save_subscription(url)
+    assert control.calls == []
+
+
+def test_save_subscription_runs_tool_and_cleans_temp(tmp_path):
+    control = FakeControl(result=(0, "подписка: серверов 2, поддерживаемых 1\n", ""))
+    mgr = make_manager(tmp_path, control)
+    status = mgr.save_subscription("https://example.com/list.json")
+    assert status["configured"] is False  # файлы пишет host-инструмент, не мок
+    tool, args = control.calls[0]
+    assert tool == "python3"
+    assert args[0] == TOOL
+    assert args[1] == "sub"
+    assert args[2].endswith("xray-sub.url.tmp")  # URL передан файлом, не argv
+    assert "--save-list" in args and "--save-url" in args
+    assert not mgr.tmp_url.exists(), "временный файл с URL должен удаляться"
+
+
+def test_save_subscription_surfaces_tool_error(tmp_path):
+    control = FakeControl(result=(2, "", "не удалось скачать подписку\n"))
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError, match="не удалось скачать"):
+        mgr.save_subscription("https://example.com/list.json")
+
+
+def test_refresh_requires_saved_url(tmp_path):
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError, match="URL"):
+        mgr.refresh()
+    assert control.calls == []
+
+
+def test_refresh_uses_saved_url_file(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl(result=(0, "ok\n", ""))
+    mgr = make_manager(tmp_path, control)
+    mgr.refresh()
+    tool, args = control.calls[0]
+    assert tool == "python3"
+    assert str(mgr.url_path) in args
+
+
+def test_switch_validates_index(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    for bad in (-1, 100000):
+        with pytest.raises(XrayError):
+            mgr.switch(bad)
+    assert control.calls == []
+
+
+def test_switch_runs_script_with_saved_url(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl(result=(0, "транспорт переключён на VLESS (sub/DE#1)\n", ""))
+    mgr = make_manager(tmp_path, control)
+    result = mgr.switch(0)
+    assert result["ok"] is True
+    assert control.calls == [
+        ("bash", [SWITCH, "sub", str(mgr.url_path), "--index", "0"])
+    ]
+
+
+def test_import_link_validates_and_runs(tmp_path):
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError):
+        mgr.import_link("https://example.com")
+    assert control.calls == []
+    mgr.import_link("vless://uuid@1.2.3.4:443?security=tls")
+    assert control.calls == [
+        ("bash", [SWITCH, "link", "vless://uuid@1.2.3.4:443?security=tls"])
+    ]
+
+
+def test_off_runs_script(tmp_path):
+    control = FakeControl(result=(1, "", "ошибка amneziawg\n"))
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError, match="amneziawg"):
+        mgr.off()
+    assert control.calls == [("bash", [OFF])]

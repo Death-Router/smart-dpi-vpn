@@ -222,3 +222,39 @@ def test_load_subscription_rejects_empty(tmp_path):
     path.write_text("[]", encoding="utf-8")
     with pytest.raises(tool.ToolError):
         tool.load_subscription(str(path))
+
+
+def test_source_url_detects_url_and_file(tmp_path):
+    assert tool.source_url("https://example.com/list.json") == "https://example.com/list.json"
+    path = tmp_path / "sub.url"
+    path.write_text("https://example.com/list.json\n", encoding="utf-8")
+    assert tool.source_url(str(path)) == "https://example.com/list.json"
+    path.write_text("not a url\n", encoding="utf-8")
+    assert tool.source_url(str(path)) is None
+
+
+def test_sub_save_list_writes_sanitized_entries(tmp_path, capsys):
+    data = [xray_config("tcp"), xray_config("xhttp")]
+    src = tmp_path / "list.json"
+    src.write_text(json.dumps(data), encoding="utf-8")
+    list_path = tmp_path / "saved" / "subscription.json"
+
+    class Args:
+        source = str(src)
+        save_list = str(list_path)
+        save_url = None
+        list = False
+        candidates = False
+        index = None
+        name = None
+        outbound = str(tmp_path / "outbound.json")
+        config = str(tmp_path / "config.json")
+        meta = None
+
+    assert tool.cmd_sub(Args()) == 0
+    saved = json.loads(list_path.read_text(encoding="utf-8"))
+    assert saved["entries"][0]["name"] == "test"
+    assert saved["entries"][0]["supported"] is True
+    assert saved["entries"][1]["supported"] is False
+    assert "outbound" not in saved["entries"][0], "секреты не должны попадать в список"
+    assert "серверов 2, поддерживаемых 1" in capsys.readouterr().out

@@ -114,6 +114,7 @@ from app.update import UpdateError, Updater, check_updates
 from app.validator import DryRunError, DryRunValidator
 from app.version import WEB_VERSION, revision
 from app.vless import VlessError, VlessManager
+from app.xray import XrayError, XrayManager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -152,6 +153,7 @@ awg_updater = AwgUpdater(control)
 premium = PremiumManager(control, HOST_ROOT)
 servers = ServersManager(control, premium, HOST_ROOT)
 vless = VlessManager(control, HOST_ROOT)
+xray = XrayManager(control, HOST_ROOT)
 
 
 class ConfigPayload(BaseModel):
@@ -214,8 +216,12 @@ class VlessLinkPayload(BaseModel):
     link: str
 
 
-class VlessSubPayload(BaseModel):
+class XraySubPayload(BaseModel):
     url: str
+
+
+class XraySwitchPayload(BaseModel):
+    index: int
 
 
 class AwgUpdatePayload(BaseModel):
@@ -701,14 +707,6 @@ def vless_connect(payload: VlessCountryPayload) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/vless/import")
-def vless_import(payload: VlessLinkPayload) -> dict:
-    try:
-        return vless.import_link(payload.link)
-    except VlessError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
 @app.post("/api/vless/off")
 def vless_off() -> dict:
     try:
@@ -717,11 +715,51 @@ def vless_off() -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/vless/subscribe")
-def vless_subscribe(payload: VlessSubPayload) -> dict:
+# --- XRAY-подписка (отдельный список серверов, не Amnezia) ----------------
+
+
+@app.get("/api/xray/status")
+def xray_status(probe: bool = False) -> dict:
+    return xray.status(probe=probe)
+
+
+@app.post("/api/xray/subscription")
+def xray_subscription(payload: XraySubPayload) -> dict:
     try:
-        return vless.import_subscription(payload.url)
-    except VlessError as exc:
+        return xray.save_subscription(payload.url)
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/xray/refresh")
+def xray_refresh() -> dict:
+    try:
+        return xray.refresh()
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/xray/switch")
+def xray_switch(payload: XraySwitchPayload) -> dict:
+    try:
+        return xray.switch(payload.index)
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/xray/import")
+def xray_import(payload: VlessLinkPayload) -> dict:
+    try:
+        return xray.import_link(payload.link)
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/xray/off")
+def xray_off() -> dict:
+    try:
+        return xray.off()
+    except XrayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -1689,5 +1727,3 @@ def backups_data_restore(payload: BackupDataRestorePayload) -> dict:
         "safety": safety,
         "status": status,
     }
-
-

@@ -1,0 +1,208 @@
+"""XRAY-подписка (формат xray-list): отдельный список серверов.
+
+Не связана с Amnezia Premium: панель хранит URL подписки (600) и список
+серверов без секретов, а переключение выполняет vless-switch.sh sub.
+Транспорт общий (sing-box TUN vless0), поэтому active — это метка
+`sub/<имя>` в /var/lib/amnezia/vless/active.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+TOOL = "/usr/local/sbin/vless-tool.py"
+SWITCH = "/usr/local/sbin/vless-switch.sh"
+OFF = "/usr/local/sbin/vless-off.sh"
+HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
+PROBE_URL = "https://www.google.com/generate_204"
+
+_SUB_RE = re.compile(r"^https?://[^\s\x00-\x1f]{8,4096}$")
+_MAX_URL = 4096
+_MAX_INDEX = 4096
+
+
+class XrayError(RuntimeError):
+    """Подписка недоступна или переключение не удалось."""
+
+
+class XrayManager:
+    def __init__(self, control, host_root: Path) -> None:
+        self.control = control
+        self.host_root = Path(host_root)
+        self.state = self.host_root / "var/lib/amnezia/vless"
+        self.premium_state = self.host_root / "var/lib/amnezia/premium"
+        self.list_path = self.state / "subscription.json"
+        self.url_path = self.state / "subscription.url"
+        self.tmp_url = self.host_root / "var/lib/zapret2/xray-sub.url.tmp"
+        self._lock = threading.Lock()
+        self._probe_cache: dict | None = None
+        self._probe_at = 0.0
+
+    # --- состояние --------------------------------------------------------
+
+    def _text(self, path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def transport(self) -> str:
+        value = self._text(self.premium_state / "transport")
+        return value if value in ("awg", "vless") else "awg"
+
+    def active(self) -> str | None:
+        return self._text(self.state / "active") or None
+
+    def active_name(self) -> str | None:
+        active = self.active() or ""
+        if active.startswith("sub/"):
+            return active.split("/", 1)[1] or None
+        return None
+
+    def servers(self) -> list[dict]:
+        try:
+            data = json.loads(self.list_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        entries = data.get("entries") if isinstance(data, dict) else None
+        return entries if isinstance(entries, list) else []
+
+    def configured(self) -> bool:
+        return self.list_path.is_file() and self.url_path.is_file()
+
+    def _unit_state(self) -> str:
+        try:
+            proc = self.control.run_host(
+                "systemctl", ["is-active", "vless-client"], timeout=10
+            )
+        except Exception:  # noqa: BLE001 - mock/без nsenter
+            return "unknown"
+        return (proc.stdout or "").strip() or "unknown"
+
+    def probe(self, force: bool = False) -> dict:
+        now = time.monotonic()
+        with self._lock:
+            if not force and self._probe_cache is not None and now - self._probe_at < 20:
+                return self._probe_cache
+        try:
+            proc = self.control.run_host(
+                "curl",
+                [
+                    "-s", "-o", "/dev/null", "-m", "10", "-w", "%{http_code}",
+                    "--socks5-hostname", "127.0.0.1:10809", PROBE_URL,
+                ],
+                timeout=20,
+            )
+            code = (proc.stdout or "").strip() or "000"
+            result = {"ok": code in ("200", "204"), "code": code, "at": int(time.time())}
+        except Exception as exc:  # noqa: BLE001
+            result = {"ok": False, "code": "000", "error": str(exc), "at": int(time.time())}
+        with self._lock:
+            self._probe_cache = result
+            self._probe_at = time.monotonic()
+        return result
+
+    def status(self, probe: bool = False) -> dict:
+        transport = self.transport()
+        unit = self._unit_state() if transport == "vless" or probe else "unknown"
+        payload = {
+            "configured": self.configured(),
+            "transport": transport,
+            "unit": unit,
+            "active": self.active(),
+            "active_name": self.active_name(),
+            "servers": self.servers(),
+            "probe": None,
+        }
+        if probe or (transport == "vless" and self.active_name()):
+            payload["probe"] = self.probe(force=probe)
+        return payload
+
+    # --- действия ---------------------------------------------------------
+
+    def _run(self, args: list[str], timeout: float) -> dict:
+        try:
+            proc = self.control.run_host("bash", args, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            raise XrayError(f"не удалось запустить {args[0]}: {exc}") from exc
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        if proc.returncode != 0:
+            detail = ""
+            for line in reversed(out.splitlines()):
+                if line.strip():
+                    detail = line.strip()
+                    break
+            raise XrayError(detail or f"скрипт завершился с кодом {proc.returncode}")
+        last = out.splitlines()[-1] if out else "готово"
+        return {"ok": True, "active": self.active(), "message": last}
+
+    def _refresh_list(self, source: str) -> None:
+        """Скачать подписку и сохранить список серверов + URL (600)."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        try:
+            proc = self.control.run_host(
+                "python3",
+                [
+                    TOOL, "sub", source,
+                    "--save-list", str(self.list_path),
+                    "--save-url", str(self.url_path),
+                ],
+                timeout=120,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise XrayError(f"не удалось прочитать подписку: {exc}") from exc
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        if proc.returncode != 0:
+            detail = out.splitlines()[-1] if out else ""
+            raise XrayError(detail or "подписка не прочитана")
+
+    def save_subscription(self, url: str) -> dict:
+        raw = (url or "").strip()
+        if not raw:
+            raise XrayError("URL подписки не задан")
+        if len(raw) > _MAX_URL:
+            raise XrayError("URL подписки слишком длинный")
+        if not _SUB_RE.match(raw):
+            raise XrayError("ожидается http(s):// ссылка на подписку")
+        self.tmp_url.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(self.tmp_url, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(raw + "\n")
+            os.chmod(self.tmp_url, 0o600)
+            self._refresh_list(HOST_TMP_URL)
+        finally:
+            try:
+                self.tmp_url.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return self.status()
+
+    def refresh(self) -> dict:
+        if not self.url_path.is_file():
+            raise XrayError("URL подписки не сохранён")
+        self._refresh_list(str(self.url_path))
+        return self.status()
+
+    def switch(self, index: int) -> dict:
+        if not isinstance(index, int) or index < 0 or index > _MAX_INDEX:
+            raise XrayError("некорректный номер сервера")
+        if not self.url_path.is_file():
+            raise XrayError("сначала сохраните URL подписки")
+        result = self._run(
+            [SWITCH, "sub", str(self.url_path), "--index", str(index)], timeout=300
+        )
+        return {**result, "index": index}
+
+    def import_link(self, link: str) -> dict:
+        raw = (link or "").strip()
+        if not raw.startswith("vless://") or len(raw) > 8192:
+            raise XrayError("ожидается ссылка вида vless://uuid@host:port?...")
+        return self._run([SWITCH, "link", raw], timeout=300)
+
+    def off(self) -> dict:
+        return self._run([OFF], timeout=180)

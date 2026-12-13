@@ -70,6 +70,24 @@ CFG="$STATE/config.json"
 OB="$STATE/outbound.json"
 
 # --- сборка конфига по источнику -----------------------------------------
+SUB_SRC=""
+resolve_sub_source() {
+    SUB_SRC="$ARG"
+    case "$SUB_SRC" in
+        http://*|https://*) ;;
+        *)
+            # панель передаёт путь к файлу с URL подписки (чтобы не светить
+            # токен в аргументах процесса)
+            [ -r "$SUB_SRC" ] || fail "нет файла с URL подписки: $SUB_SRC"
+            SUB_SRC=$(head -n1 "$SUB_SRC" | tr -d '\r\n')
+            case "$SUB_SRC" in
+                http://*|https://*) ;;
+                *) fail "в файле не URL подписки" ;;
+            esac
+            ;;
+    esac
+}
+
 build_config() {
     rm -f "$TMP_OB" "$TMP_CFG" "$META"
     case "$SOURCE" in
@@ -94,11 +112,12 @@ build_config() {
             python3 "$TOOL" build --outbound-file "$TMP_OB" --config "$TMP_CFG" ;;
         sub)
             [ -n "$ARG" ] || fail "нет ссылки/файла подписки"
+            resolve_sub_source
             if [ -n "$OPT_INDEX" ]; then
-                python3 "$TOOL" sub "$ARG" --index "$OPT_INDEX" --outbound "$TMP_OB" \
+                python3 "$TOOL" sub "$SUB_SRC" --index "$OPT_INDEX" --outbound "$TMP_OB" \
                     --config "$TMP_CFG" --meta "$META"
             elif [ -n "$OPT_NAME" ]; then
-                python3 "$TOOL" sub "$ARG" --name "$OPT_NAME" --outbound "$TMP_OB" \
+                python3 "$TOOL" sub "$SUB_SRC" --name "$OPT_NAME" --outbound "$TMP_OB" \
                     --config "$TMP_CFG" --meta "$META"
             else
                 return 2  # автоподбор — вызывается отдельно по индексам
@@ -158,7 +177,8 @@ restore_prev() {
 ACTIVE_LABEL=""
 if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
     log "подписка: автоподбор сервера"
-    candidates=$(python3 "$TOOL" sub "$ARG" --candidates 2>&1) || fail "не прочитал подписку: $candidates"
+    resolve_sub_source
+    candidates=$(python3 "$TOOL" sub "$SUB_SRC" --candidates 2>&1) || fail "не прочитал подписку: $candidates"
     [ -n "$candidates" ] || fail "в подписке нет поддерживаемых серверов"
     ok=0; tried=0; last_name=""
     while IFS=$'\t' read -r idx name transport server port; do
@@ -173,7 +193,7 @@ if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
         fi
         log "пробую sub#$idx: $name ($transport)"
         rm -f "$TMP_OB" "$TMP_CFG" "$META"
-        python3 "$TOOL" sub "$ARG" --index "$idx" --outbound "$TMP_OB" \
+        python3 "$TOOL" sub "$SUB_SRC" --index "$idx" --outbound "$TMP_OB" \
             --config "$TMP_CFG" --meta "$META" >/dev/null 2>&1 \
             || { rm -f "$TMP_CFG" "$TMP_OB"; continue; }
         if start_and_probe; then

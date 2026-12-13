@@ -104,6 +104,7 @@
       </div>
       <button class="btn small toolbar-tab" data-split-view="servers" id="btn-sv-servers">Серверы</button>
       <button class="btn small toolbar-tab" data-split-view="premium" id="btn-sv-premium">Amnezia Premium</button>
+      <button class="btn small toolbar-tab" data-split-view="xray" id="btn-sv-xray">XRAY подписка</button>
       <button class="btn small toolbar-tab active" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
       <button class="btn small toolbar-tab" data-split-view="check" id="btn-sv-check">✓ Диагностика</button>
@@ -131,14 +132,6 @@
       <div class="split-view-panel" id="sv-panel-servers">
         <div class="sv-panel-head">Серверы <span class="hint" id="servers-count"></span></div>
         <div class="vless-block" id="vless-block" hidden>
-          <div class="vless-row">
-            <input type="text" id="vless-link" placeholder="vless://… — вставить рабочую ссылку" autocomplete="off" spellcheck="false" />
-            <button class="btn small apply" id="btn-vless-import">Подключить по ссылке</button>
-          </div>
-          <div class="vless-row" style="margin-top:8px">
-            <input type="text" id="vless-sub-url" placeholder="https://…/list.json — подписка xray-list" autocomplete="off" spellcheck="false" />
-            <button class="btn small" id="btn-vless-sub">Подключить из подписки</button>
-          </div>
           <div class="hint" id="vless-info">—</div>
         </div>
         <div class="view-actions">
@@ -148,6 +141,27 @@
           <span class="hint" id="servers-info"></span>
         </div>
         <div id="servers-list" class="servers-grid">загрузка…</div>
+      </div>
+
+      <div class="split-view-panel" id="sv-panel-xray">
+        <div class="sv-panel-head">XRAY подписка <span class="hint" id="xray-info">—</span></div>
+        <div class="vless-block">
+          <div class="vless-row">
+            <input type="text" id="xray-sub-url" placeholder="https://…/list.json — URL подписки xray-list" autocomplete="off" spellcheck="false" />
+            <button class="btn small apply" id="btn-xray-save">Сохранить и обновить</button>
+            <button class="btn small" id="btn-xray-refresh" disabled>Обновить список</button>
+            <button class="btn small" id="btn-xray-off">Вернуть AmneziaWG</button>
+          </div>
+          <div class="vless-row" style="margin-top:8px">
+            <input type="text" id="xray-link" placeholder="vless://… — подключить одну ссылку (необязательно)" autocomplete="off" spellcheck="false" />
+            <button class="btn small" id="btn-xray-import">Подключить по ссылке</button>
+          </div>
+        </div>
+        <div class="view-actions">
+          <span class="hint" id="xray-active">активный сервер: —</span>
+          <span class="hint" id="xray-probe"></span>
+        </div>
+        <div id="xray-servers" class="servers-grid">загрузка…</div>
       </div>
 
       <div class="split-view-panel active" id="sv-panel-tspu">
@@ -433,7 +447,6 @@
 <script src="/static/app.js?v={{APP_VERSION}}"></script>
 </body>
 </html>
-
 
 
 

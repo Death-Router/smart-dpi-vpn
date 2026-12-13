@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 import time
@@ -21,13 +20,9 @@ from pathlib import Path
 
 SWITCH = "/usr/local/sbin/vless-switch.sh"
 OFF = "/usr/local/sbin/vless-off.sh"
-HOST_TMP_LINK = "/var/lib/zapret2/vless-link.tmp"
 PROBE_URL = "https://www.google.com/generate_204"
 
 _CC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
-_LINK_RE = re.compile(r"^vless://[^\s\x00-\x1f]{8,8192}$")
-_SUB_RE = re.compile(r"^https?://[^\s\x00-\x1f]{8,4096}$")
-_MAX_LINK = 8192
 
 
 class VlessError(RuntimeError):
@@ -40,7 +35,6 @@ class VlessManager:
         self.host_root = Path(host_root)
         self.premium_state = self.host_root / "var/lib/amnezia/premium"
         self.state = self.host_root / "var/lib/amnezia/vless"
-        self.tmp_link = self.host_root / "var/lib/zapret2/vless-link.tmp"
         self._lock = threading.Lock()
         self._probe_cache: dict | None = None
         self._probe_at = 0.0
@@ -153,36 +147,5 @@ class VlessManager:
             raise VlessError("нет слотов Premium — сначала задайте ключ Amnezia Premium")
         return self._run_script([SWITCH, "premium", cc], timeout=300)
 
-    def import_link(self, link: str) -> dict:
-        raw = (link or "").strip()
-        if not raw:
-            raise VlessError("ссылка не задана")
-        if len(raw) > _MAX_LINK:
-            raise VlessError("ссылка слишком длинная")
-        if not _LINK_RE.match(raw):
-            raise VlessError("ожидается ссылка вида vless://uuid@host:port?...")
-        self.tmp_link.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(self.tmp_link, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(raw + "\n")
-            os.chmod(self.tmp_link, 0o600)
-            return self._run_script([SWITCH, "file", HOST_TMP_LINK], timeout=300)
-        finally:
-            try:
-                self.tmp_link.unlink(missing_ok=True)
-            except OSError:
-                pass
-
     def off(self) -> dict:
         return self._run_script([OFF], timeout=180)
-
-    def import_subscription(self, url: str) -> dict:
-        """Подписка xray-list: скачать и подключить первый рабочий сервер."""
-        raw = (url or "").strip()
-        if not raw:
-            raise VlessError("URL подписки не задан")
-        if len(raw) > 4096:
-            raise VlessError("URL подписки слишком длинный")
-        if not _SUB_RE.match(raw):
-            raise VlessError("ожидается http(s):// ссылка на подписку")
-        return self._run_script([SWITCH, "sub", raw], timeout=600)

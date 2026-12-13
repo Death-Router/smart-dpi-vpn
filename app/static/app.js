@@ -4344,6 +4344,7 @@
     if (name === "tspu") loadSplit();
     if (name === "servers") loadServers();
     if (name === "premium") loadPremium();
+    if (name === "xray") loadXray();
     if (name === "hopeless") loadHopelessText();
     if (name === "check") splitCheck();
     if (name === "log") loadSplitLog();
@@ -4418,14 +4419,18 @@
     let text;
     if (transportMode === "vless") {
       if (actual !== "vless") {
-        text = "VLESS не активен: выберите страну ниже или вставьте рабочую vless:// ссылку.";
+        text = "VLESS (Amnezia Premium) не активен: выберите страну ниже.";
       } else {
-        const source = (vlessData && vlessData.active) || "";
         const country = vlessData && vlessData.active_country;
-        const where = country ? "страна " + country : (source === "link" ? "по ссылке" : source);
         const traffic = probe ? (probe.ok ? "трафик ok" : "трафика нет (" + (probe.code || "?") + ")") : "статус проверки неизвестен";
-        text = "VLESS активен (" + where + "), " + traffic + ".";
+        if (country) {
+          text = "VLESS (Amnezia Premium): страна " + country + ", " + traffic + ".";
+        } else {
+          text = "сейчас активен не Amnezia, а XRAY-подписка — см. вкладку «XRAY подписка».";
+        }
       }
+    } else if (actual === "vless") {
+      text = "";
     } else {
       text = "";
     }
@@ -4435,9 +4440,8 @@
   async function loadVlessStatus(probe) {
     try {
       vlessData = await api("/api/vless/status" + (probe ? "?probe=1" : ""));
-      if (!transportMode || (vlessData.transport === "vless" && transportMode !== "vless" && !serversData)) {
-        transportMode = vlessData.transport === "vless" ? "vless" : transportMode;
-      }
+      const premiumActive = (vlessData.active || "").startsWith("premium/");
+      if (vlessData.transport === "vless" && premiumActive) transportMode = "vless";
       applyTransportUi();
     } catch (error) {
       vlessData = null;
@@ -4505,7 +4509,8 @@
       serversData = serversPayload;
       if (vlessPayload) {
         vlessData = vlessPayload;
-        if (vlessData.transport === "vless") transportMode = "vless";
+        const premiumActive = (vlessData.active || "").startsWith("premium/");
+        if (vlessData.transport === "vless" && premiumActive) transportMode = "vless";
       }
       applyTransportUi();
       renderServers();
@@ -4558,64 +4563,190 @@
     }
   }
 
-  async function vlessImport() {
-    const input = $("vless-link");
-    const link = (input && input.value ? input.value : "").trim();
-    if (!link) {
-      vlessInfo("вставьте рабочую ссылку vless://…");
+  // --- XRAY подписка (отдельный список серверов, не Amnezia) --------------
+  let xrayData = null;
+  let xrayBusy = false;
+
+  function xrayInfo(text) {
+    const el = $("xray-info");
+    if (el) el.textContent = text || "—";
+  }
+
+  function renderXray() {
+    const box = $("xray-servers");
+    if (!box) return;
+    box.replaceChildren();
+    const servers = ((xrayData && xrayData.servers) || []).filter((item) => item.supported);
+    if (!servers.length) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = xrayData && xrayData.configured
+        ? "в подписке нет поддерживаемых серверов"
+        : "сохраните URL подписки, чтобы увидеть серверы";
+      box.append(empty);
       return;
     }
-    if (serversBusy) return;
-    serversBusy = true;
-    vlessInfo("подключаю по ссылке… проверка трафика до ~40 с");
-    try {
-      const data = await api("/api/vless/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ link }),
-      });
-      showToast("VPN: " + data.message, "ok");
-      log("VPN: VLESS по ссылке — " + data.message, "ok");
-      if (input) input.value = "";
-      transportMode = "vless";
-      await loadVlessStatus(true);
-      await loadServers();
-      await loadSplit();
-    } catch (error) {
-      vlessInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-    } finally {
-      serversBusy = false;
+    const activeName = xrayData && xrayData.active_name;
+    for (const server of servers) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "server-tile" + (server.name === activeName ? " active" : "");
+      const dot = document.createElement("span");
+      dot.className = "server-dot";
+      const name = document.createElement("span");
+      name.className = "server-name";
+      name.textContent = server.name || ("#" + server.index);
+      const code = document.createElement("span");
+      code.className = "server-code mono";
+      code.textContent = (server.transport || "") + " " + (server.server || "") +
+        ":" + (server.port || "");
+      row.append(dot, name, code);
+      row.addEventListener("click", () => xraySwitch(server));
+      box.append(row);
     }
   }
 
-  async function vlessSubscribe() {
-    const input = $("vless-sub-url");
+  async function loadXray(probe) {
+    try {
+      xrayData = await api("/api/xray/status" + (probe ? "?probe=1" : ""));
+      renderXray();
+      const refreshBtn = $("btn-xray-refresh");
+      if (refreshBtn) refreshBtn.disabled = !xrayData.configured;
+      const activeEl = $("xray-active");
+      if (activeEl) {
+        activeEl.textContent = "активный сервер: " + (xrayData.active_name || "—");
+      }
+      const probeEl = $("xray-probe");
+      const result = xrayData.probe;
+      if (probeEl) {
+        probeEl.textContent = result
+          ? (result.ok ? "трафик ok" : "трафика нет (" + (result.code || "?") + ")")
+          : "";
+      }
+      xrayInfo(xrayData.configured
+        ? "серверов: " + ((xrayData.servers || []).filter((item) => item.supported).length)
+        : "URL подписки не сохранён");
+    } catch (error) {
+      xrayInfo("ошибка: " + error.message);
+    }
+  }
+
+  async function xraySwitch(server) {
+    if (xrayBusy) return;
+    xrayBusy = true;
+    xrayInfo("переключаю: " + (server.name || ("#" + server.index)) + "…");
+    try {
+      const data = await api("/api/xray/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index: server.index }),
+      });
+      showToast("XRAY: " + data.message, "ok");
+      log("XRAY: " + data.message, "ok");
+      await loadXray(true);
+      await loadVlessStatus(false);
+      await loadSplit();
+    } catch (error) {
+      xrayInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+      await loadXray(false);
+    } finally {
+      xrayBusy = false;
+    }
+  }
+
+  async function saveXraySub() {
+    const input = $("xray-sub-url");
     const url = (input && input.value ? input.value : "").trim();
     if (!url) {
-      vlessInfo("вставьте URL подписки (xray-list)");
+      xrayInfo("вставьте URL подписки");
       return;
     }
-    if (serversBusy) return;
-    serversBusy = true;
-    vlessInfo("читаю подписку и проверяю серверы… до пары минут");
+    if (xrayBusy) return;
+    xrayBusy = true;
+    xrayInfo("читаю подписку…");
     try {
-      const data = await api("/api/vless/subscribe", {
+      await api("/api/xray/subscription", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
       });
-      showToast("VPN: " + data.message, "ok");
-      log("VPN: VLESS по подписке — " + data.message, "ok");
-      transportMode = "vless";
+      if (input) input.value = "";
+      showToast("XRAY: подписка сохранена", "ok");
+      log("XRAY: подписка сохранена", "ok");
+      await loadXray(false);
+    } catch (error) {
+      xrayInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+    } finally {
+      xrayBusy = false;
+    }
+  }
+
+  async function refreshXrayList() {
+    if (xrayBusy) return;
+    xrayBusy = true;
+    xrayInfo("обновляю список…");
+    try {
+      await api("/api/xray/refresh", { method: "POST" });
+      await loadXray(false);
+      showToast("XRAY: список обновлён", "ok");
+    } catch (error) {
+      xrayInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+    } finally {
+      xrayBusy = false;
+    }
+  }
+
+  async function xrayOff() {
+    if (xrayBusy) return;
+    xrayBusy = true;
+    xrayInfo("возвращаю AmneziaWG…");
+    try {
+      await api("/api/xray/off", { method: "POST" });
+      showToast("XRAY: возврат на AmneziaWG", "ok");
+      log("XRAY: транспорт AmneziaWG", "ok");
+      transportMode = "awg";
       await loadVlessStatus(true);
+      await loadXray(true);
       await loadServers();
       await loadSplit();
     } catch (error) {
-      vlessInfo("ошибка: " + error.message);
+      xrayInfo("ошибка: " + error.message);
       showToast(error.message, "err");
     } finally {
-      serversBusy = false;
+      xrayBusy = false;
+    }
+  }
+
+  async function importXrayLink() {
+    const input = $("xray-link");
+    const link = (input && input.value ? input.value : "").trim();
+    if (!link) {
+      xrayInfo("вставьте vless:// ссылку");
+      return;
+    }
+    if (xrayBusy) return;
+    xrayBusy = true;
+    xrayInfo("подключаю по ссылке… до ~40 с");
+    try {
+      const data = await api("/api/xray/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ link }),
+      });
+      showToast("XRAY: " + data.message, "ok");
+      log("XRAY: " + data.message, "ok");
+      if (input) input.value = "";
+      await loadXray(true);
+      await loadVlessStatus(false);
+      await loadSplit();
+    } catch (error) {
+      xrayInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+    } finally {
+      xrayBusy = false;
     }
   }
 
@@ -4634,14 +4765,16 @@
 
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
-  $("btn-vless-import").addEventListener("click", vlessImport);
-  $("btn-vless-sub").addEventListener("click", vlessSubscribe);
   $("btn-vless-off").addEventListener("click", vlessOff);
-  $("vless-link").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") vlessImport();
+  $("btn-xray-save").addEventListener("click", saveXraySub);
+  $("btn-xray-refresh").addEventListener("click", refreshXrayList);
+  $("btn-xray-off").addEventListener("click", xrayOff);
+  $("btn-xray-import").addEventListener("click", importXrayLink);
+  $("xray-sub-url").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") saveXraySub();
   });
-  $("vless-sub-url").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") vlessSubscribe();
+  $("xray-link").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") importXrayLink();
   });
   document.querySelectorAll('input[name="vpn-transport"]').forEach((radio) => {
     radio.addEventListener("change", () => {
@@ -4954,11 +5087,3 @@
 
   loadAwgVersions();
 })();
-
-
-
-
-
-
-
-
