@@ -317,9 +317,110 @@ def render(text: str, priv_b64: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def build_vless_outbound(outbounds: list[dict]) -> dict:
+    """Превратить xray-outbound gateway в sing-box outbound (vless+REALITY).
+
+    Роутер использует sing-box: у него есть TUN, который умеет принимать
+    помеченные nftables пакеты (TCP+UDP) без tproxy/tun2socks.
+    """
+    proxy = next((o for o in outbounds if o.get("protocol") == "vless"), None)
+    if proxy is None:
+        raise ApiError("в конфиге gateway нет vless-outbound")
+    try:
+        vnext = proxy["settings"]["vnext"][0]
+        user = (vnext.get("users") or [{}])[0]
+    except (KeyError, IndexError) as exc:
+        raise ApiError(f"неразборчивый vless-outbound: {exc}") from exc
+    stream = proxy.get("streamSettings") or {}
+    reality = stream.get("realitySettings") or {}
+    tls = {
+        "enabled": True,
+        "server_name": reality.get("serverName") or vnext.get("address", ""),
+        "utls": {
+            "enabled": True,
+            "fingerprint": reality.get("fingerprint") or "chrome",
+        },
+    }
+    if stream.get("security") == "reality":
+        tls["reality"] = {
+            "enabled": True,
+            "public_key": reality.get("publicKey", ""),
+            "short_id": reality.get("shortId", "") or "",
+        }
+    outbound = {
+        "type": "vless",
+        "tag": "proxy",
+        "server": vnext["address"],
+        "server_port": vnext["port"],
+        "uuid": user.get("id", ""),
+        "tls": tls,
+    }
+    if user.get("flow"):
+        outbound["flow"] = user["flow"]
+    return outbound
+
+
+def fetch_vless(key: dict, country: str, slot: str) -> tuple[dict, dict]:
+    """Запросить VLESS-конфиг страны; вернуть (sing-box outbound, info).
+
+    Для VLESS gateway ждёт в `public_key` UUID клиента, а не x25519-ключ
+    (так делает клиент Amnezia: publicKeyForProtocol → xrayUuid). Сервер
+    подставляет этот UUID в `id` outbound'а — проверяем, что вернулся наш.
+    """
+    client_uuid = str(uuid.uuid4())
+    obj = request(key, "config", {
+        **base_payload(key, slot),
+        "server_country_code": country,
+        "service_protocol": "vless",
+        "public_key": client_uuid,
+        "is_connect_event": True,
+    })
+    if obj.get("_status") != 200:
+        raise ApiError(f"gateway {obj.get('_status')}: {obj.get('message', '')}")
+    cfg = obj.get("config") or ""
+    if "://" not in cfg:
+        raise ApiError("в ответе gateway нет config")
+    data = cfg.split("://", 1)[1]
+    try:
+        raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+        inner = json.loads(zlib.decompress(raw[4:]))
+        last = inner["containers"][0]["xray"]["last_config"]
+        if isinstance(last, str):
+            last = json.loads(last)
+    except (ValueError, KeyError, IndexError, zlib.error) as exc:
+        raise ApiError(f"не удалось разобрать VLESS-конфиг: {exc}") from exc
+
+    outbound = build_vless_outbound(last.get("outbounds") or [])
+    if outbound.get("uuid") != client_uuid:
+        raise ApiError("gateway вернул не наш UUID клиента")
+    tls = outbound.get("tls") or {}
+    info = {
+        "country": country,
+        "slot": slot,
+        "server": outbound.get("server"),
+        "port": outbound.get("server_port"),
+        "sni": tls.get("server_name", ""),
+        "fingerprint": (tls.get("utls") or {}).get("fingerprint", ""),
+        "flow": outbound.get("flow", ""),
+    }
+    return outbound, info
+
+
 def cmd_fetch(args) -> int:
     key = load_activation(args.key)
     slot = args.slot or str(uuid.uuid4())
+    if getattr(args, "proto", "awg") == "vless":
+        outbound, info = fetch_vless(key, args.country, slot)
+        out = args.out or f"{args.country}-vless.json"
+        with open(out, "w", newline="\n") as fh:
+            json.dump(outbound, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        os.chmod(out, 0o600)
+        print(
+            f"{info['country']}: {info['server']}:{info['port']} -> {out} "
+            f"(vless/sing-box, слот {slot}, sni={info['sni'] or '—'})"
+        )
+        return 0
     conf, lc = fetch_config(key, args.country, slot)
     out = args.out or f"{args.country}.conf"
     with open(out, "w", newline="\n") as fh:
@@ -371,7 +472,13 @@ def main() -> int:
     p = sub.add_parser("fetch", help="получить конфиг страны")
     p.add_argument("country")
     p.add_argument("--slot", help="installation_uuid существующего слота (иначе новый)")
-    p.add_argument("--out", help="куда писать .conf")
+    p.add_argument("--out", help="куда писать .conf (awg) или .json (vless)")
+    p.add_argument(
+        "--proto",
+        choices=("awg", "vless"),
+        default="awg",
+        help="awg — конфиг AmneziaWG (по умолчанию); vless — xray-конфиг для роутера",
+    )
     p.set_defaults(func=cmd_fetch)
 
     p = sub.add_parser("revoke", help="освободить слот")
@@ -391,9 +498,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
-
-
 
 
 

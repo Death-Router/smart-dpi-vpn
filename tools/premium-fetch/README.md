@@ -8,7 +8,7 @@ backup.
 
 | Файл | Назначение |
 |---|---|
-| `premium_fetch.py` | `account` (слоты/страны), `fetch <cc> --slot <uuid>`, `revoke` |
+| `premium_fetch.py` | `account` (слоты/страны), `fetch <cc> --slot <uuid> [--proto awg\|vless]`, `revoke` |
 | `premium-switch.sh` | переключение страны: запасной слот → проверка на `awgtest` → `awg0.conf` → рестарт |
 | `premium-failover.sh` | лестница восстановления: рестарт → перевыпуск → избранные → история → last-good |
 
@@ -49,11 +49,23 @@ backup.
 premium_fetch.py account                 # слоты, лимит, страны
 premium_fetch.py account --json
 premium_fetch.py fetch ch --slot UUID --out /tmp/ch.conf
+premium_fetch.py fetch kz --proto vless --slot UUID --out /tmp/kz.json
 premium_fetch.py revoke --uuid UUID --country ch --yes
 
 /usr/local/sbin/premium-switch.sh ch     # переключить активный сервер
 /usr/local/sbin/premium-failover.sh      # восстановить туннель
+/usr/local/sbin/vless-switch.sh premium kz   # VLESS-транспорт по стране
+/usr/local/sbin/vless-switch.sh link 'vless://…'  # VLESS по ссылке
+/usr/local/sbin/vless-off.sh             # вернуться на AmneziaWG
 ```
+
+### VLESS
+
+Для VLESS gateway ждёт в `public_key` **UUID клиента**, а не x25519-ключ:
+сервер подставляет его в `id` vless-outbound'а (так делает клиент Amnezia).
+`--proto vless` пишет готовый **sing-box outbound** (VLESS+REALITY/TLS) —
+его подхватывает `vless-switch.sh` и оборачивает в конфиг с TUN `vless0`
+и socks `127.0.0.1:10809`.
 
 ## Ограничения
 
