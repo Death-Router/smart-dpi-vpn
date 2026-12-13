@@ -46,9 +46,11 @@ class FakeUpdater:
         self.error = error
         self.log = log if log is not None else ["скачивание", "установка"]
         self.force = False
+        self.started = False
 
     def start(self, tag=None, *, force=False):
         self.force = force
+        self.started = True
         return None
 
     def status(self):
@@ -177,6 +179,18 @@ def make_runner(tmp_path, monkeypatch, control=None, updater=None):
     return runner
 
 
+def zapret_available(monkeypatch, available=True, latest="v1.0.9"):
+    monkeypatch.setattr(
+        "app.update.check_updates",
+        lambda current: {
+            "current": current,
+            "latest": latest,
+            "update_available": available,
+            "published_at": "2026-12-01",
+        },
+    )
+
+
 def test_runner_status_default(tmp_path, monkeypatch):
     runner = make_runner(tmp_path, monkeypatch)
     status = runner.status()
@@ -193,6 +207,11 @@ def test_runner_rejects_empty_list(tmp_path, monkeypatch):
 
 
 def test_runner_project_starts_systemd_unit(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        up,
+        "check_project",
+        lambda: {"current": "old", "update_available": True, "error": None},
+    )
     monkeypatch.setattr(
         up,
         "_latest_project_commit",
@@ -268,7 +287,9 @@ def test_runner_vless_skips_when_actual_without_force(tmp_path, monkeypatch):
     runner.start(["vless"])
     runner._thread.join(timeout=10)
     assert control.calls == []
-    assert runner.status()["components"][0]["detail"] == "уже актуально"
+    comp = runner.status()["components"][0]
+    assert comp["state"] == "skipped"
+    assert comp["detail"] == "версия 1.14.9 актуальна"
 
 
 def test_runner_vless_force_reinstalls_even_if_actual(tmp_path, monkeypatch):
@@ -281,6 +302,7 @@ def test_runner_vless_force_reinstalls_even_if_actual(tmp_path, monkeypatch):
 
 
 def test_runner_zapret2_and_awg(tmp_path, monkeypatch):
+    zapret_available(monkeypatch)
     monkeypatch.setattr(
         "app.awg_update.check",
         lambda control: {
@@ -302,6 +324,7 @@ def test_runner_zapret2_and_awg(tmp_path, monkeypatch):
 
 
 def test_runner_streams_component_log(tmp_path, monkeypatch):
+    zapret_available(monkeypatch)
     updater = FakeUpdater(log=["шаг 1", "шаг 2"])
     runner = make_runner(tmp_path, monkeypatch, updater=updater)
     runner.start(["zapret2"])
@@ -312,6 +335,7 @@ def test_runner_streams_component_log(tmp_path, monkeypatch):
 
 
 def test_runner_stops_on_error(tmp_path, monkeypatch):
+    zapret_available(monkeypatch)
     monkeypatch.setattr(up, "_latest_singbox", lambda: "1.16.0")
     updater = FakeUpdater(error=up.UpgradeError("скачивание не удалось"))
     runner = make_runner(tmp_path, monkeypatch, updater=updater)
@@ -323,3 +347,54 @@ def test_runner_stops_on_error(tmp_path, monkeypatch):
     states = {item["id"]: item["state"] for item in status["components"]}
     assert states["zapret2"] == "error"
     assert states["vless"] == "queued"
+
+
+def test_runner_zapret2_skips_when_actual(tmp_path, monkeypatch):
+    zapret_available(monkeypatch, available=False)
+    updater = FakeUpdater()
+    runner = make_runner(tmp_path, monkeypatch, updater=updater)
+    runner.start(["zapret2"])
+    runner._thread.join(timeout=10)
+    comp = runner.status()["components"][0]
+    assert comp["state"] == "skipped"
+    assert "актуальна" in comp["detail"]
+    assert updater.started is False
+    assert runner.status()["error"] is None
+
+
+def test_runner_awg_skips_when_actual(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "app.awg_update.check",
+        lambda control: {
+            "tools": {
+                "installed": "v2", "latest": "v2",
+                "update_available": False, "sha256": "abc",
+            },
+            "go": {"installed": "g2", "latest": "g2", "update_available": False},
+            "error": None,
+        },
+    )
+    awg = FakeAwgUpdater()
+    runner = make_runner(tmp_path, monkeypatch)
+    runner.awg_updater = awg
+    runner.start(["awg"])
+    runner._thread.join(timeout=10)
+    comp = runner.status()["components"][0]
+    assert comp["state"] == "skipped"
+    assert awg.started is None
+
+
+def test_runner_project_skips_when_actual(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        up,
+        "check_project",
+        lambda: {"current": "abc1234", "update_available": False, "error": None},
+    )
+    control = FakeControl()
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["project"])
+    runner._thread.join(timeout=10)
+    comp = runner.status()["components"][0]
+    assert comp["state"] == "skipped"
+    assert "актуальна" in comp["detail"]
+    assert control.calls == []

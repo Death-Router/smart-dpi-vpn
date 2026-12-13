@@ -5099,6 +5099,8 @@
         badge = makeBadge(comp.state === "queued" ? "в очереди" : "обновляется", "run");
       } else if (comp && comp.state === "done") {
         badge = makeBadge("готово", "ok");
+      } else if (comp && comp.state === "skipped") {
+        badge = makeBadge("актуально", "ok");
       } else if (comp && comp.state === "started") {
         badge = makeBadge("запущено", "new");
       } else if (comp && comp.state === "error") {

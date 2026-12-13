@@ -319,28 +319,41 @@ class UpgradeRunner:
     def _run(self, components: list[str], force: bool = False) -> None:
         try:
             for comp_id in components:
-                if comp_id == "project":
-                    self._run_project()
-                    continue
                 self._set_component(comp_id, "running", "обновление…")
                 self._log(f"{comp_id}: начало")
                 try:
-                    detail = self._run_component(comp_id, force)
+                    if comp_id == "project":
+                        state, detail = self._run_project(force)
+                    else:
+                        state, detail = self._run_component(comp_id, force)
                 except Exception as exc:  # noqa: BLE001
                     self._set_component(comp_id, "error", str(exc))
                     self._log(f"{comp_id}: ошибка: {exc}")
                     self._update(running=False, finished_at=_now(), error=str(exc))
                     return
-                self._set_component(comp_id, "done", detail)
-                self._log(f"{comp_id}: готово {detail}")
+                self._set_component(comp_id, state, detail)
+                if state == "started":
+                    # проект перезапустит панель; running уже снят
+                    self._log(f"{comp_id}: {detail}")
+                    return
+                if state == "skipped":
+                    self._log(f"{comp_id}: пропущено — {detail}")
+                else:
+                    self._log(f"{comp_id}: готово {detail}")
             self._update(running=False, finished_at=_now(), error=None)
-            self._log("все выбранные компоненты обновлены")
+            self._log("выбранные компоненты обработаны")
         except Exception as exc:  # noqa: BLE001
             self._update(running=False, finished_at=_now(), error=str(exc))
             self._log(f"общая ошибка: {exc}")
 
-    def _run_component(self, comp_id: str, force: bool = False) -> str:
+    def _run_component(self, comp_id: str, force: bool = False) -> tuple[str, str]:
         if comp_id == "zapret2":
+            if not force:
+                info = check_zapret2(self.control)
+                if info.get("error"):
+                    raise UpgradeError(str(info["error"]))
+                if not info.get("update_available"):
+                    return ("skipped", f"версия {info.get('current') or '—'} актуальна")
             return self._run_zapret2(force)
         if comp_id == "awg":
             return self._run_awg(force)
@@ -348,7 +361,7 @@ class UpgradeRunner:
             latest = _latest_singbox()
             current = str(self.xray.versions().get("version") or "")
             if not force and current and _version_tuple(latest) <= _version_tuple(current):
-                return "уже актуально"
+                return ("skipped", f"версия {current} актуальна")
             proc = self.control.run_host(
                 "bash", [SINGBOX_INSTALL, "--ref", latest], timeout=900
             )
@@ -362,7 +375,7 @@ class UpgradeRunner:
                 )
             except Exception:  # noqa: BLE001 - сервис мог не быть запущен
                 pass
-            return f"sing-box {latest}"
+            return ("done", f"sing-box {latest}")
         raise UpgradeError(f"неизвестный компонент: {comp_id}")
 
     # --- обновление с трансляцией лога в модалку --------------------------
@@ -373,7 +386,7 @@ class UpgradeRunner:
             if text:
                 self._log(f"[{comp_id}] {text}")
 
-    def _run_zapret2(self, force: bool = False) -> str:
+    def _run_zapret2(self, force: bool = False) -> tuple[str, str]:
         """Обновление zapret2 с живым логом из Updater.status()."""
         self.updater.start(None, force=force)
         seen = 0
@@ -397,8 +410,8 @@ class UpgradeRunner:
         if isinstance(result, dict):
             target = result.get("to") or result.get("version") or result.get("tag")
             if target:
-                return f"версия {target}"
-        return "обновлено"
+                return ("done", f"версия {target}")
+        return ("done", "обновлено")
 
     @staticmethod
     def _new_tail_lines(previous: list[str], tail: str) -> list[str]:
@@ -409,7 +422,7 @@ class UpgradeRunner:
             return []
         return lines
 
-    def _run_awg(self, force: bool = False) -> str:
+    def _run_awg(self, force: bool = False) -> tuple[str, str]:
         """Обновление AWG с живым логом из AwgUpdater.status() (tail-строка)."""
         from app.awg_update import check as awg_check
 
@@ -421,7 +434,11 @@ class UpgradeRunner:
         tools_tag = tools.get("latest") if need_tools else None
         go_tag = go.get("latest") if need_go else None
         if not force and not tools_tag and not go_tag:
-            return "уже актуально"
+            current = (
+                f"awg {tools.get('installed') or '—'} · "
+                f"go {go.get('installed') or '—'}"
+            )
+            return ("skipped", f"версия {current} актуальна")
         self.awg_updater.start(
             tools_tag, go_tag, tools.get("sha256") if tools_tag else None
         )
@@ -439,10 +456,16 @@ class UpgradeRunner:
             time.sleep(1)
         else:
             raise UpgradeError("обновление AWG не завершилось за 30 минут")
-        return str(status.get("result") or "обновлено")
+        return ("done", str(status.get("result") or "обновлено"))
 
-    def _run_project(self) -> None:
-        self._set_component("project", "running", "запуск обновления проекта…")
+    def _run_project(self, force: bool = False) -> tuple[str, str]:
+        """Запустить обновление проекта; вернуть (state, detail)."""
+        if not force:
+            item = check_project()
+            if item.get("error"):
+                raise UpgradeError(str(item["error"]))
+            if not item.get("update_available"):
+                return ("skipped", f"ревизия {item.get('current') or '—'} актуальна")
         self._log("project: запуск update-project.sh через systemd")
         try:
             commit = _latest_project_commit()
@@ -460,20 +483,11 @@ class UpgradeRunner:
         try:
             proc = self.control.run_host("systemd-run", args, timeout=30)
         except Exception as exc:  # noqa: BLE001
-            self._set_component("project", "error", str(exc))
-            self._update(running=False, finished_at=_now(), error=str(exc))
-            return
+            raise UpgradeError(str(exc)) from exc
         if proc.returncode != 0:
             detail = ((proc.stderr or "") + (proc.stdout or "")).strip()
             detail = detail.splitlines()[-1] if detail else f"код {proc.returncode}"
-            self._set_component("project", "error", detail)
-            self._update(running=False, finished_at=_now(), error=detail)
-            return
-        self._set_component(
-            "project",
-            "started",
-            "обновление идёт, панель перезапустится",
-        )
+            raise UpgradeError(detail)
         self._update(
             running=False,
             finished_at=_now(),
@@ -481,3 +495,4 @@ class UpgradeRunner:
             note="обновление проекта выполняется отдельным юнитом, панель перезапустится",
         )
         self._log("project: юнит запущен, ожидаем перезапуск панели")
+        return ("started", "обновление идёт, панель перезапустится")
