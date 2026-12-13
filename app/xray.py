@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+from app.countries import flag, ru_name
+
 TOOL = "/usr/local/sbin/vless-tool.py"
 SWITCH = "/usr/local/sbin/vless-switch.sh"
 OFF = "/usr/local/sbin/vless-off.sh"
@@ -81,7 +83,19 @@ class XrayManager:
         except (OSError, ValueError):
             return []
         entries = data.get("entries") if isinstance(data, dict) else None
-        return entries if isinstance(entries, list) else []
+        if not isinstance(entries, list):
+            return []
+        result: list[dict] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            item = dict(entry)
+            code = str(item.get("country_code") or "").lower()
+            if code:
+                item["country_name"] = ru_name(code, str(item.get("country") or ""))
+                item["flag"] = flag(code)
+            result.append(item)
+        return result
 
     def configured(self) -> bool:
         return self.list_path.is_file() and self.url_path.is_file()
@@ -179,6 +193,7 @@ class XrayManager:
                     TOOL, "sub", source,
                     "--save-list", HOST_LIST,
                     "--save-url", HOST_URL,
+                    "--geo",
                 ],
                 timeout=120,
             )

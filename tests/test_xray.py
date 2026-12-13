@@ -89,6 +89,23 @@ def test_status_reads_list_and_active(tmp_path):
     assert mgr.active() == "sub/DE#1"
 
 
+def test_servers_get_country_name_and_flag(tmp_path):
+    write_state(tmp_path)
+    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["entries"][0].update(
+        {"country_code": "fr", "country": "France", "geo_ip": "185.230.142.39"}
+    )
+    path.write_text(json.dumps(data), encoding="utf-8")
+    mgr = make_manager(tmp_path, FakeControl())
+    servers = mgr.servers()
+    assert servers[0]["country_name"] == "Франция"
+    assert servers[0]["flag"] == "🇫🇷"
+    assert servers[0]["country"] == "France"
+    # запись без страны остаётся как была
+    assert "country_name" not in servers[1]
+
+
 def test_active_name_none_for_premium(tmp_path):
     write_state(tmp_path, active="premium/kz")
     mgr = make_manager(tmp_path, FakeControl())
@@ -118,6 +135,7 @@ def test_save_subscription_runs_tool_and_cleans_temp(tmp_path):
     assert args[1] == "sub"
     assert args[2].endswith("xray-sub.url.tmp")  # URL передан файлом, не argv
     assert HOST_LIST in args and HOST_URL in args
+    assert "--geo" in args
     assert not mgr.tmp_url.exists(), "временный файл с URL должен удаляться"
 
 

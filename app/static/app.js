@@ -4601,11 +4601,18 @@
       dot.className = "server-dot";
       const name = document.createElement("span");
       name.className = "server-name";
-      name.textContent = server.name || ("#" + server.index);
+      const geoTxt = server.country_name
+        ? ((server.flag ? server.flag + " " : "") + server.country_name).trim()
+        : "";
+      name.textContent = geoTxt || server.name || ("#" + server.index);
       const code = document.createElement("span");
       code.className = "server-code mono";
-      code.textContent = (server.transport || "") + " " + (server.server || "") +
-        ":" + (server.port || "");
+      const remark = geoTxt && server.name && server.name !== geoTxt
+        ? (server.name + " · ")
+        : "";
+      code.textContent = remark + (server.transport || "");
+      row.title = (server.name || "") + " — " + (server.server || "") + ":" +
+        (server.port || "");
       const ping = pings[String(server.index)] || pings[server.index];
       const pingEl = document.createElement("span");
       pingEl.className = "server-ping";

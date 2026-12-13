@@ -313,3 +313,59 @@ def test_cmd_ping_json(tmp_path, capsys, monkeypatch):
     assert set(payload["results"]) == {"0", "2"}
     assert payload["results"]["0"]["ok"] is True
     assert isinstance(payload["at"], int)
+
+
+def test_resolve_ip_passthrough_and_domain(monkeypatch):
+    assert tool.resolve_ip("1.2.3.4") == "1.2.3.4"
+
+    class Info:
+        def __init__(self, ip):
+            self._ip = ip
+
+        def __getitem__(self, _index):
+            return (self._ip, 0, 0, "", "")
+
+    monkeypatch.setattr(
+        tool.socket, "getaddrinfo", lambda host, port, family: [Info("5.6.7.8")]
+    )
+    assert tool.resolve_ip("edge.example.com") == "5.6.7.8"
+
+
+def test_geo_lookup_and_cache(monkeypatch):
+    calls: list[str] = []
+
+    def fake_json(url):
+        calls.append(url)
+        return {"country_code": "FR", "country": "France"}
+
+    monkeypatch.setattr(tool, "_get_json", fake_json)
+    cache: dict = {}
+    info = tool.geo_lookup("1.2.3.4", cache)
+    assert info == {"ip": "1.2.3.4", "country_code": "fr", "country": "France"}
+    tool.geo_lookup("1.2.3.4", cache)  # берётся из кэша
+    assert len(calls) == 1
+
+
+def test_geo_lookup_fallback_and_failure(monkeypatch):
+    def fail(url):
+        raise tool.urllib.error.URLError("blocked")
+
+    monkeypatch.setattr(tool, "_get_json", fail)
+    assert tool.geo_lookup("1.2.3.4", {}) is None
+
+
+def test_enrich_geo_updates_entries(monkeypatch):
+    entries = [
+        {"index": 0, "supported": True, "server": "1.1.1.1", "name": "A"},
+        {"index": 1, "supported": False, "name": "bad"},
+    ]
+
+    def fake_json(url):
+        return {"country_code": "DE", "country": "Germany"}
+
+    monkeypatch.setattr(tool, "_get_json", fake_json)
+    tool.enrich_geo(entries, pause=0)
+    assert entries[0]["country_code"] == "de"
+    assert entries[0]["country"] == "Germany"
+    assert entries[0]["geo_ip"] == "1.1.1.1"
+    assert "country_code" not in entries[1]

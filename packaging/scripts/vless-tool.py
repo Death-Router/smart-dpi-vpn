@@ -21,6 +21,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -34,6 +35,12 @@ TUN_ADDR = "172.19.0.1/30"
 SOCKS_PORT = 10809
 MAX_SUB_BYTES = 4 * 1024 * 1024
 SUB_TIMEOUT = 20
+GEO_TIMEOUT = 6
+GEO_URLS = (
+    "https://ipwho.is/{ip}",
+    "https://api.country.is/{ip}",
+)
+_IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 
 
 class ToolError(RuntimeError):
@@ -280,6 +287,70 @@ def source_url(source: str) -> str | None:
     return None
 
 
+def resolve_ip(host: str) -> str | None:
+    """IPv4 адреса сервера (домены резолвим локально)."""
+    if _IPV4_RE.match(host):
+        return host
+    try:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET)
+    except OSError:
+        return None
+    for info in infos:
+        return info[4][0]
+    return None
+
+
+def _get_json(url: str) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "vless-tool/1"})
+    with urllib.request.urlopen(req, timeout=GEO_TIMEOUT) as resp:
+        data = resp.read(65536)
+    return json.loads(data.decode("utf-8", errors="replace"))
+
+
+def geo_lookup(host: str, cache: dict[str, dict | None]) -> dict | None:
+    """GeoIP по адресу сервера: код и английское название страны.
+
+    ipwho.is, при сбое — api.country.is (только код). Результаты кэшируются
+    в пределах одного запуска; повторные адреса не запрашиваются.
+    """
+    ip = resolve_ip(host)
+    if not ip:
+        return None
+    if ip in cache:
+        return cache[ip]
+    cache[ip] = None
+    for template in GEO_URLS:
+        try:
+            data = _get_json(template.format(ip=ip))
+        except (urllib.error.URLError, OSError, ValueError):
+            continue
+        code = str(data.get("country_code") or data.get("country") or "").lower()
+        if not code or len(code) != 2:
+            continue
+        info = {"ip": ip, "country_code": code,
+                "country": str(data.get("country") or "")}
+        cache[ip] = info
+        return info
+    return None
+
+
+def enrich_geo(entries: list[dict], pause: float = 0.15) -> None:
+    """Дописать страну в записи подписки (поддерживаемые серверы)."""
+    cache: dict[str, dict | None] = {}
+    for entry in entries:
+        if not entry.get("supported"):
+            continue
+        host = str(entry.get("server") or "")
+        if not host:
+            continue
+        info = geo_lookup(host, cache)
+        if info:
+            entry["country_code"] = info["country_code"]
+            entry["country"] = info["country"]
+            entry["geo_ip"] = info["ip"]
+        time.sleep(pause)
+
+
 def load_outbound(source: str) -> dict:
     """Прочитать outbound из файла (JSON/outbound, xray-конфиг или vless://)."""
     text = _read_text(source)
@@ -363,6 +434,8 @@ def cmd_build(args) -> int:
 
 def cmd_sub(args) -> int:
     entries = load_subscription(args.source)
+    if getattr(args, "geo", False):
+        enrich_geo(entries)
     if args.save_list or args.save_url:
         if args.save_list:
             _write(
@@ -537,6 +610,8 @@ def main() -> int:
     p.add_argument("--meta", help="куда записать сведения о выбранном сервере")
     p.add_argument("--save-list", help="сохранить список серверов (JSON, без секретов)")
     p.add_argument("--save-url", help="сохранить URL подписки (600)")
+    p.add_argument("--geo", action="store_true",
+                   help="определить страны серверов по GeoIP")
     p.set_defaults(func=cmd_sub)
 
     p = sub.add_parser("ping", help="TCP-пинг серверов подписки")

@@ -27,3 +27,10 @@ def ru_name(code: str, fallback: str = "") -> str:
     """Русское название по коду страны; fallback — если кода нет."""
     return COUNTRY_NAMES.get((code or "").lower(), fallback or code.upper())
 
+
+def flag(code: str) -> str:
+    """Эмодзи-флаг по двухбуквенному коду страны ('' — если кода нет)."""
+    value = (code or "").strip().lower()
+    if len(value) != 2 or not value.isalpha():
+        return ""
+    return "".join(chr(0x1F1E6 + ord(ch) - ord("a")) for ch in value)
