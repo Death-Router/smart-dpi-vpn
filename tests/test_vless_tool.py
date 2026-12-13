@@ -258,3 +258,58 @@ def test_sub_save_list_writes_sanitized_entries(tmp_path, capsys):
     assert saved["entries"][1]["supported"] is False
     assert "outbound" not in saved["entries"][0], "секреты не должны попадать в список"
     assert "серверов 2, поддерживаемых 1" in capsys.readouterr().out
+
+
+class _FakeSock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_tcp_ping_ok(monkeypatch):
+    monkeypatch.setattr(
+        tool.socket, "create_connection", lambda addr, timeout: _FakeSock()
+    )
+    result = tool.tcp_ping("1.2.3.4", 443, 2.0)
+    assert result["ok"] is True
+    assert isinstance(result["ms"], int)
+
+
+def test_tcp_ping_reports_failure(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(tool.socket, "create_connection", refuse)
+    result = tool.tcp_ping("1.2.3.4", 443, 2.0)
+    assert result["ok"] is False
+    assert result["ms"] is None
+    assert result["error"] == "OSError"
+
+
+def test_cmd_ping_json(tmp_path, capsys, monkeypatch):
+    entries = [
+        {"index": 0, "name": "A", "supported": True, "server": "1.1.1.1", "port": 443},
+        {"index": 1, "name": "B", "supported": False, "error": "xhttp"},
+        {"index": 2, "name": "C", "supported": True, "server": "2.2.2.2", "port": 8443},
+    ]
+    src = tmp_path / "subscription.json"
+    src.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    monkeypatch.setattr(
+        tool.socket, "create_connection", lambda addr, timeout: _FakeSock()
+    )
+
+    class Args:
+        source = str(src)
+        json = True
+        timeout = 2.0
+        concurrency = 2
+        gap = 0.0
+        limit = 0
+
+    assert tool.cmd_ping(Args()) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert set(payload["results"]) == {"0", "2"}
+    assert payload["results"]["0"]["ok"] is True
+    assert isinstance(payload["at"], int)

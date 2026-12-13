@@ -4349,6 +4349,7 @@
     if (name === "check") splitCheck();
     if (name === "log") loadSplitLog();
     updateSplitLogTimer();
+    updateXrayTimer();
     fitSplitView();
   }
 
@@ -4587,6 +4588,7 @@
       return;
     }
     const activeName = xrayData && xrayData.active_name;
+    const pings = (xrayData && xrayData.pings) || {};
     for (const server of servers) {
       const row = document.createElement("button");
       row.type = "button";
@@ -4600,7 +4602,19 @@
       code.className = "server-code mono";
       code.textContent = (server.transport || "") + " " + (server.server || "") +
         ":" + (server.port || "");
-      row.append(dot, name, code);
+      const ping = pings[String(server.index)] || pings[server.index];
+      const pingEl = document.createElement("span");
+      pingEl.className = "server-ping";
+      if (ping && ping.ok) {
+        pingEl.textContent = ping.ms + " мс";
+        pingEl.classList.add("ok");
+      } else if (ping) {
+        pingEl.textContent = "нет";
+        pingEl.classList.add("bad");
+      } else {
+        pingEl.textContent = "—";
+      }
+      row.append(dot, name, code, pingEl);
       row.addEventListener("click", () => xraySwitch(server));
       box.append(row);
     }
@@ -4619,9 +4633,13 @@
       const probeEl = $("xray-probe");
       const result = xrayData.probe;
       if (probeEl) {
-        probeEl.textContent = result
+        const traffic = result
           ? (result.ok ? "трафик ok" : "трафика нет (" + (result.code || "?") + ")")
           : "";
+        const pingAt = xrayData.pings_at
+          ? new Date(xrayData.pings_at * 1000).toLocaleTimeString("ru-RU")
+          : "—";
+        probeEl.textContent = (traffic ? traffic + " · " : "") + "пинги: " + pingAt;
       }
       xrayInfo(xrayData.configured
         ? "серверов: " + ((xrayData.servers || []).filter((item) => item.supported).length)
@@ -4629,6 +4647,17 @@
     } catch (error) {
       xrayInfo("ошибка: " + error.message);
     }
+  }
+
+  let xrayTimer = null;
+
+  function updateXrayTimer() {
+    const enabled = activeTab() === "split" && splitView === "xray";
+    if (xrayTimer) {
+      clearInterval(xrayTimer);
+      xrayTimer = null;
+    }
+    if (enabled) xrayTimer = setInterval(() => loadXray(false), 30000);
   }
 
   async function xraySwitch(server) {
@@ -4802,6 +4831,7 @@
       fitSplitView();
     }
     updateSplitLogTimer();
+    updateXrayTimer();
   };
 
   // --- AmneziaWG: версии и обновление ------------------------------------

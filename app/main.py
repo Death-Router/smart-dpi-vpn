@@ -314,7 +314,9 @@ async def lifespan(_: FastAPI):
     if not AUTH.enabled:
         logger.warning("WEB_AUTH_DISABLED=1 — авторизация отключена")
     await run_in_threadpool(list_presets)
+    xray.start_background_refresh()
     yield
+    xray.stop_background_refresh()
     await run_in_threadpool(updater.wait_for_shutdown)
 
 

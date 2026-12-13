@@ -23,6 +23,8 @@ HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
 HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
 HOST_URL = "/var/lib/amnezia/vless/subscription.url"
 PROBE_URL = "https://www.google.com/generate_204"
+PING_INTERVAL = float(os.getenv("XRAY_PING_INTERVAL", "300"))
+PING_TIMEOUT = float(os.getenv("XRAY_PING_TIMEOUT", "2"))
 
 _SUB_RE = re.compile(r"^https?://[^\s\x00-\x1f]{8,4096}$")
 _MAX_URL = 4096
@@ -45,6 +47,12 @@ class XrayManager:
         self._lock = threading.Lock()
         self._probe_cache: dict | None = None
         self._probe_at = 0.0
+        self._pings: dict[str, dict] = {}
+        self._pings_at = 0
+        self._ping_running = False
+        self._ping_lock = threading.Lock()
+        self._bg_started = False
+        self._bg_stop = threading.Event()
 
     # --- состояние --------------------------------------------------------
 
@@ -113,6 +121,8 @@ class XrayManager:
     def status(self, probe: bool = False) -> dict:
         transport = self.transport()
         unit = self._unit_state() if transport == "vless" or probe else "unknown"
+        self._kick_pings()
+        pings = self.pings()
         payload = {
             "configured": self.configured(),
             "transport": transport,
@@ -120,6 +130,8 @@ class XrayManager:
             "active": self.active(),
             "active_name": self.active_name(),
             "servers": self.servers(),
+            "pings": pings["results"],
+            "pings_at": pings["at"],
             "probe": None,
         }
         if probe or (transport == "vless" and self.active_name()):
@@ -200,6 +212,87 @@ class XrayManager:
             [SWITCH, "sub", HOST_URL, "--index", str(index)], timeout=300
         )
         return {**result, "index": index}
+
+    # --- пинги серверов ---------------------------------------------------
+
+    def pings(self) -> dict:
+        with self._lock:
+            return {"at": self._pings_at, "results": dict(self._pings)}
+
+    def _kick_pings(self) -> None:
+        """Разовый фоновый пинг, если кэш устарел (не блокирует API)."""
+        if not self.list_path.is_file():
+            return
+        with self._ping_lock:
+            if self._ping_running:
+                return
+            if self._pings_at and time.time() - self._pings_at < PING_INTERVAL:
+                return
+            self._ping_running = True
+
+        def run() -> None:
+            try:
+                self.refresh_pings()
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                with self._ping_lock:
+                    self._ping_running = False
+
+        threading.Thread(target=run, name="xray-ping-now", daemon=True).start()
+
+    def refresh_pings(self) -> dict:
+        """TCP-пинг серверов подписки силами хоста (сеть роутера)."""
+        if not self.list_path.is_file():
+            raise XrayError("подписка не сохранена")
+        try:
+            proc = self.control.run_host(
+                "python3",
+                [
+                    TOOL, "ping", HOST_LIST, "--json",
+                    "--timeout", str(PING_TIMEOUT),
+                ],
+                timeout=120,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise XrayError(f"не удалось выполнить пинг: {exc}") from exc
+        out = (proc.stdout or "").strip()
+        if proc.returncode != 0:
+            detail = (proc.stderr or out or "").strip().splitlines()
+            raise XrayError(detail[-1] if detail else "пинг не удался")
+        try:
+            data = json.loads(out)
+        except ValueError as exc:
+            raise XrayError("пинг вернул неожиданный ответ") from exc
+        with self._lock:
+            self._pings = data.get("results") or {}
+            self._pings_at = int(data.get("at") or 0)
+            return {"at": self._pings_at, "results": dict(self._pings)}
+
+    def start_background_refresh(self, interval: float | None = None) -> None:
+        """Фоновые пинги: раз в interval секунд, без спешки (2 соединения)."""
+        if self._bg_started:
+            return
+        self._bg_started = True
+        period = PING_INTERVAL if interval is None else interval
+
+        def loop() -> None:
+            # пауза после старта панели, чтобы не мешать первым запросам
+            if self._bg_stop.wait(15):
+                return
+            while not self._bg_stop.is_set():
+                try:
+                    if self.list_path.is_file():
+                        self.refresh_pings()
+                except Exception:  # noqa: BLE001 - фоновые пинги не критичны
+                    pass
+                if self._bg_stop.wait(period):
+                    return
+
+        threading.Thread(target=loop, name="xray-ping", daemon=True).start()
+
+    def stop_background_refresh(self) -> None:
+        self._bg_stop.set()
 
     def import_link(self, link: str) -> dict:
         raw = (link or "").strip()

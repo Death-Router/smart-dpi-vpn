@@ -232,6 +232,13 @@
     font-family: var(--mono, monospace);
   }
   #vless-info { margin-top: 6px; }
+  /* Пинг сервера в плитке XRAY-подписки */
+  .server-ping {
+    margin-left: auto; padding-left: 8px; white-space: nowrap;
+    font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .server-ping.ok { color: var(--green); }
+  .server-ping.bad { color: var(--red); }
   .split-view {
     border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
     background: rgba(16, 24, 33, .55); min-height: 320px;

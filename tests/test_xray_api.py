@@ -31,6 +31,8 @@ def test_status_empty_by_default(client):
     body = response.json()
     assert body["configured"] is False
     assert body["servers"] == []
+    assert body["pings"] == {}
+    assert body["pings_at"] == 0
 
 
 def test_subscription_rejects_bad_url(client):

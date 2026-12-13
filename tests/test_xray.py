@@ -183,3 +183,49 @@ def test_off_runs_script(tmp_path):
     with pytest.raises(XrayError, match="amneziawg"):
         mgr.off()
     assert control.calls == [("bash", [OFF])]
+
+
+def test_refresh_pings_parses_host_json(tmp_path):
+    write_state(tmp_path)
+    payload = {
+        "at": 1700000000,
+        "results": {"0": {"ok": True, "ms": 42}, "1": {"ok": False, "ms": None}},
+    }
+    control = FakeControl(result=(0, json.dumps(payload), ""))
+    mgr = make_manager(tmp_path, control)
+    pings = mgr.refresh_pings()
+    assert pings["at"] == 1700000000
+    assert pings["results"]["0"]["ms"] == 42
+    tool, args = control.calls[0]
+    assert tool == "python3"
+    assert args[:2] == [TOOL, "ping"]
+    assert HOST_LIST in args
+    assert "--json" in args
+    assert mgr.pings()["at"] == 1700000000
+
+
+def test_refresh_pings_requires_subscription(tmp_path):
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError, match="подписка"):
+        mgr.refresh_pings()
+    assert control.calls == []
+
+
+def test_refresh_pings_error_from_host(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl(result=(2, "", "не читается подписка\n"))
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError, match="не читается"):
+        mgr.refresh_pings()
+
+
+def test_status_includes_pings(tmp_path):
+    write_state(tmp_path)
+    payload = {"at": 1700000000, "results": {"0": {"ok": True, "ms": 7}}}
+    control = FakeControl(result=(0, json.dumps(payload), ""))
+    mgr = make_manager(tmp_path, control)
+    mgr.refresh_pings()
+    status = mgr.status()
+    assert status["pings_at"] == 1700000000
+    assert status["pings"]["0"]["ms"] == 7

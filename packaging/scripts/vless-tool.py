@@ -18,9 +18,12 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
+import socket
 import sys
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import unquote, urlparse
@@ -440,6 +443,64 @@ def cmd_sub(args) -> int:
     return 0
 
 
+def ping_started() -> float:
+    return time.monotonic()
+
+
+def tcp_ping(host: str, port: int, timeout: float) -> dict:
+    started = ping_started()
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            pass
+    except OSError as exc:
+        return {"ok": False, "ms": None, "error": type(exc).__name__}
+    return {"ok": True, "ms": round((time.monotonic() - started) * 1000)}
+
+
+def cmd_ping(args) -> int:
+    """TCP-пинг серверов: соединение на server:port, без ICMP и без трафика."""
+    source = args.source
+    try:
+        data = json.loads(_read_text(source))
+    except ValueError as exc:
+        raise ToolError(f"не JSON-список: {exc}") from exc
+    if isinstance(data, dict):
+        entries = data.get("entries") or []
+    elif isinstance(data, list):
+        entries = data
+    else:
+        raise ToolError("не понимаю формат списка серверов")
+    targets = [
+        entry for entry in entries
+        if entry.get("supported", True)
+        and entry.get("server")
+        and str(entry.get("port") or "").isdigit()
+    ]
+    if args.limit and args.limit > 0:
+        targets = targets[: args.limit]
+    results: dict[str, dict] = {}
+    workers = max(1, min(args.concurrency, 8))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {}
+        for entry in targets:
+            futures[pool.submit(
+                tcp_ping, str(entry["server"]), int(entry["port"]), args.timeout
+            )] = str(entry.get("index"))
+            time.sleep(args.gap)  # не долбим все серверы одновременно
+        for future in concurrent.futures.as_completed(futures):
+            results[futures[future]] = future.result()
+    payload = {"at": int(time.time()), "results": results}
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        for entry in targets:
+            key = str(entry.get("index"))
+            item = results.get(key) or {}
+            ping = f"{item['ms']} мс" if item.get("ok") else "нет"
+            print(f"{key}\t{entry.get('name')}\t{entry.get('server')}:{entry.get('port')}\t{ping}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="sing-box конфиг для VLESS-транспорта")
     ap.add_argument("--state", default=DEFAULT_STATE, help="каталог состояния")
@@ -477,6 +538,15 @@ def main() -> int:
     p.add_argument("--save-list", help="сохранить список серверов (JSON, без секретов)")
     p.add_argument("--save-url", help="сохранить URL подписки (600)")
     p.set_defaults(func=cmd_sub)
+
+    p = sub.add_parser("ping", help="TCP-пинг серверов подписки")
+    p.add_argument("source", help="subscription.json или URL/файл подписки")
+    p.add_argument("--json", action="store_true", help="машиночитаемый вывод")
+    p.add_argument("--timeout", type=float, default=2.0, help="таймаут соединения, с")
+    p.add_argument("--concurrency", type=int, default=2, help="параллельных проверок")
+    p.add_argument("--gap", type=float, default=0.05, help="пауза между запусками, с")
+    p.add_argument("--limit", type=int, default=0, help="проверить не более N серверов")
+    p.set_defaults(func=cmd_ping)
 
     args = ap.parse_args()
     try:
