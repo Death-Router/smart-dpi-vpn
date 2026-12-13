@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -16,6 +17,8 @@ import time
 from pathlib import Path
 
 from app.countries import flag, ru_name
+
+logger = logging.getLogger(__name__)
 
 TOOL = "/usr/local/sbin/vless-tool.py"
 SWITCH = "/usr/local/sbin/vless-switch.sh"
@@ -29,6 +32,15 @@ HOST_URL = "/var/lib/amnezia/vless/subscription.url"
 PROBE_URL = "https://www.google.com/generate_204"
 PING_INTERVAL = float(os.getenv("XRAY_PING_INTERVAL", "300"))
 PING_TIMEOUT = float(os.getenv("XRAY_PING_TIMEOUT", "2"))
+# Watchdog доступности: проверка трафика и авто-переключение на сервер
+# с наименьшим пингом при сбое активного.
+FAILOVER_ENABLED = os.getenv("XRAY_FAILOVER", "1").strip().lower() not in (
+    "0", "false", "no", "off",
+)
+FAILOVER_INTERVAL = float(os.getenv("XRAY_FAILOVER_INTERVAL", "60"))
+FAILOVER_AFTER = int(os.getenv("XRAY_FAILOVER_AFTER", "2"))
+FAILOVER_TRIES = int(os.getenv("XRAY_FAILOVER_TRIES", "3"))
+FAILOVER_COOLDOWN = float(os.getenv("XRAY_FAILOVER_COOLDOWN", "120"))
 
 _SUB_RE = re.compile(r"^https?://[^\s\x00-\x1f]{8,4096}$")
 _MAX_URL = 4096
@@ -55,8 +67,14 @@ class XrayManager:
         self._pings_at = 0
         self._ping_running = False
         self._ping_lock = threading.Lock()
+        self.health_path = self.state / "health.json"
+        self._health_lock = threading.Lock()
+        self._health = self._load_health()
+        self._failover_guard = threading.Lock()
         self._bg_started = False
         self._bg_stop = threading.Event()
+        self._watchdog_started = False
+        self._watchdog_stop = threading.Event()
 
     # --- состояние --------------------------------------------------------
 
@@ -172,6 +190,7 @@ class XrayManager:
             "pings": pings["results"],
             "pings_at": pings["at"],
             "probe": None,
+            "health": self.health(),
         }
         if probe or (transport == "vless" and self.active_name()):
             payload["probe"] = self.probe(force=probe)
@@ -188,8 +207,196 @@ class XrayManager:
             "transport": self.transport(),
             "active_name": self.active_name(),
             "active_country": self.active_country(),
+            "active_ping": self.active_ping(),
             "probe": self.cached_probe(),
+            "health": self.health(),
         }
+
+    def active_ping(self) -> int | None:
+        """Пинг активного сервера (TCP, мс) из последнего замера."""
+        name = self.active_name()
+        if not name:
+            return None
+        results = self.pings().get("results") or {}
+        for server in self.servers():
+            if server.get("name") != name:
+                continue
+            ping = results.get(str(server.get("index"))) or {}
+            if ping.get("ok") is True and isinstance(ping.get("ms"), (int, float)):
+                return int(ping["ms"])
+        return None
+
+    # --- здоровье транспорта и авто-переключение --------------------------
+
+    def _load_health(self) -> dict:
+        data: dict = {}
+        try:
+            data = json.loads(self.health_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data.setdefault("enabled", FAILOVER_ENABLED)
+        data.setdefault("fails", 0)
+        data.setdefault("last_failover", None)
+        data.setdefault("last_check_at", None)
+        data.setdefault("last_error", None)
+        return data
+
+    def _save_health_locked(self) -> None:
+        self.state.mkdir(parents=True, exist_ok=True)
+        tmp = self.health_path.with_name(self.health_path.name + ".tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                json.dump(self._health, handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.health_path)
+        except OSError:
+            pass
+
+    def health(self) -> dict:
+        """Состояние watchdog-а: включено, сбои, последнее переключение."""
+        with self._health_lock:
+            data = dict(self._health)
+        data["enabled"] = bool(data.get("enabled"))
+        data["interval"] = FAILOVER_INTERVAL
+        data["after"] = FAILOVER_AFTER
+        return data
+
+    def set_failover_enabled(self, enabled: bool) -> dict:
+        with self._health_lock:
+            self._health["enabled"] = bool(enabled)
+            self._health["fails"] = 0
+            self._health["last_error"] = None
+            self._save_health_locked()
+        return self.health()
+
+    def _set_health(self, **changes) -> None:
+        with self._health_lock:
+            self._health.update(changes)
+            self._save_health_locked()
+
+    def health_check(self) -> dict:
+        """Проверить соединение активного сервера и при сбое — переключиться."""
+        state = self.health()
+        if not state["enabled"]:
+            return state
+        if self.transport() != "vless" or not self.configured():
+            self._set_health(fails=0, last_check_at=int(time.time()), last_error=None)
+            return self.health()
+        probe = self.probe(force=True)
+        with self._health_lock:
+            fails = 0 if probe.get("ok") else int(self._health.get("fails") or 0) + 1
+            self._health["fails"] = fails
+            self._health["last_check_at"] = probe.get("at") or int(time.time())
+            self._save_health_locked()
+        logger.info(
+            "XRAY health: %s (код %s), подряд сбоев: %d",
+            "ок" if probe.get("ok") else "нет трафика",
+            probe.get("code"),
+            fails,
+        )
+        if probe.get("ok") or fails < FAILOVER_AFTER:
+            return self.health()
+        last = self.health().get("last_failover") or {}
+        if last.get("at") and time.time() - int(last["at"]) < FAILOVER_COOLDOWN:
+            return self.health()
+        self.failover(probe)
+        return self.health()
+
+    def failover(self, failed_probe: dict | None = None) -> dict:
+        """Переключиться на лучший по пингу сервер (кроме текущего)."""
+        if not self._failover_guard.acquire(blocking=False):
+            return {"ok": False, "error": "переключение уже выполняется"}
+        try:
+            active = self.active_name()
+            pings = self.pings()
+            if not pings.get("results") or not pings.get("at") or \
+                    time.time() - int(pings["at"]) > PING_INTERVAL:
+                try:
+                    pings = self.refresh_pings()
+                except XrayError:
+                    pings = self.pings()
+            results = pings.get("results") or {}
+            candidates: list[tuple[tuple[int, float], dict]] = []
+            for server in self.servers():
+                if not server.get("supported") or server.get("name") == active:
+                    continue
+                index = str(server.get("index"))
+                ping = results.get(index) or {}
+                if ping.get("ok") is True and isinstance(ping.get("ms"), (int, float)):
+                    candidates.append(((0, float(ping["ms"])), server))
+                elif not ping:
+                    candidates.append(((1, 1e9), server))
+                # ping.ok is False — сервер явно недоступен, пропускаем
+            candidates.sort(key=lambda item: (item[0], item[1].get("name") or ""))
+            tried: list[str] = []
+            for _, server in candidates[:FAILOVER_TRIES]:
+                index = int(server.get("index"))
+                try:
+                    self.switch(index)
+                except XrayError as exc:
+                    tried.append(f"{server.get('name')}: {exc}")
+                    continue
+                probe = self.probe(force=True)
+                if not probe.get("ok"):
+                    tried.append(f"{server.get('name')}: нет трафика")
+                    continue
+                now = int(time.time())
+                self._set_health(
+                    fails=0,
+                    last_error=None,
+                    last_failover={
+                        "from": active,
+                        "to": server.get("name"),
+                        "index": index,
+                        "at": now,
+                        "failed_code": (failed_probe or {}).get("code"),
+                    },
+                )
+                logger.warning(
+                    "XRAY: авто-переключение %s → %s (%s)",
+                    active, server.get("name"), probe.get("code"),
+                )
+                return {
+                    "ok": True,
+                    "from": active,
+                    "to": server.get("name"),
+                    "index": index,
+                    "tried": tried,
+                }
+            error = "нет рабочего сервера" if not candidates else "; ".join(tried)
+            self._set_health(last_error=error)
+            logger.error("XRAY: авто-переключение не удалось: %s", error)
+            return {"ok": False, "from": active, "tried": tried, "error": error}
+        finally:
+            self._failover_guard.release()
+
+    def start_health_watchdog(self, interval: float | None = None) -> None:
+        """Фоновый watchdog: проверка соединения и авто-переключение."""
+        if self._watchdog_started:
+            return
+        self._watchdog_started = True
+        period = FAILOVER_INTERVAL if interval is None else interval
+
+        def loop() -> None:
+            if self._watchdog_stop.wait(20):
+                return
+            while not self._watchdog_stop.is_set():
+                try:
+                    self.health_check()
+                except Exception:  # noqa: BLE001 - watchdog не должен падать
+                    logger.exception("XRAY: ошибка watchdog")
+                if self._watchdog_stop.wait(period):
+                    return
+
+        threading.Thread(
+            target=loop, name="xray-health", daemon=True
+        ).start()
+
+    def stop_health_watchdog(self) -> None:
+        self._watchdog_stop.set()
 
     def versions(self) -> dict:
         """Версия движка VLESS (sing-box) + активный сервер для заголовка."""

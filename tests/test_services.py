@@ -161,7 +161,7 @@ def test_xray_indicator_active_without_traffic():
     )
     xray = next(i for i in monitor._indicators() if i["key"] == "xray")
     assert xray["ok"] is False
-    assert xray["detail"] == "нет трафика: LTE#4"
+    assert xray["detail"] == "нет соединения: LTE#4"
 
 
 def test_xray_indicator_shows_country_instead_of_name():
@@ -179,6 +179,21 @@ def test_xray_indicator_shows_country_instead_of_name():
     assert xray["detail"] == "активен: 🇩🇪 Германия"
 
 
+def test_xray_indicator_shows_active_ping():
+    monitor = ServicesMonitor(
+        FakeHost({("awg", "show"): completed("")}),
+        xray_status=lambda: {
+            "transport": "vless",
+            "active_name": "LTE#4",
+            "active_country": {"name": "Германия", "flag": "🇩🇪"},
+            "active_ping": 29,
+            "probe": {"ok": True, "code": "204"},
+        },
+    )
+    xray = next(i for i in monitor._indicators() if i["key"] == "xray")
+    assert xray["detail"] == "активен: 🇩🇪 Германия · 29 мс"
+
+
 def test_xray_indicator_country_without_traffic():
     monitor = ServicesMonitor(
         FakeHost({("awg", "show"): completed("")}),
@@ -190,7 +205,7 @@ def test_xray_indicator_country_without_traffic():
         },
     )
     xray = next(i for i in monitor._indicators() if i["key"] == "xray")
-    assert xray["detail"] == "нет трафика: 🇩🇪 Германия"
+    assert xray["detail"] == "нет соединения: 🇩🇪 Германия"
 
 
 def test_xray_indicator_survives_provider_error():

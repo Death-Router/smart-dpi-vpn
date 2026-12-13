@@ -4415,6 +4415,29 @@
     }
   }
 
+  function renderXrayHealth(health) {
+    const toggle = $("xray-failover");
+    if (toggle) toggle.checked = Boolean(health.enabled);
+    const el = $("xray-health");
+    if (!el) return;
+    if (!health.enabled) {
+      el.textContent = "автопереключение выключено";
+      return;
+    }
+    const bits = ["watchdog: раз в " + (health.interval || 60) + " с"];
+    if (health.fails) {
+      bits.push("сбоев подряд: " + health.fails + "/" + (health.after || 2));
+    }
+    const last = health.last_failover;
+    if (last && last.at) {
+      const when = new Date(last.at * 1000).toLocaleTimeString("ru-RU");
+      bits.push("авто: " + (last.from || "?") + " → " + (last.to || "?") +
+        " в " + when);
+    }
+    if (health.last_error) bits.push("ошибка: " + health.last_error);
+    el.textContent = bits.join(" · ");
+  }
+
   async function loadXray(probe) {
     try {
       xrayData = await api("/api/xray/status" + (probe ? "?probe=1" : ""));
@@ -4450,6 +4473,7 @@
           : "—";
         probeEl.textContent = (traffic ? traffic + " · " : "") + "пинги: " + pingAt;
       }
+      renderXrayHealth(xrayData.health || {});
       xrayInfo(xrayData.configured
         ? "серверов: " + ((xrayData.servers || []).filter((item) => item.supported).length)
         : "URL подписки не сохранён");
@@ -4635,6 +4659,22 @@
   $("btn-xray-save").addEventListener("click", saveXraySub);
   $("btn-xray-refresh").addEventListener("click", refreshXrayList);
   $("btn-xray-geo").addEventListener("click", detectXrayCountries);
+  $("xray-failover").addEventListener("change", async () => {
+    const enabled = $("xray-failover").checked;
+    try {
+      const data = await api("/api/xray/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      renderXrayHealth(data);
+      showToast("XRAY: автопереключение " + (enabled ? "включено" : "выключено"),
+        "ok");
+    } catch (error) {
+      $("xray-failover").checked = !enabled;
+      showToast(error.message, "err");
+    }
+  });
   $("btn-xray-off").addEventListener("click", xrayOff);
   $("btn-xray-import").addEventListener("click", importXrayLink);
   $("xray-sub-url").addEventListener("keydown", (event) => {

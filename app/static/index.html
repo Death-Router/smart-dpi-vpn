@@ -148,6 +148,12 @@
           <span class="hint" id="xray-active">активный сервер: —</span>
           <span class="hint" id="xray-probe"></span>
         </div>
+        <div class="view-actions xray-health-row">
+          <label class="check" title="Панель проверяет соединение раз в минуту; при двух сбоях подряд переключается на доступный сервер с наименьшим пингом">
+            <input type="checkbox" id="xray-failover" checked /> автопереключение при сбое (по пингу)
+          </label>
+          <span class="hint" id="xray-health">—</span>
+        </div>
         <div id="xray-servers" class="servers-grid">загрузка…</div>
       </section>
     </div>

@@ -89,6 +89,32 @@ def test_versions_without_engine(client):
     assert response.json()["installed"] is False
 
 
+def test_health_requires_auth(client):
+    assert client.get("/api/xray/health").status_code == 401
+
+
+def test_health_get_and_toggle(client, monkeypatch):
+    class FakeXray:
+        def health(self):
+            return {"enabled": True, "fails": 0}
+
+        def set_failover_enabled(self, enabled):
+            return {"enabled": bool(enabled), "fails": 0}
+
+    monkeypatch.setattr(main, "xray", FakeXray())
+    response = client.get("/api/xray/health", headers=auth_header())
+    assert response.status_code == 200
+    assert response.json()["enabled"] is True
+
+    response = client.post(
+        "/api/xray/health",
+        json={"enabled": False},
+        headers=auth_header(),
+    )
+    assert response.status_code == 200
+    assert response.json()["enabled"] is False
+
+
 def test_endpoints_delegate_to_manager(client, monkeypatch):
     class FakeManager:
         def save_subscription(self, url):

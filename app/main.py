@@ -231,6 +231,10 @@ class XraySwitchPayload(BaseModel):
     index: int
 
 
+class XrayHealthPayload(BaseModel):
+    enabled: bool
+
+
 class AwgUpdatePayload(BaseModel):
     tools_tag: str | None = None
     go_tag: str | None = None
@@ -322,8 +326,10 @@ async def lifespan(_: FastAPI):
         logger.warning("WEB_AUTH_DISABLED=1 — авторизация отключена")
     await run_in_threadpool(list_presets)
     xray.start_background_refresh()
+    xray.start_health_watchdog()
     yield
     xray.stop_background_refresh()
+    xray.stop_health_watchdog()
     await run_in_threadpool(updater.wait_for_shutdown)
 
 
@@ -813,6 +819,19 @@ def xray_geo() -> dict:
 @app.get("/api/xray/versions")
 def xray_versions() -> dict:
     return xray.versions()
+
+
+@app.get("/api/xray/health")
+def xray_health() -> dict:
+    return xray.health()
+
+
+@app.post("/api/xray/health")
+def xray_health_set(payload: XrayHealthPayload) -> dict:
+    try:
+        return xray.set_failover_enabled(payload.enabled)
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/awg/versions")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -359,3 +360,154 @@ def test_active_country_none_when_unknown(tmp_path):
     write_state(tmp_path)
     mgr = make_manager(tmp_path, FakeControl())
     assert mgr.active_country() is None
+
+
+# --- watchdog доступности и авто-переключение ----------------------------
+
+
+def write_servers(tmp_path: Path, entries: list[dict], active: str = "sub/DE#1") -> None:
+    write_state(tmp_path, active)
+    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["entries"] = entries
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def server(index: int, name: str) -> dict:
+    return {
+        "index": index,
+        "name": name,
+        "supported": True,
+        "transport": "tcp",
+        "server": "1.2.3.4",
+        "port": 443,
+        "security": "reality",
+    }
+
+
+def test_health_defaults_and_toggle(tmp_path):
+    mgr = make_manager(tmp_path, FakeControl())
+    health = mgr.health()
+    assert health["enabled"] is True
+    assert health["fails"] == 0
+    assert health["last_failover"] is None
+
+    assert mgr.set_failover_enabled(False)["enabled"] is False
+    path = tmp_path / "var/lib/amnezia/vless/health.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["enabled"] is False
+
+    assert mgr.set_failover_enabled(True)["enabled"] is True
+
+
+def test_health_check_ok_resets_failures(tmp_path, monkeypatch):
+    mgr = make_manager(tmp_path, FakeControl())
+    monkeypatch.setattr(mgr, "transport", lambda: "vless")
+    monkeypatch.setattr(mgr, "configured", lambda: True)
+    monkeypatch.setattr(
+        mgr, "probe",
+        lambda force=False: {"ok": True, "code": "204", "at": int(time.time())},
+    )
+    mgr._health["fails"] = 3
+    state = mgr.health_check()
+    assert state["fails"] == 0
+
+
+def test_health_check_skips_when_awg(tmp_path, monkeypatch):
+    mgr = make_manager(tmp_path, FakeControl())
+    monkeypatch.setattr(mgr, "transport", lambda: "awg")
+    monkeypatch.setattr(mgr, "probe", lambda force=False: {"ok": True})
+    mgr._health["fails"] = 5
+    state = mgr.health_check()
+    assert state["fails"] == 0
+
+
+def test_health_check_failover_after_threshold(tmp_path, monkeypatch):
+    mgr = make_manager(tmp_path, FakeControl())
+    monkeypatch.setattr(mgr, "transport", lambda: "vless")
+    monkeypatch.setattr(mgr, "configured", lambda: True)
+    monkeypatch.setattr(
+        mgr, "probe",
+        lambda force=False: {"ok": False, "code": "000", "at": int(time.time())},
+    )
+    calls: list = []
+    monkeypatch.setattr(
+        mgr,
+        "failover",
+        lambda probe=None: calls.append(probe) or {"ok": True, "to": "X"},
+    )
+    mgr.health_check()
+    assert calls == []
+    assert mgr.health()["fails"] == 1
+    mgr.health_check()
+    assert len(calls) == 1
+
+
+def test_failover_prefers_lowest_ping(tmp_path, monkeypatch):
+    entries = [server(0, "DE#1"), server(1, "XX"), server(2, "NL#1"),
+               server(3, "FR#1"), server(4, "US#1")]
+    write_servers(tmp_path, entries)
+    mgr = make_manager(tmp_path, FakeControl())
+    mgr._pings = {
+        "2": {"ok": True, "ms": 50},
+        "3": {"ok": True, "ms": 10},
+        "4": {"ok": False, "ms": None},
+    }
+    mgr._pings_at = int(time.time())
+    switched: list[int] = []
+    monkeypatch.setattr(mgr, "switch", lambda index: switched.append(index) or {})
+    monkeypatch.setattr(mgr, "probe", lambda force=False: {"ok": True, "code": "204"})
+
+    result = mgr.failover({"ok": False, "code": "000"})
+    assert result["ok"] is True
+    assert switched == [3]
+    assert result["to"] == "FR#1"
+    last = mgr.health()["last_failover"]
+    assert last["from"] == "DE#1"
+    assert last["to"] == "FR#1"
+    assert last["index"] == 3
+
+
+def test_failover_retries_next_candidate(tmp_path, monkeypatch):
+    entries = [server(0, "DE#1"), server(2, "NL#1"), server(3, "FR#1")]
+    write_servers(tmp_path, entries)
+    mgr = make_manager(tmp_path, FakeControl())
+    mgr._pings = {"2": {"ok": True, "ms": 50}, "3": {"ok": True, "ms": 10}}
+    mgr._pings_at = int(time.time())
+    switched: list[int] = []
+
+    def fake_switch(index: int) -> dict:
+        switched.append(index)
+        if index == 3:
+            raise XrayError("не поднялся")
+        return {}
+
+    monkeypatch.setattr(mgr, "switch", fake_switch)
+    monkeypatch.setattr(mgr, "probe", lambda force=False: {"ok": True, "code": "204"})
+    result = mgr.failover({"ok": False})
+    assert result["ok"] is True
+    assert switched == [3, 2]
+    assert result["to"] == "NL#1"
+    assert result["tried"]
+
+
+def test_failover_all_candidates_fail(tmp_path, monkeypatch):
+    entries = [server(0, "DE#1"), server(2, "NL#1")]
+    write_servers(tmp_path, entries)
+    mgr = make_manager(tmp_path, FakeControl())
+    mgr._pings = {"2": {"ok": True, "ms": 50}}
+    mgr._pings_at = int(time.time())
+    monkeypatch.setattr(
+        mgr, "switch", lambda index: (_ for _ in ()).throw(XrayError("сломан"))
+    )
+    result = mgr.failover({"ok": False})
+    assert result["ok"] is False
+    assert mgr.health()["last_error"]
+
+
+def test_active_ping_from_last_measurement(tmp_path):
+    write_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl())
+    mgr._pings = {"0": {"ok": True, "ms": 42}}
+    mgr._pings_at = int(time.time())
+    assert mgr.active_ping() == 42

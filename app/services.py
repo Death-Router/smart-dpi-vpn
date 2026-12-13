@@ -208,15 +208,20 @@ class ServicesMonitor:
             if country.get("name")
             else (active or "")
         )
+        ping = info.get("active_ping")
+        ping_suffix = f" · {ping} мс" if isinstance(ping, int) else ""
         probe = info.get("probe") or {}
         if probe.get("ok") is True:
             return {"key": "xray", "label": "XRAY", "ok": True,
-                    "detail": f"активен: {where}" if where else "активен"}
+                    "detail": (f"активен: {where}{ping_suffix}"
+                               if where else "активен")}
         if probe.get("ok") is False:
             return {"key": "xray", "label": "XRAY", "ok": False,
-                    "detail": f"нет трафика: {where}" if where else "нет трафика"}
+                    "detail": (f"нет соединения: {where}"
+                               if where else "нет соединения")}
         return {"key": "xray", "label": "XRAY", "ok": True,
-                "detail": f"активен: {where}" if where else "активен (по ссылке)"}
+                "detail": (f"активен: {where}{ping_suffix}"
+                           if where else "активен (по ссылке)")}
 
     def _nft_indicator(self) -> dict:
         proc = self._run("nft", ["list", "table", "inet", "awg_split"])
