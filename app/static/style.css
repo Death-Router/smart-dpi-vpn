@@ -124,7 +124,8 @@
   /* Таблица статуса: слева служба, в середине её метаданные, справа сеть/DNS */
   .svc-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.85fr);
+    /* слева службы и справа сеть — по содержимому, метаданные — по остатку */
+    grid-template-columns: max-content minmax(0, 1.2fr) max-content;
     gap: 8px 26px; align-items: start;
   }
   .svc-info {
@@ -158,12 +159,13 @@
   .svc-row {
     display: flex; align-items: center; gap: 8px; padding: 5px 9px;
     border-radius: 8px; background: var(--panel-2); margin-bottom: 4px;
+    white-space: nowrap;
   }
   .svc-row .badge { font-size: 10.5px; padding: 2px 8px; flex: none; }
   .svc-name { font-weight: 600; font-size: 13px; }
   .svc-desc { color: var(--muted); font-size: 11.5px; }
   .svc-since { color: var(--muted); font-size: 11px; margin-left: auto; }
-  .svc-actions { display: flex; gap: 4px; margin-left: 6px; flex: none; }
+  .svc-actions { display: flex; gap: 4px; margin-left: auto; flex: none; }
   .svc-actions .btn {
     padding: 2px 8px; font-size: 11px; border-radius: 7px; white-space: nowrap;
   }

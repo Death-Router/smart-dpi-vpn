@@ -3939,7 +3939,7 @@
       const running = item.state === "active";
       const toggle = document.createElement("button");
       toggle.className = "btn small " + (running ? "stop" : "start");
-      toggle.textContent = running ? "Стоп" : "Старт";
+      toggle.textContent = running ? "■" : "▶";
       toggle.title = (running ? "остановить " : "запустить ") + item.unit;
       toggle.addEventListener("click", () =>
         serviceAction(item.unit, running ? "stop" : "start"));
@@ -3947,7 +3947,7 @@
       if (actions.includes("restart")) {
         const restart = document.createElement("button");
         restart.className = "btn small restart";
-        restart.textContent = "⟳ Перезапуск";
+        restart.textContent = "⟳";
         restart.title = "перезапустить " + item.unit;
         restart.addEventListener("click", () =>
           serviceAction(item.unit, "restart"));
