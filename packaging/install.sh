@@ -127,6 +127,7 @@ EOF
     install -m 0755 "$DIR/scripts/vless-off.sh" /usr/local/sbin/vless-off.sh
     install -m 0755 "$DIR/scripts/vless-tool.py" /usr/local/sbin/vless-tool.py
     install -m 0755 "$DIR/scripts/vless-exit-geo.sh" /usr/local/sbin/vless-exit-geo.sh
+    install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
@@ -337,6 +338,7 @@ do_uninstall() {
           /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/reload-nftables.sh \
           /usr/local/sbin/vless-switch.sh /usr/local/sbin/vless-off.sh \
           /usr/local/sbin/vless-tool.py /usr/local/sbin/vless-exit-geo.sh \
+          /usr/local/sbin/update-project.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service

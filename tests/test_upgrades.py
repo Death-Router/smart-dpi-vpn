@@ -1,0 +1,247 @@
+"""Тесты единого центра обновлений (app/upgrades.py)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from app import upgrades as up
+
+
+class FakeControl:
+    def __init__(self, version="v1.0.8", results=None):
+        self._version = version
+        self.calls = []
+        self.results = results or {}
+
+    def version(self):
+        return {"version": self._version}
+
+    def run_host(self, tool, args, timeout=None):
+        self.calls.append((tool, list(args)))
+        code, out, err = self.results.get(tool, (0, "", ""))
+        return subprocess.CompletedProcess([tool, *args], code, out, err)
+
+
+class FakeXray:
+    def __init__(self, version="1.14.9", installed=True):
+        self._version = version
+        self._installed = installed
+
+    def versions(self):
+        return {
+            "engine": "sing-box",
+            "version": self._version,
+            "installed": self._installed,
+            "transport": "vless",
+            "active": "LTE#4",
+        }
+
+
+class FakeUpdater:
+    def __init__(self, result=None, error=None):
+        self.result = result if result is not None else {"version": "v1.0.9"}
+        self.error = error
+
+    def update(self, tag=None):
+        if self.error:
+            raise self.error
+        return self.result
+
+
+class FakeAwgUpdater:
+    def __init__(self):
+        self.started = None
+
+    def start(self, tools_tag, go_tag, tools_sha):
+        self.started = (tools_tag, go_tag, tools_sha)
+
+    def status(self):
+        return {"running": False, "result": "awg v3.1.20260812", "error": None}
+
+
+def test_check_project_reports_update(monkeypatch):
+    monkeypatch.setattr(up, "_project_revision", lambda: "abc1234")
+    monkeypatch.setattr(
+        up,
+        "_latest_project_commit",
+        lambda: {"sha": "abc1234deadbeef", "short": "abc1234", "message": "fix: x"},
+    )
+    item = up.check_project()
+    assert item["update_available"] is False
+    assert item["latest"] == "abc1234"
+
+    monkeypatch.setattr(
+        up,
+        "_latest_project_commit",
+        lambda: {"sha": "fff0000deadbeef", "short": "fff0000", "message": "feat: y"},
+    )
+    item = up.check_project()
+    assert item["update_available"] is True
+    assert item["detail"] == "feat: y"
+
+
+def test_check_project_unknown_revision(monkeypatch):
+    monkeypatch.setattr(up, "_project_revision", lambda: "unknown")
+    monkeypatch.setattr(
+        up,
+        "_latest_project_commit",
+        lambda: {"sha": "abc1234deadbeef", "short": "abc1234", "message": "x"},
+    )
+    assert up.check_project()["update_available"] is True
+
+
+def test_check_project_github_error(monkeypatch):
+    def boom():
+        raise up.UpgradeError("GitHub недоступен")
+
+    monkeypatch.setattr(up, "_latest_project_commit", boom)
+    item = up.check_project()
+    assert "GitHub" in item["error"]
+
+
+def test_check_zapret2(monkeypatch):
+    def fake_check(current):
+        return {
+            "current": current,
+            "latest": "v1.0.9",
+            "update_available": True,
+            "published_at": "2026-12-01",
+        }
+
+    monkeypatch.setattr("app.update.check_updates", fake_check)
+    item = up.check_zapret2(FakeControl(version="v1.0.8"))
+    assert item["current"] == "v1.0.8"
+    assert item["latest"] == "v1.0.9"
+    assert item["update_available"] is True
+
+
+def test_check_awg(monkeypatch):
+    def fake_check(control):
+        return {
+            "tools": {"installed": "v3.1.20260101", "latest": "v3.1.20260812",
+                      "update_available": True},
+            "go": {"installed": "v3.1.20260101", "latest": "v3.1.20261116",
+                   "update_available": True},
+            "error": None,
+        }
+
+    monkeypatch.setattr("app.awg_update.check", fake_check)
+    item = up.check_awg(FakeControl())
+    assert item["update_available"] is True
+    assert "v3.1.20260812" in item["latest"]
+
+
+def test_check_vless(monkeypatch):
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.16.0")
+    item = up.check_vless(FakeXray(version="1.14.9"))
+    assert item["current"] == "1.14.9"
+    assert item["latest"] == "1.16.0"
+    assert item["update_available"] is True
+
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.14.9")
+    assert up.check_vless(FakeXray(version="1.14.9"))["update_available"] is False
+
+
+def test_check_all_returns_four_components(monkeypatch):
+    monkeypatch.setattr(up, "check_project", lambda: {"id": "project"})
+    monkeypatch.setattr(up, "check_zapret2", lambda c: {"id": "zapret2"})
+    monkeypatch.setattr(up, "check_awg", lambda c: {"id": "awg"})
+    monkeypatch.setattr(up, "check_vless", lambda x: {"id": "vless"})
+    data = up.check_all(FakeControl(), FakeXray())
+    assert [item["id"] for item in data["items"]] == [
+        "project", "zapret2", "awg", "vless"
+    ]
+    assert data["checked_at"]
+
+
+def make_runner(tmp_path, monkeypatch, control=None, updater=None):
+    monkeypatch.setattr(up, "STATE_PATH", tmp_path / "upgrades.json")
+    runner = up.UpgradeRunner(
+        control or FakeControl(),
+        updater or FakeUpdater(),
+        FakeAwgUpdater(),
+        FakeXray(),
+    )
+    return runner
+
+
+def test_runner_status_default(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch)
+    status = runner.status()
+    assert status["running"] is False
+    assert status["components"] == []
+
+
+def test_runner_rejects_empty_list(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch)
+    with pytest.raises(up.UpgradeError):
+        runner.start([])
+    with pytest.raises(up.UpgradeError):
+        runner.start(["nope"])
+
+
+def test_runner_project_starts_systemd_unit(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        up,
+        "_latest_project_commit",
+        lambda: {"sha": "abc1234deadbeef", "short": "abc1234", "message": "x"},
+    )
+    control = FakeControl()
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["project"])
+    runner._thread.join(timeout=10)
+    status = runner.status()
+    assert status["running"] is False
+    assert status["project_update"] is True
+    comp = status["components"][0]
+    assert comp["state"] == "started"
+    tool, args = control.calls[0]
+    assert tool == "systemctl"
+    tool, args = control.calls[-1]
+    assert tool == "systemd-run"
+    assert "--unit=smart-dpi-project-update" in args
+    assert up.PROJECT_SCRIPT in args
+    assert "abc1234deadbeef" in args
+    # состояние сохранено на диск и переживёт перезапуск панели
+    saved = json.loads(up.STATE_PATH.read_text(encoding="utf-8"))
+    assert saved["project_update"] is True
+
+
+def test_runner_vless_updates_engine_and_restarts_unit(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.16.0")
+    control = FakeControl()
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["vless"])
+    runner._thread.join(timeout=10)
+    status = runner.status()
+    assert status["running"] is False
+    assert status["components"][0]["state"] == "done"
+    assert ("bash", [up.SINGBOX_INSTALL, "--ref", "1.16.0"]) in control.calls
+    assert ("systemctl", ["restart", "vless-client"]) in control.calls
+
+
+def test_runner_zapret2_and_awg(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch)
+    runner.start(["zapret2", "awg"])
+    runner._thread.join(timeout=10)
+    status = runner.status()
+    assert status["running"] is False
+    states = {item["id"]: item["state"] for item in status["components"]}
+    assert states == {"zapret2": "done", "awg": "done"}
+
+
+def test_runner_stops_on_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.16.0")
+    updater = FakeUpdater(error=up.UpgradeError("скачивание не удалось"))
+    runner = make_runner(tmp_path, monkeypatch, updater=updater)
+    runner.start(["zapret2", "vless"])
+    runner._thread.join(timeout=10)
+    status = runner.status()
+    assert status["running"] is False
+    assert "скачивание" in status["error"]
+    states = {item["id"]: item["state"] for item in status["components"]}
+    assert states["zapret2"] == "error"
+    assert states["vless"] == "queued"

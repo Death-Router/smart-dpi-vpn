@@ -1,0 +1,415 @@
+"""Единый центр обновлений: проект, zapret2, AmneziaWG и VLESS (sing-box).
+
+Проверки идут напрямую к GitHub из контейнера панели (там уже работает
+обновление zapret2). Само обновление выполняет фоновый поток:
+
+  * zapret2 — существующий Updater (скачивание/распаковка/сервис);
+  * AmneziaWG — существующий AwgUpdater (awg + amneziawg-go);
+  * VLESS — install-vless.sh (статический релиз sing-box) + рестарт юнита;
+  * проект — отдельный systemd-юнит на хосте: панель перезапустится, поэтому
+    обновление должно пережить её рестарт.
+
+Состояние задания лежит в файле /var/lib/zapret2/upgrades.json — он на
+смонтированном томе и переживает пересборку контейнера.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+GITHUB_PROJECT = "Death-Router/smart-dpi-vpn"
+GITHUB_SINGBOX = "SagerNet/sing-box"
+USER_AGENT = "smart-dpi-vpn-panel/1"
+STATE_PATH = Path(os.getenv("UPGRADES_STATE", "/var/lib/zapret2/upgrades.json"))
+PROJECT_SCRIPT = "/usr/local/sbin/update-project.sh"
+SINGBOX_INSTALL = "/usr/local/sbin/install-vless.sh"
+VLESS_UNIT = "vless-client"
+PROJECT_UNIT = "smart-dpi-project-update"
+MAX_LOG = 120
+
+COMPONENTS = {
+    "project": "Проект (панель + роутер)",
+    "zapret2": "zapret2",
+    "awg": "AmneziaWG (awg + amneziawg-go)",
+    "vless": "VLESS (sing-box)",
+}
+RUN_ORDER = ("zapret2", "awg", "vless", "project")
+
+
+class UpgradeError(RuntimeError):
+    """Проверка или запуск обновления не удались."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _get_json(url: str, timeout: float = 12.0) -> dict:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise UpgradeError(f"GitHub недоступен: {exc}") from exc
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    digits = "".join(ch if ch.isdigit() else "." for ch in str(text))
+    return tuple(int(part) for part in digits.split(".") if part) or (0,)
+
+
+def _latest_singbox() -> str:
+    data = _get_json(
+        f"https://api.github.com/repos/{GITHUB_SINGBOX}/releases/latest"
+    )
+    tag = str(data.get("tag_name") or "").strip()
+    if not tag:
+        raise UpgradeError("GitHub не вернул тег sing-box")
+    return tag.lstrip("v")
+
+
+def _latest_project_commit() -> dict:
+    data = _get_json(
+        f"https://api.github.com/repos/{GITHUB_PROJECT}/commits/main"
+    )
+    sha = str(data.get("sha") or "")
+    if not sha:
+        raise UpgradeError("GitHub не вернул коммит проекта")
+    message = str((data.get("commit") or {}).get("message") or "").splitlines()
+    return {"sha": sha, "short": sha[:7], "message": message[0] if message else ""}
+
+
+def _project_revision() -> str:
+    from app.version import revision
+
+    return (revision() or "").strip() or "unknown"
+
+
+def check_project() -> dict:
+    item = {
+        "id": "project",
+        "label": COMPONENTS["project"],
+        "current": _project_revision(),
+        "latest": None,
+        "update_available": False,
+        "detail": "",
+        "error": None,
+    }
+    try:
+        commit = _latest_project_commit()
+    except UpgradeError as exc:
+        item["error"] = str(exc)
+        return item
+    item["latest"] = commit["short"]
+    item["detail"] = commit["message"]
+    current = item["current"]
+    item["update_available"] = (
+        current == "unknown" or not commit["sha"].startswith(current)
+    )
+    return item
+
+
+def check_zapret2(control) -> dict:
+    from app.update import UpdateError, check_updates
+
+    item = {
+        "id": "zapret2",
+        "label": COMPONENTS["zapret2"],
+        "current": "",
+        "latest": None,
+        "update_available": False,
+        "detail": "",
+        "error": None,
+    }
+    try:
+        item["current"] = control.version().get("version") or ""
+    except Exception as exc:  # noqa: BLE001
+        item["error"] = str(exc)
+        return item
+    try:
+        info = check_updates(item["current"])
+    except (UpdateError, UpgradeError, OSError) as exc:
+        item["error"] = str(exc)
+        return item
+    item["latest"] = info.get("latest")
+    item["update_available"] = bool(info.get("update_available"))
+    item["detail"] = f"релиз {info.get('published_at') or ''}".strip()
+    return item
+
+
+def check_awg(control) -> dict:
+    from app.awg_update import AwgUpdateError
+    from app.awg_update import check as awg_check
+
+    item = {
+        "id": "awg",
+        "label": COMPONENTS["awg"],
+        "current": "",
+        "latest": None,
+        "update_available": False,
+        "detail": "",
+        "error": None,
+    }
+    try:
+        info = awg_check(control)
+    except (AwgUpdateError, UpgradeError, OSError) as exc:
+        item["error"] = str(exc)
+        return item
+    tools, go = info.get("tools") or {}, info.get("go") or {}
+    item["current"] = f"awg {tools.get('installed') or '—'} · go {go.get('installed') or '—'}"
+    item["latest"] = f"awg {tools.get('latest') or '—'} · go {go.get('latest') or '—'}"
+    item["update_available"] = bool(
+        tools.get("update_available") or go.get("update_available")
+    )
+    item["error"] = info.get("error")
+    return item
+
+
+def check_vless(xray) -> dict:
+    item = {
+        "id": "vless",
+        "label": COMPONENTS["vless"],
+        "current": "",
+        "latest": None,
+        "update_available": False,
+        "detail": "",
+        "error": None,
+    }
+    versions = xray.versions()
+    item["current"] = str(versions.get("version") or "не установлен")
+    try:
+        latest = _latest_singbox()
+    except UpgradeError as exc:
+        item["error"] = str(exc)
+        return item
+    item["latest"] = latest
+    current = str(versions.get("version") or "")
+    item["update_available"] = bool(latest) and (
+        not current or _version_tuple(latest) > _version_tuple(current)
+    )
+    item["detail"] = "движок sing-box" if versions.get("installed") else "не установлен"
+    return item
+
+
+def check_all(control, xray) -> dict:
+    items = [
+        check_project(),
+        check_zapret2(control),
+        check_awg(control),
+        check_vless(xray),
+    ]
+    return {"items": items, "checked_at": _now()}
+
+
+class UpgradeRunner:
+    def __init__(self, control, updater, awg_updater, xray) -> None:
+        self.control = control
+        self.updater = updater
+        self.awg_updater = awg_updater
+        self.xray = xray
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    # --- состояние --------------------------------------------------------
+
+    def status(self) -> dict:
+        try:
+            data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        running = bool(data.get("running"))
+        if self._thread is not None and self._thread.is_alive():
+            running = True
+        data.setdefault("running", False)
+        data["running"] = running
+        data.setdefault("components", [])
+        data.setdefault("log", [])
+        return data
+
+    def _save(self, data: dict) -> None:
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
+        payload = dict(data)
+        payload["log"] = list(payload.get("log") or [])[-MAX_LOG:]
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, STATE_PATH)
+
+    # --- запуск -----------------------------------------------------------
+
+    def start(self, components: list[str]) -> dict:
+        ids = [item for item in components if item in COMPONENTS]
+        if not ids:
+            raise UpgradeError("не выбран ни один компонент")
+        with self._lock:
+            if self.status().get("running"):
+                raise UpgradeError("обновление уже выполняется")
+            ordered = [item for item in RUN_ORDER if item in ids]
+            state = {
+                "running": True,
+                "started_at": _now(),
+                "finished_at": None,
+                "error": None,
+                "log": [f"{_now()} начало: {', '.join(ordered)}"],
+                "components": [
+                    {
+                        "id": item,
+                        "label": COMPONENTS[item],
+                        "state": "queued",
+                        "detail": "",
+                    }
+                    for item in ordered
+                ],
+            }
+            self._save(state)
+            worker = threading.Thread(
+                target=self._run, args=(ordered,), name="upgrades", daemon=True
+            )
+            self._thread = worker
+            try:
+                worker.start()
+            except RuntimeError:
+                self._thread = None
+                raise
+        return {"started": True, "components": ordered}
+
+    # --- выполнение -------------------------------------------------------
+
+    def _read(self) -> dict:
+        try:
+            return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"components": [], "log": []}
+
+    def _update(self, **changes) -> None:
+        with self._lock:
+            data = self._read()
+            if "components" in changes:
+                data["components"] = changes.pop("components")
+            if "log_line" in changes:
+                data.setdefault("log", []).append(changes.pop("log_line"))
+            data.update(changes)
+            self._save(data)
+
+    def _set_component(self, comp_id: str, state: str, detail: str = "") -> None:
+        with self._lock:
+            data = self._read()
+            for item in data.get("components") or []:
+                if item.get("id") == comp_id:
+                    item["state"] = state
+                    item["detail"] = detail
+            self._save(data)
+
+    def _log(self, message: str) -> None:
+        self._update(log_line=f"{_now()} {message}")
+
+    def _run(self, components: list[str]) -> None:
+        try:
+            for comp_id in components:
+                if comp_id == "project":
+                    self._run_project()
+                    continue
+                self._set_component(comp_id, "running", "обновление…")
+                self._log(f"{comp_id}: начало")
+                try:
+                    detail = self._run_component(comp_id)
+                except Exception as exc:  # noqa: BLE001
+                    self._set_component(comp_id, "error", str(exc))
+                    self._log(f"{comp_id}: ошибка: {exc}")
+                    self._update(running=False, finished_at=_now(), error=str(exc))
+                    return
+                self._set_component(comp_id, "done", detail)
+                self._log(f"{comp_id}: готово {detail}")
+            self._update(running=False, finished_at=_now(), error=None)
+            self._log("все выбранные компоненты обновлены")
+        except Exception as exc:  # noqa: BLE001
+            self._update(running=False, finished_at=_now(), error=str(exc))
+            self._log(f"общая ошибка: {exc}")
+
+    def _run_component(self, comp_id: str) -> str:
+        if comp_id == "zapret2":
+            result = self.updater.update(None)
+            if not isinstance(result, dict):
+                return "обновлено"
+            return f"версия {result.get('version') or result.get('tag') or '—'}"
+        if comp_id == "awg":
+            self.awg_updater.start(None, None, None)
+            deadline = time.time() + 1800
+            while time.time() < deadline:
+                status = self.awg_updater.status()
+                if not status.get("running"):
+                    if status.get("error"):
+                        raise UpgradeError(str(status["error"]))
+                    return str(status.get("result") or "обновлено")
+                time.sleep(3)
+            raise UpgradeError("обновление AWG не завершилось за 30 минут")
+        if comp_id == "vless":
+            latest = _latest_singbox()
+            proc = self.control.run_host(
+                "bash", [SINGBOX_INSTALL, "--ref", latest], timeout=900
+            )
+            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            if proc.returncode != 0:
+                detail = out.splitlines()[-1] if out else f"код {proc.returncode}"
+                raise UpgradeError(detail)
+            try:
+                self.control.run_host(
+                    "systemctl", ["restart", VLESS_UNIT], timeout=60
+                )
+            except Exception:  # noqa: BLE001 - сервис мог не быть запущен
+                pass
+            return f"sing-box {latest}"
+        raise UpgradeError(f"неизвестный компонент: {comp_id}")
+
+    def _run_project(self) -> None:
+        self._set_component("project", "running", "запуск обновления проекта…")
+        self._log("project: запуск update-project.sh через systemd")
+        try:
+            commit = _latest_project_commit()
+        except UpgradeError:
+            commit = {"sha": "", "short": ""}
+        try:
+            self.control.run_host(
+                "systemctl", ["reset-failed", PROJECT_UNIT], timeout=10
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        args = [f"--unit={PROJECT_UNIT}", "--collect", "bash", PROJECT_SCRIPT]
+        if commit.get("sha"):
+            args += ["--sha", commit["sha"]]
+        try:
+            proc = self.control.run_host("systemd-run", args, timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            self._set_component("project", "error", str(exc))
+            self._update(running=False, finished_at=_now(), error=str(exc))
+            return
+        if proc.returncode != 0:
+            detail = ((proc.stderr or "") + (proc.stdout or "")).strip()
+            detail = detail.splitlines()[-1] if detail else f"код {proc.returncode}"
+            self._set_component("project", "error", detail)
+            self._update(running=False, finished_at=_now(), error=detail)
+            return
+        self._set_component(
+            "project",
+            "started",
+            "обновление идёт, панель перезапустится",
+        )
+        self._update(
+            running=False,
+            finished_at=_now(),
+            project_update=True,
+            note="обновление проекта выполняется отдельным юнитом, панель перезапустится",
+        )
+        self._log("project: юнит запущен, ожидаем перезапуск панели")

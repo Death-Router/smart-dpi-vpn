@@ -34,6 +34,7 @@
 
     <div class="header-tools" id="update-controls">
       <div class="header-tools-row">
+        <button class="btn small" id="btn-upgrades" title="Обновления всех компонентов проекта">⬆ Обновления…</button>
         <button class="btn small" id="btn-update-check">Проверить обновления</button>
         <button class="btn small restart" id="btn-update" hidden>Обновить</button>
         <button class="btn small" id="btn-reinstall" hidden>Переустановить</button>
@@ -388,6 +389,25 @@
       <button class="btn" id="dialog-cancel">Отмена</button>
       <button class="btn apply" id="dialog-ok">ОК</button>
     </div>
+  </div>
+</div>
+
+<div class="overlay hidden" id="upgrades-overlay" role="dialog" aria-modal="true" aria-labelledby="upgrades-title">
+  <div class="dialog-card upgrades-card">
+    <div class="upgrades-head">
+      <h2 class="dialog-title" id="upgrades-title">Обновления компонентов</h2>
+      <button class="icon-btn" id="btn-upgrades-close" title="Закрыть" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="upgrades-toolbar">
+      <button class="btn small" id="btn-upgrades-check">Проверить</button>
+      <span class="hint" id="upgrades-info">—</span>
+    </div>
+    <div class="upgrades-list" id="upgrades-list">нажмите «Проверить»</div>
+    <div class="upgrades-actions">
+      <button class="btn apply" id="btn-upgrades-apply" disabled>Обновить выбранные</button>
+      <span class="hint" id="upgrades-status"></span>
+    </div>
+    <pre class="upgrades-log" id="upgrades-log" hidden></pre>
   </div>
 </div>
 

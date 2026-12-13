@@ -111,6 +111,7 @@ from app.strategies import (
     validate_port_spec,
 )
 from app.update import UpdateError, Updater, check_updates
+from app.upgrades import UpgradeError, UpgradeRunner, check_all
 from app.validator import DryRunError, DryRunValidator
 from app.version import WEB_VERSION, revision
 from app.vless import VlessError, VlessManager
@@ -154,6 +155,7 @@ premium = PremiumManager(control, HOST_ROOT)
 servers = ServersManager(control, premium, HOST_ROOT)
 vless = VlessManager(control, HOST_ROOT)
 xray = XrayManager(control, HOST_ROOT)
+upgrades = UpgradeRunner(control, updater, awg_updater, xray)
 
 
 class ConfigPayload(BaseModel):
@@ -210,6 +212,11 @@ class PremiumKeyPayload(BaseModel):
 
 class VlessCountryPayload(BaseModel):
     cc: str
+
+
+class UpgradeApplyPayload(BaseModel):
+    components: list[str]
+    confirm: str = ""
 
 
 class VlessLinkPayload(BaseModel):
@@ -648,6 +655,29 @@ def awg_update_check() -> dict:
         return awg_check(control)
     except AwgUpdateError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# --- единый центр обновлений: проект, zapret2, AWG, VLESS ------------------
+
+
+@app.get("/api/upgrades/check")
+def upgrades_check() -> dict:
+    return check_all(control, xray)
+
+
+@app.get("/api/upgrades/status")
+def upgrades_status() -> dict:
+    return upgrades.status()
+
+
+@app.post("/api/upgrades/apply", status_code=202)
+def upgrades_apply(payload: UpgradeApplyPayload) -> dict:
+    if payload.confirm != "UPDATE":
+        raise HTTPException(status_code=400, detail="Для обновления введите UPDATE")
+    try:
+        return upgrades.start(payload.components)
+    except UpgradeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/servers")

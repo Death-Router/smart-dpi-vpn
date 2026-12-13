@@ -1,0 +1,87 @@
+"""API панели для единого центра обновлений."""
+
+from __future__ import annotations
+
+import base64
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+
+
+@pytest.fixture()
+def client():
+    with TestClient(main.app) as test_client:
+        yield test_client
+
+
+def auth_header() -> dict:
+    token = base64.b64encode(b"admin:test-password-123").decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def test_status_requires_auth(client):
+    assert client.get("/api/upgrades/status").status_code == 401
+
+
+def test_check_requires_auth(client):
+    assert client.get("/api/upgrades/check").status_code == 401
+
+
+def test_check_delegates(client, monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "check_all",
+        lambda control, xray: {"items": [{"id": "project"}], "checked_at": "2026-01-01"},
+    )
+    response = client.get("/api/upgrades/check", headers=auth_header())
+    assert response.status_code == 200
+    assert response.json()["items"] == [{"id": "project"}]
+
+
+def test_status_delegates(client, monkeypatch):
+    class FakeRunner:
+        def status(self):
+            return {"running": False, "components": [], "log": []}
+
+    monkeypatch.setattr(main, "upgrades", FakeRunner())
+    response = client.get("/api/upgrades/status", headers=auth_header())
+    assert response.status_code == 200
+    assert response.json()["running"] is False
+
+
+def test_apply_requires_confirmation(client):
+    response = client.post(
+        "/api/upgrades/apply",
+        json={"components": ["zapret2"], "confirm": ""},
+        headers=auth_header(),
+    )
+    assert response.status_code == 400
+
+
+def test_apply_rejects_empty_components(client):
+    response = client.post(
+        "/api/upgrades/apply",
+        json={"components": [], "confirm": "UPDATE"},
+        headers=auth_header(),
+    )
+    assert response.status_code == 409
+
+
+def test_apply_starts_job(client, monkeypatch):
+    started = []
+
+    class FakeRunner:
+        def start(self, components):
+            started.append(components)
+            return {"started": True, "components": components}
+
+    monkeypatch.setattr(main, "upgrades", FakeRunner())
+    response = client.post(
+        "/api/upgrades/apply",
+        json={"components": ["zapret2", "vless"], "confirm": "UPDATE"},
+        headers=auth_header(),
+    )
+    assert response.status_code == 202
+    assert started == [["zapret2", "vless"]]

@@ -5180,6 +5180,248 @@
     $("btn-premium-check").disabled = false;
   });
 
+  // --- единый центр обновлений: проект, zapret2, AWG, VLESS --------------
+  let upgradesData = null;
+  let upgradesTimer = null;
+  let upgradesBusy = false;
+  let upgradesReloadTimer = null;
+
+  function upgradesInfo(text) {
+    const el = $("upgrades-info");
+    if (el) el.textContent = text || "—";
+  }
+
+  function upgradesStatusText(text) {
+    const el = $("upgrades-status");
+    if (el) el.textContent = text || "";
+  }
+
+  function upgradesChecks() {
+    return Array.from(document.querySelectorAll("#upgrades-list input[type=checkbox]"));
+  }
+
+  function updateUpgradesApply() {
+    const btn = $("btn-upgrades-apply");
+    if (!btn) return;
+    btn.disabled = upgradesBusy || !upgradesChecks().some((cb) => cb.checked);
+  }
+
+  function makeBadge(text, cls) {
+    const badge = document.createElement("span");
+    badge.className = "upg-badge " + cls;
+    badge.textContent = text;
+    return badge;
+  }
+
+  function renderUpgrades(live) {
+    const box = $("upgrades-list");
+    if (!box) return;
+    box.replaceChildren();
+    const items = (upgradesData && upgradesData.items) || [];
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "нажмите «Проверить», чтобы узнать доступные обновления";
+      box.append(empty);
+      updateUpgradesApply();
+      return;
+    }
+    const states = {};
+    for (const comp of (live && live.components) || []) states[comp.id] = comp;
+    for (const item of items) {
+      const comp = states[item.id];
+      const row = document.createElement("div");
+      row.className = "upg-row" + (item.id === "project" ? " main" : "");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.dataset.id = item.id;
+      cb.disabled = upgradesBusy;
+      cb.checked = Boolean(item.update_available) && item.id !== "project" && !item.error;
+      const name = document.createElement("div");
+      name.className = "upg-name";
+      name.textContent = item.label;
+      const note = item.error || item.detail;
+      if (note) {
+        const small = document.createElement("small");
+        small.textContent = note;
+        name.append(small);
+      }
+      const ver = document.createElement("div");
+      ver.className = "upg-ver";
+      const current = document.createElement("b");
+      current.textContent = item.current || "—";
+      const latest = document.createElement("span");
+      latest.textContent = item.latest || "—";
+      ver.append(document.createTextNode("сейчас "), current,
+        document.createTextNode(" → "), latest);
+      let badge;
+      if (comp && (comp.state === "queued" || comp.state === "running")) {
+        badge = makeBadge(comp.state === "queued" ? "в очереди" : "обновляется", "run");
+      } else if (comp && comp.state === "done") {
+        badge = makeBadge("готово", "ok");
+      } else if (comp && comp.state === "started") {
+        badge = makeBadge("запущено", "new");
+      } else if (comp && comp.state === "error") {
+        badge = makeBadge("ошибка", "err");
+      } else if (item.error) {
+        badge = makeBadge("ошибка", "err");
+      } else if (item.update_available) {
+        badge = makeBadge("есть обновление", "new");
+      } else {
+        badge = makeBadge("актуально", "ok");
+      }
+      row.append(cb, name, ver, badge);
+      box.append(row);
+    }
+    updateUpgradesApply();
+  }
+
+  async function checkUpgrades() {
+    if (upgradesBusy) return;
+    upgradesInfo("проверяю GitHub…");
+    try {
+      upgradesData = await api("/api/upgrades/check");
+      renderUpgrades();
+      const count = (upgradesData.items || []).filter((item) => item.update_available).length;
+      upgradesInfo("проверено " + new Date(upgradesData.checked_at).toLocaleTimeString("ru-RU") +
+        " · доступно обновлений: " + count);
+    } catch (error) {
+      upgradesInfo("ошибка: " + error.message);
+    }
+  }
+
+  function stopUpgradesPoll() {
+    if (upgradesTimer) {
+      clearInterval(upgradesTimer);
+      upgradesTimer = null;
+    }
+  }
+
+  function waitPanelReload() {
+    if (upgradesReloadTimer) return;
+    upgradesReloadTimer = setInterval(async () => {
+      try {
+        await api("/api/health");
+      } catch (error) {
+        return;
+      }
+      clearInterval(upgradesReloadTimer);
+      upgradesReloadTimer = null;
+      setTimeout(() => location.reload(), 1500);
+    }, 4000);
+  }
+
+  async function loadUpgradesStatus() {
+    let state;
+    try {
+      state = await api("/api/upgrades/status");
+    } catch (error) {
+      upgradesStatusText("статус недоступен: " + error.message);
+      return;
+    }
+    renderUpgrades(state);
+    const log = $("upgrades-log");
+    if (state.log && state.log.length) {
+      log.hidden = false;
+      log.textContent = state.log.join("\n");
+      log.scrollTop = log.scrollHeight;
+    }
+    if (state.running) {
+      upgradesBusy = true;
+      upgradesStatusText("выполняется…");
+      updateUpgradesApply();
+      if (!upgradesTimer) upgradesTimer = setInterval(loadUpgradesStatus, 2500);
+      return;
+    }
+    upgradesBusy = false;
+    updateUpgradesApply();
+    stopUpgradesPoll();
+    if (state.project_update) {
+      upgradesStatusText("панель перезапускается — страница обновится автоматически");
+      waitPanelReload();
+      return;
+    }
+    if (state.error) {
+      upgradesStatusText("ошибка: " + state.error);
+    } else if (state.finished_at) {
+      upgradesStatusText("готово: " +
+        new Date(state.finished_at).toLocaleTimeString("ru-RU"));
+    }
+  }
+
+  async function applyUpgrades() {
+    const ids = upgradesChecks()
+      .filter((cb) => cb.checked)
+      .map((cb) => cb.dataset.id);
+    if (!ids.length) {
+      upgradesStatusText("выберите хотя бы один компонент");
+      return;
+    }
+    const ok = await confirmDialog(
+      "Обновить: " + ids.join(", ") + "?\n\n" +
+      "Сервисы кратко перезапустятся. Обновление проекта перезапустит панель.",
+      { okLabel: "Обновить" }
+    );
+    if (!ok) return;
+    upgradesBusy = true;
+    updateUpgradesApply();
+    upgradesStatusText("запуск обновления…");
+    try {
+      await api("/api/upgrades/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ components: ids, confirm: "UPDATE" }),
+      });
+      showToast("Обновления запущены", "ok");
+      await loadUpgradesStatus();
+      if (!upgradesTimer) upgradesTimer = setInterval(loadUpgradesStatus, 2500);
+    } catch (error) {
+      upgradesBusy = false;
+      updateUpgradesApply();
+      upgradesStatusText("ошибка: " + error.message);
+      showToast(error.message, "err");
+    }
+  }
+
+  function openUpgrades() {
+    $("upgrades-overlay").classList.remove("hidden");
+    upgradesStatusText("");
+    renderUpgrades();
+    checkUpgrades();
+    loadUpgradesStatus();
+  }
+
+  function closeUpgrades() {
+    $("upgrades-overlay").classList.add("hidden");
+    stopUpgradesPoll();
+  }
+
+  $("btn-upgrades").addEventListener("click", openUpgrades);
+  $("btn-upgrades-close").addEventListener("click", closeUpgrades);
+  $("btn-upgrades-check").addEventListener("click", checkUpgrades);
+  $("btn-upgrades-apply").addEventListener("click", applyUpgrades);
+  $("upgrades-overlay").addEventListener("click", (event) => {
+    if (event.target === $("upgrades-overlay")) closeUpgrades();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("upgrades-overlay").classList.contains("hidden")) {
+      closeUpgrades();
+    }
+  });
+  $("upgrades-list").addEventListener("change", (event) => {
+    if (event.target && event.target.type === "checkbox") updateUpgradesApply();
+  });
+
+  // если панель перезапустилась во время обновления проекта — показать прогресс
+  (async () => {
+    try {
+      const state = await api("/api/upgrades/status");
+      if (state.running || state.project_update) openUpgrades();
+    } catch (error) {
+      // не критично
+    }
+  })();
+
   loadAwgVersions();
   loadXrayVersions();
 })();
