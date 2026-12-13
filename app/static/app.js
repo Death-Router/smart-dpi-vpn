@@ -441,7 +441,6 @@
     if (name === "logs") loadLogs();
     if (name === "config" && !configLoaded) loadConfig();
     if (name === "diagnostics") splitCheck();
-    if (name === "smartlog") loadSplitLog();
     updateLogTimer();
   }
 
@@ -4253,7 +4252,7 @@
   // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
   let sourcePane = "amnezia";   // amnezia | xray
   let amneziaView = "servers";  // servers | premium
-  let commonView = null;        // null | tspu | hopeless
+  let commonView = null;        // null | tspu | hopeless | log
 
   function setSplitStatus(text) {
     const el = $("split-status");
@@ -4320,7 +4319,7 @@
   }
 
   function updateSplitLogTimer() {
-    const enabled = activeTab() === "smartlog" && $("split-log-auto").checked;
+    const enabled = activeTab() === "split" && commonView === "log" && $("split-log-auto").checked;
     if (splitLogTimer) {
       clearInterval(splitLogTimer);
       splitLogTimer = null;
@@ -4374,6 +4373,7 @@
   function loadCommonView(name) {
     if (name === "tspu") loadSplit();
     if (name === "hopeless") loadHopelessText();
+    if (name === "log") loadSplitLog();
   }
 
   function showPane() {
@@ -4472,7 +4472,6 @@
     const tab = activeTab();
     if (tab === "split") refreshSplitPane();
     else if (tab === "diagnostics") splitCheck();
-    else if (tab === "smartlog") loadSplitLog();
     else if (tab === "logs") loadLogs();
     else if (tab === "config") loadConfig();
     else if (tab === "control") loadServices();
