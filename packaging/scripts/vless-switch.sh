@@ -172,7 +172,10 @@ if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
             continue
         fi
         log "пробую sub#$idx: $name ($transport)"
-        build_config >/dev/null 2>&1 || { rm -f "$TMP_CFG" "$TMP_OB"; continue; }
+        rm -f "$TMP_OB" "$TMP_CFG" "$META"
+        python3 "$TOOL" sub "$ARG" --index "$idx" --outbound "$TMP_OB" \
+            --config "$TMP_CFG" --meta "$META" >/dev/null 2>&1 \
+            || { rm -f "$TMP_CFG" "$TMP_OB"; continue; }
         if start_and_probe; then
             ok=1; ACTIVE_LABEL="sub/$name"; last_name="$name"
             break
