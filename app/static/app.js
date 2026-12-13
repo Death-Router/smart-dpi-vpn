@@ -4390,12 +4390,59 @@
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   // --- Серверы Amnezia Premium -------------------------------------------
 
+  let vlessData = null;
+  let transportMode = "awg";
   let serversData = null;
   let serversBusy = false;
 
   function serversInfo(text) {
     const el = $("servers-info");
     if (el) el.textContent = text || "";
+  }
+
+  function vlessInfo(text) {
+    const el = $("vless-info");
+    if (el) el.textContent = text || "";
+  }
+
+  function applyTransportUi() {
+    const actual = (vlessData && vlessData.transport) || "awg";
+    document.querySelectorAll('input[name="vpn-transport"]').forEach((radio) => {
+      radio.checked = radio.value === transportMode;
+    });
+    const block = $("vless-block");
+    if (block) block.hidden = transportMode !== "vless";
+    const offBtn = $("btn-vless-off");
+    if (offBtn) offBtn.hidden = transportMode !== "vless";
+    const probe = vlessData && vlessData.probe;
+    let text;
+    if (transportMode === "vless") {
+      if (actual !== "vless") {
+        text = "VLESS не активен: выберите страну ниже или вставьте рабочую vless:// ссылку.";
+      } else {
+        const source = (vlessData && vlessData.active) || "";
+        const country = vlessData && vlessData.active_country;
+        const where = country ? "страна " + country : (source === "link" ? "по ссылке" : source);
+        const traffic = probe ? (probe.ok ? "трафик ok" : "трафика нет (" + (probe.code || "?") + ")") : "статус проверки неизвестен";
+        text = "VLESS активен (" + where + "), " + traffic + ".";
+      }
+    } else {
+      text = "";
+    }
+    vlessInfo(text);
+  }
+
+  async function loadVlessStatus(probe) {
+    try {
+      vlessData = await api("/api/vless/status" + (probe ? "?probe=1" : ""));
+      if (!transportMode || (vlessData.transport === "vless" && transportMode !== "vless" && !serversData)) {
+        transportMode = vlessData.transport === "vless" ? "vless" : transportMode;
+      }
+      applyTransportUi();
+    } catch (error) {
+      vlessData = null;
+      if (transportMode === "vless") vlessInfo("статус VLESS недоступен: " + error.message);
+    }
   }
 
   function renderServers() {
@@ -4418,6 +4465,10 @@
       return;
     }
     for (const server of items) {
+      if (transportMode === "vless" && vlessData && vlessData.transport === "vless") {
+        server.active = server.code === vlessData.active_country;
+        server.status = server.active ? "ok" : server.status;
+      }
       const row = document.createElement("button");
       row.type = "button";
       row.className = "server-tile" + (server.active ? " active" : "") +
@@ -4447,7 +4498,16 @@
   async function loadServers() {
     serversInfo("обновляю…");
     try {
-      serversData = await api("/api/servers");
+      const [serversPayload, vlessPayload] = await Promise.all([
+        api("/api/servers"),
+        api("/api/vless/status").catch(() => null),
+      ]);
+      serversData = serversPayload;
+      if (vlessPayload) {
+        vlessData = vlessPayload;
+        if (vlessData.transport === "vless") transportMode = "vless";
+      }
+      applyTransportUi();
       renderServers();
       serversInfo(serversData.error ? "ошибка: " + serversData.error
         : "обновлено " + new Date().toLocaleTimeString("ru-RU"));
@@ -4457,23 +4517,73 @@
   }
 
   async function connectServer(server) {
-    if (serversBusy || server.active) return;
+    if (serversBusy) return;
     serversBusy = true;
-    serversInfo("переключаю на " + server.name + "… проверка до ~40 с");
+    const viaVless = transportMode === "vless";
+    serversInfo((viaVless ? "VLESS: переключаю на " : "переключаю на ") +
+      server.name + "… проверка до ~40 с");
     try {
-      const data = await api("/api/servers/connect", {
+      const data = await api(viaVless ? "/api/vless/connect" : "/api/servers/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cc: server.code }),
       });
       showToast("VPN: " + data.message, "ok");
       log("VPN: " + data.message, "ok");
+      await loadVlessStatus(true);
       await loadServers();
       await loadSplit();
     } catch (error) {
       serversInfo("ошибка: " + error.message);
       showToast(error.message, "err");
       await loadServers();
+    } finally {
+      serversBusy = false;
+    }
+  }
+
+  async function vlessOff() {
+    serversInfo("возвращаю AmneziaWG…");
+    try {
+      await api("/api/vless/off", { method: "POST" });
+      showToast("VPN: возврат на AmneziaWG", "ok");
+      log("VPN: транспорт AmneziaWG", "ok");
+      transportMode = "awg";
+      await loadVlessStatus(true);
+      await loadServers();
+      await loadSplit();
+    } catch (error) {
+      serversInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+    }
+  }
+
+  async function vlessImport() {
+    const input = $("vless-link");
+    const link = (input && input.value ? input.value : "").trim();
+    if (!link) {
+      vlessInfo("вставьте рабочую ссылку vless://…");
+      return;
+    }
+    if (serversBusy) return;
+    serversBusy = true;
+    vlessInfo("подключаю по ссылке… проверка трафика до ~40 с");
+    try {
+      const data = await api("/api/vless/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ link }),
+      });
+      showToast("VPN: " + data.message, "ok");
+      log("VPN: VLESS по ссылке — " + data.message, "ok");
+      if (input) input.value = "";
+      transportMode = "vless";
+      await loadVlessStatus(true);
+      await loadServers();
+      await loadSplit();
+    } catch (error) {
+      vlessInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
     } finally {
       serversBusy = false;
     }
@@ -4494,6 +4604,24 @@
 
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
+  $("btn-vless-import").addEventListener("click", vlessImport);
+  $("btn-vless-off").addEventListener("click", vlessOff);
+  $("vless-link").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") vlessImport();
+  });
+  document.querySelectorAll('input[name="vpn-transport"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      if (radio.value === "vless") {
+        transportMode = "vless";
+        applyTransportUi();
+        return;
+      }
+      transportMode = "awg";
+      applyTransportUi();
+      if (vlessData && vlessData.transport === "vless") vlessOff();
+    });
+  });
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
   const origShowTab = showTab;
@@ -4792,8 +4920,6 @@
 
   loadAwgVersions();
 })();
-
-
 
 
 

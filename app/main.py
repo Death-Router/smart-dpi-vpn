@@ -113,6 +113,7 @@ from app.strategies import (
 from app.update import UpdateError, Updater, check_updates
 from app.validator import DryRunError, DryRunValidator
 from app.version import WEB_VERSION, revision
+from app.vless import VlessError, VlessManager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -150,6 +151,7 @@ updater = Updater(control, dry_run)
 awg_updater = AwgUpdater(control)
 premium = PremiumManager(control, HOST_ROOT)
 servers = ServersManager(control, premium, HOST_ROOT)
+vless = VlessManager(control, HOST_ROOT)
 
 
 class ConfigPayload(BaseModel):
@@ -202,6 +204,14 @@ class FavoritePayload(BaseModel):
 
 class PremiumKeyPayload(BaseModel):
     key: str
+
+
+class VlessCountryPayload(BaseModel):
+    cc: str
+
+
+class VlessLinkPayload(BaseModel):
+    link: str
 
 
 class AwgUpdatePayload(BaseModel):
@@ -669,6 +679,38 @@ def premium_check() -> dict:
         return {"ok": True, "account": premium.account(refresh=True)}
     except PremiumError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# --- VLESS-транспорт (sing-box) -------------------------------------------
+
+
+@app.get("/api/vless/status")
+def vless_status(probe: bool = False) -> dict:
+    return vless.status(probe=probe)
+
+
+@app.post("/api/vless/connect")
+def vless_connect(payload: VlessCountryPayload) -> dict:
+    try:
+        return vless.connect_premium(payload.cc)
+    except VlessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vless/import")
+def vless_import(payload: VlessLinkPayload) -> dict:
+    try:
+        return vless.import_link(payload.link)
+    except VlessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vless/off")
+def vless_off() -> dict:
+    try:
+        return vless.off()
+    except VlessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/awg/versions")
@@ -1635,9 +1677,6 @@ def backups_data_restore(payload: BackupDataRestorePayload) -> dict:
         "safety": safety,
         "status": status,
     }
-
-
-
 
 
 

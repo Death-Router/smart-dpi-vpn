@@ -204,6 +204,34 @@
   .toolbar-tab.active {
     border-color: var(--blue); color: var(--blue); background: rgba(88,166,255,.10);
   }
+  /* Переключатель транспорта: AmneziaWG / VLESS */
+  .transport-switch {
+    display: inline-flex; align-items: center; gap: 2px; margin-right: 10px;
+    padding: 2px; border: 1px solid var(--border); border-radius: 9px;
+    background: rgba(88,166,255,.05); vertical-align: middle;
+  }
+  .transport-opt {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 7px; cursor: pointer;
+    font-size: 12.5px; color: var(--muted); user-select: none;
+  }
+  .transport-opt:hover { color: var(--text); }
+  .transport-opt input { margin: 0; accent-color: var(--blue); cursor: pointer; }
+  .transport-opt:has(input:checked) {
+    color: var(--blue); background: rgba(88,166,255,.12);
+    box-shadow: inset 0 0 0 1px rgba(88,166,255,.25);
+  }
+  .vless-block {
+    margin-bottom: 10px; padding: 10px 12px;
+    border: 1px dashed var(--border); border-radius: 10px;
+    background: rgba(88,166,255,.04);
+  }
+  .vless-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .vless-row input {
+    flex: 1; min-width: 220px; padding: 6px 9px; font-size: 12.5px;
+    font-family: var(--mono, monospace);
+  }
+  #vless-info { margin-top: 6px; }
   .split-view {
     border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
     background: rgba(16, 24, 33, .55); min-height: 320px;
@@ -1248,4 +1276,3 @@
   .awg-status-row .hint { font-size: 11px; }
   .awg-status-row .btn.small { padding: 3px 8px; font-size: 11px; }
   .awg-status-row .awg-log { flex-basis: 100%; max-height: 160px; overflow: auto; }
-

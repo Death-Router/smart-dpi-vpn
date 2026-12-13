@@ -98,6 +98,10 @@
   <section class="panel" id="panel-split">
     
     <div class="toolbar split-toolbar">
+      <div class="transport-switch" id="transport-switch" title="Транспорт VPN">
+        <label class="transport-opt"><input type="radio" name="vpn-transport" value="awg" checked /><span>AmneziaWG</span></label>
+        <label class="transport-opt"><input type="radio" name="vpn-transport" value="vless" /><span>VLESS</span></label>
+      </div>
       <button class="btn small toolbar-tab" data-split-view="servers" id="btn-sv-servers">Серверы</button>
       <button class="btn small toolbar-tab" data-split-view="premium" id="btn-sv-premium">Amnezia Premium</button>
       <button class="btn small toolbar-tab active" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
@@ -126,9 +130,17 @@
 
       <div class="split-view-panel" id="sv-panel-servers">
         <div class="sv-panel-head">Серверы <span class="hint" id="servers-count"></span></div>
+        <div class="vless-block" id="vless-block" hidden>
+          <div class="vless-row">
+            <input type="text" id="vless-link" placeholder="vless://… — вставить рабочую ссылку" autocomplete="off" spellcheck="false" />
+            <button class="btn small apply" id="btn-vless-import">Подключить по ссылке</button>
+          </div>
+          <div class="hint" id="vless-info">—</div>
+        </div>
         <div class="view-actions">
           <input type="search" id="servers-search" placeholder="поиск страны" autocomplete="off" />
           <button class="btn small" id="btn-servers-refresh">Обновить</button>
+          <button class="btn small" id="btn-vless-off" hidden>Вернуть AmneziaWG</button>
           <span class="hint" id="servers-info"></span>
         </div>
         <div id="servers-list" class="servers-grid">загрузка…</div>
@@ -417,7 +429,6 @@
 <script src="/static/app.js?v={{APP_VERSION}}"></script>
 </body>
 </html>
-
 
 
 
