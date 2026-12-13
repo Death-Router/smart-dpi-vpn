@@ -56,6 +56,14 @@ def test_status_groups_and_items():
     assert first["state_label"] == "работает"
     assert first["ok"] is True
     assert first["actions"] == ["start", "stop", "restart"]
+    # у всех служб верхней панели — «Старт/Стоп» и «Перезапуск»
+    by_unit = {
+        item["unit"]: item
+        for group in data["groups"]
+        for item in group["items"]
+    }
+    for unit in ("zapret2", "amneziawg", "vpn-smart.timer", "vless-client"):
+        assert by_unit[unit]["actions"] == ["start", "stop", "restart"]
 
 
 def test_status_failed_unit():
@@ -266,9 +274,9 @@ def test_action_rejects_bad_action():
 
 
 def test_action_rejects_disallowed_for_unit():
-    # таймеру разрешён только restart
+    # dnsmasq управляется только перезапуском
     with pytest.raises(ServicesError, match="недоступно"):
-        make().action("vpn-smart.timer", "stop")
+        make().action("dnsmasq", "stop")
 
 
 def test_action_success_and_state():
@@ -277,6 +285,15 @@ def test_action_success_and_state():
     assert data["ok"] is True
     assert data["action"] == "restart"
     assert data["state"] == "active"
+
+
+def test_action_allows_start_stop_for_smart_units():
+    # «Старт/Стоп» и «Перезапуск» доступны всем службам верхней панели
+    for unit in ("vpn-smart.timer", "vless-client"):
+        for action in ("start", "stop", "restart"):
+            data = make({("systemctl", "show"): show_output()}).action(unit, action)
+            assert data["ok"] is True
+            assert data["action"] == action
 
 
 def test_action_failure_reports_stderr():

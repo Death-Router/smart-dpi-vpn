@@ -36,14 +36,14 @@ UNITS: tuple[dict, ...] = (
         "label": "TSPU-детектор",
         "group": "Smart VPN",
         "desc": "таймер, цикл 30 с",
-        "actions": ("restart",),
+        "actions": ALLOWED_ACTIONS,
     },
     {
         "unit": "vless-client",
         "label": "VLESS",
         "group": "Smart VPN",
         "desc": "sing-box, TUN vless0",
-        "actions": ("restart",),
+        "actions": ALLOWED_ACTIONS,
     },
     {
         "unit": "dnsmasq",

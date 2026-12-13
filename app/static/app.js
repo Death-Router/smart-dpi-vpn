@@ -3905,16 +3905,26 @@
 
     row.append(badge, name, desc);
 
-    if (item.actions && item.actions.length) {
+    const actions = item.actions || [];
+    if (actions.includes("start") || actions.includes("stop")) {
       const acts = document.createElement("span");
       acts.className = "svc-actions";
-      for (const action of item.actions) {
-        const btn = document.createElement("button");
-        btn.className = "btn small " + (action === "start" ? "start" : action === "stop" ? "stop" : "restart");
-        btn.textContent = action === "start" ? "▶" : action === "stop" ? "■" : "⟳";
-        btn.title = action + " " + item.unit;
-        btn.addEventListener("click", () => serviceAction(item.unit, action));
-        acts.append(btn);
+      const running = item.state === "active";
+      const toggle = document.createElement("button");
+      toggle.className = "btn small " + (running ? "stop" : "start");
+      toggle.textContent = running ? "Стоп" : "Старт";
+      toggle.title = (running ? "остановить " : "запустить ") + item.unit;
+      toggle.addEventListener("click", () =>
+        serviceAction(item.unit, running ? "stop" : "start"));
+      acts.append(toggle);
+      if (actions.includes("restart")) {
+        const restart = document.createElement("button");
+        restart.className = "btn small restart";
+        restart.textContent = "⟳ Перезапуск";
+        restart.title = "перезапустить " + item.unit;
+        restart.addEventListener("click", () =>
+          serviceAction(item.unit, "restart"));
+        acts.append(restart);
       }
       row.append(acts);
     }
@@ -3923,7 +3933,16 @@
 
   async function serviceAction(unit, action) {
     if (action === "stop") {
-      const ok = await confirmDialog("Остановить " + unit + "?", {
+      let message = "Остановить " + unit + "?";
+      if (unit === "vless-client") {
+        message += "\n\nVLESS-транспорт оборвётся; вернуть — кнопкой «Старт» " +
+          "или выбором сервера в XRAY.";
+      } else if (unit === "amneziawg") {
+        message += "\n\nТуннель AmneziaWG и маршрут через awg0 перестанут работать.";
+      } else if (unit === "zapret2") {
+        message += "\n\nОбход DPI перестанет работать до запуска.";
+      }
+      const ok = await confirmDialog(message, {
         title: "Остановка службы",
         danger: true,
       });
