@@ -20,6 +20,7 @@ from app.countries import flag, ru_name
 TOOL = "/usr/local/sbin/vless-tool.py"
 SWITCH = "/usr/local/sbin/vless-switch.sh"
 OFF = "/usr/local/sbin/vless-off.sh"
+EXIT_GEO = "/usr/local/sbin/vless-exit-geo.sh"
 HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
 # пути С ХОСТА (для аргументов host-скриптов); self.*_path — через /host
 HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
@@ -90,9 +91,11 @@ class XrayManager:
             if not isinstance(entry, dict):
                 continue
             item = dict(entry)
-            code = str(item.get("country_code") or "").lower()
+            code = str(item.get("exit_country_code") or "").lower()
             if code:
-                item["country_name"] = ru_name(code, str(item.get("country") or ""))
+                item["country_name"] = ru_name(
+                    code, str(item.get("exit_country") or "")
+                )
                 item["flag"] = flag(code)
             result.append(item)
         return result
@@ -193,7 +196,6 @@ class XrayManager:
                     TOOL, "sub", source,
                     "--save-list", HOST_LIST,
                     "--save-url", HOST_URL,
-                    "--geo",
                 ],
                 timeout=120,
             )
@@ -330,3 +332,10 @@ class XrayManager:
 
     def off(self) -> dict:
         return self._run([OFF], timeout=180)
+
+    def detect_countries(self) -> dict:
+        """Определить страны выхода переключением по всем серверам (вручную)."""
+        if not self.url_path.is_file() or not self.list_path.is_file():
+            raise XrayError("сначала сохраните подписку")
+        result = self._run([EXIT_GEO], timeout=900)
+        return {**result, "servers": self.servers()}

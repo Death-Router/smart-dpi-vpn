@@ -334,23 +334,6 @@ def geo_lookup(host: str, cache: dict[str, dict | None]) -> dict | None:
     return None
 
 
-def enrich_geo(entries: list[dict], pause: float = 0.15) -> None:
-    """Дописать страну в записи подписки (поддерживаемые серверы)."""
-    cache: dict[str, dict | None] = {}
-    for entry in entries:
-        if not entry.get("supported"):
-            continue
-        host = str(entry.get("server") or "")
-        if not host:
-            continue
-        info = geo_lookup(host, cache)
-        if info:
-            entry["country_code"] = info["country_code"]
-            entry["country"] = info["country"]
-            entry["geo_ip"] = info["ip"]
-        time.sleep(pause)
-
-
 def load_outbound(source: str) -> dict:
     """Прочитать outbound из файла (JSON/outbound, xray-конфиг или vless://)."""
     text = _read_text(source)
@@ -434,8 +417,6 @@ def cmd_build(args) -> int:
 
 def cmd_sub(args) -> int:
     entries = load_subscription(args.source)
-    if getattr(args, "geo", False):
-        enrich_geo(entries)
     if args.save_list or args.save_url:
         if args.save_list:
             _write(
@@ -574,6 +555,46 @@ def cmd_ping(args) -> int:
     return 0
 
 
+def cmd_geo_ip(args) -> int:
+    info = geo_lookup(str(args.ip), {})
+    if not info:
+        raise ToolError("не удалось определить страну")
+    print(json.dumps(info, ensure_ascii=False))
+    return 0
+
+
+def cmd_exit_update(args) -> int:
+    """Слить результаты проверки выхода в subscription.json."""
+    try:
+        with open(args.list, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ToolError(f"не читается список: {exc}") from exc
+    entries = data.get("entries") or []
+    by_index = {str(entry.get("index")): entry for entry in entries}
+    updated = 0
+    try:
+        lines = open(args.results, encoding="utf-8").read().splitlines()
+    except OSError as exc:
+        raise ToolError(f"не читается результаты: {exc}") from exc
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        index, ip, code = parts[0].strip(), parts[1].strip(), parts[2].strip().lower()
+        name = parts[3].strip() if len(parts) > 3 else ""
+        entry = by_index.get(index)
+        if not entry or not code or len(code) != 2:
+            continue
+        entry["exit_ip"] = ip
+        entry["exit_country_code"] = code
+        entry["exit_country"] = name
+        updated += 1
+    _write(args.list, data)
+    print(f"обновлено стран выхода: {updated}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="sing-box конфиг для VLESS-транспорта")
     ap.add_argument("--state", default=DEFAULT_STATE, help="каталог состояния")
@@ -610,9 +631,16 @@ def main() -> int:
     p.add_argument("--meta", help="куда записать сведения о выбранном сервере")
     p.add_argument("--save-list", help="сохранить список серверов (JSON, без секретов)")
     p.add_argument("--save-url", help="сохранить URL подписки (600)")
-    p.add_argument("--geo", action="store_true",
-                   help="определить страны серверов по GeoIP")
     p.set_defaults(func=cmd_sub)
+
+    p = sub.add_parser("geo-ip", help="GeoIP одного адреса (страна выхода)")
+    p.add_argument("ip")
+    p.set_defaults(func=cmd_geo_ip)
+
+    p = sub.add_parser("exit-update", help="записать страны выхода в список серверов")
+    p.add_argument("list", help="subscription.json")
+    p.add_argument("results", help="TSV: index<TAB>ip<TAB>country_code<TAB>country")
+    p.set_defaults(func=cmd_exit_update)
 
     p = sub.add_parser("ping", help="TCP-пинг серверов подписки")
     p.add_argument("source", help="subscription.json или URL/файл подписки")

@@ -354,18 +354,42 @@ def test_geo_lookup_fallback_and_failure(monkeypatch):
     assert tool.geo_lookup("1.2.3.4", {}) is None
 
 
-def test_enrich_geo_updates_entries(monkeypatch):
-    entries = [
-        {"index": 0, "supported": True, "server": "1.1.1.1", "name": "A"},
-        {"index": 1, "supported": False, "name": "bad"},
-    ]
+def test_exit_update_merges_countries(tmp_path):
+    data = {
+        "entries": [
+            {"index": 3, "name": "LTE#4", "supported": True},
+            {"index": 4, "name": "bad", "supported": False},
+        ]
+    }
+    list_path = tmp_path / "subscription.json"
+    list_path.write_text(json.dumps(data), encoding="utf-8")
+    results_path = tmp_path / "results.tsv"
+    results_path.write_text(
+        "3\t194.187.166.7\tDE\tGermany\n4\t\t\t\n", encoding="utf-8"
+    )
 
-    def fake_json(url):
-        return {"country_code": "DE", "country": "Germany"}
+    class Args:
+        list = str(list_path)
+        results = str(results_path)
 
-    monkeypatch.setattr(tool, "_get_json", fake_json)
-    tool.enrich_geo(entries, pause=0)
-    assert entries[0]["country_code"] == "de"
-    assert entries[0]["country"] == "Germany"
-    assert entries[0]["geo_ip"] == "1.1.1.1"
-    assert "country_code" not in entries[1]
+    assert tool.cmd_exit_update(Args()) == 0
+    saved = json.loads(list_path.read_text(encoding="utf-8"))
+    entry = saved["entries"][0]
+    assert entry["exit_ip"] == "194.187.166.7"
+    assert entry["exit_country_code"] == "de"
+    assert entry["exit_country"] == "Germany"
+    assert "exit_country_code" not in saved["entries"][1]
+
+
+def test_geo_ip_command(monkeypatch, capsys):
+    monkeypatch.setattr(
+        tool, "geo_lookup",
+        lambda ip, cache: {"ip": ip, "country_code": "fi", "country": "Finland"},
+    )
+
+    class Args:
+        ip = "45.66.162.201"
+
+    assert tool.cmd_geo_ip(Args()) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["country_code"] == "fi"

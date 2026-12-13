@@ -772,6 +772,14 @@ def xray_off() -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/api/xray/geo")
+def xray_geo() -> dict:
+    try:
+        return xray.detect_countries()
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/awg/versions")
 def awg_versions() -> dict:
     return installed_versions(control)

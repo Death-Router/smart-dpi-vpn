@@ -73,6 +73,12 @@ def test_import_rejects_bad_link(client):
     assert response.status_code == 400
 
 
+def test_geo_requires_subscription(client):
+    response = client.post("/api/xray/geo", headers=auth_header())
+    assert response.status_code == 400
+    assert "подписк" in response.json()["detail"]
+
+
 def test_endpoints_delegate_to_manager(client, monkeypatch):
     class FakeManager:
         def save_subscription(self, url):
@@ -89,6 +95,9 @@ def test_endpoints_delegate_to_manager(client, monkeypatch):
 
         def off(self):
             return {"ok": True, "message": "awg"}
+
+        def detect_countries(self):
+            return {"ok": True, "message": "страны определены", "servers": []}
 
     monkeypatch.setattr(main, "xray", FakeManager())
     response = client.post(
@@ -118,6 +127,10 @@ def test_endpoints_delegate_to_manager(client, monkeypatch):
 
     response = client.post("/api/xray/off", headers=auth_header())
     assert response.status_code == 200
+
+    response = client.post("/api/xray/geo", headers=auth_header())
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
 
 
 def test_servers_connect_switches_back_to_awg(client, monkeypatch):

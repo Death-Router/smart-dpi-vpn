@@ -8,7 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from app.xray import HOST_LIST, HOST_URL, OFF, SWITCH, TOOL, XrayError, XrayManager
+from app.xray import (
+    EXIT_GEO,
+    HOST_LIST,
+    HOST_URL,
+    OFF,
+    SWITCH,
+    TOOL,
+    XrayError,
+    XrayManager,
+)
 
 
 class FakeControl:
@@ -94,14 +103,18 @@ def test_servers_get_country_name_and_flag(tmp_path):
     path = tmp_path / "var/lib/amnezia/vless/subscription.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["entries"][0].update(
-        {"country_code": "fr", "country": "France", "geo_ip": "185.230.142.39"}
+        {
+            "exit_country_code": "de",
+            "exit_country": "Germany",
+            "exit_ip": "194.187.166.7",
+        }
     )
     path.write_text(json.dumps(data), encoding="utf-8")
     mgr = make_manager(tmp_path, FakeControl())
     servers = mgr.servers()
-    assert servers[0]["country_name"] == "Франция"
-    assert servers[0]["flag"] == "🇫🇷"
-    assert servers[0]["country"] == "France"
+    assert servers[0]["country_name"] == "Германия"
+    assert servers[0]["flag"] == "🇩🇪"
+    assert servers[0]["exit_country"] == "Germany"
     # запись без страны остаётся как была
     assert "country_name" not in servers[1]
 
@@ -135,7 +148,6 @@ def test_save_subscription_runs_tool_and_cleans_temp(tmp_path):
     assert args[1] == "sub"
     assert args[2].endswith("xray-sub.url.tmp")  # URL передан файлом, не argv
     assert HOST_LIST in args and HOST_URL in args
-    assert "--geo" in args
     assert not mgr.tmp_url.exists(), "временный файл с URL должен удаляться"
 
 
@@ -201,6 +213,24 @@ def test_off_runs_script(tmp_path):
     with pytest.raises(XrayError, match="amneziawg"):
         mgr.off()
     assert control.calls == [("bash", [OFF])]
+
+
+def test_detect_countries_requires_subscription(tmp_path):
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError, match="подписк"):
+        mgr.detect_countries()
+    assert control.calls == []
+
+
+def test_detect_countries_runs_host_script(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl(result=(0, "готово: возвращён vless DE#1\n", ""))
+    mgr = make_manager(tmp_path, control)
+    result = mgr.detect_countries()
+    assert result["ok"] is True
+    assert control.calls == [("bash", [EXIT_GEO])]
+    assert "servers" in result
 
 
 def test_refresh_pings_parses_host_json(tmp_path):

@@ -4637,6 +4637,8 @@
       renderXray();
       const refreshBtn = $("btn-xray-refresh");
       if (refreshBtn) refreshBtn.disabled = !xrayData.configured;
+      const geoBtn = $("btn-xray-geo");
+      if (geoBtn) geoBtn.disabled = !xrayData.configured || xrayBusy;
       const activeEl = $("xray-active");
       if (activeEl) {
         activeEl.textContent = "активный сервер: " + (xrayData.active_name || "—");
@@ -4738,6 +4740,33 @@
     }
   }
 
+  async function detectXrayCountries() {
+    if (xrayBusy) return;
+    const confirmed = await confirmDialog(
+      "Определить страны выхода? Панель по очереди переключится на каждый " +
+      "сервер подписки и проверит внешний IP. Это займёт 1–3 минуты, " +
+      "интернет будет коротко прерываться. В конце вернётся прежний сервер.",
+      { okLabel: "Определить" }
+    );
+    if (!confirmed) return;
+    xrayBusy = true;
+    xrayInfo("определяю страны выхода… 1–3 мин, не закрывай страницу");
+    const geoBtn = $("btn-xray-geo");
+    if (geoBtn) geoBtn.disabled = true;
+    try {
+      await api("/api/xray/geo", { method: "POST" });
+      await loadXray(true);
+      showToast("XRAY: страны определены", "ok");
+      log("XRAY: страны выхода определены", "ok");
+    } catch (error) {
+      xrayInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+    } finally {
+      xrayBusy = false;
+      if (geoBtn) geoBtn.disabled = false;
+    }
+  }
+
   async function xrayOff() {
     if (xrayBusy) return;
     xrayBusy = true;
@@ -4809,6 +4838,7 @@
   });
   $("btn-xray-save").addEventListener("click", saveXraySub);
   $("btn-xray-refresh").addEventListener("click", refreshXrayList);
+  $("btn-xray-geo").addEventListener("click", detectXrayCountries);
   $("btn-xray-off").addEventListener("click", xrayOff);
   $("btn-xray-import").addEventListener("click", importXrayLink);
   $("xray-sub-url").addEventListener("keydown", (event) => {
