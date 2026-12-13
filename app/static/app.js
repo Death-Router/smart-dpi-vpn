@@ -3716,6 +3716,26 @@
   let splitSelectOpen = false;
   let servicesGroupsSig = "";
   let pendingServicesData = null;
+  // Сколько хостов маршрутизируется в VPN (из /api/split/status), для панели.
+  let splitVpnHosts = null;
+
+  function vpnHostsText() {
+    if (splitVpnHosts === null) return "—";
+    const n = splitVpnHosts;
+    const word = n % 10 === 1 && n % 100 !== 11
+      ? "хост"
+      : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20))
+        ? "хоста"
+        : "хостов";
+    return n + " " + word;
+  }
+
+  function updateVpnHostsCell() {
+    const cell = document.getElementById("svc-vpn-hosts");
+    if (!cell) return;
+    const value = cell.querySelector(".svc-info-value");
+    if (value) value.textContent = vpnHostsText();
+  }
 
   async function loadServices() {
     try {
@@ -3861,6 +3881,13 @@
         metaCell.append(meta);
       }
       place(metaCell, 2, 2);
+
+      const hostsCell = makeInfoCell(
+        "хостов через VPN", vpnHostsText(),
+        "хосты, которые TSPU-детектор маршрутизирует в туннель"
+      );
+      hostsCell.id = "svc-vpn-hosts";
+      place(hostsCell, 2, 3);
 
       place(vlessInfoCell(data.vless || {}), 2, 4);
       box.append(grid);
@@ -4080,6 +4107,8 @@
     setText("split-active-country", t.active_name || t.active || "—");
 
     const tspu = data.tspu;
+    splitVpnHosts = (tspu.routed || []).length;
+    updateVpnHostsCell();
     const list = $("split-tspu-list");
     list.innerHTML = "";
     $("split-tspu-count").textContent =
