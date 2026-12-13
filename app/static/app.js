@@ -3749,7 +3749,7 @@
     });
   }
 
-  function makeInfoCell(label, value, hint) {
+  function makeInfoCell(label, value, title) {
     const cell = document.createElement("div");
     cell.className = "svc-info";
     if (label) {
@@ -3761,13 +3761,8 @@
     const main = document.createElement("div");
     main.className = "svc-info-value";
     main.textContent = value || "—";
+    main.title = title || value || "";
     cell.append(main);
-    if (hint) {
-      const sub = document.createElement("div");
-      sub.className = "svc-info-hint";
-      sub.textContent = hint;
-      cell.append(sub);
-    }
     return cell;
   }
 
@@ -3792,6 +3787,7 @@
     } else {
       value.textContent = "не используется (транспорт AmneziaWG)";
     }
+    value.title = value.textContent;
     cell.append(value);
     const sub = document.createElement("div");
     sub.className = "svc-info-hint";
@@ -3810,6 +3806,7 @@
       }
     }
     sub.textContent = bits.join(" · ");
+    sub.title = sub.textContent;
     cell.append(sub);
     return cell;
   }
