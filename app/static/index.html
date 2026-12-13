@@ -19,7 +19,10 @@
     <div class="brand">
       <img class="logo" src="/static/favicon.svg" alt="smart-dpi-vpn" width="46" height="46" />
       <div>
-        <h1>smart-dpi-vpn control</h1>
+        <div class="brand-title-row">
+          <h1>smart-dpi-vpn control</h1>
+          <button class="btn small" id="btn-upgrades" title="Обновления всех компонентов проекта">⬆ Обновления…</button>
+        </div>
         <p class="subtitle">
           <span id="web-version">smart-dpi-vpn —</span>
           <span class="sep">·</span>
@@ -31,28 +34,7 @@
         </p>
       </div>
     </div>
-
-    <div class="header-tools" id="update-controls">
-      <div class="header-tools-row">
-        <button class="btn small" id="btn-upgrades" title="Обновления всех компонентов проекта">⬆ Обновления…</button>
-        <button class="btn small" id="btn-update-check">Проверить обновления</button>
-        <button class="btn small restart" id="btn-update" hidden>Обновить</button>
-        <button class="btn small" id="btn-reinstall" hidden>Переустановить</button>
-      </div>
-      <div class="hint update-info" id="update-info"></div>
-    </div>
   </header>
-
-  <div id="update-holder" hidden></div>
-  <div id="awg-holder" hidden>
-    <div class="awg-status-row" id="awg-status-row">
-      <b class="awg-status-title">AmneziaWG</b>
-      <button class="btn small" id="btn-awg-check">Проверить обновления</button>
-      <button class="btn small restart" id="btn-awg-update" hidden>Обновить</button>
-      <span class="hint" id="awg-info"></span>
-      <pre class="awg-log" id="awg-log" hidden></pre>
-    </div>
-  </div>
 
   <section class="services" id="services-panel">
     <div class="services-head">

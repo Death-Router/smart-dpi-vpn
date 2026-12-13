@@ -293,33 +293,6 @@
     return data;
   }
 
-  async function waitForUpdate() {
-    const deadline = Date.now() + 15 * 60 * 1000;
-    let consecutiveErrors = 0;
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      let state;
-      try {
-        state = await api("/api/update/status");
-        consecutiveErrors = 0;
-      } catch (error) {
-        if (error.status === 401) throw error;
-        consecutiveErrors += 1;
-        if (consecutiveErrors >= 8) throw error;
-        showUpdateInfo("ожидание ответа сервера… (" + consecutiveErrors + "/8)");
-        continue;
-      }
-      if (state.running) {
-        const last = (state.log || []).slice(-1)[0];
-        if (last) showUpdateInfo(last);
-        continue;
-      }
-      if (state.error) throw new Error(state.error);
-      return state.result || {};
-    }
-    throw new Error("обновление не завершилось за 15 минут; смотрите журнал");
-  }
-
   let offline = false;
   let authFailed = false;
   let refreshInFlight = false;
@@ -3563,21 +3536,6 @@
     if (event.target === $("backup-view")) closeBackupModal();
   });
 
-  // --- версия и обновление ---------------------------------------------
-
-  let updateCheck = null;
-
-  function setUpdateBusy(busy) {
-    for (const id of ["btn-update-check", "btn-update", "btn-reinstall"]) {
-      const button = $(id);
-      if (button) button.disabled = busy;
-    }
-  }
-
-  function showUpdateInfo(text) {
-    $("update-info").textContent = text || "";
-  }
-
   async function loadVersion() {
     try {
       const data = await api("/api/version");
@@ -3605,125 +3563,6 @@
       $("web-version").textContent = "—";
     }
   }
-
-  $("btn-update-check").addEventListener("click", async () => {
-    setUpdateBusy(true);
-    $("btn-update").hidden = true;
-    $("btn-reinstall").hidden = true;
-    showUpdateInfo("проверка GitHub…");
-    try {
-      const data = await api("/api/update/check");
-      updateCheck = data;
-      $("update-info").title = data.url || "";
-      if (data.update_available) {
-        const parts = [
-          "Доступно обновление: " + data.latest +
-            " (сейчас " + data.current + ")",
-        ];
-        if (data.published_at) {
-          parts.push("опубликовано " + data.published_at.slice(0, 10));
-        }
-        if (data.asset_size) parts.push(formatListSize(data.asset_size));
-        if (data.sha256) parts.push("sha256 " + data.sha256.slice(0, 12) + "…");
-        showUpdateInfo(parts.join(" · "));
-        $("btn-update").hidden = false;
-        $("btn-update").textContent = "Обновить до " + data.latest;
-      } else {
-        showUpdateInfo(
-          "Установлена последняя версия: " +
-            (data.current || data.latest) +
-            ". Обновление не требуется."
-        );
-        $("btn-reinstall").hidden = false;
-        $("btn-reinstall").textContent = "Переустановить " + data.latest;
-      }
-    } catch (error) {
-      showUpdateInfo("ошибка: " + error.message);
-      log("Проверка обновлений: " + error.message, "err");
-    } finally {
-      setUpdateBusy(false);
-    }
-  });
-
-  async function runUpdate(force) {
-    if (!updateCheck) return;
-    const target = updateCheck.latest;
-    const action = force ? "переустановить" : "обновить";
-    const answer = await promptDialog(
-      "Введите UPDATE, чтобы " +
-        action +
-        " zapret2 до " +
-        target +
-        ".\n\n" +
-        "Будет создан бэкап /opt/zapret2, сервис остановится на несколько секунд. " +
-        "Конфиг, списки и custom-скрипты сохранятся.",
-      {
-        title: force ? "Переустановка zapret2" : "Обновление zapret2",
-        expected: "UPDATE",
-        placeholder: "UPDATE",
-        okLabel: "Запустить",
-      }
-    );
-    if (answer !== "UPDATE") {
-      showUpdateInfo("обновление отменено");
-      return;
-    }
-
-    setUpdateBusy(true);
-    $("btn-update").hidden = true;
-    $("btn-reinstall").hidden = true;
-    showUpdateInfo(
-      (force ? "Переустановка " : "Обновление до ") +
-        target +
-        "… это может занять до минуты"
-    );
-    log(
-      (force ? "Переустановка " : "Обновление ") + target + "…",
-      "info"
-    );
-    try {
-      await api("/api/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tag: target, force, confirm: "UPDATE" }),
-      });
-      const data = await waitForUpdate();
-      const bits = [
-        "Готово: " + (data.from || "?") + " → " + data.to,
-        "бэкап: " + (data.backup || "—"),
-      ];
-      if (data.duration != null) bits.push(data.duration + " с");
-      if (data.validation && data.validation.dry_run) {
-        const dry = data.validation.dry_run.ok ? "ok" : "—";
-        const lua =
-          data.validation.lua && data.validation.lua.ok ? "ok" : "—";
-        bits.push("dry-run: " + dry + ", lua: " + lua);
-      }
-      if (data.units_updated && data.units_updated.length) {
-        bits.push("units: " + data.units_updated.join(", "));
-      }
-      showUpdateInfo(bits.join(" · "));
-      log(
-        "Обновление: " + (data.from || "?") + " → " + data.to,
-        "ok"
-      );
-      if (data.backup) log("Бэкап: " + data.backup, "info");
-      if (data.log && data.log.length) {
-        log(data.log.slice(-3).join(" | "), "info");
-      }
-      updateCheck = null;
-      await loadVersion();
-      await refresh();
-    } catch (error) {
-      showUpdateInfo("ошибка: " + error.message);
-      log("Обновление: " + error.message, "err");
-    } finally {
-      setUpdateBusy(false);
-    }
-  }
-
-  $("btn-update").addEventListener("click", () => runUpdate(false));
-  $("btn-reinstall").addEventListener("click", () => runUpdate(true));
 
   // --- смена пароля ----------------------------------------------------
 
@@ -3862,40 +3701,9 @@
     $("log").innerHTML = '<div class="log-empty">пока пусто</div>';
   });
 
-  async function resumeUpdateIfNeeded() {
-    try {
-      const state = await api("/api/update/status");
-      if (state.running) {
-        setUpdateBusy(true);
-        showUpdateInfo("обновление выполняется…");
-        try {
-          const result = await waitForUpdate();
-          await loadVersion();
-          await refresh();
-          showUpdateInfo(
-            "Обновлено до " + (result.to || "новой версии")
-          );
-          showToast("Обновление zapret2 завершено", "ok");
-        } catch (error) {
-          showUpdateInfo("ошибка: " + error.message);
-          log("Обновление: " + error.message, "err");
-        } finally {
-          setUpdateBusy(false);
-        }
-      } else if (state.interrupted) {
-        showUpdateInfo(
-          "Предыдущее обновление прервалось — проверьте маркер lock"
-        );
-      }
-    } catch (error) {
-      // Игнорируем на старте (например, до авторизации).
-    }
-  }
-
   applyButtons(null);
   refresh();
   loadVersion();
-  resumeUpdateIfNeeded();
   setInterval(refresh, 3000);
 
     // --- Панель статуса служб ----------------------------------------------
@@ -3944,14 +3752,8 @@
       pendingServicesData = data;
     } else {
       servicesGroupsSig = sig;
-      // Кнопки обновления переживают перерисовку в скрытом «якоре».
-      const holder = $("update-holder");
-      if (holder && $("update-controls")) holder.append($("update-controls"));
       const metaHolder = $("split-meta-holder");
       if (metaHolder && meta) metaHolder.append(meta);
-      const awgHolder = $("awg-holder");
-      const awgRow = $("awg-status-row");
-      if (awgHolder && awgRow) awgHolder.append(awgRow);
       box.textContent = "";
       for (const group of data.groups) {
         const g = document.createElement("div");
@@ -3965,20 +3767,6 @@
         box.append(g);
       }
 
-      // Кнопки обновления zapret2 — отдельной строкой под статусом zapret2.
-      const zapretRow = document.getElementById("svc-zapret2");
-      const updateControls = $("update-controls");
-      if (zapretRow && updateControls) {
-        let host = document.getElementById("svc-update-row");
-        if (!host) {
-          host = document.createElement("div");
-          host.id = "svc-update-row";
-          host.className = "svc-update-row";
-        }
-        host.append(updateControls);
-        zapretRow.after(host);
-      }
-
       // Блок «Страна / Качество / Endpoint / Трафик» — в колонку Smart VPN.
       if (meta) {
         const smartGroup = [...box.querySelectorAll(".svc-group")].find(
@@ -3987,10 +3775,6 @@
         if (smartGroup) {
           meta.hidden = false;
           smartGroup.append(meta);
-          if (awgRow) {
-            const h = smartGroup.querySelector("h3");
-            if (h) h.after(awgRow); else smartGroup.prepend(awgRow);
-          }
         }
       }
     }
@@ -4877,14 +4661,7 @@
     updateXrayTimer();
   };
 
-  // --- AmneziaWG: версии и обновление ------------------------------------
-
-  let awgCheck = null;
-
-  function awgShowInfo(text) {
-    const el = $("awg-info");
-    if (el) el.textContent = text || "";
-  }
+  // --- версии движков (zapret2/AWG/VLESS) в шапке ------------------------
 
   async function loadAwgVersions() {
     try {
@@ -4920,128 +4697,6 @@
       el.title = error.message;
     }
   }
-
-  function setAwgBusy(busy) {
-    for (const id of ["btn-awg-check", "btn-awg-update"]) {
-      const button = $(id);
-      if (button) button.disabled = busy;
-    }
-  }
-
-  $("btn-awg-check").addEventListener("click", async () => {
-    setAwgBusy(true);
-    $("btn-awg-update").hidden = true;
-    awgShowInfo("проверка GitHub…");
-    try {
-      const data = await api("/api/awg/update/check");
-      awgCheck = data;
-      await loadAwgVersions();
-      const tools = data.tools || {};
-      const go = data.go || {};
-      const parts = [];
-      if (tools.update_available) {
-        parts.push("awg " + (tools.installed || "—") + " → " + tools.latest);
-      }
-      if (go.update_available) {
-        parts.push("amneziawg-go " + (go.installed || "—") + " → " + go.latest);
-      }
-      if (parts.length) {
-        awgShowInfo("Доступно обновление: " + parts.join(" · "));
-        $("btn-awg-update").hidden = false;
-      } else {
-        awgShowInfo(
-          "Установлены последние версии: awg " +
-            (tools.installed || tools.latest || "—") +
-            ", amneziawg-go " +
-            (go.installed || go.latest || "—")
-        );
-      }
-      if (!data.script) {
-        awgShowInfo(
-          (parts.length ? "Доступно обновление, но " : "") +
-            "на хосте нет /usr/local/sbin/awg-update.sh — установка из панели недоступна"
-        );
-      }
-    } catch (error) {
-      awgShowInfo("ошибка: " + error.message);
-      log("Проверка обновлений AmneziaWG: " + error.message, "err");
-    } finally {
-      setAwgBusy(false);
-    }
-  });
-
-  async function waitForAwgUpdate() {
-    const deadline = Date.now() + 20 * 60 * 1000;
-    const box = $("awg-log");
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      const state = await api("/api/awg/update/status");
-      if (state.log) {
-        box.textContent = state.log;
-        box.scrollTop = box.scrollHeight;
-      }
-      if (state.running) continue;
-      if (state.error) throw new Error(state.error);
-      const tags = state.tags || {};
-      const bits = [];
-      if (tags.tools) bits.push("awg " + tags.tools);
-      if (tags.go) bits.push("amneziawg-go " + tags.go);
-      awgShowInfo("Готово: " + (bits.join(" · ") || "обновлено") + " · сервис перезапущен");
-      return;
-    }
-    throw new Error("обновление не завершилось за 20 минут; смотрите журнал");
-  }
-
-  $("btn-awg-update").addEventListener("click", async () => {
-    if (!awgCheck) return;
-    const tools = awgCheck.tools || {};
-    const go = awgCheck.go || {};
-    const targets = [];
-    if (tools.update_available) targets.push("awg " + tools.latest);
-    if (go.update_available) targets.push("amneziawg-go " + go.latest);
-    const answer = await promptDialog(
-      "Введите UPDATE, чтобы обновить " +
-        targets.join(" и ") +
-        ".\n\nСервис amneziawg перезапустится на несколько секунд; amneziawg-go собирается из исходников (первый раз — несколько минут). При неудаче бинарники откатятся.",
-      {
-        title: "Обновление AmneziaWG",
-        expected: "UPDATE",
-        placeholder: "UPDATE",
-        okLabel: "Запустить",
-      }
-    );
-    if (answer !== "UPDATE") {
-      awgShowInfo("обновление отменено");
-      return;
-    }
-    setAwgBusy(true);
-    $("btn-awg-update").hidden = true;
-    awgShowInfo("обновление… это может занять несколько минут");
-    $("awg-log").hidden = false;
-    $("awg-log").textContent = "";
-    log("Обновление AmneziaWG: " + targets.join(", ") + "…", "info");
-    try {
-      await api("/api/awg/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tools_tag: tools.update_available ? tools.latest : null,
-          go_tag: go.update_available ? go.latest : null,
-          tools_sha: tools.update_available ? tools.sha256 : null,
-          confirm: "UPDATE",
-        }),
-      });
-      await waitForAwgUpdate();
-      log("AmneziaWG обновлён", "ok");
-      awgCheck = null;
-      await loadAwgVersions();
-    } catch (error) {
-      awgShowInfo("ошибка: " + error.message);
-      log("Обновление AmneziaWG: " + error.message, "err");
-    } finally {
-      setAwgBusy(false);
-    }
-  });
 
 // --- Amnezia Premium: ключ и слоты -------------------------------------
 

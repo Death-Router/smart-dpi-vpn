@@ -57,8 +57,11 @@ def test_innerhtml_is_only_assigned_constants():
         assert value in ('""', "''") or re.fullmatch(r"'[^'$+`]*'", value), value
 
 
-@pytest.mark.parametrize("name", ["waitForUpdate", "runUpdate"])
+@pytest.mark.parametrize(
+    "name", ["checkUpgrades", "applyUpgrades", "loadUpgradesStatus"]
+)
 def test_update_flow_functions_exist(name):
+    """Обновления всех компонентов — через единую модалку (upgrades)."""
     assert re.search(rf"async function {name}\(", APP_JS.read_text(encoding="utf-8"))
 
 

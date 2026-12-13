@@ -1280,6 +1280,12 @@
   .awg-status-row .btn.small { padding: 3px 8px; font-size: 11px; }
   .awg-status-row .awg-log { flex-basis: 100%; max-height: 160px; overflow: auto; }
 
+  /* Название проекта и кнопка обновлений — в одной строке */
+  .brand-title-row {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .brand-title-row h1 { margin: 0; }
+
   /* Модалка единого центра обновлений */
   #upgrades-overlay { z-index: 85; }
   .upgrades-card { max-width: 720px; }
