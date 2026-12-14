@@ -150,7 +150,7 @@
     для тех адресов, где дурить бесполезно. Поэтому в туннель уходит меньшая часть трафика,
     а остальное идёт напрямую с реальным IP и полной скоростью.</p>
   </div>
-  <div class="foot"><span>2 / 17</span><span>модель угроз</span></div>
+  <div class="foot"><span>2 / 18</span><span>модель угроз</span></div>
 </section>
 
 <!-- 3 -->
@@ -208,7 +208,7 @@
     <span><i class="dot" style="background:var(--violet)"></i>фиолетовый — только недоступное напрямую</span>
     <span><i class="dot" style="background:var(--amber)"></i>DNS-запросы идут отдельной защищённой дорогой</span>
   </div>
-  <div class="foot"><span>3 / 17</span><span>топология</span></div>
+  <div class="foot"><span>3 / 18</span><span>топология</span></div>
 </section>
 
 <!-- 4 -->
@@ -249,7 +249,7 @@
       падение туннеля откатывает маршруты, падение ДПИ-дурения не ломает VPN.</p>
     </div>
   </div>
-  <div class="foot"><span>4 / 17</span><span>компоненты</span></div>
+  <div class="foot"><span>4 / 18</span><span>компоненты</span></div>
 </section>
 
 <!-- 5 -->
@@ -286,7 +286,7 @@
     <text x="666" y="238" fill="#3fb950" font-size="12" font-weight="600">нет</text>
 
     <rect x="722" y="52" width="272" height="84" rx="10" fill="#1c1440" stroke="#7c3aed"/>
-    <text x="858" y="78" text-anchor="middle" fill="#c4b5fd" font-size="13" font-weight="700">table 100 → default dev awg0</text>
+    <text x="858" y="78" text-anchor="middle" fill="#c4b5fd" font-size="13" font-weight="700">table 100 → awg0 | vless0</text>
     <text x="858" y="100" text-anchor="middle" fill="#e6edf3" font-size="11.5" class="mono">MASQUERADE 192.168.1.0/24</text>
     <text x="858" y="120" text-anchor="middle" fill="#93a4b8" font-size="11.5">endpoint /32 — напрямую, мимо петли</text>
 
@@ -308,10 +308,103 @@
   </svg>
   <p style="margin-top:2px">Решение принимается <b>на каждый пакет</b>, без переключения всей сети. Маркировка ставится
   до маршрутизации, поэтому LAN-трафик уходит в нужную таблицу, а не «куда получилось».</p>
-  <div class="foot"><span>5 / 17</span><span>nftables · ip rule · table 100</span></div>
+  <div class="foot"><span>5 / 18</span><span>nftables · ip rule · table 100</span></div>
 </section>
 
 <!-- 6 -->
+<section class="slide">
+  <div class="kicker">Маршрутизация по трафику</div>
+  <h2>Как трафик переключается между путями</h2>
+  <svg viewBox="0 0 1180 420" style="width:100%;flex:1;margin-top:4px">
+    <defs>
+      <marker id="a6b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#58a6ff"/></marker>
+      <marker id="a6v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a78bfa"/></marker>
+      <marker id="a6g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3fb950"/></marker>
+      <marker id="a6d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#93a4b8"/></marker>
+    </defs>
+
+    <rect x="8" y="54" width="124" height="72" rx="10" fill="#111c2b" stroke="#1f2f44"/>
+    <text x="70" y="82" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="600">LAN-клиенты</text>
+    <text x="70" y="102" text-anchor="middle" fill="#93a4b8" font-size="10.5">192.168.0.0/24</text>
+
+    <line x1="132" y1="90" x2="172" y2="90" stroke="#58a6ff" stroke-width="2.5" marker-end="url(#a6b)"/>
+
+    <rect x="176" y="36" width="222" height="108" rx="10" fill="#0e2438" stroke="#58a6ff" stroke-width="1.4"/>
+    <text x="287" y="62" text-anchor="middle" fill="#93c5fd" font-size="13" font-weight="700">nftables · awg_split</text>
+    <text x="287" y="84" text-anchor="middle" fill="#93a4b8" font-size="10.5">prerouting: dstnat-5</text>
+    <text x="287" y="103" text-anchor="middle" fill="#e6edf3" font-size="11" class="mono">dst ∈ tg_always | dst_vpn ?</text>
+    <text x="287" y="123" text-anchor="middle" fill="#93c5fd" font-size="11" class="mono">→ mark |= 0x100</text>
+
+    <line x1="398" y1="64" x2="434" y2="64" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a6v)"/>
+    <text x="432" y="54" text-anchor="end" fill="#c4b5fd" font-size="10.5" font-weight="600">метка</text>
+    <rect x="438" y="24" width="270" height="82" rx="10" fill="#1c1440" stroke="#7c3aed"/>
+    <text x="573" y="46" text-anchor="middle" fill="#c4b5fd" font-size="12" font-weight="700">ip rule pref 100 · fwmark 0x100</text>
+    <text x="573" y="68" text-anchor="middle" fill="#e6edf3" font-size="11" class="mono">table 100 → awg0 | vless0</text>
+    <text x="573" y="90" text-anchor="middle" fill="#93a4b8" font-size="10.5">endpoint /32 → WAN, мимо туннеля</text>
+
+    <line x1="708" y1="64" x2="742" y2="64" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a6v)"/>
+    <rect x="744" y="24" width="160" height="82" rx="10" fill="#1c1440" stroke="#7c3aed"/>
+    <text x="824" y="50" text-anchor="middle" fill="#c4b5fd" font-size="11.5" font-weight="700">Amnezia Premium</text>
+    <text x="824" y="70" text-anchor="middle" fill="#c4b5fd" font-size="11.5" font-weight="700">или XRAY VLESS</text>
+    <text x="824" y="90" text-anchor="middle" fill="#93a4b8" font-size="10">выход за границей TSPU</text>
+    <line x1="904" y1="64" x2="1002" y2="64" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a6v)"/>
+
+    <line x1="398" y1="120" x2="434" y2="120" stroke="#3fb950" stroke-width="2.5" marker-end="url(#a6g)"/>
+    <text x="432" y="140" text-anchor="end" fill="#86efac" font-size="10.5" font-weight="600">без метки</text>
+    <rect x="438" y="112" width="270" height="72" rx="10" fill="#0e2a1a" stroke="#16a34a"/>
+    <text x="573" y="136" text-anchor="middle" fill="#86efac" font-size="12.5" font-weight="700">main table → enp2s0</text>
+    <text x="573" y="156" text-anchor="middle" fill="#e6edf3" font-size="10.5" class="mono">первые пакеты → NFQUEUE: zapret2</text>
+    <text x="573" y="174" text-anchor="middle" fill="#93a4b8" font-size="10.5">дурим DPI (fake / split / disorder)</text>
+
+    <line x1="708" y1="148" x2="742" y2="148" stroke="#3fb950" stroke-width="2.5" marker-end="url(#a6g)"/>
+    <rect x="744" y="112" width="160" height="72" rx="10" fill="#0e2a1a" stroke="#16a34a"/>
+    <text x="824" y="136" text-anchor="middle" fill="#86efac" font-size="12" font-weight="700">WAN · реальный IP</text>
+    <text x="824" y="156" text-anchor="middle" fill="#93a4b8" font-size="10.5">без туннеля</text>
+    <path d="M 904 148 L 1000 122" stroke="#3fb950" stroke-width="2.5" marker-end="url(#a6g)"/>
+
+    <rect x="1004" y="38" width="162" height="92" rx="10" fill="#111c2b" stroke="#1f2f44"/>
+    <text x="1085" y="80" text-anchor="middle" fill="#e6edf3" font-size="14" font-weight="600">Интернет</text>
+    <text x="1085" y="100" text-anchor="middle" fill="#93a4b8" font-size="10.5">один и тот же сайт</text>
+
+    <path d="M 262 202 L 352 148" stroke="#93a4b8" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#a6d)"/>
+    <text x="272" y="186" fill="#93a4b8" font-size="10.5">правит dst_vpn</text>
+
+    <rect x="8" y="204" width="300" height="198" rx="12" fill="#111c2b" stroke="#58a6ff"/>
+    <text x="158" y="230" text-anchor="middle" fill="#93c5fd" font-size="13" font-weight="700">TSPU-детектор · 30 с</text>
+    <text x="24" y="254" fill="#e6edf3" font-size="11" class="mono">1 · conntrack: SYN_SENT / UNREPLIED</text>
+    <text x="24" y="276" fill="#e6edf3" font-size="11" class="mono">2 · dnsmasq → IP ↔ домен (15 мин)</text>
+    <text x="24" y="298" fill="#e6edf3" font-size="11" class="mono">3 · проба напрямую (WAN) и через VPN</text>
+    <text x="24" y="322" fill="#c4b5fd" font-size="11">2 провала → IP в dst_vpn (в туннель)</text>
+    <text x="24" y="344" fill="#86efac" font-size="11">3 успеха напрямую → убрать из dst_vpn</text>
+    <text x="24" y="366" fill="#fca5a5" font-size="11">down оба пути → «безнадёжные» 24 ч</text>
+    <text x="24" y="388" fill="#61748c" font-size="10.5">гистерезис 2 / 3 · TTL 6 ч / 1 ч / 24 ч</text>
+
+    <rect x="420" y="204" width="746" height="198" rx="12" fill="#0d1622" stroke="#1f2f44"/>
+    <text x="440" y="230" fill="#93c5fd" font-size="13" font-weight="700">Переключение транспорта в table 100 (автоматически)</text>
+    <rect x="440" y="244" width="190" height="58" rx="10" fill="#1c1440" stroke="#7c3aed"/>
+    <text x="535" y="268" text-anchor="middle" fill="#c4b5fd" font-size="12.5" font-weight="700">awg0 · AmneziaWG</text>
+    <text x="535" y="288" text-anchor="middle" fill="#93a4b8" font-size="10.5">handshake · проверка 30 с</text>
+    <rect x="836" y="244" width="190" height="58" rx="10" fill="#1c1440" stroke="#a78bfa"/>
+    <text x="931" y="268" text-anchor="middle" fill="#c4b5fd" font-size="12.5" font-weight="700">vless0 · sing-box VLESS</text>
+    <text x="931" y="288" text-anchor="middle" fill="#93a4b8" font-size="10.5">socks 127.0.0.1:10809</text>
+    <line x1="632" y1="260" x2="832" y2="260" stroke="#a78bfa" stroke-width="2.2" marker-end="url(#a6v)"/>
+    <text x="732" y="250" text-anchor="middle" fill="#c4b5fd" font-size="10.5">Amnezia не поднимается 2 цикла</text>
+    <line x1="832" y1="288" x2="632" y2="288" stroke="#a78bfa" stroke-width="2.2" marker-end="url(#a6v)"/>
+    <text x="732" y="306" text-anchor="middle" fill="#c4b5fd" font-size="10.5">VLESS упал, awg-probe: handshake ok</text>
+    <text x="440" y="336" fill="#e6edf3" font-size="11">• пока VLESS активен — раз в 10 мин проба awg0.conf (awg-probe)</text>
+    <text x="440" y="358" fill="#e6edf3" font-size="11">• handshake есть → vless-off → возврат на Amnezia; cooldown 2 мин</text>
+    <text x="440" y="380" fill="#93a4b8" font-size="11">• endpoint /32 всегда идёт напрямую — без петли через туннель</text>
+  </svg>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--violet)"></i>фиолетовый — только помеченный трафик (tg_always + dst_vpn)</span>
+    <span><i class="dot" style="background:var(--green)"></i>зелёный — всё остальное: main + дурение</span>
+    <span><i class="dot" style="background:#93a4b8"></i>пунктир — детектор меняет состав dst_vpn</span>
+    <span><i class="dot" style="background:var(--teal)"></i>DNS отдельной цепочкой: dnsmasq → resolved → DoT:853</span>
+  </div>
+  <div class="foot"><span>6 / 18</span><span>nftables · детектор · транспорт</span></div>
+</section>
+
+<!-- 7 -->
 <section class="slide">
   <div class="kicker">TSPU-детектор</div>
   <h2>Как система узнаёт, что «не работает»</h2>
@@ -349,10 +442,10 @@
     <div class="card"><h3 style="font-size:15px">TTL</h3><p>TSPU-блок 6 ч, pure IP 1 ч, безнадёжные 24 ч. Всё само перепроверяется.</p></div>
     <div class="card"><h3 style="font-size:15px">CDN-фильтр</h3><p>googlevideo, akamai, yandex-сервисы не проверяются: голый GET к ним бессмыслен.</p></div>
   </div>
-  <div class="foot"><span>6 / 17</span><span>детектор TSPU</span></div>
+  <div class="foot"><span>7 / 18</span><span>детектор TSPU</span></div>
 </section>
 
-<!-- 7 -->
+<!-- 8 -->
 <section class="slide">
   <div class="kicker">Отказоустойчивость</div>
   <h2>Три контура самовосстановления</h2>
@@ -412,10 +505,10 @@
   <p style="margin-top:8px"><b>Память пула:</b> сервер, упавший дважды, помечается плохим на час и
   пропускается при ротации; если плохи все — берётся тот, что падал раньше всех.
   Активный сервер получает отметку «ok» при каждой успешной проверке туннеля.</p>
-  <div class="foot"><span>7 / 17</span><span>отказоустойчивость</span></div>
+  <div class="foot"><span>8 / 18</span><span>отказоустойчивость</span></div>
 </section>
 
-<!-- 8 -->
+<!-- 9 -->
 <section class="slide">
   <div class="kicker">DNS</div>
   <h2>DoT: ответ, который нельзя подменить</h2>
@@ -470,10 +563,10 @@
       Один TLS-канал на всю LAN, без браузерных настроек.</p>
     </div>
   </div>
-  <div class="foot"><span>8 / 17</span><span>DNS over TLS</span></div>
+  <div class="foot"><span>9 / 18</span><span>DNS over TLS</span></div>
 </section>
 
-<!-- 9 -->
+<!-- 10 -->
 <section class="slide">
   <div class="kicker">zapret2</div>
   <h2>Дурение: дешёвое, точное, точечное</h2>
@@ -506,10 +599,10 @@
     <div class="card"><h3 style="font-size:15px">Списки</h3><p>YouTube, Discord, Riot, антизапрет, Cloudflare/Amazon ipset — стратегии под каждый класс.</p></div>
     <div class="card"><h3 style="font-size:15px">Исключения</h3><p>Endpoint VPN и подсети Telegram — в nozapret: дурить шифрованный туннель нельзя.</p></div>
   </div>
-  <div class="foot"><span>9 / 17</span><span>zapret2 / nfqws2</span></div>
+  <div class="foot"><span>10 / 18</span><span>zapret2 / nfqws2</span></div>
 </section>
 
-<!-- 10 -->
+<!-- 11 -->
 <section class="slide">
   <div class="kicker">Telegram</div>
   <h2>Почему Telegram всегда в туннеле</h2>
@@ -545,10 +638,10 @@
       </div>
     </div>
   </div>
-  <div class="foot"><span>10 / 17</span><span>Telegram</span></div>
+  <div class="foot"><span>11 / 18</span><span>Telegram</span></div>
 </section>
 
-<!-- 11 -->
+<!-- 12 -->
 <section class="slide">
   <div class="kicker">Панель управления</div>
   <h2>Одно окно для двух проектов</h2>
@@ -590,10 +683,10 @@
   </svg>
   <p style="margin-top:2px">Панель не хранит состояние сама: она читает его с хоста и выполняет команды
   через <span class="mono">nsenter</span>. Поэтому перезапуск контейнера ничего не ломает.</p>
-  <div class="foot"><span>11 / 17</span><span>панель управления</span></div>
+  <div class="foot"><span>12 / 18</span><span>панель управления</span></div>
 </section>
 
-<!-- 12 -->
+<!-- 13 -->
 <section class="slide">
   <div class="kicker">Установка</div>
   <h2>От чистой машины до рабочего роутера</h2>
@@ -630,10 +723,10 @@
       </div>
     </div>
   </div>
-  <div class="foot"><span>12 / 17</span><span>установка</span></div>
+  <div class="foot"><span>13 / 18</span><span>установка</span></div>
 </section>
 
-<!-- 13 -->
+<!-- 14 -->
 <section class="slide">
   <div class="kicker">Диагностика</div>
   <h2>Система сама показывает, что с ней не так</h2>
@@ -663,10 +756,10 @@
       Telegram — только через VPN, по определению.</p>
     </div>
   </div>
-  <div class="foot"><span>13 / 17</span><span>наблюдаемость</span></div>
+  <div class="foot"><span>14 / 18</span><span>наблюдаемость</span></div>
 </section>
 
-<!-- 14 -->
+<!-- 15 -->
 <section class="slide">
   <div class="kicker">Реальная практика</div>
   <h2>Что было на самом деле</h2>
@@ -696,10 +789,10 @@
     Остаётся транспорт провайдера — а против него единственная рабочая мера — автоматика,
     которая уже стоит.</p>
   </div>
-  <div class="foot"><span>14 / 17</span><span>постмортем</span></div>
+  <div class="foot"><span>15 / 18</span><span>постмортем</span></div>
 </section>
 
-<!-- 15 -->
+<!-- 16 -->
 <section class="slide">
   <div class="kicker">Ограничения</div>
   <h2>Чего система не умеет — и почему это нормально</h2>
@@ -735,10 +828,10 @@
     доступ к панели должен быть только из LAN. Временные SSH-ключи удаляются
     после работ.</p>
   </div>
-  <div class="foot"><span>15 / 17</span><span>ограничения</span></div>
+  <div class="foot"><span>16 / 18</span><span>ограничения</span></div>
 </section>
 
-<!-- 16 -->
+<!-- 17 -->
 <section class="slide">
   <div class="kicker">Итог</div>
   <h2>Что получилось</h2>
@@ -768,10 +861,10 @@
   <div style="text-align:center;color:var(--dim);font-size:16px">
     Сложные вещи должны работать тихо. Если вы не замечаете систему — значит, она справляется.
   </div>
-  <div class="foot"><span>16 / 17</span><span>итоги</span></div>
+  <div class="foot"><span>17 / 18</span><span>итоги</span></div>
 </section>
 
-<!-- 17 -->
+<!-- 18 -->
 <section class="slide">
   <div class="kicker">Приложение</div>
   <h2>Карта репозитория</h2>
@@ -809,13 +902,13 @@ nft list set inet awg_split dst_vpn</div>
       </div>
     </div>
   </div>
-  <div class="foot"><span>17 / 17</span><span>smart-dpi-vpn · 2026</span></div>
+  <div class="foot"><span>18 / 18</span><span>smart-dpi-vpn · 2026</span></div>
 </section>
 
 </div>
 
 <div id="hud">
-  <span class="cnt" id="cnt">1 / 17</span>
+  <span class="cnt" id="cnt">1 / 18</span>
   <button id="prev" title="назад">‹</button>
   <button id="next" title="вперёд">›</button>
 </div>
