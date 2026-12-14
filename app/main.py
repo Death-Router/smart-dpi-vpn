@@ -780,9 +780,17 @@ def xray_refresh() -> dict:
 @app.post("/api/xray/switch")
 def xray_switch(payload: XraySwitchPayload) -> dict:
     try:
-        return xray.switch(payload.index)
+        result = xray.switch(payload.index)
     except XrayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # после ручного переключения сразу показываем скорость нового сервера
+    try:
+        result = {**result, "speed": xray.bench()}
+    except XrayError as exc:
+        logger.warning("XRAY: скорость после переключения не замерена: %s", exc)
+    except Exception:  # noqa: BLE001 - замер не должен ломать переключение
+        logger.exception("XRAY: замер скорости после переключения не удался")
+    return result
 
 
 @app.post("/api/xray/import")
@@ -797,6 +805,15 @@ def xray_import(payload: VlessLinkPayload) -> dict:
 def xray_off() -> dict:
     try:
         return xray.off()
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/xray/speed")
+def xray_speed() -> dict:
+    """Замерить скорость активного сервера (Мбит/с через socks)."""
+    try:
+        return xray.bench()
     except XrayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -511,3 +511,99 @@ def test_active_ping_from_last_measurement(tmp_path):
     mgr._pings = {"0": {"ok": True, "ms": 42}}
     mgr._pings_at = int(time.time())
     assert mgr.active_ping() == 42
+
+# --- скорость сервера -------------------------------------------------------
+
+
+def _speed_control(tmp_path: Path, answer: str) -> "FakeControl":
+    return FakeControl(result=(0, answer, ""))
+
+
+def test_measure_speed_parses_bytes_per_second(tmp_path):
+    mgr = make_manager(tmp_path, _speed_control(tmp_path, "5000000"))
+    speed = mgr.measure_speed()
+    assert speed["mbit"] == 40.0
+    assert speed["ok"] is True
+    assert speed["at"]
+
+
+def test_measure_speed_below_threshold_is_not_ok(tmp_path):
+    mgr = make_manager(tmp_path, _speed_control(tmp_path, "100000"))
+    speed = mgr.measure_speed()
+    assert speed["mbit"] == 0.8
+    assert speed["ok"] is False
+
+
+def test_measure_speed_without_answer(tmp_path):
+    mgr = make_manager(tmp_path, _speed_control(tmp_path, ""))
+    speed = mgr.measure_speed()
+    assert speed["mbit"] is None
+    assert speed["ok"] is False
+    assert speed["error"]
+
+
+def test_bench_saves_speed_for_active_server(tmp_path, monkeypatch):
+    write_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl())
+    monkeypatch.setattr(
+        mgr, "measure_speed", lambda: {"mbit": 42.0, "at": int(time.time()), "ok": True}
+    )
+    result = mgr.bench()
+    assert result["name"] == "DE#1"
+    assert result["mbit"] == 42.0
+    assert mgr.speeds()["DE#1"]["mbit"] == 42.0
+    saved = json.loads(
+        (tmp_path / "var/lib/amnezia/vless/health.json").read_text(encoding="utf-8")
+    )
+    assert saved["speeds"]["DE#1"]["mbit"] == 42.0
+
+
+def test_bench_requires_active_server(tmp_path):
+    mgr = make_manager(tmp_path, FakeControl())
+    with pytest.raises(XrayError, match="активный сервер"):
+        mgr.bench()
+
+
+def test_failover_prefers_faster_measured_server(tmp_path, monkeypatch):
+    entries = [server(0, "DE#1"), server(2, "NL#1"), server(4, "US#1")]
+    write_servers(tmp_path, entries)
+    mgr = make_manager(tmp_path, FakeControl())
+    mgr._pings = {
+        "2": {"ok": True, "ms": 10},
+        "4": {"ok": True, "ms": 30},
+    }
+    mgr._pings_at = int(time.time())
+    mgr._health["speeds"] = {
+        "NL#1": {"mbit": 4.0, "at": int(time.time()), "ok": True},
+        "US#1": {"mbit": 37.0, "at": int(time.time()), "ok": True},
+    }
+    switched: list[int] = []
+    monkeypatch.setattr(mgr, "switch", lambda index: switched.append(index) or {})
+    monkeypatch.setattr(mgr, "probe", lambda force=False: {"ok": True, "code": "204"})
+    monkeypatch.setattr(
+        mgr, "measure_speed", lambda: {"mbit": 35.0, "at": int(time.time()), "ok": True}
+    )
+    result = mgr.failover({"ok": False})
+    assert result["ok"] is True
+    assert switched == [4], "быстрый сервер должен идти раньше низкого пинга"
+    assert result["mbit"] == 35.0
+
+
+def test_failover_skips_slow_server(tmp_path, monkeypatch):
+    entries = [server(0, "DE#1"), server(3, "FR#1"), server(2, "NL#1")]
+    write_servers(tmp_path, entries)
+    mgr = make_manager(tmp_path, FakeControl())
+    mgr._pings = {"3": {"ok": True, "ms": 10}, "2": {"ok": True, "ms": 50}}
+    mgr._pings_at = int(time.time())
+    switched: list[int] = []
+    monkeypatch.setattr(mgr, "switch", lambda index: switched.append(index) or {})
+    monkeypatch.setattr(mgr, "probe", lambda force=False: {"ok": True, "code": "204"})
+    answers = iter([
+        {"mbit": 0.5, "at": int(time.time()), "ok": False},
+        {"mbit": 30.0, "at": int(time.time()), "ok": True},
+    ])
+    monkeypatch.setattr(mgr, "measure_speed", lambda: next(answers))
+    result = mgr.failover({"ok": False})
+    assert switched == [3, 2]
+    assert result["to"] == "NL#1"
+    assert any("медленно" in item for item in result["tried"])

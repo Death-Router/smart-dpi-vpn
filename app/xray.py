@@ -30,6 +30,14 @@ HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
 HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
 HOST_URL = "/var/lib/amnezia/vless/subscription.url"
 PROBE_URL = "https://www.google.com/generate_204"
+# Замер реальной скорости через туннель (socks). 3 МБ — компромисс между
+# точностью и трафиком; результат живёт SPEED_TTL и участвует в выборе сервера.
+SPEED_URL = os.getenv(
+    "XRAY_SPEED_URL", "https://speed.cloudflare.com/__down?bytes=3000000"
+)
+SPEED_TIMEOUT = float(os.getenv("XRAY_SPEED_TIMEOUT", "15"))
+MIN_SPEED_MBPS = float(os.getenv("XRAY_MIN_SPEED_MBPS", "1.5"))
+SPEED_TTL = int(os.getenv("XRAY_SPEED_TTL", "86400"))
 PING_INTERVAL = float(os.getenv("XRAY_PING_INTERVAL", "300"))
 PING_TIMEOUT = float(os.getenv("XRAY_PING_TIMEOUT", "2"))
 # Watchdog доступности: проверка трафика и авто-переключение на сервер
@@ -180,15 +188,24 @@ class XrayManager:
         unit = self._unit_state() if transport == "vless" or probe else "unknown"
         self._kick_pings()
         pings = self.pings()
+        speeds = self.speeds()
+        servers = []
+        for server in self.servers():
+            item = dict(server)
+            speed = self._fresh_speed(item.get("name"), speeds)
+            item["speed_mbit"] = speed
+            servers.append(item)
         payload = {
             "configured": self.configured(),
             "transport": transport,
             "unit": unit,
             "active": self.active(),
             "active_name": self.active_name(),
-            "servers": self.servers(),
+            "servers": servers,
             "pings": pings["results"],
             "pings_at": pings["at"],
+            "speeds": speeds,
+            "min_speed_mbit": MIN_SPEED_MBPS,
             "probe": None,
             "health": self.health(),
         }
@@ -203,11 +220,14 @@ class XrayManager:
 
     def indicator(self) -> dict:
         """Короткая сводка для строки индикаторов статуса служб."""
+        name = self.active_name()
+        speed = (self.speeds().get(name or "") or {}).get("mbit")
         return {
             "transport": self.transport(),
-            "active_name": self.active_name(),
+            "active_name": name,
             "active_country": self.active_country(),
             "active_ping": self.active_ping(),
+            "active_speed": speed,
             "probe": self.cached_probe(),
             "health": self.health(),
         }
@@ -241,6 +261,9 @@ class XrayManager:
         data.setdefault("last_failover", None)
         data.setdefault("last_check_at", None)
         data.setdefault("last_error", None)
+        # {"<имя сервера>": {"mbit": 37.2, "at": 1765000000}}
+        if not isinstance(data.get("speeds"), dict):
+            data["speeds"] = {}
         return data
 
     def _save_health_locked(self) -> None:
@@ -277,6 +300,75 @@ class XrayManager:
             self._health.update(changes)
             self._save_health_locked()
 
+    # --- скорость сервера --------------------------------------------------
+
+    def speeds(self) -> dict:
+        """Последние замеры скорости: {имя сервера: {mbit, at, ok}}."""
+        with self._health_lock:
+            return dict(self._health.get("speeds") or {})
+
+    def _save_speed(self, name: str | None, speed: dict) -> None:
+        if not name:
+            return
+        with self._health_lock:
+            speeds = dict(self._health.get("speeds") or {})
+            speeds[name] = speed
+            self._health["speeds"] = speeds
+            self._save_health_locked()
+
+    def measure_speed(self) -> dict:
+        """Замерить реальную скорость выхода через туннель (socks), Мбит/с."""
+        started = int(time.time())
+        try:
+            proc = self.control.run_host(
+                "curl",
+                [
+                    "-s", "-o", "/dev/null",
+                    "-m", str(int(SPEED_TIMEOUT)),
+                    "-w", "%{speed_download}",
+                    "--socks5-hostname", "127.0.0.1:10809",
+                    SPEED_URL,
+                ],
+                timeout=SPEED_TIMEOUT + 10,
+            )
+        except Exception as exc:  # noqa: BLE001 - mock/без nsenter
+            return {"mbit": None, "at": started, "ok": False, "error": str(exc)}
+        raw = (proc.stdout or "").strip()
+        try:
+            bps = float(raw)
+        except ValueError:
+            return {
+                "mbit": None,
+                "at": started,
+                "ok": False,
+                "error": raw[:80] or "нет ответа",
+            }
+        mbit = round(bps * 8 / 1_000_000, 1)
+        return {"mbit": mbit, "at": started, "ok": mbit >= MIN_SPEED_MBPS}
+
+    def bench(self) -> dict:
+        """Замерить скорость активного сервера и запомнить результат."""
+        name = self.active_name()
+        if not name:
+            raise XrayError("активный сервер не выбран")
+        speed = self.measure_speed()
+        self._save_speed(name, speed)
+        logger.info("XRAY: скорость %s — %s Мбит/с", name, speed.get("mbit"))
+        return {"name": name, **speed}
+
+    def _fresh_speed(self, name: str | None, speeds: dict) -> float | None:
+        """Скорость сервера, если замер не старше SPEED_TTL."""
+        item = speeds.get(name or "")
+        if not isinstance(item, dict):
+            return None
+        mbit = item.get("mbit")
+        at = item.get("at")
+        if not isinstance(mbit, (int, float)) or not isinstance(at, int):
+            return None
+        if time.time() - at > SPEED_TTL:
+            return None
+        return float(mbit)
+
     def health_check(self) -> dict:
         """Проверить соединение активного сервера и при сбое — переключиться."""
         state = self.health()
@@ -306,7 +398,7 @@ class XrayManager:
         return self.health()
 
     def failover(self, failed_probe: dict | None = None) -> dict:
-        """Переключиться на лучший по пингу сервер (кроме текущего)."""
+        """Переключиться на лучший сервер: сначала по замеренной скорости, потом по пингу."""
         if not self._failover_guard.acquire(blocking=False):
             return {"ok": False, "error": "переключение уже выполняется"}
         try:
@@ -319,16 +411,23 @@ class XrayManager:
                 except XrayError:
                     pings = self.pings()
             results = pings.get("results") or {}
+            speeds = self.speeds()
+            # Приоритет: известная свежая скорость (быстрее — раньше), затем
+            # пинг, затем серверы без данных. Раньше выбирали только по пингу,
+            # и автопереключение могло уйти на 30-мс сервер с 3 Мбит/с.
             candidates: list[tuple[tuple[int, float], dict]] = []
             for server in self.servers():
                 if not server.get("supported") or server.get("name") == active:
                     continue
                 index = str(server.get("index"))
                 ping = results.get(index) or {}
-                if ping.get("ok") is True and isinstance(ping.get("ms"), (int, float)):
-                    candidates.append(((0, float(ping["ms"])), server))
+                speed = self._fresh_speed(server.get("name"), speeds)
+                if speed is not None:
+                    candidates.append(((0, -speed), server))
+                elif ping.get("ok") is True and isinstance(ping.get("ms"), (int, float)):
+                    candidates.append(((1, float(ping["ms"])), server))
                 elif not ping:
-                    candidates.append(((1, 1e9), server))
+                    candidates.append(((2, 1e9), server))
                 # ping.ok is False — сервер явно недоступен, пропускаем
             candidates.sort(key=lambda item: (item[0], item[1].get("name") or ""))
             tried: list[str] = []
@@ -343,6 +442,16 @@ class XrayManager:
                 if not probe.get("ok"):
                     tried.append(f"{server.get('name')}: нет трафика")
                     continue
+                speed = self.measure_speed()
+                self._save_speed(server.get("name"), speed)
+                if speed.get("mbit") is not None and not speed.get("ok"):
+                    tried.append(
+                        f"{server.get('name')}: медленно "
+                        f"({speed['mbit']} Мбит/с < {MIN_SPEED_MBPS:g})"
+                    )
+                    logger.warning("XRAY: %s слишком медленный — пробую следующий",
+                                   server.get("name"))
+                    continue
                 now = int(time.time())
                 self._set_health(
                     fails=0,
@@ -353,11 +462,13 @@ class XrayManager:
                         "index": index,
                         "at": now,
                         "failed_code": (failed_probe or {}).get("code"),
+                        "mbit": speed.get("mbit"),
                     },
                 )
                 logger.warning(
-                    "XRAY: авто-переключение %s → %s (%s)",
+                    "XRAY: авто-переключение %s → %s (%s, %s Мбит/с)",
                     active, server.get("name"), probe.get("code"),
+                    speed.get("mbit"),
                 )
                 return {
                     "ok": True,
@@ -365,6 +476,7 @@ class XrayManager:
                     "to": server.get("name"),
                     "index": index,
                     "tried": tried,
+                    "mbit": speed.get("mbit"),
                 }
             error = "нет рабочего сервера" if not candidates else "; ".join(tried)
             self._set_health(last_error=error)

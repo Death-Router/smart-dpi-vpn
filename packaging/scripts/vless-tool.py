@@ -8,7 +8,7 @@
     fetch <cc> --proto vless`.
 
 Конфиг sing-box:
-  * TUN `vless0` (172.19.0.1/30) — сюда попадают помеченные nftables пакеты
+  * TUN `vless0` (198.18.0.1/30) — сюда попадают помеченные nftables пакеты
     (маршрут по умолчанию в table 100 ставит vless-switch.sh);
   * socks `127.0.0.1:10809` — проверка трафика и панель;
   * outbound vless (REALITY/TLS/без шифрования).
@@ -31,7 +31,9 @@ from urllib.parse import unquote, urlparse
 
 DEFAULT_STATE = "/var/lib/amnezia/vless"
 TUN_IF = "vless0"
-TUN_ADDR = "172.19.0.1/30"
+# Не пересекается с docker-пулами (172.17.0.0/16 … 172.31.0.0/16) и LAN/WAN.
+# RFC 2544 (198.18.0.0/15) — стандартный диапазон для туннельных интерфейсов.
+TUN_ADDR = "198.18.0.1/30"
 SOCKS_PORT = 10809
 MAX_SUB_BYTES = 4 * 1024 * 1024
 SUB_TIMEOUT = 20

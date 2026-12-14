@@ -126,6 +126,9 @@ def test_endpoints_delegate_to_manager(client, monkeypatch):
         def switch(self, index):
             return {"ok": True, "index": index, "message": "переключено"}
 
+        def bench(self):
+            return {"name": "DE", "mbit": 10.0, "at": 0, "ok": True}
+
         def import_link(self, link):
             return {"ok": True, "message": "по ссылке"}
 
@@ -241,3 +244,12 @@ def test_failed_awg_switch_keeps_xray(client, monkeypatch):
     )
     assert response.status_code == 400
     assert calls == ["connect:kz"], "при неудаче XRAY не должен выключаться"
+
+
+def test_speed_requires_auth(client):
+    assert client.post("/api/xray/speed").status_code == 401
+
+
+def test_speed_without_active_server(client):
+    response = client.post("/api/xray/speed", headers=auth_header())
+    assert response.status_code == 400

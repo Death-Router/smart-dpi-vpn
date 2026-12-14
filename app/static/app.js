@@ -4442,6 +4442,7 @@
       row.title = (server.name || "") + " — " + (server.server || "") + ":" +
         (server.port || "");
       const ping = pings[String(server.index)] || pings[server.index];
+      const speed = typeof server.speed_mbit === "number" ? server.speed_mbit : null;
       const pingEl = document.createElement("span");
       pingEl.className = "server-ping";
       if (ping && ping.ok) {
@@ -4452,6 +4453,14 @@
         pingEl.classList.add("bad");
       } else {
         pingEl.textContent = "—";
+      }
+      if (speed !== null) {
+        pingEl.textContent += " · " + speed + " Мбит/с";
+        if (xrayData && typeof xrayData.min_speed_mbit === "number" &&
+            speed < xrayData.min_speed_mbit) {
+          pingEl.classList.remove("ok");
+          pingEl.classList.add("bad");
+        }
       }
       row.append(dot, name, code, pingEl);
       row.addEventListener("click", () => xraySwitch(server));
@@ -4490,6 +4499,11 @@
       if (refreshBtn) refreshBtn.disabled = !xrayData.configured;
       const geoBtn = $("btn-xray-geo");
       if (geoBtn) geoBtn.disabled = !xrayData.configured || xrayBusy;
+      const speedBtn = $("btn-xray-speed");
+      if (speedBtn) {
+        speedBtn.disabled = !xrayData.active_name || xrayData.transport !== "vless" ||
+          xrayBusy;
+      }
       const activeEl = $("xray-active");
       if (activeEl) {
         const activeName = xrayData.active_name;
@@ -4502,6 +4516,9 @@
             const geo = ((activeServer.flag || "") + " " +
               activeServer.country_name).trim();
             label = geo + " (" + activeName + ")";
+          }
+          if (activeServer && typeof activeServer.speed_mbit === "number") {
+            label += " · " + activeServer.speed_mbit + " Мбит/с";
           }
         }
         activeEl.textContent = "активный сервер: " + label;
@@ -4631,6 +4648,34 @@
     }
   }
 
+  async function xraySpeed() {
+    if (xrayBusy) return;
+    if (!xrayData || !xrayData.active_name) {
+      showToast("сначала выберите активный сервер", "err");
+      return;
+    }
+    xrayBusy = true;
+    const speedBtn = $("btn-xray-speed");
+    if (speedBtn) speedBtn.disabled = true;
+    xrayInfo("замеряю скорость активного сервера…");
+    try {
+      const result = await api("/api/xray/speed", { method: "POST" });
+      const mbit = typeof result.mbit === "number" ? result.mbit : null;
+      const text = mbit === null
+        ? "скорость не измерена"
+        : mbit + " Мбит/с";
+      xrayInfo(result.name + ": " + text);
+      showToast("XRAY: " + result.name + " — " + text, result.ok ? "ok" : "err");
+      await loadXray(false);
+    } catch (error) {
+      xrayInfo("ошибка: " + error.message);
+      showToast(error.message, "err");
+    } finally {
+      xrayBusy = false;
+      if (speedBtn) speedBtn.disabled = false;
+    }
+  }
+
   async function xrayOff() {
     if (xrayBusy) return;
     xrayBusy = true;
@@ -4703,6 +4748,7 @@
   $("btn-xray-save").addEventListener("click", saveXraySub);
   $("btn-xray-refresh").addEventListener("click", refreshXrayList);
   $("btn-xray-geo").addEventListener("click", detectXrayCountries);
+  $("btn-xray-speed").addEventListener("click", xraySpeed);
   $("xray-failover").addEventListener("change", async () => {
     const enabled = $("xray-failover").checked;
     try {

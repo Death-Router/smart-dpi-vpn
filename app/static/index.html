@@ -137,6 +137,7 @@
             <button class="btn small apply" id="btn-xray-save">Сохранить и обновить</button>
             <button class="btn small" id="btn-xray-refresh" disabled>Обновить список</button>
             <button class="btn small" id="btn-xray-geo" disabled>Определить страны</button>
+            <button class="btn small" id="btn-xray-speed" disabled>Замерить скорость</button>
             <button class="btn small" id="btn-xray-off">Вернуть AmneziaWG</button>
           </div>
           <div class="xray-row" style="margin-top:8px">
@@ -149,8 +150,8 @@
           <span class="hint" id="xray-probe"></span>
         </div>
         <div class="view-actions xray-health-row">
-          <label class="check" title="Панель проверяет соединение раз в минуту; при двух сбоях подряд переключается на доступный сервер с наименьшим пингом">
-            <input type="checkbox" id="xray-failover" checked /> автопереключение при сбое (по пингу)
+          <label class="check" title="Панель проверяет соединение раз в минуту; при двух сбоях подряд переключается на сервер с лучшей замеренной скоростью, затем — с наименьшим пингом">
+            <input type="checkbox" id="xray-failover" checked /> автопереключение при сбое (по скорости, затем по пингу)
           </label>
           <span class="hint" id="xray-health">—</span>
         </div>
