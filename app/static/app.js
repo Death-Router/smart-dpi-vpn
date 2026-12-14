@@ -5071,11 +5071,11 @@
     updateUpgradesApply();
   }
 
-  async function checkUpgrades() {
+  async function checkUpgrades(force = false) {
     if (upgradesBusy) return;
     upgradesInfo("проверяю GitHub…");
     try {
-      upgradesData = await api("/api/upgrades/check");
+      upgradesData = await api("/api/upgrades/check" + (force ? "?refresh=1" : ""));
       renderUpgrades();
       const count = (upgradesData.items || []).filter((item) => item.update_available).length;
       upgradesInfo("проверено " + new Date(upgradesData.checked_at).toLocaleTimeString("ru-RU") +
@@ -5173,7 +5173,7 @@
       // обновление версий не должно ломать статус
     }
     try {
-      await checkUpgrades();
+      await checkUpgrades(true);
     } catch (error) {
       // повторная проверка GitHub не критична
     }
@@ -5233,7 +5233,7 @@
 
   $("btn-upgrades").addEventListener("click", openUpgrades);
   $("btn-upgrades-close").addEventListener("click", closeUpgrades);
-  $("btn-upgrades-check").addEventListener("click", checkUpgrades);
+  $("btn-upgrades-check").addEventListener("click", () => checkUpgrades(true));
   $("btn-upgrades-apply").addEventListener("click", applyUpgrades);
   for (const id of ["upgrades-force", "upgrades-all"]) {
     $(id).addEventListener("change", () => {

@@ -137,6 +137,14 @@ HOST_ROOT = Path(os.getenv("HOST_ROOT", "/host"))
 _auth_lock = threading.Lock()
 _auth_failures: dict[str, list[float]] = {}
 
+# Кэш проверки обновлений: анонимный GitHub API — 60 запросов/час, один
+# «Проверить» расходует до пяти, поэтому успешный результат живёт
+# UPGRADES_CHECK_TTL секунд, а refresh не чаще UPGRADES_CHECK_MIN_INTERVAL.
+CHECK_CACHE_TTL = max(0.0, float(os.getenv("UPGRADES_CHECK_TTL", "600")))
+CHECK_CACHE_MIN_INTERVAL = max(0.0, float(os.getenv("UPGRADES_CHECK_MIN_INTERVAL", "30")))
+_check_cache_lock = threading.Lock()
+_check_cache: dict = {"at": 0.0, "data": None}
+
 try:
     AUTH = load_auth_settings(os.environ, default_data_root=DATA_ROOT)
 except AuthConfigError as exc:
@@ -669,8 +677,23 @@ def awg_update_check() -> dict:
 
 
 @app.get("/api/upgrades/check")
-def upgrades_check() -> dict:
-    return check_all(control, xray)
+def upgrades_check(refresh: bool = False) -> dict:
+    """Проверка обновлений с кэшем результата (лимит GitHub API)."""
+    with _check_cache_lock:
+        cached = _check_cache.get("data")
+        age = time.time() - float(_check_cache.get("at") or 0.0)
+        if cached is not None:
+            if not refresh and age < CHECK_CACHE_TTL:
+                return {**cached, "cached": True}
+            if refresh and age < CHECK_CACHE_MIN_INTERVAL:
+                return {**cached, "cached": True, "throttled": True}
+    data = check_all(control, xray)
+    # ошибки (в т.ч. лимит GitHub) не кэшируем — пусть можно повторить
+    if not any(item.get("error") for item in data.get("items") or []):
+        with _check_cache_lock:
+            _check_cache["data"] = data
+            _check_cache["at"] = time.time()
+    return data
 
 
 @app.get("/api/upgrades/status")

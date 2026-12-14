@@ -226,3 +226,11 @@ def test_panel_reload_waits_for_new_panel():
     assert "/api/health" not in body
     assert "state.project_update" in body
     assert "location.reload" in body
+
+
+def test_manual_check_forces_refresh():
+    """Кнопка «Проверить» обновляет данные, авто-открытие берёт кэш."""
+    script = APP_JS.read_text(encoding="utf-8")
+    assert "async function checkUpgrades(force = false)" in script
+    assert '"?refresh=1"' in script
+    assert 'addEventListener("click", () => checkUpgrades(true))' in script

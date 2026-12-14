@@ -21,6 +21,13 @@ def auth_header() -> dict:
     return {"Authorization": f"Basic {token}"}
 
 
+@pytest.fixture(autouse=True)
+def _reset_check_cache():
+    main._check_cache.update({"at": 0.0, "data": None})
+    yield
+    main._check_cache.update({"at": 0.0, "data": None})
+
+
 def test_status_requires_auth(client):
     assert client.get("/api/upgrades/status").status_code == 401
 
@@ -121,3 +128,39 @@ def test_lifespan_clears_stale_project_update(tmp_path, monkeypatch):
         pass
     saved = json.loads(state_path.read_text(encoding="utf-8"))
     assert saved["project_update"] is False
+
+
+def test_check_is_cached_and_refresh_forces(client, monkeypatch):
+    calls = []
+
+    def fake(control, xray):
+        calls.append(1)
+        return {"items": [{"id": "project", "error": None}],
+                "checked_at": f"t{len(calls)}"}
+
+    monkeypatch.setattr(main, "check_all", fake)
+    monkeypatch.setattr(main, "CHECK_CACHE_TTL", 600.0)
+    monkeypatch.setattr(main, "CHECK_CACHE_MIN_INTERVAL", 0.0)
+    r1 = client.get("/api/upgrades/check", headers=auth_header())
+    assert r1.json()["checked_at"] == "t1"
+    r2 = client.get("/api/upgrades/check", headers=auth_header())
+    assert r2.json()["checked_at"] == "t1"
+    assert r2.json()["cached"] is True
+    assert len(calls) == 1
+    r3 = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    assert r3.json()["checked_at"] == "t2"
+    assert len(calls) == 2
+
+
+def test_check_errors_are_not_cached(client, monkeypatch):
+    calls = []
+
+    def fake(control, xray):
+        calls.append(1)
+        return {"items": [{"id": "project", "error": "лимит"}]}
+
+    monkeypatch.setattr(main, "check_all", fake)
+    monkeypatch.setattr(main, "CHECK_CACHE_TTL", 600.0)
+    client.get("/api/upgrades/check", headers=auth_header())
+    client.get("/api/upgrades/check", headers=auth_header())
+    assert len(calls) == 2
