@@ -398,3 +398,14 @@ def test_runner_project_skips_when_actual(tmp_path, monkeypatch):
     assert comp["state"] == "skipped"
     assert "актуальна" in comp["detail"]
     assert control.calls == []
+
+
+def test_revision_from_archive_is_shortened(monkeypatch):
+    from app.version import revision
+
+    monkeypatch.setenv("APP_REVISION", "46ab860bba5780af58cded5a2d083aa68fdeae0d")
+    assert revision() == "46ab860"
+    monkeypatch.setenv("APP_REVISION", "unknown")
+    assert revision() == "unknown"
+    monkeypatch.delenv("APP_REVISION", raising=False)
+    assert revision() == ""

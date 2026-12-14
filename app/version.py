@@ -13,7 +13,12 @@ WEB_VERSION = "1.0.29"
 
 
 def revision() -> str:
-    return (os.getenv("APP_REVISION") or "").strip()
+    value = (os.getenv("APP_REVISION") or "").strip()
+    if not value or value == "unknown":
+        return value
+    # Обновление из GitHub-архива пишет в APP_REVISION полный sha; в шапке
+    # и отчётах достаточно короткого хэша (git-стиль, 7 символов).
+    return value[:7]
 
 
 
