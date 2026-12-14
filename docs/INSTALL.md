@@ -417,6 +417,7 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | панель healthy, но с LAN «страница недоступна» | порт не пропущен в `INPUT` при `policy drop`: `ss -lntp \| grep 8090`; `nft list chain ip filter INPUT`; `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8090/` |
 | панель 401 | пароль в `/opt/smart-dpi-vpn/secrets/web_password` |
 | zapret2 не дурит | панель → Zapret2 → Пресеты; `blockcheck2.sh`; `journalctl -u zapret2` |
+| `zapret2-list-update.service` failed: `domain list download failed`, `curl: (28) Connection timed out` | источник `antizapret.prostovpn.org:8443` не открывается напрямую (через VLESS работает). В панели → Zapret2 → Параметры → «Скрипт загрузки списков» выбрать `get_refilter_domains.sh` (GitHub, доступен напрямую) и запустить `sudo systemctl start zapret2-list-update.service`; проверить: `ls -la /opt/zapret2/ipset/zapret-hosts.txt.gz`, `nft list set inet zapret2 zapret` |
 | ночью VPN «умирает» и сам поднимается | норма: TSPU душит долгий UDP-флоу, детектор делает рестарт/ротацию |
 
 ## Что делают скрипты
