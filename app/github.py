@@ -113,7 +113,8 @@ def request_json(
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read(max_bytes + 1)
-            etag = response.headers.get("ETag") or ""
+            resp_headers = getattr(response, "headers", None)
+            etag = (resp_headers.get("ETag") if resp_headers else "") or ""
     except urllib.error.HTTPError as exc:
         if exc.code == 304 and cached is not None:
             return cached[1]
