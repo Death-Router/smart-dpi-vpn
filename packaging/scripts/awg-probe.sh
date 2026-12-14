@@ -18,6 +18,11 @@ IF=${AWG_PROBE_IF:-awgprobe}
 DIR=${AWG_PROBE_DIR:-/etc/amnezia/amneziawg}
 TMP=$(mktemp /tmp/awgprobe-XXXXXX.conf) || exit 2
 PROBE_CONF="$DIR/$IF.conf"
+# Одновременно может идти проба из vpn-smart и из перебора стран — сериализуем,
+# чтобы временные маршруты не перебивали друг друга.
+LOCK=${AWG_PROBE_LOCK:-/run/awg-probe.lock}
+exec 8>"$LOCK" 2>/dev/null || true
+flock -w 30 8 2>/dev/null || true
 cleanup() {
     ip route del "$TARGET"/32 dev "$IF" 2>/dev/null
     awg-quick down "$IF" >/dev/null 2>&1

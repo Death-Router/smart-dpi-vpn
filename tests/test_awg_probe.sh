@@ -59,6 +59,7 @@ run() {
     AWG_PROBE_CONF="${AWG_PROBE_CONF:-$T/conf/awg0.conf}" \
     AWG_PROBE_DIR="$T/conf" \
     AWG_PROBE_IF=awgprobe \
+    AWG_PROBE_LOCK="$T/probe.lock" \
     bash "$S" >/dev/null 2>&1
 }
 
