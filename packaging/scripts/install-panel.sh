@@ -7,8 +7,8 @@
 #   --source DIR      каталог с исходниками (Dockerfile, app/) — для сборки
 #   --image-tar FILE  готовый образ (docker save .tar) вместо сборки
 #   --dir DIR         каталог установки (по умолчанию /opt/smart-dpi-vpn)
-#   --bind IP         адрес прослушивания (по умолчанию LAN-адрес из split.env)
-#   --port N          порт (по умолчанию 8090)
+#   --bind IP         адрес прослушивания (по умолчанию из прежнего .env, затем LAN-адрес split.env)
+#   --port N          порт (по умолчанию из прежнего .env, затем 8090)
 #   --user NAME       логин (по умолчанию admin)
 #   --password PASS    пароль (по умолчанию генерируется)
 #   --build-network N  сеть docker build (по умолчанию host; "" — без --network)
@@ -17,6 +17,7 @@ set -u
 DIR=/opt/smart-dpi-vpn
 BIND=""
 PORT=8090
+PORT_EXPLICIT=0
 WEB_USER=admin
 PASSWORD=""
 SOURCE=""
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
         --image-tar) IMAGE_TAR="$2"; shift ;;
         --dir) DIR="$2"; shift ;;
         --bind) BIND="$2"; shift ;;
-        --port) PORT="$2"; shift ;;
+        --port) PORT="$2"; PORT_EXPLICIT=1; shift ;;
         --user) WEB_USER="$2"; shift ;;
         --password) PASSWORD="$2"; shift ;;
         --build-network) BUILD_NETWORK="$2"; shift ;;
@@ -55,6 +56,27 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
 fi
 
 # --- адрес прослушивания ----------------------------------------------------
+# Значения существующей установки важнее автодетекта: без --bind/--port
+# (например, при обновлении проекта из панели) панель должна остаться на том
+# же адресе/порту, а не переехать на LAN-адрес из split.env.
+env_value() {
+    local key="$1" file="$2" line
+    line=$(grep -E "^${key}=" "$file" 2>/dev/null | tail -n1) || return 0
+    line=${line#*=}
+    line=$(printf '%s' "$line" | tr -d "\"'" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    printf '%s' "$line"
+}
+
+if [ -r "$DIR/.env" ]; then
+    if [ -z "$BIND" ]; then
+        BIND=$(env_value WEB_BIND "$DIR/.env")
+    fi
+    if [ "$PORT_EXPLICIT" = 0 ]; then
+        saved_port=$(env_value WEB_PORT "$DIR/.env")
+        [ -n "$saved_port" ] && PORT="$saved_port"
+    fi
+fi
+
 # split.env создаёт роутерная часть (install.sh install). Панель часто ставят
 # раньше, поэтому интерфейс определяем сами, а не падаем в 192.168.1.1.
 lan_if_from_addr() {

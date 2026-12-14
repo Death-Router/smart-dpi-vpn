@@ -86,3 +86,27 @@ def test_scripts_protect_password_and_quote_yaml():
     assert '$RemoteDir -eq "/"' in deploy_ps1
     assert "Remove-Item $tar" in deploy_ps1
     assert "finally" in deploy_ps1
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="нужен bash")
+def test_install_panel_preserves_existing_bind_and_port(tmp_path):
+    """Обновление панели без --bind/--port не должно менять адрес и порт."""
+    text = (ROOT / "packaging" / "scripts" / "install-panel.sh").read_text(encoding="utf-8")
+    assert "env_value WEB_BIND" in text
+    assert "env_value WEB_PORT" in text
+    assert '--port) PORT="$2"; PORT_EXPLICIT=1' in text
+    body = "env_value() {" + text.split("env_value() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "WEB_BIND='10.72.20.100'\nWEB_PORT=8090\n", encoding="utf-8"
+    )
+    cmd = (
+        f"set -euo pipefail\n{body}"
+        f"env_value WEB_BIND {env_file}; echo\n"
+        f"env_value WEB_PORT {env_file}; echo\n"
+    )
+    result = subprocess.run(
+        ["bash", "-c", cmd], capture_output=True, text=True, check=False, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["10.72.20.100", "8090"]
