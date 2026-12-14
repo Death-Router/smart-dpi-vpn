@@ -208,7 +208,6 @@ ZAPRET_INSTALL_DIR=/opt/zapret2
 ZAPRET_UPDATE_TIMEOUT=180
 ZAPRET_BACKUP_ROOT=/host/var/backups/zapret2
 SPLIT_INSTALL_SH=$INSTALL_SH
-SPLIT_SELECT_BIN=/usr/local/sbin/awg-select.sh
 EOF
 chmod 600 "$DIR/.env"
 

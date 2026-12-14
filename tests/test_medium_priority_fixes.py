@@ -279,8 +279,11 @@ def test_csrf_body_limit_and_auth_rate_limit_and_active_preset_clear(
 
 def test_medium_frontend_script_and_ci_checks():
     app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
-    assert "resumeUpdateIfNeeded()" in app_js
-    assert "consecutiveErrors" in app_js
+    # Обновление zapret2 переехало в общую модалку «Обновления компонентов»:
+    # вместо старого waitForUpdate/resumeUpdateIfNeeded состояние
+    # восстанавливается по /api/upgrades/status при загрузке страницы.
+    assert "/api/upgrades/status" in app_js
+    assert "state.running || state.project_update" in app_js
     assert "Отменить несохранённые изменения стратегии?" in app_js
     assert "изменений в конфиге нет (перезапуск не требовался)" in app_js
 

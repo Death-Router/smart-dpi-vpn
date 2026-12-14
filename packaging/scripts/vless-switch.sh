@@ -185,9 +185,12 @@ if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
         [ -n "$idx" ] || continue
         tried=$((tried + 1))
         [ "$tried" -gt "$MAX_TRY" ] && break
-        # быстрая отбраковка недоступных по TCP серверов
+        # быстрая отбраковка недоступных по TCP серверов.
+        # server/port приходят из подписки (недоверенные данные): передаём их
+        # аргументами, а не подстановкой в текст команды — иначе «host; cmd»
+        # из подписки выполнится от root.
         if [ -n "${server:-}" ] && [ -n "${port:-}" ] \
-           && ! timeout 3 bash -c "echo > /dev/tcp/$server/$port" 2>/dev/null; then
+           && ! timeout 3 bash -c 'exec 3<>/dev/tcp/"$1"/"$2"' _ "$server" "$port" 2>/dev/null; then
             log "sub#$idx: $name — TCP $server:$port недоступен, пропускаю"
             continue
         fi

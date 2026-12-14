@@ -1,7 +1,6 @@
 """Тесты SplitMonitor: парсинг состояния, валидация, действия, HTTP-маршруты."""
 
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,7 @@ from app.split import (
 def make_settings(tmp_path: Path) -> Settings:
     host = tmp_path / "host"
     for sub in (
-        "etc/amnezia/amneziawg/servers",
+        "etc/amnezia",
         "var/lib/amnezia",
         "sys/class/net",
         "run/amnezia-smart/routed",
@@ -27,12 +26,10 @@ def make_settings(tmp_path: Path) -> Settings:
         (host / sub).mkdir(parents=True, exist_ok=True)
     return Settings(
         hopeless_path=host / "etc/amnezia/hopeless.txt",
-        servers_dir=host / "etc/amnezia/amneziawg/servers",
         state_dir=host / "var/lib/amnezia",
         sysfs_dir=host / "sys/class/net",
         smart_dir=host / "run/amnezia-smart",
-        install_sh="/root/amnezia-split/install.sh",
-        select_bin="/usr/local/sbin/awg-select.sh",
+        install_sh="/root/smart-dpi-vpn/packaging/install.sh",
         iface="awg0",
         check_timeout=150.0,
     )
@@ -64,10 +61,9 @@ class FakeHost:
 @pytest.fixture()
 def env(tmp_path):
     st = make_settings(tmp_path)
-    (st.state_dir / "active_server").write_text("gl\n")
+    (st.state_dir / "premium").mkdir()
+    (st.state_dir / "premium" / "active_country").write_text("gl\n")
     (st.state_dir / "endpoint").write_text("198.51.100.7\n")
-    (st.servers_dir / "gl.conf").write_text("# gl\n")
-    (st.servers_dir / "ee.conf").write_text("# ee\n")
     (st.sysfs_dir / "awg0").mkdir()
     host = FakeHost(
         responses={
@@ -81,51 +77,19 @@ def env(tmp_path):
 # --- статус -----------------------------------------------------------------
 
 
-def test_status_tunnel_and_pool(env):
+def test_status_tunnel(env):
     data = env["monitor"].status()
     assert data["tunnel"]["up"] is True
     assert data["tunnel"]["active"] == "gl"
     assert data["tunnel"]["active_name"] == "Гренландия"
-    pool_codes = [p["code"] for p in data["tunnel"]["pool"]]
-    assert pool_codes == ["ee", "gl"]
+    assert "pool" not in data["tunnel"]
     assert data["tunnel"]["handshake_age"] >= 0
 
 
-def test_status_quality_metrics(env):
-    st = env["settings"]
-    metrics = st.state_dir / "metrics"
-    metrics.mkdir()
-    (metrics / "gl").write_text(
-        "checked_at=1765000000\n"
-        "alive=1\n"
-        "ping_ms=23.4\n"
-        "jitter_ms=1.2\n"
-        "loss_pct=0\n"
-        "down_mbps=87.5\n"
-        "up_mbps=12.5\n"
-        "method=tcp\n"
-        "endpoint=198.51.100.7:51820\n",
-        encoding="utf-8",
-    )
-    pool = {p["code"]: p for p in env["monitor"].status()["tunnel"]["pool"]}
-    assert pool["gl"]["alive"] is True
-    assert pool["gl"]["ping_ms"] == 23.4
-    assert pool["gl"]["down_mbps"] == 87.5
-    assert pool["gl"]["up_mbps"] == 12.5
-    assert pool["gl"]["method"] == "tcp"
-    assert pool["gl"]["checked_at"] == 1765000000
-    assert pool["gl"]["status"] == "up"
-    assert pool["ee"]["ping_ms"] is None
-    assert pool["ee"]["alive"] is None
-
-
-def test_status_pool_state_bad_marks_down(env):
-    st = env["settings"]
-    (st.state_dir / "fail-ee").write_text(str(int(time.time()) - 60))
-    (st.state_dir / "failcount-ee").write_text("2")
-    pool = {p["code"]: p for p in env["monitor"].status()["tunnel"]["pool"]}
-    assert pool["ee"]["pool_state"] == "bad"
-    assert pool["ee"]["status"] == "down"
+def test_status_handshake_age_is_none_without_handshake(env):
+    env["host"].responses[("awg", "show")] = completed("peer\t0\n")
+    data = env["monitor"].status()
+    assert data["tunnel"]["handshake_age"] is None
 
 
 def test_status_tspu_entries(env):
@@ -165,7 +129,7 @@ def test_check_parses_pass_fail(env):
         "———\n"
         "PASS=2 FAIL=1\n"
     )
-    env["host"].responses[("bash", "/root/amnezia-split/install.sh")] = completed(
+    env["host"].responses[("bash", "/root/smart-dpi-vpn/packaging/install.sh")] = completed(
         output, returncode=1
     )
     data = env["monitor"].check()
@@ -176,7 +140,7 @@ def test_check_parses_pass_fail(env):
 
 
 def test_check_requires_results(env):
-    env["host"].responses[("bash", "/root/amnezia-split/install.sh")] = completed("")
+    env["host"].responses[("bash", "/root/smart-dpi-vpn/packaging/install.sh")] = completed("")
     with pytest.raises(SplitError, match="не дал результатов"):
         env["monitor"].check()
 
@@ -202,30 +166,6 @@ def test_health_parses_code(env):
 
 
 # --- действия -----------------------------------------------------------------
-
-
-def test_switch_server_validates_pool(env):
-    with pytest.raises(SplitError, match="нет в пуле"):
-        env["monitor"].switch_server("xx")
-    with pytest.raises(SplitError, match="Некорректное"):
-        env["monitor"].switch_server("../etc")
-
-
-def test_switch_server_runs_select(env):
-    env["host"].responses[("/usr/local/sbin/awg-select.sh", "gl")] = completed(
-        "gl (198.51.100.7:8823)\n"
-    )
-    data = env["monitor"].switch_server("gl")
-    assert data["ok"] is True
-    assert "198.51.100.7" in data["message"]
-
-
-def test_switch_server_reports_failure(env):
-    env["host"].responses[("/usr/local/sbin/awg-select.sh", "gl")] = completed(
-        "", returncode=1, stderr="boom"
-    )
-    with pytest.raises(SplitError, match="boom"):
-        env["monitor"].switch_server("gl")
 
 
 def test_service_action_rejects_unknown(env):

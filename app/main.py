@@ -555,14 +555,6 @@ def split_health() -> dict:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@app.post("/api/split/server/{cc}")
-def split_switch(cc: str) -> dict:
-    try:
-        return split.switch_server(cc)
-    except SplitError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
 @app.post("/api/split/tunnel/restart")
 def split_tunnel_restart() -> dict:
     try:

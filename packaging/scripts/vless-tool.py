@@ -41,6 +41,25 @@ GEO_URLS = (
     "https://api.country.is/{ip}",
 )
 _IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+# Адрес сервера приходит из подписки/ссылки (недоверенный источник) и попадает
+# в конфиг и в скрипты. Пускаем только имя хоста/IPv4/IPv6-литерал, чтобы
+# значение нельзя было использовать как фрагмент shell-команды или путь.
+_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,252})$")
+_IPV6_RE = re.compile(r"^[0-9A-Fa-f:]{2,45}$")
+
+
+def check_server(host: str, port: int) -> None:
+    """Проверить адрес/порт сервера перед записью в конфиг."""
+    if not isinstance(host, str) or not host or len(host) > 253:
+        raise ToolError(f"некорректный адрес сервера: {host!r}")
+    if not (_HOST_RE.fullmatch(host) or _IPV6_RE.fullmatch(host)):
+        raise ToolError(f"некорректный адрес сервера: {host!r}")
+    try:
+        number = int(port)
+    except (TypeError, ValueError) as exc:
+        raise ToolError(f"некорректный порт сервера: {port!r}") from exc
+    if not 1 <= number <= 65535:
+        raise ToolError(f"некорректный порт сервера: {port!r}")
 
 
 class ToolError(RuntimeError):
@@ -69,6 +88,7 @@ def parse_vless_link(link: str) -> dict:
     if not uuid or not host:
         raise ToolError("в ссылке нет uuid или адреса сервера")
     port = parsed.port or 443
+    check_server(host, port)
     # Разбираем query вручную: parse_qs превращает '+' в пробел, а REALITY-ключи
     # и uuid — обычный base64, где '+' допустим. unquote его сохраняет.
     query: dict[str, str] = {}
@@ -164,6 +184,7 @@ def xray_outbound_to_singbox(config: dict) -> dict:
         raise ToolError(f"неразборчивый vless-outbound: {exc}") from exc
     if not vnext.get("address") or not user.get("id"):
         raise ToolError("в outbound нет address/uuid")
+    check_server(str(vnext["address"]), vnext.get("port") or 443)
 
     stream = proxy.get("streamSettings") or {}
     reality = stream.get("realitySettings") or {}

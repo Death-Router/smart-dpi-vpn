@@ -393,3 +393,48 @@ def test_geo_ip_command(monkeypatch, capsys):
     assert tool.cmd_geo_ip(Args()) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["country_code"] == "fi"
+
+
+# --- валидация адреса сервера (защита от подстановки в shell) ---------------
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "1.2.3.4; id",
+        "1.2.3.4;rm -rf /",
+        "$(id)",
+        "`id`",
+        "a b",
+        "..",
+        "",
+        "1.2.3.4/24",
+        "host:1234",
+    ],
+)
+def test_check_server_rejects_unsafe(host):
+    with pytest.raises(tool.ToolError):
+        tool.check_server(host, 443)
+
+
+@pytest.mark.parametrize("host", ["1.2.3.4", "vpn.example.com", "node-1.eu.example.org", "2a01:4f8::1"])
+def test_check_server_accepts_hosts(host):
+    tool.check_server(host, 443)
+
+
+@pytest.mark.parametrize("port", [0, 65536, "443; id", -1])
+def test_check_server_rejects_bad_port(port):
+    with pytest.raises(tool.ToolError):
+        tool.check_server("1.2.3.4", port)
+
+
+def test_parse_link_rejects_injected_host():
+    with pytest.raises(tool.ToolError):
+        tool.parse_vless_link(f"vless://{UUID}@1.2.3.4;id>/tmp/x:443?security=none")
+
+
+def test_vless_switch_does_not_interpolate_server_into_shell():
+    """server/port из подписки не должны попадать в текст bash -c."""
+    text = (ROOT / "packaging" / "scripts" / "vless-switch.sh").read_text(encoding="utf-8")
+    assert 'bash -c "echo > /dev/tcp/$server' not in text
+    assert 'bash -c \'exec 3<>/dev/tcp/"$1"/"$2"\'' in text

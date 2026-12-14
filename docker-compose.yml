@@ -34,7 +34,6 @@ services:
       ZAPRET_BACKUP_ROOT: ${ZAPRET_BACKUP_ROOT:-/host/var/backups/zapret2}
       # Smart VPN (host-пути по умолчанию — /host/...)
       SPLIT_INSTALL_SH: ${SPLIT_INSTALL_SH:-/root/smart-dpi-vpn/packaging/install.sh}
-      SPLIT_SELECT_BIN: ${SPLIT_SELECT_BIN:-/usr/local/sbin/awg-select.sh}
 
     volumes:
       - /:/host:rslave

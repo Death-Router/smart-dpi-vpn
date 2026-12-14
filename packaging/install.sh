@@ -92,9 +92,10 @@ do_install() {
     fi
     confirm "Устанавливать?" || die "отменено"
 
-    for p in nft curl conntrack iptables dig; do
-        command -v "$p" >/dev/null || die "нет зависимости: $p"
+    for p in nft curl conntrack iptables dig dnsmasq; do
+        command -v "$p" >/dev/null || die "нет зависимости: $p (apt install $p)"
     done
+    [ -f /etc/dnsmasq.conf ] || die "нет /etc/dnsmasq.conf — поставьте dnsmasq или настройте DNS вручную"
     [ -d /opt/zapret2 ] || warn "нет /opt/zapret2 — интеграция с дурением будет пропущена"
     [ -x /usr/bin/awg ] || warn "нет awg/awg-quick — туннель не поднимется без них"
 
@@ -343,7 +344,10 @@ do_uninstall() {
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service
     rm -rf /etc/systemd/system/amneziawg.service.d
-    rm -rf /etc/systemd/system/zapret2.service.d
+    # только свои drop-in'ы: в этом каталоге могут быть чужие правки zapret2
+    rm -f /etc/systemd/system/zapret2.service.d/10-after-nftables.conf \
+          /etc/systemd/system/zapret2.service.d/20-excludes.conf
+    rmdir /etc/systemd/system/zapret2.service.d 2>/dev/null || true
     rm -f /etc/systemd/system/docker.service.d/20-awg-split.conf
     # состояние Premium не удаляем, а уносим в архив (как ключи ниже)
     local prem_bak; prem_bak="$BAK_ROOT/premium.$(date +%Y%m%d-%H%M%S)"

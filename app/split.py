@@ -40,12 +40,10 @@ class SplitError(RuntimeError):
 @dataclass(frozen=True)
 class Settings:
     hopeless_path: Path
-    servers_dir: Path
     state_dir: Path
     sysfs_dir: Path
     smart_dir: Path
     install_sh: str
-    select_bin: str
     iface: str
     check_timeout: float
 
@@ -68,12 +66,10 @@ class Settings:
 
         return cls(
             hopeless_path=path("SPLIT_HOPELESS_PATH", "etc/amnezia/hopeless.txt"),
-            servers_dir=path("SPLIT_SERVERS_DIR", "etc/amnezia/amneziawg/servers"),
             state_dir=path("SPLIT_STATE_DIR", "var/lib/amnezia"),
             sysfs_dir=path("SPLIT_SYSFS_DIR", "sys/class/net"),
             smart_dir=path("SPLIT_SMART_STATE", "run/amnezia-smart"),
-            install_sh=(os.getenv("SPLIT_INSTALL_SH") or "/root/amnezia-split/install.sh").strip(),
-            select_bin=(os.getenv("SPLIT_SELECT_BIN") or "/usr/local/sbin/awg-select.sh").strip(),
+            install_sh=(os.getenv("SPLIT_INSTALL_SH") or "/root/smart-dpi-vpn/packaging/install.sh").strip(),
             iface=(os.getenv("SPLIT_IFACE") or "awg0").strip(),
             check_timeout=positive_float("SPLIT_CHECK_TIMEOUT", 150.0),
         )
@@ -124,15 +120,9 @@ class SplitMonitor:
 
     def _tunnel_info(self) -> dict:
         st = self.settings
-        # app-like режим: активная страна живёт в состоянии premium-switch;
-        # active_server оставлен как fallback для старого пула.
+        # Активная страна живёт в состоянии premium-switch (модель как в
+        # приложении Amnezia: один активный конфиг, пула серверов нет).
         active = (self._read_text(st.state_dir / "premium" / "active_country") or "").strip() or None
-        if not active:
-            active = (self._read_text(st.state_dir / "active_server") or "").strip() or None
-        try:
-            pool = sorted(f.stem for f in st.servers_dir.glob("*.conf"))
-        except OSError:
-            pool = []
         endpoint = (self._read_text(st.state_dir / "endpoint") or "").strip() or None
 
         def _name(cc: str) -> str:
@@ -148,7 +138,9 @@ class SplitMonitor:
             for line in proc.stdout.splitlines():
                 parts = line.split()
                 if len(parts) >= 2 and parts[-1].isdigit():
-                    handshake_age = max(0, int(time.time()) - int(parts[-1]))
+                    last = int(parts[-1])
+                    # 0 — handshake ещё не было: возраст не epoch, а «нет данных»
+                    handshake_age = max(0, int(time.time()) - last) if last else None
                     break
 
         transfer: list[int] | None = None
@@ -160,90 +152,14 @@ class SplitMonitor:
                     transfer = [int(parts[1]), int(parts[2])]
                     break
 
-        pool_items: list[dict] = []
-        for cc in pool:
-            quality = self._quality(cc)
-            state = self._pool_state(cc)
-            metric_alive = quality.get("alive")
-            if state == "bad" or metric_alive is False:
-                status = "down"
-            elif metric_alive is True or state == "ok":
-                status = "up"
-            else:
-                status = None
-            pool_items.append({
-                "code": cc,
-                "name": _name(cc),
-                "pool_state": state,
-                "status": status,
-                **quality,
-            })
-
         return {
             "iface": st.iface,
             "up": up,
             "active": active,
             "active_name": _name(active) if active else None,
-            "pool": pool_items,
             "endpoint": endpoint,
             "handshake_age": handshake_age,
             "transfer": transfer,
-        }
-
-    def _pool_state(self, cc: str) -> str | None:
-        """ok/bad по памяти детектора (fail-<cc>, failcount-<cc>, BAD_TTL=3600)."""
-        st = self.settings
-        fail = self._read_int(st.state_dir / f"fail-{cc}")
-        count = self._read_int(st.state_dir / f"failcount-{cc}")
-        if fail is not None and (count or 0) >= 2 and \
-                max(0, int(time.time()) - fail) < 3600:
-            return "bad"
-        if (st.state_dir / f"ok-{cc}").exists():
-            return "ok"
-        return None
-
-    def _quality(self, cc: str) -> dict:
-        """Последний ночной замер probe-servers: ping/потери/скорость."""
-        raw = self._read_text(self.settings.state_dir / "metrics" / cc)
-        if not raw:
-            return {
-                "alive": None,
-                "checked_at": None,
-                "ping_ms": None,
-                "jitter_ms": None,
-                "loss_pct": None,
-                "down_mbps": None,
-                "up_mbps": None,
-                "method": None,
-            }
-        data: dict[str, str] = {}
-        for line in raw.splitlines():
-            key, sep, value = line.partition("=")
-            if sep:
-                data[key.strip()] = value.strip()
-
-        def num_float(key: str) -> float | None:
-            try:
-                return float(data[key]) if data.get(key) else None
-            except (KeyError, ValueError):
-                return None
-
-        def num_int(key: str) -> int | None:
-            try:
-                return int(data[key]) if data.get(key) else None
-            except (KeyError, ValueError):
-                return None
-
-        alive = data.get("alive")
-        return {
-            "alive": None if alive is None else alive == "1",
-            "checked_at": num_int("checked_at"),
-            "ping_ms": num_float("ping_ms"),
-            "jitter_ms": num_float("jitter_ms"),
-            "loss_pct": num_float("loss_pct"),
-            "down_mbps": num_float("down_mbps"),
-            "up_mbps": num_float("up_mbps"),
-            "method": data.get("method") or None,
         }
 
     def _tspu(self) -> dict:
@@ -332,20 +248,6 @@ class SplitMonitor:
         return {"code": code, "checked_at": _now()}
 
     # --- действия ----------------------------------------------------------
-
-    def switch_server(self, cc: str) -> dict:
-        cc = (cc or "").strip().lower()
-        if not _CC_RE.match(cc):
-            raise SplitError("Некорректное имя сервера")
-        pool_codes = sorted(f.stem for f in self.settings.servers_dir.glob("*.conf"))
-        if cc not in pool_codes:
-            raise SplitError(f"Сервера {cc!r} нет в пуле: {', '.join(pool_codes) or '—'}")
-        proc = self._run(self.settings.select_bin, [cc], timeout=40)
-        out = (proc.stdout or "") + (proc.stderr or "")
-        if proc.returncode != 0:
-            raise SplitError(out.strip() or f"awg-select завершился с кодом {proc.returncode}")
-        message = next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), f"переключено на {cc}")
-        return {"ok": True, "message": message, "checked_at": _now()}
 
     def restart_tunnel(self) -> dict:
         proc = self._run("systemctl", ["restart", "amneziawg"], timeout=40)

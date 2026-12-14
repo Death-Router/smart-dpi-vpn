@@ -4006,85 +4006,12 @@
   let splitLoaded = false;
   let splitLogTimer = null;
   let splitCheckBusy = false;
-  let splitActiveCode = null;
 
   function fmtBytes(n) {
     if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GiB";
     if (n >= 1048576) return (n / 1048576).toFixed(1) + " MiB";
     if (n >= 1024) return (n / 1024).toFixed(0) + " KiB";
     return n + " B";
-  }
-
-  function fmtQuality(item) {
-    if (!item) return "—";
-    if (item.alive === false) {
-      return "последняя проверка: нет ответа";
-    }
-    const parts = [];
-    if (item.ping_ms != null) parts.push(Math.round(item.ping_ms) + " мс");
-    if (item.down_mbps != null && item.up_mbps != null) {
-      parts.push("↓" + item.down_mbps.toFixed(0) + " / ↑" +
-        item.up_mbps.toFixed(0) + " Мбит/с");
-    } else if (item.down_mbps != null) {
-      parts.push("↓" + item.down_mbps.toFixed(0) + " Мбит/с");
-    }
-    if (item.checked_at) {
-      const at = new Date(item.checked_at * 1000);
-      parts.push("проверено " + at.toLocaleString("ru-RU", {
-        day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"
-      }));
-    }
-    return parts.length ? parts.join(" · ") : "—";
-  }
-
-  function qualityLabel(item) {
-    let label = item.name;
-    if (item.alive === false) return label + " · down";
-    if (item.ping_ms != null) {
-      label += " · " + Math.round(item.ping_ms) + " мс";
-    }
-    if (item.down_mbps != null) {
-      const up = item.up_mbps != null ? "/" + item.up_mbps.toFixed(0) : "";
-      label += " · " + item.down_mbps.toFixed(0) + up + " Мбит/с";
-    }
-    return label;
-  }
-
-  function optionClass(item) {
-    if (item.status === "down") return "opt-down";
-    if (item.status === "up") return "opt-up";
-    return "";
-  }
-
-  function syncServerOptions(select, pool, active) {
-    // Пока список открыт, его нельзя пересобирать: это закрывает dropdown.
-    if (splitSelectOpen) return;
-    const codes = pool.map((item) => item.code);
-    const same = select.options.length === codes.length &&
-      Array.from(select.options).every((opt, i) => opt.value === codes[i]);
-    if (!same) {
-      select.innerHTML = "";
-      for (const item of pool) {
-        const opt = document.createElement("option");
-        opt.value = item.code;
-        opt.className = optionClass(item);
-        opt.textContent = qualityLabel(item);
-        select.append(opt);
-      }
-    } else {
-      pool.forEach((item, i) => {
-        const opt = select.options[i];
-        const label = qualityLabel(item);
-        if (opt.textContent !== label) {
-          opt.textContent = label;
-        }
-        const cls = optionClass(item);
-        if (opt.className !== cls) {
-          opt.className = cls;
-        }
-      });
-    }
-    if (active && select.value !== active) select.value = active;
   }
 
   async function loadSplit() {
@@ -4147,29 +4074,6 @@
       empty.className = "log-empty";
       empty.textContent = "пусто — всё доступно напрямую";
       list.append(empty);
-    }
-  }
-
-  async function splitSwitch() {
-    const select = $("split-server");
-    const cc = select.value;
-    const name = select.options[select.selectedIndex]?.textContent || cc;
-    if (!cc) return;
-    if (cc === splitActiveCode) return;
-    setSplitStatus("переключение на " + name + "…");
-    select.disabled = true;
-    try {
-      const data = await api("/api/split/server/" + encodeURIComponent(cc), { method: "POST" });
-      splitActiveCode = cc;
-      log("VPN: " + data.message, "ok");
-      showToast(data.message, "ok");
-      setTimeout(loadSplit, 2000);
-    } catch (error) {
-      setSplitStatus("ошибка: " + error.message);
-      showToast(error.message, "err");
-      loadSplit();
-    } finally {
-      select.disabled = false;
     }
   }
 

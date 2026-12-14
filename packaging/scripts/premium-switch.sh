@@ -23,6 +23,9 @@ LAST_GOOD=$STATE/last-good.conf
 IF=awgtest
 
 mkdir -p "$STATE"
+# Лог gateway: в нём бывают идентификаторы конфигов — только для root.
+LOG=${PREMIUM_SWITCH_LOG:-/tmp/premium-switch.log}
+: >> "$LOG" 2>/dev/null && chmod 600 "$LOG" 2>/dev/null || true
 if [ -f "$STATE/freeze" ]; then
     echo "переключение заморожено: $(cat "$STATE/freeze")"
     exit 7
@@ -47,8 +50,8 @@ cleanup() {
 trap cleanup EXIT
 
 log "получаю конфиг $CC (слот $SPARE)"
-if ! python3 "$TOOL" fetch "$CC" --slot "$SPARE" --out "$TMP" >>/tmp/premium-switch.log 2>&1; then
-    log "$CC: gateway не выдал конфиг (см. /tmp/premium-switch.log)"
+if ! python3 "$TOOL" fetch "$CC" --slot "$SPARE" --out "$TMP" >>"$LOG" 2>&1; then
+    log "$CC: gateway не выдал конфиг (см. $LOG)"
     mark fail
     exit 3
 fi
@@ -62,7 +65,7 @@ test_conf() {
     cp "$TMP" "/etc/amnezia/amneziawg/$IF.conf"
     sed -i '/^PostUp/d;/^PostDown/d' "/etc/amnezia/amneziawg/$IF.conf"
     chmod 600 "/etc/amnezia/amneziawg/$IF.conf"
-    if ! awg-quick up "$IF" >>/tmp/premium-switch.log 2>&1; then
+    if ! awg-quick up "$IF" >>"$LOG" 2>&1; then
         return 1
     fi
     ip route replace 1.1.1.1/32 dev "$IF" 2>/dev/null
