@@ -409,3 +409,27 @@ def test_revision_from_archive_is_shortened(monkeypatch):
     assert revision() == "unknown"
     monkeypatch.delenv("APP_REVISION", raising=False)
     assert revision() == ""
+
+
+def test_clear_project_update_after_panel_restart(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch)
+    runner._save({
+        "running": False,
+        "project_update": True,
+        "finished_at": "2026-12-14T12:05:10+00:00",
+        "components": [],
+        "log": ["начало: project"],
+    })
+    runner.clear_project_update()
+    state = runner.status()
+    assert state["project_update"] is False
+    assert any("панель перезапущена" in line for line in state["log"])
+
+
+def test_clear_project_update_noop_without_flag(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch)
+    runner._save({"running": False, "components": [], "log": []})
+    path = tmp_path / "upgrades.json"
+    before = path.read_text(encoding="utf-8")
+    runner.clear_project_update()
+    assert path.read_text(encoding="utf-8") == before

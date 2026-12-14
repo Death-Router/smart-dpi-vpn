@@ -236,6 +236,26 @@ class UpgradeRunner:
         data.setdefault("log", [])
         return data
 
+    def clear_project_update(self) -> None:
+        """Сбросить флаг «панель перезапускается» после старта нового процесса.
+
+        project_update ставится перед запуском update-project.sh и переживает
+        перезапуск контейнера в файле состояния. Если его не сбросить, фронтенд
+        на каждой загрузке страницы снова открывает окно «Обновления» и ждёт
+        перезапуск панели.
+        """
+        with self._lock:
+            data = self._read()
+            if not isinstance(data, dict) or not data.get("project_update"):
+                return
+            data["project_update"] = False
+            data["project_restarted_at"] = _now()
+            data.setdefault("log", []).append(f"{_now()} project: панель перезапущена")
+            try:
+                self._save(data)
+            except OSError:
+                pass
+
     def _save(self, data: dict) -> None:
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")

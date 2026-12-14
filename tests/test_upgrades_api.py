@@ -103,3 +103,21 @@ def test_apply_force_flag_passed(client, monkeypatch):
     )
     assert response.status_code == 202
     assert started == [(["zapret2"], True)]
+
+
+def test_lifespan_clears_stale_project_update(tmp_path, monkeypatch):
+    import json
+
+    from app import upgrades as up
+
+    state_path = tmp_path / "upgrades.json"
+    state_path.write_text(
+        json.dumps({"running": False, "project_update": True,
+                    "components": [], "log": []}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(up, "STATE_PATH", state_path)
+    with TestClient(main.app):
+        pass
+    saved = json.loads(state_path.read_text(encoding="utf-8"))
+    assert saved["project_update"] is False

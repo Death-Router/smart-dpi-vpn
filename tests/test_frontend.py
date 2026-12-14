@@ -216,3 +216,13 @@ def test_upgrade_finish_refreshes_versions():
     assert "upgradesFinishedSeen" in script
     assert "Promise.allSettled([loadVersion(), loadAwgVersions(), loadXrayVersions()])" in script
     assert "refreshAfterUpgrade();" in script
+
+
+def test_panel_reload_waits_for_new_panel():
+    """Ждём сброса project_update новой панелью, а не перезагружаем старую."""
+    script = APP_JS.read_text(encoding="utf-8")
+    body = script.split("function waitPanelReload() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "/api/upgrades/status" in body
+    assert "/api/health" not in body
+    assert "state.project_update" in body
+    assert "location.reload" in body

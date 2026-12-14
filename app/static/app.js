@@ -5094,16 +5094,29 @@
 
   function waitPanelReload() {
     if (upgradesReloadTimer) return;
+    const started = Date.now();
     upgradesReloadTimer = setInterval(async () => {
-      try {
-        await api("/api/health");
-      } catch (error) {
+      // старую панель не перезагружаем: ждём, пока новая поднимется и сбросит
+      // project_update (иначе окно обновлений будет открываться по кругу)
+      if (Date.now() - started > 15 * 60 * 1000) {
+        clearInterval(upgradesReloadTimer);
+        upgradesReloadTimer = null;
+        upgradesStatusText(
+          "панель не перезапустилась за 15 минут — проверьте журнал обновления"
+        );
         return;
       }
+      let state;
+      try {
+        state = await api("/api/upgrades/status");
+      } catch (error) {
+        return; // панель перезапускается
+      }
+      if (state && state.project_update) return;
       clearInterval(upgradesReloadTimer);
       upgradesReloadTimer = null;
-      setTimeout(() => location.reload(), 1500);
-    }, 4000);
+      setTimeout(() => location.reload(), 800);
+    }, 3000);
   }
 
   async function loadUpgradesStatus() {

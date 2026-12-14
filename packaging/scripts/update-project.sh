@@ -28,6 +28,36 @@ mkdir -p "$(dirname "$LOG")"
 exec >>"$LOG" 2>&1
 log() { echo "$(date '+%F %T') $*"; }
 
+# Панель ставит project_update=true перед запуском скрипта. Новая панель
+# сбросит флаг сама при старте; при ошибке (панель не перезапустилась)
+# сбрасываем здесь, иначе окно «Обновления» будет висеть.
+clear_project_update() {
+    local f=${UPGRADES_STATE:-/var/lib/zapret2/upgrades.json}
+    [ -f "$f" ] || return 0
+    python3 - "$f" <<'PY' || true
+import datetime, json, sys
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception:
+    raise SystemExit(0)
+if not isinstance(data, dict) or not data.get("project_update"):
+    raise SystemExit(0)
+data["project_update"] = False
+data.setdefault("log", []).append(
+    datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    + " project: update-project.sh завершился, панель не перезапускалась")
+try:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+except OSError:
+    pass
+PY
+    chmod 600 "$f" 2>/dev/null || true
+}
+
 [ "$(id -u)" = 0 ] || { log "FAIL: нужен root"; exit 1; }
 [ -n "$DIR" ] || { log "FAIL: пустой --dir"; exit 1; }
 case "$DIR" in /*) ;; *) log "FAIL: --dir должен быть абсолютным"; exit 1 ;; esac
@@ -35,7 +65,7 @@ case "$DIR" in /*) ;; *) log "FAIL: --dir должен быть абсолютн
 log "=== обновление проекта ($REF, ${SHA:-latest}) ==="
 URL="https://github.com/Death-Router/smart-dpi-vpn/archive/refs/heads/$REF.tar.gz"
 TMP=$(mktemp -d /tmp/sdv-update-XXXXXX)
-trap 'rm -rf "$TMP"' EXIT
+trap 'clear_project_update; rm -rf "$TMP"' EXIT
 
 log "скачиваю $URL"
 curl -fsSL --retry 2 --max-time 180 "$URL" -o "$TMP/src.tar.gz" \

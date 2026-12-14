@@ -325,6 +325,13 @@ async def lifespan(_: FastAPI):
     logger.info("Обновление zapret2: %s", updater.install_dir)
     if not AUTH.enabled:
         logger.warning("WEB_AUTH_DISABLED=1 — авторизация отключена")
+    # после обновления проекта флаг «панель перезапускается» остаётся в
+    # состоянии; новая панель должна его сбросить, иначе окно обновлений
+    # открывается на каждой загрузке страницы
+    try:
+        upgrades.clear_project_update()
+    except Exception:  # noqa: BLE001 - не должен мешать старту панели
+        logger.exception("не удалось сбросить флаг обновления проекта")
     await run_in_threadpool(list_presets)
     xray.start_background_refresh()
     xray.start_health_watchdog()
