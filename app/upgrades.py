@@ -234,6 +234,18 @@ class UpgradeRunner:
         data["running"] = running
         data.setdefault("components", [])
         data.setdefault("log", [])
+        # Самолечение старых состояний: если перезапуск панели уже был,
+        # строка проекта не должна оставаться «started» (иначе в модалке
+        # навсегда висит «обновляется» и старое время финиша).
+        if not data.get("project_update"):
+            for comp in data.get("components") or []:
+                if (isinstance(comp, dict) and comp.get("id") == "project"
+                        and comp.get("state") == "started"):
+                    comp["state"] = "done"
+                    comp["detail"] = "панель перезапущена"
+                    restarted = data.get("project_restarted_at")
+                    if restarted:
+                        data["finished_at"] = restarted
         return data
 
     def clear_project_update(self) -> None:
@@ -249,8 +261,18 @@ class UpgradeRunner:
             if not isinstance(data, dict) or not data.get("project_update"):
                 return
             data["project_update"] = False
-            data["project_restarted_at"] = _now()
-            data.setdefault("log", []).append(f"{_now()} project: панель перезапущена")
+            now = _now()
+            data["project_restarted_at"] = now
+            data["finished_at"] = now
+            data["note"] = "проект обновлён, панель перезапущена"
+            # Завершаем строку «обновляется», иначе после перезапуска панели
+            # в модалке навсегда висит «started» и старое время финиша.
+            for comp in data.get("components") or []:
+                if (isinstance(comp, dict) and comp.get("id") == "project"
+                        and comp.get("state") == "started"):
+                    comp["state"] = "done"
+                    comp["detail"] = "панель перезапущена"
+            data.setdefault("log", []).append(f"{now} project: панель перезапущена")
             try:
                 self._save(data)
             except OSError:

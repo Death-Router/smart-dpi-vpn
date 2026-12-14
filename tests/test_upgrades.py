@@ -417,13 +417,21 @@ def test_clear_project_update_after_panel_restart(tmp_path, monkeypatch):
         "running": False,
         "project_update": True,
         "finished_at": "2026-12-14T12:05:10+00:00",
-        "components": [],
+        "components": [{
+            "id": "project", "label": "Проект",
+            "state": "started", "detail": "обновление идёт, панель перезапустится",
+        }],
         "log": ["начало: project"],
     })
     runner.clear_project_update()
     state = runner.status()
     assert state["project_update"] is False
     assert any("панель перезапущена" in line for line in state["log"])
+    # после перезапуска строка проекта завершена, а не «started» навсегда
+    comp = state["components"][0]
+    assert comp["state"] == "done"
+    assert comp["detail"] == "панель перезапущена"
+    assert state["finished_at"] == state["project_restarted_at"]
 
 
 def test_clear_project_update_noop_without_flag(tmp_path, monkeypatch):
@@ -433,3 +441,24 @@ def test_clear_project_update_noop_without_flag(tmp_path, monkeypatch):
     before = path.read_text(encoding="utf-8")
     runner.clear_project_update()
     assert path.read_text(encoding="utf-8") == before
+
+
+def test_status_heals_stale_project_started(tmp_path, monkeypatch):
+    """Старый файл состояния: project_update=false, но строка проекта «started»."""
+    runner = make_runner(tmp_path, monkeypatch)
+    runner._save({
+        "running": False,
+        "project_update": False,
+        "finished_at": "2026-12-14T15:12:50+00:00",
+        "project_restarted_at": "2026-12-14T15:13:53+00:00",
+        "components": [{
+            "id": "project", "label": "Проект",
+            "state": "started", "detail": "обновление идёт, панель перезапустится",
+        }],
+        "log": ["начало: project"],
+    })
+    state = runner.status()
+    comp = state["components"][0]
+    assert comp["state"] == "done"
+    assert comp["detail"] == "панель перезапущена"
+    assert state["finished_at"] == "2026-12-14T15:13:53+00:00"
