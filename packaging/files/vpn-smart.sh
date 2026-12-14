@@ -41,6 +41,18 @@ EP_CACHE=${VPN_SMART_EP_CACHE:-/var/lib/amnezia/endpoint}
 TRANSPORT=$(cat "${VPN_SMART_TRANSPORT:-/var/lib/amnezia/premium/transport}" 2>/dev/null || echo awg)
 VLESS_SOCKS=127.0.0.1:10809
 
+# Кросс-транспортный fallback: если Amnezia не поднимается — уходим на VLESS
+# (если сохранена xray-подписка), а пока активен VLESS — периодически проверяем
+# текущий awg0.conf на временном интерфейсе и возвращаемся на Amnezia, когда
+# она снова доступна.
+FALLBACK_ENABLED=${VPN_SMART_FALLBACK:-1}
+VLESS_URL_FILE=${VPN_SMART_VLESS_URL_FILE:-/var/lib/amnezia/vless/subscription.url}
+VLESS_SWITCH=${VPN_SMART_VLESS_SWITCH:-/usr/local/sbin/vless-switch.sh}
+VLESS_OFF=${VPN_SMART_VLESS_OFF:-/usr/local/sbin/vless-off.sh}
+AWG_PROBE=${VPN_SMART_AWG_PROBE:-/usr/local/sbin/awg-probe.sh}
+AWG_RETURN_INTERVAL=${VPN_SMART_AWG_RETURN_INTERVAL:-600}
+FALLBACK_COOLDOWN=${VPN_SMART_FALLBACK_COOLDOWN:-120}
+
 # CDN/сервисные домены, которые не отвечают на «голый» GET ни напрямую,
 # ни через VPN. Проверять их бессмысленно — не пускаем в безнадёжные.
 SKIP_SUFFIXES="googlevideo.com ggpht.com ytimg.com gstatic.com googleusercontent.com googleapis.com akamaized.net akamai.net akamaihd.net network-lc.ru yandex-net.ru"
@@ -113,6 +125,42 @@ tunnel_probe() {
     fi
 }
 
+# Amnezia не поднимается — попробовать VLESS по сохранённой xray-подписке.
+# Возвращает 0, если переключение удалось (тогда цикл надо завершить exit 0).
+try_vless_fallback() {
+    [ "$FALLBACK_ENABLED" = 1 ] || return 1
+    [ -s "$VLESS_URL_FILE" ] || return 1
+    [ -x "$VLESS_SWITCH" ] || return 1
+    local last
+    last=$(cat "$ST/vless_fallback_at" 2>/dev/null || echo 0)
+    [ $(( now - last )) -lt "$FALLBACK_COOLDOWN" ] && return 1
+    echo "$now" > "$ST/vless_fallback_at"
+    logger -t smart-vpn "Amnezia не поднимается — переключаюсь на VLESS"
+    if timeout 540 "$VLESS_SWITCH" sub "$VLESS_URL_FILE" >/dev/null 2>&1; then
+        logger -t smart-vpn "fallback: транспорт переключён на VLESS"
+        echo 0 > "$ST/health_fails" 2>/dev/null
+        return 0
+    fi
+    logger -t smart-vpn "fallback на VLESS не удался"
+    return 1
+}
+
+# VLESS не поднимается — проверить текущий awg0.conf на временном интерфейсе
+# (awg-probe) и, если handshake есть, вернуться на Amnezia.
+try_awg_fallback() {
+    [ "$FALLBACK_ENABLED" = 1 ] || return 1
+    [ -x "$AWG_PROBE" ] || return 1
+    echo "$now" > "$ST/awg_probe_at" 2>/dev/null
+    if timeout 40 "$AWG_PROBE" >/dev/null 2>&1; then
+        logger -t smart-vpn "VLESS не поднимается, Amnezia доступна — возвращаю AWG"
+        if timeout 90 "$VLESS_OFF" >/dev/null 2>&1; then
+            echo 0 > "$ST/health_fails" 2>/dev/null
+            return 0
+        fi
+    fi
+    return 1
+}
+
 if [ "$gw_dead" = 0 ]; then
     if tunnel_probe "$HEALTH_URL" "$HEALTH_TIMEOUT"; then
         echo 0 > "$ST/health_fails" 2>/dev/null
@@ -133,6 +181,11 @@ if [ "$gw_dead" = 0 ]; then
                 echo $((rf + 1)) > "$ST/rot_fails"
                 systemctl restart vless-client 2>/dev/null
                 logger -t smart-vpn "VLESS down — рестарт vless-client, cooldown 300с"
+                # даём sing-box подняться; если не вышло — пробуем вернуться на AWG
+                sleep 4
+                if ! tunnel_probe "$HEALTH_URL" 8; then
+                    try_awg_fallback && exit 0
+                fi
             elif [ -x /usr/local/sbin/premium-failover.sh ]; then
                 out=$(/usr/local/sbin/premium-failover.sh 2>&1)
                 rc=$?
@@ -142,6 +195,7 @@ if [ "$gw_dead" = 0 ]; then
                 else
                     echo $((rf + 1)) > "$ST/rot_fails"
                     logger -t smart-vpn "туннель down — failover не удался: $(printf '%s' "$out" | tail -n 1)"
+                    try_vless_fallback && exit 0
                 fi
             elif [ "$rf" -ge 1 ] && [ -x /usr/local/sbin/awg-select.sh ] \
                && ls /etc/amnezia/amneziawg/servers/*.conf >/dev/null 2>&1; then
@@ -163,6 +217,31 @@ if [ "$gw_dead" = 0 ]; then
                 echo $((rf + 1)) > "$ST/rot_fails"
                 systemctl restart amneziawg 2>/dev/null
                 logger -t smart-vpn "туннель down — откат TSPU-блоков + рестарт awg0, cooldown 300с"
+                sleep 4
+                if ! tunnel_probe "$HEALTH_URL" 8; then
+                    try_vless_fallback && exit 0
+                fi
+            fi
+        fi
+    fi
+fi
+
+# ================================================================
+# 2в. Возврат на Amnezia, когда она снова доступна
+# ================================================================
+# Пока активен VLESS, раз в AWG_RETURN_INTERVAL секунд проверяем текущий
+# awg0.conf на временном интерфейсе (awg-probe, без переключения). Если
+# handshake прошёл — возвращаемся на AmneziaWG.
+if [ "$gw_dead" = 0 ] && [ "$TRANSPORT" = vless ] && [ "$FALLBACK_ENABLED" = 1 ] \
+   && [ -x "$AWG_PROBE" ]; then
+    last_probe=$(cat "$ST/awg_probe_at" 2>/dev/null || echo 0)
+    if [ $(( now - last_probe )) -ge "$AWG_RETURN_INTERVAL" ]; then
+        echo "$now" > "$ST/awg_probe_at"
+        if timeout 40 "$AWG_PROBE" >/dev/null 2>&1; then
+            logger -t smart-vpn "Amnezia снова доступна — возврат на AWG"
+            if timeout 90 "$VLESS_OFF" >/dev/null 2>&1; then
+                echo 0 > "$ST/health_fails" 2>/dev/null
+                exit 0
             fi
         fi
     fi
