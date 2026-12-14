@@ -607,3 +607,16 @@ def test_failover_skips_slow_server(tmp_path, monkeypatch):
     assert switched == [3, 2]
     assert result["to"] == "NL#1"
     assert any("медленно" in item for item in result["tried"])
+
+
+def test_indicator_includes_active_endpoint(tmp_path):
+    write_state(tmp_path)
+    meta = tmp_path / "var/lib/amnezia/vless/active-meta.json"
+    meta.write_text(
+        json.dumps({"index": 0, "name": "DE#1", "server": "1.2.3.4", "port": 443}),
+        encoding="utf-8",
+    )
+    mgr = make_manager(tmp_path, FakeControl())
+    info = mgr.indicator()
+    assert info["active_name"] == "DE#1"
+    assert info["active_endpoint"] == "1.2.3.4:443"

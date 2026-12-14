@@ -222,15 +222,30 @@ class XrayManager:
         """Короткая сводка для строки индикаторов статуса служб."""
         name = self.active_name()
         speed = (self.speeds().get(name or "") or {}).get("mbit")
+        meta = self._active_meta()
+        endpoint = (
+            f"{meta.get('server')}:{meta.get('port')}"
+            if meta.get("server") and meta.get("port")
+            else None
+        )
         return {
             "transport": self.transport(),
             "active_name": name,
+            "active_endpoint": endpoint,
             "active_country": self.active_country(),
             "active_ping": self.active_ping(),
             "active_speed": speed,
             "probe": self.cached_probe(),
             "health": self.health(),
         }
+
+    def _active_meta(self) -> dict:
+        """Метаданные активного VLESS-сервера (без секретов)."""
+        try:
+            data = json.loads((self.state / "active-meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
 
     def active_ping(self) -> int | None:
         """Пинг активного сервера (TCP, мс) из последнего замера."""

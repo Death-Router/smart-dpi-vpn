@@ -526,9 +526,28 @@ def services_action(unit: str, action: str) -> dict:
 @app.get("/api/split/status")
 def split_status() -> dict:
     try:
-        return split.status()
+        data = split.status()
     except SplitError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    # При VLESS-транспорте страна/endpoint берутся из XRAY: premium-состояние
+    # Amnezia в этот момент относится к прошлому туннелю и вводит в заблуждение.
+    try:
+        info = xray.indicator()
+    except Exception:  # noqa: BLE001 - статус не должен падать из-за XRAY
+        info = {}
+    if info.get("transport") == "vless":
+        tunnel = data.setdefault("tunnel", {})
+        country = info.get("active_country") or {}
+        name = ((country.get("flag") or "") + " " + (country.get("name") or "")).strip()
+        if name:
+            active = info.get("active_name")
+            tunnel["active_name"] = f"{name} ({active})" if active else name
+        if info.get("active_name"):
+            tunnel["active"] = info["active_name"]
+        if info.get("active_endpoint"):
+            tunnel["endpoint"] = info["active_endpoint"]
+        tunnel["transport"] = "vless"
+    return data
 
 
 @app.get("/api/split/check")

@@ -26,9 +26,9 @@ UNITS: tuple[dict, ...] = (
     },
     {
         "unit": "amneziawg",
-        "label": "Туннель AmneziaWG",
+        "label": "Туннель Amnezia",
         "group": "Smart VPN",
-        "desc": "интерфейс awg0",
+        "desc": "AmneziaWG, интерфейс awg0",
         "actions": ALLOWED_ACTIONS,
     },
     {
@@ -215,10 +215,47 @@ class ServicesMonitor:
         )
         return items
 
+    def _transport(self) -> str:
+        """Активный транспорт туннеля: awg (AmneziaWG) или vless."""
+        if self.xray_status is None:
+            return "awg"
+        try:
+            info = self.xray_status() or {}
+        except Exception:  # noqa: BLE001 - без статуса считаем AWG
+            return "awg"
+        return "vless" if info.get("transport") == "vless" else "awg"
+
     def _tunnel_indicator(self) -> dict:
+        if self._transport() == "vless":
+            return self._vless_tunnel_indicator()
+        return self._awg_tunnel_indicator()
+
+    def _vless_tunnel_indicator(self) -> dict:
+        """Туннель VLESS: юнит и TUN подняты, дальше — страна и скорость."""
+        proc = self._run("systemctl", ["is-active", "vless-client"])
+        active = bool(proc is not None and (proc.stdout or "").strip() == "active")
+        link = self._run("ip", ["link", "show", "vless0"])
+        if not active or link is None or link.returncode != 0:
+            return {"key": "tunnel", "label": "Туннель VLESS", "ok": False,
+                    "detail": "нет соединения"}
+        try:
+            info = self.xray_status() or {}
+        except Exception:  # noqa: BLE001
+            info = {}
+        country = info.get("active_country") or {}
+        where = ((country.get("flag") or "") + " " + (country.get("name") or "")).strip() \
+            or (info.get("active_name") or "")
+        speed = info.get("active_speed")
+        bits = [where] if where else []
+        if isinstance(speed, (int, float)):
+            bits.append(f"{speed:g} Мбит/с")
+        return {"key": "tunnel", "label": "Туннель VLESS", "ok": True,
+                "detail": " · ".join(bits) or "активен"}
+
+    def _awg_tunnel_indicator(self) -> dict:
         def down() -> dict:
             # Если туннеля нет — никаких цифр handshake: «его нет».
-            return {"key": "tunnel", "label": "Туннель awg0", "ok": False,
+            return {"key": "tunnel", "label": "Туннель Amnezia", "ok": False,
                     "detail": "нет соединения"}
 
         proc = self._run("awg", ["show", "awg0", "latest-handshakes"])
@@ -235,7 +272,7 @@ class ServicesMonitor:
         age = max(0, int(time.time()) - handshake)
         if age >= 180:
             return down()
-        return {"key": "tunnel", "label": "Туннель awg0", "ok": True,
+        return {"key": "tunnel", "label": "Туннель Amnezia", "ok": True,
                 "detail": f"handshake {age} с назад"}
 
     def _xray_indicator(self) -> dict | None:

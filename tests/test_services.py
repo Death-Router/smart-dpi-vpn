@@ -303,3 +303,61 @@ def test_action_failure_reports_stderr():
     }
     with pytest.raises(ServicesError, match="Unit not found"):
         make(responses).action("zapret2", "restart")
+
+
+def test_tunnel_label_is_amnezia():
+    monitor = make({("systemctl", "show"): show_output()})
+    data = monitor.status()
+    amnezia = next(
+        item for group in data["groups"] for item in group["items"]
+        if item["unit"] == "amneziawg"
+    )
+    assert amnezia["label"] == "Туннель Amnezia"
+    assert "AmneziaWG" in amnezia["desc"]
+
+
+def _xray_vless():
+    return {
+        "transport": "vless",
+        "active_name": "LTE#9",
+        "active_country": {"name": "Нидерланды", "flag": "🇳🇱"},
+        "active_ping": 32,
+        "active_speed": 26.4,
+        "probe": {"ok": True},
+        "health": {"enabled": True, "fails": 0},
+    }
+
+
+def test_vless_tunnel_indicator_ok():
+    host = FakeHost({
+        ("systemctl", "is-active"): completed("active"),
+        ("ip", "link"): completed(""),
+    })
+    monitor = ServicesMonitor(host, xray_status=_xray_vless)
+    tunnel = next(i for i in monitor._indicators() if i["key"] == "tunnel")
+    assert tunnel["label"] == "Туннель VLESS"
+    assert tunnel["ok"] is True
+    assert "Нидерланды" in tunnel["detail"]
+    assert "26.4" in tunnel["detail"]
+
+
+def test_vless_tunnel_indicator_down_without_unit():
+    host = FakeHost({
+        ("systemctl", "is-active"): completed("inactive", returncode=3),
+        ("ip", "link"): completed(""),
+    })
+    monitor = ServicesMonitor(host, xray_status=_xray_vless)
+    tunnel = next(i for i in monitor._indicators() if i["key"] == "tunnel")
+    assert tunnel["label"] == "Туннель VLESS"
+    assert tunnel["ok"] is False
+    assert tunnel["detail"] == "нет соединения"
+
+
+def test_vless_tunnel_indicator_down_without_link():
+    host = FakeHost({
+        ("systemctl", "is-active"): completed("active"),
+        ("ip", "link"): completed("", returncode=1, stderr="no device"),
+    })
+    monitor = ServicesMonitor(host, xray_status=_xray_vless)
+    tunnel = next(i for i in monitor._indicators() if i["key"] == "tunnel")
+    assert tunnel["ok"] is False
