@@ -97,3 +97,20 @@ def test_token_is_sent_when_configured(tmp_path, monkeypatch):
     monkeypatch.setattr(github.urllib.request, "urlopen", capture)
     assert call() == {"ok": True}
     assert seen["authorization"] == "Bearer ghp_test"
+
+
+def test_token_from_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_CACHE_DIR", str(tmp_path))
+    token_file = tmp_path / "github_token"
+    token_file.write_text("ghp_file\n", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_TOKEN_FILE", str(token_file))
+    seen = {}
+
+    def capture(request, timeout=0):
+        seen.update({k.lower(): v for k, v in request.header_items()})
+        return FakeResponse({"ok": True})
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", capture)
+    assert call() == {"ok": True}
+    assert seen["authorization"] == "Bearer ghp_file"

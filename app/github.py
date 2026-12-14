@@ -18,6 +18,7 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_CACHE_DIR = "/var/lib/zapret2/cache/github"
+DEFAULT_TOKEN_FILE = "/var/lib/zapret2/managed/github_token"
 _ACCEPT = "application/vnd.github+json"
 _lock = threading.Lock()
 
@@ -55,6 +56,18 @@ def _write_cache(path: Path, etag: str, payload: object) -> None:
         pass
 
 
+def _token() -> str:
+    """Токен из GITHUB_TOKEN или файла github_token (только для чтения)."""
+    token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+    if token:
+        return token
+    path = Path(os.environ.get("GITHUB_TOKEN_FILE") or DEFAULT_TOKEN_FILE)
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def _rate_limit_message(headers) -> str | None:
     """Текст ошибки для 403/429 лимита; None — это не лимит."""
     if headers is None:
@@ -90,7 +103,7 @@ def request_json(
             cached = _read_cache(path)
 
     headers = {"User-Agent": user_agent, "Accept": accept}
-    token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+    token = _token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if cached and cached[0]:
