@@ -26,9 +26,9 @@ UNITS: tuple[dict, ...] = (
     },
     {
         "unit": "amneziawg",
-        "label": "Туннель Amnezia",
+        "label": "Amnezia",
         "group": "Smart VPN",
-        "desc": "AmneziaWG, интерфейс awg0",
+        "desc": "amneziawg-go, TUN awg0",
         "actions": ALLOWED_ACTIONS,
     },
     {

@@ -312,8 +312,8 @@ def test_tunnel_label_is_amnezia():
         item for group in data["groups"] for item in group["items"]
         if item["unit"] == "amneziawg"
     )
-    assert amnezia["label"] == "Туннель Amnezia"
-    assert "AmneziaWG" in amnezia["desc"]
+    assert amnezia["label"] == "Amnezia"
+    assert amnezia["desc"] == "amneziawg-go, TUN awg0"
 
 
 def _xray_vless():

@@ -3970,7 +3970,7 @@
         message += "\n\nVLESS-транспорт оборвётся; вернуть — кнопкой «Старт» " +
           "или выбором сервера в XRAY.";
       } else if (unit === "amneziawg") {
-        message += "\n\nТуннель Amnezia (AmneziaWG) и маршрут через awg0 перестанут работать.";
+        message += "\n\nAmnezia (AmneziaWG) и маршрут через awg0 перестанут работать.";
       } else if (unit === "zapret2") {
         message += "\n\nОбход DPI перестанет работать до запуска.";
       }
