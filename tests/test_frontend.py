@@ -207,3 +207,12 @@ def test_favicon_exists_and_is_linked():
     html = INDEX.read_text(encoding="utf-8")
     assert 'rel="icon"' in html
     assert 'href="/static/favicon.svg"' in html
+
+
+def test_upgrade_finish_refreshes_versions():
+    """После обновления компонентов версии в шапке обновляются без F5."""
+    script = APP_JS.read_text(encoding="utf-8")
+    assert "function refreshAfterUpgrade()" in script
+    assert "upgradesFinishedSeen" in script
+    assert "Promise.allSettled([loadVersion(), loadAwgVersions(), loadXrayVersions()])" in script
+    assert "refreshAfterUpgrade();" in script

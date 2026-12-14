@@ -4970,6 +4970,9 @@
   let upgradesTimer = null;
   let upgradesBusy = false;
   let upgradesReloadTimer = null;
+  // Отметка последнего обработанного завершения: версии в шапке обновляем
+  // один раз на каждое завершённое обновление, без перезагрузки страницы.
+  let upgradesFinishedSeen = null;
 
   function upgradesInfo(text) {
     const el = $("upgrades-info");
@@ -5120,6 +5123,7 @@
     }
     if (state.running) {
       upgradesBusy = true;
+      upgradesFinishedSeen = null;
       upgradesStatusText("выполняется…");
       updateUpgradesApply();
       if (!upgradesTimer) upgradesTimer = setInterval(loadUpgradesStatus, 1000);
@@ -5138,6 +5142,27 @@
     } else if (state.finished_at) {
       upgradesStatusText("готово: " +
         new Date(state.finished_at).toLocaleTimeString("ru-RU"));
+    }
+    if (state.finished_at && state.finished_at !== upgradesFinishedSeen) {
+      // zapret2/AWG/VLESS обновляются без перезапуска панели — версии
+      // в шапке и в модалке надо перечитать, иначе остаются старые до F5.
+      // Делаем это и при частичной ошибке: что-то могло обновиться.
+      upgradesFinishedSeen = state.finished_at;
+      refreshAfterUpgrade();
+    }
+  }
+
+  async function refreshAfterUpgrade() {
+    await Promise.allSettled([loadVersion(), loadAwgVersions(), loadXrayVersions()]);
+    try {
+      await refresh();
+    } catch (error) {
+      // обновление версий не должно ломать статус
+    }
+    try {
+      await checkUpgrades();
+    } catch (error) {
+      // повторная проверка GitHub не критична
     }
   }
 
