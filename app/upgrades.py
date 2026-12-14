@@ -19,10 +19,10 @@ import json
 import os
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+from app.github import request_json as _github_request
 
 GITHUB_PROJECT = "Death-Router/smart-dpi-vpn"
 GITHUB_SINGBOX = "SagerNet/sing-box"
@@ -52,15 +52,15 @@ def _now() -> str:
 
 
 def _get_json(url: str, timeout: float = 12.0) -> dict:
-    req = urllib.request.Request(
+    data = _github_request(
         url,
-        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+        user_agent=USER_AGENT,
+        timeout=timeout,
+        error_cls=UpgradeError,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise UpgradeError(f"GitHub недоступен: {exc}") from exc
+    if not isinstance(data, dict):
+        raise UpgradeError("GitHub вернул неожиданный ответ")
+    return data
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:

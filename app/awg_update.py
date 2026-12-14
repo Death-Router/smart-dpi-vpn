@@ -6,15 +6,14 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+from app.github import request_json as _github_request
 
 GITHUB_API = "https://api.github.com"
 TOOLS_REPO = "amnezia-vpn/amneziawg-tools"
@@ -49,21 +48,13 @@ def _version_text(text: str) -> str:
 
 
 def _fetch_json(url: str, timeout: float = 10.0):
-    request = urllib.request.Request(
-        url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    return _github_request(
+        url,
+        user_agent=USER_AGENT,
+        timeout=timeout,
+        error_cls=AwgUpdateError,
+        max_bytes=_MAX_JSON,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read(_MAX_JSON + 1)
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise AwgUpdateError(f"GitHub недоступен: {exc}") from exc
-    if len(raw) > _MAX_JSON:
-        raise AwgUpdateError("Ответ GitHub слишком большой")
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise AwgUpdateError(f"GitHub вернул некорректный JSON: {exc}") from exc
-    return data
 
 
 def _tools_release() -> dict:

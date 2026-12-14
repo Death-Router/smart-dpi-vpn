@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import platform
 import re
@@ -19,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from app.config_model import ConfigModel
+from app.github import request_json as _github_request
 from app.strategies import (
     StrategyError,
     StrategySet,
@@ -143,24 +143,13 @@ def _safe_version(text: str) -> str:
 
 
 def _request_json(url: str, timeout: float) -> dict:
-    request = urllib.request.Request(
+    data = _github_request(
         url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/vnd.github+json",
-        },
+        user_agent=USER_AGENT,
+        timeout=timeout,
+        error_cls=UpdateError,
+        max_bytes=_MAX_JSON,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read(_MAX_JSON + 1)
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise UpdateError(f"Не удалось получить данные GitHub: {exc}") from exc
-    if len(raw) > _MAX_JSON:
-        raise UpdateError("Ответ GitHub слишком большой")
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise UpdateError(f"GitHub вернул некорректный ответ: {exc}") from exc
     if not isinstance(data, dict):
         raise UpdateError("GitHub вернул неожиданный ответ")
     return data
