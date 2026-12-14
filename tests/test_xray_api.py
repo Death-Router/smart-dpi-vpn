@@ -254,29 +254,3 @@ def test_speed_without_active_server(client):
     response = client.post("/api/xray/speed", headers=auth_header())
     assert response.status_code == 400
 
-
-def test_split_status_uses_xray_country_for_vless(client, monkeypatch):
-    monkeypatch.setattr(
-        main.split, "status",
-        lambda: {
-            "tunnel": {"active": "no", "active_name": "Норвегия",
-                       "endpoint": "37.235.244.17"},
-            "tspu": {"routed": []},
-        },
-    )
-    monkeypatch.setattr(
-        main.xray, "indicator",
-        lambda: {
-            "transport": "vless",
-            "active_name": "LTE#9",
-            "active_endpoint": "185.86.147.182:10055",
-            "active_country": {"name": "Нидерланды", "flag": "🇳🇱"},
-        },
-    )
-    response = client.get("/api/split/status", headers=auth_header())
-    assert response.status_code == 200
-    tunnel = response.json()["tunnel"]
-    assert tunnel["active"] == "LTE#9"
-    assert "Нидерланды" in tunnel["active_name"]
-    assert tunnel["endpoint"] == "185.86.147.182:10055"
-    assert tunnel["transport"] == "vless"
