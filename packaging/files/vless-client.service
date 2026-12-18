@@ -9,8 +9,10 @@ Type=simple
 ExecStartPre=/bin/sh -c 'test -r /var/lib/amnezia/vless/config.json'
 ExecStart=/opt/sing-box/sing-box run -c /var/lib/amnezia/vless/config.json
 # маршрут помеченных пакетов и правила FORWARD живут только в runtime —
-# восстанавливаем их после каждого старта (загрузка, рестарт, docker и т.п.)
-ExecStartPost=-/bin/sh -c 'ip route replace default dev vless0 table 100; ip rule add pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null; /usr/local/sbin/ensure-main-forward.sh --iface vless0 2>/dev/null || true'
+# восстанавливаем их после каждого старта (загрузка, рестарт, docker и т.п.).
+# Скрипт ждёт появления TUN vless0 (sing-box создаёт его не мгновенно) и
+# не трогает table 100, если активен транспорт AWG.
+ExecStartPost=-/usr/local/sbin/vless-route-up.sh
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65535
