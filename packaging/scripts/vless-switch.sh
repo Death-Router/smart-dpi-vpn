@@ -220,7 +220,8 @@ else
         sub) ACTIVE_LABEL="sub/$(basename "$ARG")" ;;
         *) ACTIVE_LABEL="$SOURCE" ;;
     esac
-    if [ -f "$META" ]; then
+    # имя из meta — только для подписки: ручная ссылка и file остаются link/file
+    if [ "$SOURCE" = sub ] && [ -f "$META" ]; then
         meta_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("name",""))' "$META" 2>/dev/null || true)
         [ -n "$meta_name" ] && ACTIVE_LABEL="sub/$meta_name"
     fi
