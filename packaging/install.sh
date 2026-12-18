@@ -128,6 +128,8 @@ EOF
     install -m 0755 "$DIR/scripts/vless-off.sh" /usr/local/sbin/vless-off.sh
     install -m 0755 "$DIR/scripts/vless-tool.py" /usr/local/sbin/vless-tool.py
     install -m 0755 "$DIR/scripts/vless-exit-geo.sh" /usr/local/sbin/vless-exit-geo.sh
+    # нужен панели для обновления движка VLESS (кнопка «Обновления» → VLESS)
+    install -m 0755 "$DIR/scripts/install-vless.sh" /usr/local/sbin/install-vless.sh
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
@@ -340,7 +342,7 @@ do_uninstall() {
           /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/reload-nftables.sh \
           /usr/local/sbin/vless-switch.sh /usr/local/sbin/vless-off.sh \
           /usr/local/sbin/vless-tool.py /usr/local/sbin/vless-exit-geo.sh \
-          /usr/local/sbin/awg-probe.sh \
+          /usr/local/sbin/awg-probe.sh /usr/local/sbin/install-vless.sh \
           /usr/local/sbin/update-project.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \

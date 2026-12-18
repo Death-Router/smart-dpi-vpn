@@ -30,6 +30,8 @@ USER_AGENT = "smart-dpi-vpn-panel/1"
 STATE_PATH = Path(os.getenv("UPGRADES_STATE", "/var/lib/zapret2/upgrades.json"))
 PROJECT_SCRIPT = "/usr/local/sbin/update-project.sh"
 SINGBOX_INSTALL = "/usr/local/sbin/install-vless.sh"
+# запасной путь: скрипт лежит в исходниках, если install.sh ещё не переустанавливали
+SINGBOX_INSTALL_SRC = "/opt/smart-dpi-vpn.src/packaging/scripts/install-vless.sh"
 VLESS_UNIT = "vless-client"
 PROJECT_UNIT = "smart-dpi-project-update"
 MAX_LOG = 120
@@ -408,6 +410,11 @@ class UpgradeRunner:
                 "bash", [SINGBOX_INSTALL, "--ref", latest], timeout=900
             )
             out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            if proc.returncode != 0 and "No such file" in out:
+                proc = self.control.run_host(
+                    "bash", [SINGBOX_INSTALL_SRC, "--ref", latest], timeout=900
+                )
+                out = ((proc.stdout or "") + (proc.stderr or "")).strip()
             if proc.returncode != 0:
                 detail = out.splitlines()[-1] if out else f"код {proc.returncode}"
                 raise UpgradeError(detail)

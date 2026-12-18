@@ -301,6 +301,35 @@ def test_runner_vless_force_reinstalls_even_if_actual(tmp_path, monkeypatch):
     assert ("bash", [up.SINGBOX_INSTALL, "--ref", "1.14.9"]) in control.calls
 
 
+class SeqControl(FakeControl):
+    """FakeControl с последовательными ответами run_host."""
+
+    def __init__(self, responses):
+        super().__init__()
+        self._seq = list(responses)
+
+    def run_host(self, tool, args, timeout=None):
+        self.calls.append((tool, list(args)))
+        code, out, err = self._seq.pop(0) if self._seq else (0, "", "")
+        return subprocess.CompletedProcess([tool, *args], code, out, err)
+
+
+def test_runner_vless_falls_back_to_source_installer(tmp_path, monkeypatch):
+    """install.sh ещё не переустанавливали → берём install-vless.sh из исходников."""
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.14.10")
+    control = SeqControl([
+        (1, "", "bash: /usr/local/sbin/install-vless.sh: No such file or directory"),
+        (0, "ok", ""),
+        (0, "", ""),
+    ])
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["vless"])
+    runner._thread.join(timeout=10)
+    comp = runner.status()["components"][0]
+    assert comp["state"] == "done"
+    assert ("bash", [up.SINGBOX_INSTALL_SRC, "--ref", "1.14.10"]) in control.calls
+
+
 def test_runner_zapret2_and_awg(tmp_path, monkeypatch):
     zapret_available(monkeypatch)
     monkeypatch.setattr(
