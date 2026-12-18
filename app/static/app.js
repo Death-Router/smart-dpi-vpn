@@ -4438,7 +4438,13 @@
       const remark = geoTxt && server.name && server.name !== geoTxt
         ? (server.name + " · ")
         : "";
-      code.textContent = remark + (server.transport || "");
+      if (server.link) {
+        // сервер из ручной vless:// ссылки: показываем «вручную» и endpoint
+        code.textContent = "вручную · " + (server.server || "") +
+          (server.port ? ":" + server.port : "") + " · " + (server.transport || "");
+      } else {
+        code.textContent = remark + (server.transport || "");
+      }
       row.title = (server.name || "") + " — " + (server.server || "") + ":" +
         (server.port || "");
       const ping = pings[String(server.index)] || pings[server.index];

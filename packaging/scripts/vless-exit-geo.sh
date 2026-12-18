@@ -27,6 +27,11 @@ die() { echo "ошибка: $*" >&2; log "ошибка: $*"; exit 1; }
 
 prev_transport=$(cat "$PREMIUM_STATE/transport" 2>/dev/null || echo awg)
 prev_active=$(sed -n 's#^sub/##p' "$STATE/active" 2>/dev/null | head -n1 || true)
+prev_is_link=""
+if [ "$prev_transport" = vless ] && [ "$(cat "$STATE/active" 2>/dev/null || true)" = "link" ] \
+   && [ -r "$STATE/link.url" ]; then
+    prev_is_link=1
+fi
 
 mapfile -t candidates < <(python3 - "$LIST" <<'PY'
 import json
@@ -74,7 +79,11 @@ done
 
 python3 "$TOOL" exit-update "$LIST" "$RESULTS"
 
-if [ "$prev_transport" = vless ] && [ -n "$prev_active" ]; then
+if [ "$prev_is_link" = 1 ]; then
+    if ! "$SWITCH" link "$(cat "$STATE/link.url")" >/dev/null 2>&1; then
+        log "не смог вернуть ручную ссылку"
+    fi
+elif [ "$prev_transport" = vless ] && [ -n "$prev_active" ]; then
     if ! "$SWITCH" sub "$URLFILE" --name "$prev_active" >/dev/null 2>&1; then
         log "не смог вернуть «$prev_active», включаю первый рабочий"
         "$SWITCH" sub "$URLFILE" >/dev/null 2>&1 || true
@@ -82,5 +91,9 @@ if [ "$prev_transport" = vless ] && [ -n "$prev_active" ]; then
 elif [ "$prev_transport" = awg ]; then
     /usr/local/sbin/vless-off.sh >/dev/null 2>&1 || true
 fi
-log "готово: возвращён $prev_transport ${prev_active:-(авто)}"
+if [ "$prev_is_link" = 1 ]; then
+    log "готово: возвращён $prev_transport вручную"
+else
+    log "готово: возвращён $prev_transport ${prev_active:-(авто)}"
+fi
 exit 0

@@ -97,6 +97,36 @@ def test_build_config_has_tun_and_socks():
     assert config["outbounds"] == [outbound]
 
 
+def test_cmd_link_writes_meta_from_remark(tmp_path):
+    class Args:
+        source = (
+            f"vless://{UUID}@1.2.3.4:443?security=reality&pbk=key&sni=www.icloud.com"
+            "&sid=12ab&flow=xtls-rprx-vision"
+            "#%D0%9C%D0%BE%D0%B9%20%D1%81%D0%B5%D1%80%D0%B2%D0%B5%D1%80"
+        )
+        outbound = str(tmp_path / "outbound.json")
+        config = str(tmp_path / "config.json")
+        meta = str(tmp_path / "meta.json")
+
+    assert tool.cmd_link(Args()) == 0
+    meta = json.loads((tmp_path / "meta.json").read_text(encoding="utf-8"))
+    assert meta["name"] == "Мой сервер"
+    assert meta["index"] == -1
+    assert meta["server"] == "1.2.3.4"
+    assert meta["port"] == 443
+    assert meta["transport"] == "tcp"
+    assert meta["security"] == "reality"
+    assert meta["link"] is True
+
+
+def test_link_meta_without_remark_uses_endpoint():
+    link = f"vless://{UUID}@10.0.0.1:8443?security=tls"
+    outbound = tool.parse_vless_link(link)
+    meta = tool.link_meta(link, outbound)
+    assert meta["name"] == "10.0.0.1:8443"
+    assert meta["security"] == "tls"
+
+
 def test_load_outbound_from_json_file(tmp_path):
     path = tmp_path / "outbound.json"
     path.write_text(json.dumps({"type": "vless", "tag": "proxy"}), encoding="utf-8")

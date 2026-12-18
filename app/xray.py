@@ -103,6 +103,9 @@ class XrayManager:
         active = self.active() or ""
         if active.startswith("sub/"):
             return active.split("/", 1)[1] or None
+        if active == "link":
+            info = self._link_info()
+            return info["name"] if info else "VLESS по ссылке"
         return None
 
     def active_country(self) -> dict | None:
@@ -146,7 +149,67 @@ class XrayManager:
                 (item.get("name") or "").casefold(),
             )
         )
+        link = self._link_info()
+        if link:
+            result.append(link)
         return result
+
+    def _link_info(self) -> dict | None:
+        """Плитка вручную добавленного vless:// сервера (без секретов)."""
+        meta: dict = {}
+        try:
+            data = json.loads(
+                (self.state / "link-meta.json").read_text(encoding="utf-8")
+            )
+            if isinstance(data, dict):
+                meta = data
+        except (OSError, ValueError):
+            meta = {}
+        if not meta.get("server") and self.active() == "link":
+            # импорт до появления link-meta.json: адрес берём из outbound.json
+            try:
+                ob = json.loads(
+                    (self.state / "outbound.json").read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError):
+                ob = {}
+            if isinstance(ob, dict) and ob.get("type") == "vless":
+                tls = ob.get("tls") if isinstance(ob.get("tls"), dict) else {}
+                reality = (
+                    tls.get("reality") if isinstance(tls.get("reality"), dict) else {}
+                )
+                if reality.get("enabled"):
+                    security = "reality"
+                elif tls.get("enabled"):
+                    security = "tls"
+                else:
+                    security = "none"
+                tr = ob.get("transport")
+                meta = {
+                    "name": "VLESS по ссылке",
+                    "server": ob.get("server"),
+                    "port": ob.get("server_port"),
+                    "transport": (tr.get("type") if isinstance(tr, dict) else None)
+                    or "tcp",
+                    "security": security,
+                }
+        server = str(meta.get("server") or "").strip()
+        if not server:
+            return None
+        try:
+            port = int(meta.get("port") or 0)
+        except (TypeError, ValueError):
+            port = 0
+        return {
+            "index": -1,
+            "name": str(meta.get("name") or f"{server}:{port}"),
+            "server": server,
+            "port": port,
+            "transport": str(meta.get("transport") or "tcp"),
+            "security": str(meta.get("security") or ""),
+            "supported": True,
+            "link": True,
+        }
 
     def configured(self) -> bool:
         return self.list_path.is_file() and self.url_path.is_file()
@@ -611,8 +674,16 @@ class XrayManager:
         return self.status()
 
     def switch(self, index: int) -> dict:
-        if not isinstance(index, int) or index < 0 or index > _MAX_INDEX:
+        if not isinstance(index, int) or index < -1 or index > _MAX_INDEX:
             raise XrayError("некорректный номер сервера")
+        if index == -1:
+            link = self._text(self.state / "link.url")
+            if not link.startswith("vless://"):
+                raise XrayError(
+                    "ручная ссылка не сохранена — вставьте vless:// заново"
+                )
+            result = self._run([SWITCH, "link", link], timeout=300)
+            return {**result, "index": -1}
         if not self.url_path.is_file():
             raise XrayError("сначала сохраните URL подписки")
         result = self._run(

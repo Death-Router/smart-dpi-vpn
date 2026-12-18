@@ -93,7 +93,8 @@ build_config() {
     case "$SOURCE" in
         link)
             [ -n "$ARG" ] || fail "нет vless:// ссылки"
-            python3 "$TOOL" link "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" ;;
+            python3 "$TOOL" link "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" \
+                --meta "$META" ;;
         file)
             [ -r "$ARG" ] || fail "нет файла $ARG"
             python3 "$TOOL" file "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" ;;
@@ -239,6 +240,17 @@ fi
 
 echo vless > "$PREMIUM_STATE/transport"
 echo "$ACTIVE_LABEL" > "$STATE/active"
+if [ "$SOURCE" = link ]; then
+    # Ручная ссылка: запоминаем её и метаданные, чтобы плитка в панели
+    # показывала сервер и могла вернуться на него после подписки.
+    umask 077
+    printf '%s\n' "$ARG" > "$STATE/link.url.tmp" && mv -f "$STATE/link.url.tmp" "$STATE/link.url"
+    chmod 600 "$STATE/link.url" 2>/dev/null || true
+    if [ -f "$META" ]; then
+        cp -f "$META" "$STATE/link-meta.json"
+        chmod 600 "$STATE/link-meta.json" 2>/dev/null || true
+    fi
+fi
 # загрузка должна поднимать именно VLESS-транспорт
 systemctl enable vless-client >/dev/null 2>&1 || true
 systemctl disable amneziawg >/dev/null 2>&1 || true

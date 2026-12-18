@@ -412,10 +412,43 @@ def _write(path: str, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def link_meta(link: str, outbound: dict) -> dict:
+    """Метаданные ручной vless:// ссылки (без секретов) для плитки в панели."""
+    parsed = urlparse(link)
+    try:
+        remark = unquote(parsed.fragment or "").strip()
+    except ValueError:
+        remark = ""
+    server = str(outbound.get("server") or "")
+    port = int(outbound.get("server_port") or 0)
+    tls = outbound.get("tls") if isinstance(outbound.get("tls"), dict) else {}
+    reality = tls.get("reality") if isinstance(tls.get("reality"), dict) else {}
+    if reality.get("enabled"):
+        security = "reality"
+    elif tls.get("enabled"):
+        security = "tls"
+    else:
+        security = "none"
+    tr = outbound.get("transport")
+    transport = (tr.get("type") if isinstance(tr, dict) else None) or "tcp"
+    return {
+        "index": -1,
+        "name": remark or f"{server}:{port}",
+        "server": server,
+        "port": port,
+        "transport": transport,
+        "security": security,
+        "link": True,
+    }
+
+
 def cmd_link(args) -> int:
     outbound = parse_vless_link(args.source)
     _write(args.outbound, outbound)
     _write(args.config, build_config(outbound))
+    meta = getattr(args, "meta", None)
+    if meta:
+        _write(meta, link_meta(args.source, outbound))
     print(
         f"vless: {outbound['server']}:{outbound['server_port']} "
         f"(tls={(outbound.get('tls') or {}).get('server_name') or '—'}) -> {args.config}"
@@ -630,6 +663,7 @@ def main() -> int:
     p.add_argument("source")
     p.add_argument("--outbound", default=default_outbound)
     p.add_argument("--config", default=default_config)
+    p.add_argument("--meta", default=None, help="куда записать метаданные плитки")
     p.set_defaults(func=cmd_link)
 
     p = sub.add_parser("file", help="файл (JSON outbound или vless://) -> конфиг")

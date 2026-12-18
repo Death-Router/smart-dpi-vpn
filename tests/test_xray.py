@@ -620,3 +620,103 @@ def test_indicator_includes_active_endpoint(tmp_path):
     info = mgr.indicator()
     assert info["active_name"] == "DE#1"
     assert info["active_endpoint"] == "1.2.3.4:443"
+
+
+def write_link_state(tmp_path: Path, name: str = "Мой сервер") -> None:
+    state = tmp_path / "var/lib/amnezia/vless"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "link.url").write_text(
+        "vless://uuid@5.6.7.8:443?security=tls#%D0%9C%D0%BE%D0%B9\n",
+        encoding="utf-8",
+    )
+    (state / "link-meta.json").write_text(
+        json.dumps(
+            {
+                "index": -1,
+                "name": name,
+                "server": "5.6.7.8",
+                "port": 443,
+                "transport": "tcp",
+                "security": "tls",
+                "link": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_link_tile_appears_in_servers(tmp_path):
+    write_state(tmp_path)
+    write_link_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl())
+    links = [item for item in mgr.servers() if item.get("link")]
+    assert len(links) == 1
+    assert links[0]["index"] == -1
+    assert links[0]["name"] == "Мой сервер"
+    assert links[0]["supported"] is True
+
+
+def test_link_active_name_and_status(tmp_path):
+    write_state(tmp_path, active="link")
+    write_link_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl())
+    assert mgr.active_name() == "Мой сервер"
+    status = mgr.status()
+    assert status["active_name"] == "Мой сервер"
+    assert any(
+        item.get("link") and item["name"] == "Мой сервер"
+        for item in status["servers"]
+    )
+
+
+def test_link_tile_from_active_outbound_without_meta(tmp_path):
+    """Импорт старой версией: link-meta.json нет, но ссылка активна."""
+    write_state(tmp_path, active="link")
+    state = tmp_path / "var/lib/amnezia/vless"
+    (state / "outbound.json").write_text(
+        json.dumps(
+            {
+                "type": "vless",
+                "server": "5.6.7.8",
+                "server_port": 443,
+                "tls": {"enabled": True, "reality": {"enabled": True}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    mgr = make_manager(tmp_path, FakeControl())
+    info = mgr._link_info()
+    assert info["server"] == "5.6.7.8"
+    assert info["port"] == 443
+    assert info["security"] == "reality"
+    assert info["link"] is True
+    assert info["name"] == "VLESS по ссылке"
+    assert mgr.active_name() == "VLESS по ссылке"
+
+
+def test_switch_to_link_uses_saved_url(tmp_path):
+    write_state(tmp_path)
+    write_link_state(tmp_path)
+    control = FakeControl(result=(0, "транспорт переключён на VLESS (link)\n", ""))
+    mgr = make_manager(tmp_path, control)
+    result = mgr.switch(-1)
+    assert result["index"] == -1
+    assert control.calls == [
+        (
+            "bash",
+            [
+                SWITCH,
+                "link",
+                "vless://uuid@5.6.7.8:443?security=tls#%D0%9C%D0%BE%D0%B9",
+            ],
+        )
+    ]
+
+
+def test_switch_to_link_without_saved_url(tmp_path):
+    write_state(tmp_path)
+    control = FakeControl()
+    mgr = make_manager(tmp_path, control)
+    with pytest.raises(XrayError):
+        mgr.switch(-1)
+    assert control.calls == []
