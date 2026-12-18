@@ -22,6 +22,10 @@ TOOL = "/usr/local/sbin/premium_fetch.py"
 HOST_KEY = "/etc/amnezia/premium/activation.key"
 HOST_TMP = "/var/lib/zapret2/premium.key.tmp"
 _CACHE_TTL = 60.0
+# Стоп-кран: если провайдер ограничил аккаунт (или идёт разбирательство),
+# файл freeze запрещает ЛЮБЫЕ обращения к закрытому API Amnezia — панель
+# и серверы не должны даже пытаться запрашивать account/config.
+FREEZE_REL = "var/lib/amnezia/premium/freeze"
 
 
 class PremiumError(RuntimeError):
@@ -44,6 +48,9 @@ class PremiumManager:
         return self.key_path.is_file()
 
     def _run(self, host_key_path: str) -> dict:
+        frozen = self._freeze_error()
+        if frozen:
+            raise PremiumError(frozen)
         try:
             proc = self.control.run_host(
                 "python3", [self.tool, "--key", host_key_path, "account", "--json"], timeout=60
@@ -75,6 +82,9 @@ class PremiumManager:
     def account(self, refresh: bool = False) -> dict:
         if not self.configured:
             raise PremiumError("ключ Amnezia Premium не задан")
+        frozen = self._freeze_error()
+        if frozen:
+            raise PremiumError(frozen)
         now = time.monotonic()
         with self._lock:
             if not refresh and self._cache is not None and now - self._cache_at < _CACHE_TTL:
@@ -85,8 +95,23 @@ class PremiumManager:
             self._cache_at = time.monotonic()
         return data
 
+    def _freeze_reason(self) -> str:
+        try:
+            return (self.host_root / FREEZE_REL).read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def _freeze_error(self) -> str | None:
+        reason = self._freeze_reason()
+        if reason:
+            return "Amnezia Premium: запросы к API отключены (freeze). " + reason
+        return None
+
     def save_key(self, text: str) -> dict:
         raw = (text or "").strip()
+        frozen = self._freeze_error()
+        if frozen:
+            raise PremiumError(frozen)
         if not raw:
             raise PremiumError("ключ не задан")
         if len(raw) > _MAX_KEY:
@@ -125,7 +150,5 @@ class PremiumManager:
         except PremiumError as exc:
             payload["error"] = str(exc)
         return payload
-
-
 
 

@@ -62,6 +62,27 @@ def test_save_rejects_empty_and_long(tmp_path):
         manager.save_key("vpn://" + "A" * 9000)
 
 
+def test_freeze_blocks_all_gateway_requests(tmp_path):
+    """freeze = стоп-кран: ни account, ни save_key не должны звать gateway."""
+    control = FakeControl(account_payload())
+    manager = make_manager(tmp_path, control)
+    manager.key_path.parent.mkdir(parents=True, exist_ok=True)
+    manager.key_path.write_text("vpn://AAAA_3icdY1\n", encoding="utf-8")
+    freeze = tmp_path / "var/lib/amnezia/premium/freeze"
+    freeze.parent.mkdir(parents=True, exist_ok=True)
+    freeze.write_text("аккаунт Amnezia Premium ограничен", encoding="utf-8")
+
+    with pytest.raises(PremiumError, match="freeze"):
+        manager.account(refresh=True)
+    with pytest.raises(PremiumError, match="freeze"):
+        manager.save_key("vpn://AAAA_3icdY1")
+    data = manager.status()
+    assert data["configured"] is True
+    assert data["account"] is None
+    assert "freeze" in (data["error"] or "")
+    assert control.calls == [], "при freeze не должно быть запусков premium_fetch"
+
+
 def test_save_writes_key_and_returns_account(tmp_path):
     control = FakeControl(account_payload())
     manager = make_manager(tmp_path, control)
@@ -95,4 +116,3 @@ def test_status_reports_gateway_error(tmp_path):
     assert data["configured"] is True
     assert data["account"] is None
     assert "bad key" in data["error"]
-

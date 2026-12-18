@@ -100,6 +100,9 @@ build_config() {
             python3 "$TOOL" file "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" ;;
         premium)
             [ -n "$ARG" ] || fail "укажите страну"
+            if [ -f "$PREMIUM_STATE/freeze" ]; then
+                fail "Premium VLESS заморожен: $(cat "$PREMIUM_STATE/freeze")"
+            fi
             local slot_args=()
             if [ -n "$OPT_SLOT" ]; then
                 slot_args=(--slot "$OPT_SLOT")
