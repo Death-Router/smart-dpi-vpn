@@ -289,6 +289,17 @@ def update_source_error(sid: str, error: str, now: float | None = None) -> None:
             _save(servers, sources)
 
 
+def detect_source(address: str) -> str:
+    """Определить тип адреса: vless:// → manual_link, http(s):// → subscription."""
+    value = (address or "").strip()
+    low = value.lower()
+    if low.startswith("vless://"):
+        return "manual_link"
+    if low.startswith(("http://", "https://")):
+        return "subscription"
+    raise ValueError("адрес должен начинаться с https:// (подписка) или vless:// (ручная ссылка)")
+
+
 def add_subscription(url: str, label: str = "", auto_refresh_hours: int = 12) -> str:
     url = (url or "").strip()
     if not _URL_RE.match(url):

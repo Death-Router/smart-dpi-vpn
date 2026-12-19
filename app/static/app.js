@@ -4379,30 +4379,31 @@
     }
   }
 
-  async function addVpnSubscription() {
-    const url = ($("vpn-sub-url") ? $("vpn-sub-url").value : "").trim();
-    if (!url) {
-      showToast("Укажите URL подписки", "err");
+  async function addVpnSource() {
+    const raw = await promptDialog(
+      "Вставьте адрес: https://… — подписка XRAY (добавится к существующим), vless://… — ручная ссылка. Тип определится автоматически.",
+      { title: "Добавить источник", placeholder: "https://… или vless://…", okLabel: "Добавить" }
+    );
+    if (raw === null) return;
+    const address = raw.trim();
+    if (!address) {
+      showToast("Пустой адрес", "err");
       return;
     }
-    const btn = $("btn-vpn-sub-add");
-    btn.disabled = true;
+    const btn = $("btn-vpn-add");
+    if (btn) btn.disabled = true;
     try {
       const data = await api("/api/vpn/sources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind: "subscription", url,
-          label: ($("vpn-sub-label") ? $("vpn-sub-label").value : "").trim(),
-          auto_refresh_hours: 12,
-        }),
+        body: JSON.stringify({ address }),
       });
       if (data.refresh && data.refresh.error) {
         showToast("Подписка добавлена, но не обновилась: " + data.refresh.error, "err");
+      } else if (data.source_kind === "manual_link") {
+        showToast("Ручная ссылка добавлена (прежние сохранены)", "ok");
       } else {
         showToast("Подписка добавлена; старые серверы сохранены", "ok");
-        $("vpn-sub-url").value = "";
-        if ($("vpn-sub-label")) $("vpn-sub-label").value = "";
       }
       renderVpnRegistry(data);
       loadSplit();
@@ -4410,27 +4411,7 @@
     } catch (error) {
       showToast(error.message, "err");
     } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function addVpnLink() {
-    const link = ($("vpn-link-url") ? $("vpn-link-url").value : "").trim();
-    if (!link) {
-      showToast("Укажите vless:// ссылку", "err");
-      return;
-    }
-    try {
-      const data = await api("/api/vpn/sources", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "manual_link", link }),
-      });
-      showToast("Ручная ссылка добавлена (прежние сохранены)", "ok");
-      $("vpn-link-url").value = "";
-      renderVpnRegistry(data);
-    } catch (error) {
-      showToast(error.message, "err");
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -4935,8 +4916,7 @@
   $("servers-search").addEventListener("input", renderServers);
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
-  $("btn-vpn-sub-add").addEventListener("click", addVpnSubscription);
-  $("btn-vpn-link-add").addEventListener("click", addVpnLink);
+  $("btn-vpn-add").addEventListener("click", addVpnSource);
   $("btn-vpn-ping").addEventListener("click", pingVpnServers);
   $("btn-vpn-speed").addEventListener("click", measureVpnSpeed);
   $("btn-vpn-geo").addEventListener("click", detectVpnCountries);

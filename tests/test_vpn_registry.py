@@ -233,3 +233,13 @@ def test_due_sources_schedule(tmp_path, monkeypatch):
     sources[sid]["auto_refresh_hours"] = 0
     vr._save(servers, sources)
     assert vr.due_sources(now=NOW + 99 * 3600) == []
+
+
+def test_detect_source_by_address():
+    assert vr.detect_source("https://sub.example/list") == "subscription"
+    assert vr.detect_source("http://sub.example/list") == "subscription"
+    assert vr.detect_source("vless://uuid@203.0.113.1:443?security=reality#X") == "manual_link"
+    with pytest.raises(ValueError):
+        vr.detect_source("203.0.113.1:443")
+    with pytest.raises(ValueError):
+        vr.detect_source("ftp://bad")

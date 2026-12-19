@@ -129,7 +129,8 @@
     <div id="level-servers" hidden>
       <section class="split-view" id="servers-view">
         <div class="sv-panel-head">VPN-серверы <span class="hint" id="vpn-servers-count">—</span>
-          <button class="btn small" id="btn-vpn-servers-refresh" style="margin-left:auto">Обновить</button>
+          <button class="btn small apply" id="btn-vpn-add" style="margin-left:auto">Добавить</button>
+          <button class="btn small" id="btn-vpn-servers-refresh">Обновить</button>
         </div>
         <div class="view-actions">
           <button class="btn small" id="btn-vpn-ping">Пинги</button>
@@ -137,15 +138,6 @@
           <button class="btn small" id="btn-vpn-geo">Определить страны</button>
           <label class="check" title="Watchdog XRAY: 2 сбоя подряд → переключение на лучший сервер"><input type="checkbox" id="vpn-failover" /> автопереключение при сбое</label>
           <span class="hint" id="vpn-servers-info">—</span>
-        </div>
-        <div class="vpn-server-toolbar">
-          <input type="text" id="vpn-sub-url" placeholder="https://… — URL новой подписки (добавится к существующим)" autocomplete="off" spellcheck="false" />
-          <input type="text" id="vpn-sub-label" placeholder="название (необязательно)" autocomplete="off" />
-          <button class="btn small apply" id="btn-vpn-sub-add">Добавить подписку</button>
-        </div>
-        <div class="vpn-server-toolbar">
-          <input type="text" id="vpn-link-url" placeholder="vless://… — ручная ссылка (не затирает прежние)" autocomplete="off" spellcheck="false" />
-          <button class="btn small apply" id="btn-vpn-link-add">Добавить ссылку</button>
         </div>
         <div id="vpn-sources-list" class="vpn-sources">загрузка…</div>
         <div id="vpn-servers-list" class="vpn-servers-grid">загрузка…</div>

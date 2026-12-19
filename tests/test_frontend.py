@@ -322,14 +322,15 @@ def test_vpn_servers_registry_ui():
     html = INDEX.read_text(encoding="utf-8")
     script = APP_JS.read_text(encoding="utf-8")
     for element in ('id="level-servers"', 'id="vpn-servers-list"', 'id="vpn-sources-list"',
-                    'id="vpn-sub-url"', 'id="vpn-link-url"', 'id="btn-vpn-sub-add"',
-                    'id="btn-vpn-link-add"', 'id="btn-vpn-servers-refresh"',
+                    'id="btn-vpn-add"', 'id="btn-vpn-servers-refresh"',
                     'id="btn-vpn-ping"', 'id="btn-vpn-speed"', 'id="btn-vpn-geo"'):
         assert element in html, element
-    for fn in ("loadVpnRegistry", "renderVpnRegistry", "addVpnSubscription",
-               "addVpnLink", "refreshVpnSource", "removeVpnSource", "vpnServerAction",
+    assert 'id="vpn-sub-url"' not in html and 'id="vpn-link-url"' not in html
+    for fn in ("loadVpnRegistry", "renderVpnRegistry", "addVpnSource",
+               "refreshVpnSource", "removeVpnSource", "vpnServerAction",
                "pingVpnServers", "measureVpnSpeed", "detectVpnCountries"):
         assert re.search(rf"(async )?function {fn}\(", script), fn
+    assert "promptDialog(" in script and "addVpnSource" in script
     for path in ("/api/vpn/servers", "/api/vpn/sources", "/api/vpn/sources/refresh",
                  "/api/vpn/sources/remove", "/api/vpn/servers/action",
                  "/api/vpn/servers/ping", "/api/vpn/servers/speed", "/api/vpn/servers/geo"):

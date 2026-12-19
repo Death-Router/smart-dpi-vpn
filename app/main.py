@@ -886,9 +886,10 @@ def vpn_lists_manual(payload: VpnManualPayload) -> dict:
 
 
 class VpnSourceCreate(BaseModel):
-    kind: str = "subscription"
+    kind: str = "auto"
     url: str = ""
     link: str = ""
+    address: str = ""
     label: str = ""
     auto_refresh_hours: int = 12
 
@@ -911,13 +912,20 @@ def vpn_servers_get() -> dict:
 
 @app.post("/api/vpn/sources")
 def vpn_sources_add(payload: VpnSourceCreate) -> dict:
+    address = (payload.address or payload.url or payload.link or "").strip()
+    kind = (payload.kind or "auto").strip().lower()
     try:
-        if payload.kind == "manual_link":
-            sid = vpn_registry_store.add_manual_link(payload.link, payload.label)
-            return {"ok": True, "source_id": sid,
+        if kind in ("", "auto", "detect"):
+            kind = vpn_registry_store.detect_source(address)
+        if kind == "manual_link":
+            sid = vpn_registry_store.add_manual_link(payload.link or address, payload.label)
+            return {"ok": True, "source_id": sid, "source_kind": "manual_link",
                     **vpn_registry_store.payload(run_prune=True)}
-        sid = vpn_registry_store.add_subscription(
-            payload.url, payload.label, payload.auto_refresh_hours)
+        if kind == "subscription":
+            sid = vpn_registry_store.add_subscription(
+                payload.url or address, payload.label, payload.auto_refresh_hours)
+        else:
+            raise ValueError(f"неизвестный тип источника: {kind!r}")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     stats: dict = {}
@@ -925,8 +933,8 @@ def vpn_sources_add(payload: VpnSourceCreate) -> dict:
         stats = vpn_registry_store.refresh_subscription(sid, control.run_host)
     except Exception as exc:  # noqa: BLE001 - источник сохранён, покажем ошибку
         stats = {"error": str(exc)}
-    return {"ok": "error" not in stats, "source_id": sid, "refresh": stats,
-            **vpn_registry_store.payload(run_prune=True)}
+    return {"ok": "error" not in stats, "source_id": sid, "source_kind": "subscription",
+            "refresh": stats, **vpn_registry_store.payload(run_prune=True)}
 
 
 @app.post("/api/vpn/sources/refresh")
