@@ -3749,155 +3749,23 @@
   }
 
   function servicesSignature(data) {
-    // Состав и состояние строк, без меток времени «обновлено …».
-    const vless = data.vless || {};
-    const preset = data.preset || {};
     return JSON.stringify({
-      groups: (data.groups || []).map((group) => ({
-        name: group.name,
-        items: (group.items || []).map((item) => [
-          item.unit, item.state, item.state_label, item.label, item.desc,
-          (item.actions || []).join(","),
-        ]),
-      })),
-      preset: preset.id || null,
-      vless: [
-        vless.transport, vless.active_name, vless.country, vless.ping,
-        vless.probe_ok, vless.fails, vless.failover_enabled,
-        vless.last_failover ? vless.last_failover.at : null,
-      ],
+      rows: (data.rows || []).map((r) => [
+        r.id, r.unit, r.state, r.state_label, r.label, r.desc,
+        (r.actions || []).join(","), r.intercept, r.transport,
+      ]),
+      core: data.vpn_core || {},
+      indicators: data.bottom_indicators || [],
+      preset: (data.preset || {}).id || null,
     });
   }
 
-  function makeInfoCell(label, value, title) {
-    const cell = document.createElement("div");
-    cell.className = "svc-info";
-    if (label) {
-      const head = document.createElement("div");
-      head.className = "svc-info-label";
-      head.textContent = label;
-      cell.append(head);
-    }
-    const main = document.createElement("div");
-    main.className = "svc-info-value";
-    main.textContent = value || "—";
-    main.title = title || value || "";
-    cell.append(main);
-    return cell;
-  }
-
-  function vlessInfoCell(vless) {
-    const cell = document.createElement("div");
-    cell.className = "svc-info";
-    const head = document.createElement("div");
-    head.className = "svc-info-label";
-    head.textContent = "активный сервер";
-    cell.append(head);
-    const value = document.createElement("div");
-    value.className = "svc-info-value";
-    if (vless.transport === "vless") {
-      const geo = ((vless.flag || "") + " " + (vless.country || "")).trim();
-      if (geo) {
-        value.textContent = vless.active_name ? geo + " · " + vless.active_name : geo;
-      } else {
-        value.textContent = vless.active_name
-          ? "активен · " + vless.active_name
-          : "активен (по ссылке)";
-      }
-    } else {
-      value.textContent = "не используется (транспорт AmneziaWG)";
-    }
-    value.title = value.textContent;
-    cell.append(value);
-    const sub = document.createElement("div");
-    sub.className = "svc-info-hint";
-    const bits = [];
-    if (vless.transport === "vless") {
-      if (vless.probe_ok === true) bits.push("соединение ок");
-      else if (vless.probe_ok === false) bits.push("нет соединения");
-      if (typeof vless.ping === "number") bits.push(vless.ping + " мс");
-      bits.push(vless.failover_enabled ? "автопереключение вкл" : "автопереключение выкл");
-      if (vless.fails) bits.push("сбоев подряд: " + vless.fails);
-      const last = vless.last_failover;
-      if (last && last.at) {
-        const when = new Date(last.at * 1000).toLocaleTimeString("ru-RU");
-        bits.push("авто: " + (last.from || "?") + " → " + (last.to || "?") +
-          " в " + when);
-      }
-    }
-    sub.textContent = bits.join(" · ");
-    sub.title = sub.textContent;
-    cell.append(sub);
-    return cell;
-  }
-
-  function renderServices(data) {
-    const box = $("services-groups");
-    const sig = servicesSignature(data);
-    const meta = $("split-meta");
-    const unchanged = sig === servicesGroupsSig && meta && box.contains(meta);
-    if (unchanged) {
-      // Состояние служб то же — DOM не трогаем: любое перемещение узлов
-      // (в т.ч. перенос split-meta) закрывает открытый список стран.
-    } else if (splitSelectOpen) {
-      // Список стран открыт: пересборку отложим до его закрытия.
-      pendingServicesData = data;
-    } else {
-      servicesGroupsSig = sig;
-      const metaHolder = $("split-meta-holder");
-      if (metaHolder && meta) metaHolder.append(meta);
-      const items = {};
-      for (const group of data.groups || []) {
-        for (const item of group.items || []) items[item.unit] = item;
-      }
-      const left = ["zapret2", "amneziawg", "vpn-smart.timer", "vless-client"]
-        .map((unit) => items[unit])
-        .filter(Boolean);
-      const right = ["dnsmasq", "systemd-resolved", "nftables"]
-        .map((unit) => items[unit])
-        .filter(Boolean);
-
-      box.textContent = "";
-      const grid = document.createElement("div");
-      grid.className = "svc-grid";
-      const place = (el, col, row) => {
-        el.style.gridColumn = String(col);
-        el.style.gridRow = String(row);
-        grid.append(el);
-      };
-      left.forEach((item, i) => place(renderServiceRow(item), 1, i + 1));
-      right.forEach((item, i) => place(renderServiceRow(item), 3, i + 1));
-
-      const preset = data.preset || {};
-      const presetText = preset.name
-        ? (preset.set ? preset.set + " / " : "") + preset.name
-        : "—";
-      place(makeInfoCell("пресет zapret2", presetText, preset.id || ""), 2, 1);
-
-      const metaCell = document.createElement("div");
-      metaCell.className = "svc-meta-cell";
-      if (meta) {
-        meta.hidden = false;
-        metaCell.append(meta);
-      }
-      place(metaCell, 2, 2);
-
-      const hostsCell = makeInfoCell(
-        "хостов через VPN", vpnHostsText(),
-        "хосты, которые TSPU-детектор маршрутизирует в туннель"
-      );
-      hostsCell.id = "svc-vpn-hosts";
-      place(hostsCell, 2, 3);
-
-      place(vlessInfoCell(data.vless || {}), 2, 4);
-      box.append(grid);
-    }
-
+  function renderIndicators(items) {
     const ind = $("services-indicators");
     ind.textContent = "";
-    for (const item of data.indicators) {
+    for (const item of items) {
       const el = document.createElement("span");
-      el.className = "ind " + (item.ok === null ? "idle" : (item.ok ? "ok" : "no"));
+      el.className = "ind " + (item.ok === null || item.ok === undefined ? "idle" : (item.ok ? "ok" : "no"));
       const dot = document.createElement("i");
       dot.className = "dot";
       const name = document.createElement("b");
@@ -3907,6 +3775,89 @@
       el.append(dot, name, detail);
       ind.append(el);
     }
+  }
+
+  function badgeEl(state, label) {
+    const badge = document.createElement("span");
+    badge.className = "badge " + (state || "unknown");
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    const text = document.createElement("span");
+    text.textContent = label || state || "—";
+    badge.append(dot, text);
+    return badge;
+  }
+
+  function renderVpnCore(core) {
+    const card = document.createElement("div");
+    card.className = "vpn-core-card";
+    const head = document.createElement("div");
+    head.className = "vpn-core-head";
+    const h = document.createElement("b");
+    h.textContent = "VPN ядро";
+    const timer = core.timer || {};
+    const timerBadge = badgeEl(timer.state, "таймер 10 с · " + (timer.state_label || "неизвестно"));
+    timerBadge.title = timer.unit || "vpn-core.timer";
+    head.append(h, timerBadge);
+    card.append(head);
+
+    const protos = document.createElement("div");
+    protos.className = "vpn-protos";
+    for (const p of core.protocols || []) {
+      const row = document.createElement("div");
+      row.className = "vpn-proto" + (p.active ? " active" : "");
+      const top = document.createElement("div");
+      top.className = "vpn-proto-top";
+      top.append(badgeEl(p.state, p.state_label || "неизвестно"));
+      const name = document.createElement("b");
+      name.className = "svc-name";
+      name.textContent = p.label || p.protocol;
+      top.append(name);
+      const role = document.createElement("span");
+      role.className = "svc-desc";
+      role.textContent = p.active ? "активен · " + (p.role || "") : (p.role || "");
+      top.append(role);
+      const detail = document.createElement("div");
+      detail.className = "vpn-proto-detail";
+      detail.textContent = p.detail || "";
+      detail.title = detail.textContent;
+      row.append(top, detail);
+      protos.append(row);
+    }
+    card.append(protos);
+
+    const lists = core.lists || {};
+    const meta = document.createElement("div");
+    meta.className = "vpn-core-meta";
+    const bits = [
+      "списки: " + (lists.learned || 0) + " дом. · " + (lists.learned_ips || 0) + " IP · " +
+        (lists.hopeless || 0) + " безнад.",
+      "политика: " + (core.fail_policy || "closed"),
+      "удержание: " + (core.hold ? "да" : "нет"),
+    ];
+    meta.textContent = bits.join(" · ");
+    card.append(meta);
+    return card;
+  }
+
+  function renderServices(data) {
+    const box = $("services-groups");
+    const sig = servicesSignature(data);
+    if (sig !== servicesGroupsSig) {
+      servicesGroupsSig = sig;
+      box.textContent = "";
+      const grid = document.createElement("div");
+      grid.className = "svc-grid svc-grid-v2";
+      const left = document.createElement("div");
+      left.className = "svc-col-main";
+      for (const row of data.rows || []) left.append(renderServiceRow(row));
+      const right = document.createElement("div");
+      right.className = "svc-col-core";
+      right.append(renderVpnCore(data.vpn_core || {}));
+      grid.append(left, right);
+      box.append(grid);
+    }
+    renderIndicators(data.bottom_indicators || []);
   }
 
   function renderServiceRow(item) {
@@ -3973,6 +3924,8 @@
         message += "\n\nAmnezia (AmneziaWG) и маршрут через awg0 перестанут работать.";
       } else if (unit === "zapret2") {
         message += "\n\nОбход DPI перестанет работать до запуска.";
+      } else if (unit === "retry-relay") {
+        message += "\n\nПрозрачный retry LAN TCP 80/443 перестанет работать; watchdog через ~10 с снимет перехват — интернет пойдёт напрямую.";
       }
       const ok = await confirmDialog(message, {
         title: "Остановка службы",

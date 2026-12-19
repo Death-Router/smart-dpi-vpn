@@ -361,3 +361,157 @@ def test_vless_tunnel_indicator_down_without_link():
     monitor = ServicesMonitor(host, xray_status=_xray_vless)
     tunnel = next(i for i in monitor._indicators() if i["key"] == "tunnel")
     assert tunnel["ok"] is False
+
+
+# --- новый вид статуса: 3 строки, VPN-ядро, нижние индикаторы -----------------
+
+class _V2Host:
+    """Хост для проверки нового payload /api/services."""
+
+    def __init__(self, settings=None, state=None, policy=None, domains=""):
+        self.settings = settings or {"fail_policy": "closed", "dns_mode": "direct"}
+        self.state = state or {"learned": {"a.example": {}, "b.example": {}},
+                               "learned_ips": {"203.0.113.1": {}},
+                               "hopeless": {"dead.example": 1}}
+        self.policy = policy or {"hold": False, "healthy": True}
+        self.domains = domains
+        self.calls = []
+
+    def __call__(self, tool, args, timeout=None):
+        import json
+        self.calls.append((tool, list(args)))
+        if tool == "systemctl" and args and args[0] == "show":
+            unit = args[-1]
+            states = {
+                "zapret2": ("active", "running"),
+                "vless-client": ("active", "running"),
+                "amneziawg": ("inactive", "dead"),
+                "retry-relay": ("active", "running"),
+                "vpn-core.timer": ("active", "waiting"),
+                "vpn-smart.timer": ("active", "waiting"),
+                "dnsmasq": ("active", "running"),
+                "systemd-resolved": ("active", "running"),
+                "nftables": ("active", "exited"),
+            }
+            st, sub = states.get(unit, ("inactive", "dead"))
+            return completed(f"ActiveState={st}\nSubState={sub}\nUnitFileState=enabled\nActiveEnterTimestamp=Wed 2026-12-19")
+        if tool == "cat":
+            path = args[0]
+            data = {
+                "/var/lib/amnezia/vpn/settings.json": json.dumps(self.settings),
+                "/var/lib/amnezia/vpn/state.json": json.dumps(self.state),
+                "/var/lib/amnezia/vpn/policy-state.json": json.dumps(self.policy),
+                "/var/lib/amnezia/vpn/domains.txt": self.domains,
+                "/run/retry-relay/status.json": json.dumps({
+                    "connections": 209, "direct_ok": 195, "direct_fail": 13,
+                    "tunnel_ok": 7, "tunnel_first_ok": 1, "both_fail": 6,
+                }),
+                "/run/retry-relay-watchdog/state.json": json.dumps({
+                    "healthy": 1, "desired": 1, "table": 1, "input": 1,
+                    "auto_off": 0, "action": "ok",
+                }),
+                "/etc/amnezia/split.env": "WAN_IF=enp2s0\nWAN_GW=192.168.1.1\nLAN_IF=enp3s0\n",
+            }
+            return completed(data.get(path, ""))
+        if tool == "nft":
+            if args[:2] == ["list", "table"] and "retry_relay" in args:
+                return completed("table inet retry_relay {\n}\n")
+            return completed("table inet awg_split {\n}\n")
+        if tool == "resolvectl":
+            return completed("Protocols: +DNSOverTLS\n")
+        if tool == "ping":
+            return completed("1 packets transmitted, 1 received\n")
+        return completed()
+
+
+def _v2_xray():
+    return {
+        "transport": "vless",
+        "active_name": "LTE#9",
+        "active_country": {"name": "Нидерланды", "flag": "🇳🇱"},
+        "active_ping": 29,
+        "active_speed": 28.3,
+        "probe": {"ok": True, "code": "204"},
+        "health": {"enabled": True, "fails": 0, "last_failover": None},
+    }
+
+
+def test_v2_rows_three_main_blocks():
+    monitor = ServicesMonitor(_V2Host(), xray_status=_v2_xray)
+    data = monitor.status()
+    rows = data["rows"]
+    assert [r["label"] for r in rows] == ["Zapret2", "VPN-туннель", "Retry-перехват"]
+    assert [r["unit"] for r in rows] == ["zapret2", "vless-client", "retry-relay"]
+    assert rows[0]["state"] == "active"
+    assert rows[0]["desc"].startswith("DPI-обход")
+    assert rows[1]["transport"] == "vless"
+    assert rows[1]["desc"] == "VLESS · sing-box, TUN vless0"
+    assert rows[2]["intercept"] is True
+    assert rows[2]["connections"] == 209 and rows[2]["retry_ok"] == 8
+    assert "перехват вкл" in rows[2]["desc"] and "retry 8" in rows[2]["desc"]
+    for row in rows:
+        assert row["actions"] == ["start", "stop", "restart"]
+
+
+def test_v2_vpn_core_protocols_lists_policy():
+    settings = {"fail_policy": "closed", "dns_mode": "vpn_for_targets"}
+    monitor = ServicesMonitor(_V2Host(settings=settings, domains="a.example\nb.example\n"),
+                              xray_status=_v2_xray)
+    core = monitor.status()["vpn_core"]
+    assert core["timer"]["unit"] == "vpn-core.timer"
+    assert core["timer"]["state"] == "active"
+    assert [p["protocol"] for p in core["protocols"]] == ["vless", "awg"]
+    vless, awg = core["protocols"]
+    assert vless["active"] is True and vless["role"] == "основной"
+    assert "Нидерланды" in vless["detail"] and "29 мс" in vless["detail"]
+    assert "28.3 Мбит/с" in vless["detail"]
+    assert awg["active"] is False and awg["role"] == "резерв"
+    assert "Amnezia Premium не используется" in awg["detail"]
+    assert core["active"] == "vless"
+    assert core["lists"] == {"learned": 2, "learned_ips": 1, "hopeless": 1}
+    assert core["fail_policy"] == "closed" and core["dns_mode"] == "vpn_for_targets"
+    assert core["hold"] is False and core["tunnel_healthy"] is True
+
+
+def test_v2_bottom_indicators_dns_hold_wan_panel():
+    settings = {"fail_policy": "closed", "dns_mode": "vpn_for_targets"}
+    monitor = ServicesMonitor(_V2Host(settings=settings, domains="a.example\nb.example\n"),
+                              xray_status=_v2_xray)
+    ind = {i["key"]: i for i in monitor.status()["bottom_indicators"]}
+    assert list(ind) == ["dns", "hold", "wan", "panel"]
+    assert ind["dns"]["label"] == "DNS" and ind["dns"]["ok"] is True
+    assert "через VPN: 2 дом." in ind["dns"]["detail"]
+    assert ind["hold"]["label"] == "Удержание" and ind["hold"]["ok"] is True
+    assert "fail-closed" in ind["hold"]["detail"]
+    assert ind["wan"]["ok"] is True and "доступен" in ind["wan"]["detail"]
+    assert ind["panel"]["ok"] is True
+
+
+def test_v2_hold_indicator_when_holding_and_open():
+    host = _V2Host(policy={"hold": True, "healthy": False})
+    ind = {i["key"]: i for i in ServicesMonitor(host, xray_status=_v2_xray).status()["bottom_indicators"]}
+    assert ind["hold"]["ok"] is False
+    assert "удержан" in ind["hold"]["detail"]
+    host2 = _V2Host(settings={"fail_policy": "open", "dns_mode": "direct"})
+    ind2 = {i["key"]: i for i in ServicesMonitor(host2, xray_status=_v2_xray).status()["bottom_indicators"]}
+    assert ind2["hold"]["ok"] is None
+    assert "fail-open" in ind2["hold"]["detail"]
+    assert "напрямую" in ind2["dns"]["detail"]
+
+
+def test_v2_retry_watchdog_intercept_off_desc():
+    host = _V2Host()
+
+    class _Wrapped:
+        def __call__(self, tool, args, timeout=None):
+            if tool == "nft" and args[:2] == ["list", "table"] and "retry_relay" in args:
+                return completed("", returncode=1)
+            if tool == "cat" and args[0] == "/run/retry-relay-watchdog/state.json":
+                import json
+                return completed(json.dumps({"auto_off": 1, "action": "wait_relay"}))
+            return host(tool, args, timeout)
+
+    rows = ServicesMonitor(_Wrapped(), xray_status=_v2_xray).status()["rows"]
+    retry = rows[2]
+    assert retry["intercept"] is False
+    assert retry["desc"] == "перехват снят watchdog"

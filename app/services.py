@@ -8,6 +8,7 @@ dnsmasq / systemd-resolved / nftables (зависимости), плюс про�
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -110,6 +111,9 @@ class ServicesMonitor:
             "indicators": self._indicators(),
             "preset": self._preset_info(),
             "vless": self._vless_info(),
+            "rows": self._main_rows(),
+            "vpn_core": self._vpn_core(),
+            "bottom_indicators": self._bottom_indicators(),
             "checked_at": _now(),
         }
 
@@ -147,6 +151,7 @@ class ServicesMonitor:
             "country": country.get("name"),
             "flag": country.get("flag") or "",
             "ping": info.get("active_ping"),
+            "speed": info.get("active_speed"),
             "probe_ok": probe.get("ok"),
             "fails": health.get("fails") or 0,
             "failover_enabled": bool(health.get("enabled")),
@@ -169,6 +174,207 @@ class ServicesMonitor:
             "since": props.get("ActiveEnterTimestamp") or None,
             "ok": state == "active",
         }
+
+    def _status_for(self, unit: str, label: str, desc: str,
+                    actions: tuple[str, ...] = ALLOWED_ACTIONS,
+                    group: str = "") -> dict:
+        """Статус произвольного юнита (в т.ч. не входящего в UNITS)."""
+        return self._unit_status({
+            "unit": unit, "label": label, "desc": desc,
+            "group": group, "actions": actions,
+        })
+
+    # --- новый вид панели: 3 строки, VPN-ядро, нижние индикаторы -----------
+
+    def _read_host_json(self, path: str) -> dict:
+        proc = self._run("cat", [path])
+        if proc is None or proc.returncode != 0:
+            return {}
+        try:
+            data = json.loads(proc.stdout or "{}")
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _read_host_text(self, path: str) -> str:
+        proc = self._run("cat", [path])
+        return (proc.stdout or "") if proc is not None and proc.returncode == 0 else ""
+
+    def _retry_info(self) -> dict:
+        stats = self._read_host_json("/run/retry-relay/status.json")
+        watchdog = self._read_host_json("/run/retry-relay-watchdog/state.json")
+        nft = self._run("nft", ["list", "table", "inet", "retry_relay"])
+        intercept = bool(nft is not None and nft.returncode == 0)
+        return {"stats": stats, "watchdog": watchdog, "intercept": intercept}
+
+    def _main_rows(self) -> list[dict]:
+        preset = self._preset_info()
+        zap = self._status_for("zapret2", "Zapret2", "DPI-обход (nfqws2)")
+        if preset.get("name"):
+            zap["desc"] = f"DPI-обход · {preset['name']}"
+        zap["preset"] = preset.get("name") or ""
+
+        vless = self._status_for("vless-client", "VPN-туннель",
+                                 "VLESS · sing-box, TUN vless0")
+        awg = self._status_for("amneziawg", "VPN-туннель",
+                               "AmneziaWG · TUN awg0")
+        transport = self._transport()
+        vpn_row = vless if transport == "vless" else awg
+        vpn_row["id"] = "vpn-tunnel"
+        vpn_row["label"] = "VPN-туннель"
+        vpn_row["transport"] = transport
+        vpn_row["desc"] = ("VLESS · sing-box, TUN vless0" if transport == "vless"
+                           else "AmneziaWG · TUN awg0")
+        vpn_row["alternatives"] = [
+            {"id": "vless", "label": "VLESS", "state": vless["state"],
+             "state_label": vless["state_label"]},
+            {"id": "awg", "label": "AmneziaWG", "state": awg["state"],
+             "state_label": awg["state_label"]},
+        ]
+
+        retry = self._status_for("retry-relay", "Retry-перехват",
+                                 "прозрачный retry TCP 80/443")
+        r = self._retry_info()
+        st = r["stats"]
+        wd = r["watchdog"]
+        retry["id"] = "retry-relay"
+        retry["label"] = "Retry-перехват"
+        retry["intercept"] = r["intercept"]
+        retry["stats"] = st
+        retry["watchdog"] = wd
+        retry["retry_ok"] = int(st.get("tunnel_ok") or 0) + int(st.get("tunnel_first_ok") or 0)
+        retry["direct_ok"] = int(st.get("direct_ok") or 0)
+        retry["both_fail"] = int(st.get("both_fail") or 0)
+        retry["connections"] = int(st.get("connections") or 0)
+        if retry["state"] != "active":
+            retry["desc"] = "сервис остановлен"
+        elif r["intercept"]:
+            retry["desc"] = (
+                f"перехват вкл · {retry['connections']} соед. · "
+                f"retry {retry['retry_ok']} · fail {retry['both_fail']}"
+            )
+        elif wd.get("auto_off"):
+            retry["desc"] = "перехват снят watchdog"
+        else:
+            retry["desc"] = "перехват выключен"
+        return [zap, vpn_row, retry]
+
+    def _vpn_core(self) -> dict:
+        transport = self._transport()
+        vless = self._status_for("vless-client", "VLESS", "sing-box · TUN vless0")
+        awg = self._status_for("amneziawg", "AmneziaWG", "свои конфиги · TUN awg0")
+        timer = self._status_for("vpn-core.timer", "VPN-ядро", "таймер 10 с",
+                                 actions=("restart",))
+        info = self._vless_info()
+        geo = ((info.get("flag") or "") + " " + (info.get("country") or "")).strip()
+        bits = []
+        if info.get("active_name"):
+            bits.append(geo + " · " + str(info["active_name"]) if geo else str(info["active_name"]))
+        if isinstance(info.get("ping"), (int, float)):
+            bits.append(f"{info['ping']} мс")
+        if isinstance(info.get("speed"), (int, float)):
+            bits.append(f"{info['speed']:g} Мбит/с")
+        if info.get("probe_ok") is True:
+            bits.append("соединение ок")
+        elif info.get("probe_ok") is False:
+            bits.append("нет соединения")
+        if transport == "vless":
+            vless_detail = " · ".join(bits) or "активен"
+        else:
+            vless_detail = "не используется (активен AmneziaWG)"
+        vless.update({"protocol": "vless", "role": "основной",
+                      "active": transport == "vless", "detail": vless_detail})
+        awg_detail = ("активен · свои конфиги" if transport == "awg"
+                      else "резерв · свои конфиги (Amnezia Premium не используется)")
+        awg.update({"protocol": "awg", "role": "резерв",
+                    "active": transport == "awg", "detail": awg_detail})
+
+        state = self._read_host_json("/var/lib/amnezia/vpn/state.json")
+        settings = self._read_host_json("/var/lib/amnezia/vpn/settings.json")
+        policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
+        learned = state.get("learned") if isinstance(state.get("learned"), dict) else {}
+        learned_ips = state.get("learned_ips") if isinstance(state.get("learned_ips"), dict) else {}
+        hopeless = state.get("hopeless") if isinstance(state.get("hopeless"), dict) else {}
+        fail_policy = settings.get("fail_policy")
+        if fail_policy not in ("closed", "open"):
+            fail_policy = "closed"
+        dns_mode = settings.get("dns_mode")
+        if dns_mode not in ("direct", "vpn_for_targets"):
+            dns_mode = "direct"
+        return {
+            "timer": timer,
+            "protocols": [vless, awg],
+            "active": transport,
+            "lists": {
+                "learned": len(learned),
+                "learned_ips": len(learned_ips),
+                "hopeless": len(hopeless),
+            },
+            "fail_policy": fail_policy,
+            "dns_mode": dns_mode,
+            "hold": bool(policy.get("hold")),
+            "tunnel_healthy": policy.get("healthy"),
+        }
+
+    def _wan_indicator(self) -> dict:
+        env = self._read_host_text("/etc/amnezia/split.env")
+        wan_if = wan_gw = ""
+        for line in env.splitlines():
+            line = line.strip()
+            if line.startswith("WAN_IF="):
+                wan_if = line.split("=", 1)[1].strip().strip('"')
+            elif line.startswith("WAN_GW="):
+                wan_gw = line.split("=", 1)[1].strip().strip('"')
+        if not wan_gw:
+            return {"key": "wan", "label": "WAN", "ok": None, "detail": "нет данных"}
+        args = ["-c", "1", "-W", "2"]
+        if wan_if:
+            args += ["-I", wan_if]
+        args.append(wan_gw)
+        proc = self._run("ping", args)
+        ok = bool(proc is not None and proc.returncode == 0)
+        return {
+            "key": "wan", "label": "WAN", "ok": ok,
+            "detail": (f"шлюз {wan_gw} доступен" if ok
+                       else f"шлюз {wan_gw} недоступен"),
+        }
+
+    def _bottom_indicators(self) -> list[dict]:
+        settings = self._read_host_json("/var/lib/amnezia/vpn/settings.json")
+        dns_mode = settings.get("dns_mode")
+        if dns_mode not in ("direct", "vpn_for_targets"):
+            dns_mode = "direct"
+        dot = self._dot_indicator()
+        dot_on = bool(dot.get("ok"))
+        domains = [x for x in self._read_host_text("/var/lib/amnezia/vpn/domains.txt").splitlines() if x.strip()]
+        if dns_mode == "vpn_for_targets":
+            dns_detail = ("DoT вкл" if dot_on else "DoT не активен") + (
+                f" · через VPN: {len(domains)} дом." if domains else " · через VPN (список пуст)"
+            )
+        else:
+            dns_detail = ("DoT вкл" if dot_on else "DoT не активен") + " · напрямую"
+        dns_item = {"key": "dns", "label": "DNS", "ok": dot_on, "detail": dns_detail}
+
+        policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
+        fail_policy = settings.get("fail_policy")
+        if fail_policy not in ("closed", "open"):
+            fail_policy = "closed"
+        hold = bool(policy.get("hold"))
+        if fail_policy == "open":
+            hold_item = {"key": "hold", "label": "Удержание", "ok": None,
+                         "detail": "fail-open · трафик не удерживается"}
+        elif hold:
+            hold_item = {"key": "hold", "label": "Удержание", "ok": False,
+                         "detail": "fail-closed · трафик удержан (туннель недоступен)"}
+        else:
+            hold_item = {"key": "hold", "label": "Удержание", "ok": True,
+                         "detail": "fail-closed · удержания нет"}
+        return [
+            dns_item,
+            hold_item,
+            self._wan_indicator(),
+            {"key": "panel", "label": "Панель", "ok": True, "detail": "отвечает"},
+        ]
 
     def _show(self, unit: str) -> dict:
         proc = self._run(

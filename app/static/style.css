@@ -1403,3 +1403,43 @@
     font-size: 11.5px; line-height: 1.45; color: var(--muted);
   }
   .upgrades-log.hidden { display: none; }
+
+/* --- Статус v2: 2 колонки (службы / VPN-ядро), нижние индикаторы --- */
+.svc-grid-v2 {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 8px 22px;
+  align-items: start;
+}
+.svc-col-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.svc-col-core { min-width: 0; }
+.svc-grid-v2 .svc-row { padding: 5px 9px; }
+.svc-grid-v2 .svc-row .svc-desc { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vpn-core-card {
+  background: var(--panel-2);
+  border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 10px;
+  padding: 7px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vpn-core-head { display: flex; align-items: center; gap: 8px; }
+.vpn-core-head b { font-size: 13px; letter-spacing: .04em; }
+.vpn-core-head .badge { margin-left: auto; font-size: 10.5px; padding: 2px 8px; }
+.vpn-protos { display: flex; flex-direction: column; gap: 5px; }
+.vpn-proto { padding: 4px 7px; border-radius: 8px; background: rgba(255, 255, 255, .025); }
+.vpn-proto.active { background: rgba(63, 185, 80, .07); }
+.vpn-proto-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.vpn-proto-top .badge { font-size: 10px; padding: 1px 7px; flex: none; }
+.vpn-proto-detail {
+  color: var(--muted); font-size: 11.5px; margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.vpn-core-meta {
+  color: var(--muted); font-size: 11px;
+  border-top: 1px solid rgba(255, 255, 255, .06);
+  padding-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .svc-grid-v2 { grid-template-columns: 1fr; }
+}
