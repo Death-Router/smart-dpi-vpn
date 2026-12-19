@@ -15,7 +15,7 @@ ExecStart=/usr/bin/python3 /usr/local/sbin/retry-relay.py \
     --events /run/retry-relay/events.jsonl \
     --learned /run/retry-relay/learned.jsonl \
     --vpn-domains /var/lib/amnezia/vpn/domains.txt
-Restart=on-failure
+Restart=always
 RestartSec=2
 NoNewPrivileges=yes
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW

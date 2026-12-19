@@ -46,6 +46,7 @@ class RelayConfig:
     initial_read_timeout: float = 1.5
     socks_timeout: float = 4.0
     buffer_bytes: int = 16384
+    log_max_bytes: int = 2 * 1024 * 1024
     vpn_domains_file: str = ""
     learned_file: str = ""
     events_file: str = ""
@@ -222,6 +223,7 @@ class Relay:
         self._stats: dict[str, int] = {"connections": 0}
         self._domain_cache = {"path": "", "mtime": None, "entries": []}
         self._learned_domains: set[str] = set()
+        self._load_learned()
 
     # --- служебное ------------------------------------------------------
 
@@ -234,10 +236,32 @@ class Relay:
         try:
             p = Path(path)
             p.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                if p.stat().st_size > self.cfg.log_max_bytes:
+                    os.replace(p, p.with_name(p.name + ".1"))
+            except OSError:
+                pass
             with open(p, "a", encoding="utf-8") as fh:
                 fh.write(line)
         except OSError:
             pass
+
+    def _load_learned(self) -> None:
+        """Подхватить learned-домены прошлого запуска (файл JSONL)."""
+        if not self.cfg.learned_file:
+            return
+        try:
+            text = Path(self.cfg.learned_file).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        for line in text.splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            domain = rec.get("domain") if isinstance(rec, dict) else None
+            if domain:
+                self._learned_domains.add(normalize_domain(str(domain)))
 
     def _event(self, name: str, dst: str, domain: str | None, **extra) -> None:
         self._stats[name] = self._stats.get(name, 0) + 1
@@ -273,7 +297,7 @@ class Relay:
     def _is_vpn_domain(self, domain: str | None) -> bool:
         if not domain:
             return False
-        if normalize_domain(domain) in self._learned_domains:
+        if any(domain_matches(domain, [entry]) for entry in self._learned_domains):
             return True
         return domain_matches(domain, self._vpn_domains())
 
@@ -531,6 +555,7 @@ def build_config(args) -> RelayConfig:
         initial_read_timeout=args.initial_read_timeout,
         socks_timeout=args.socks_timeout,
         buffer_bytes=args.buffer,
+        log_max_bytes=args.log_max_bytes,
         vpn_domains_file=args.vpn_domains,
         learned_file=args.learned,
         events_file=args.events,
@@ -550,6 +575,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--initial-read-timeout", type=float, default=1.5)
     p.add_argument("--socks-timeout", type=float, default=4.0)
     p.add_argument("--buffer", type=int, default=16384)
+    p.add_argument("--log-max-bytes", type=int, default=2 * 1024 * 1024)
     p.add_argument("--vpn-domains", default="")
     p.add_argument("--learned", default="")
     p.add_argument("--events", default="")

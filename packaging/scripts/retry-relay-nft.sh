@@ -1,24 +1,28 @@
 #!/bin/bash
-# retry-relay-nft: включить/выключить/проверить nft-перехват LAN TCP 80/443
-# в retry-relay (table inet retry_relay).
+# retry-relay-nft: перехват LAN TCP 80/443 в retry-relay (table inet retry_relay).
 #
-#   retry-relay-nft.sh enable | disable | check | status
+#   retry-relay-nft.sh enable | disable | apply | remove | check | status
 #
-# Перехват ставится в prerouting priority dstnat - 4 — ПОСЛЕ классификатора
-# awg_split (dstnat - 5), поэтому пакеты с mark 0x100 (VPN-IP-цели) уже
-# помечены и в relay не попадают. LAN_IF берётся из /etc/amnezia/split.env.
+# enable   — применить правила + записать «желаемое состояние» (переживает
+#            перезагрузку; watchdog/загрузка восстановят перехват);
+# disable  — снять правила + удалить желаемое состояние (ручное отключение);
+# apply    — только применить правила (watchdog/восстановление), состояние не менять;
+# remove   — только снять правила (fail-open от watchdog), состояние сохранить;
+# check    — проверить синтаксис правил (nft -c, не применяет);
+# status   — показать таблицу, правило INPUT и желаемое состояние.
+#
 # `redirect to :PORT` в prerouting отправляет пакет на LAN-адрес роутера,
 # поэтому relay слушает 0.0.0.0:PORT, а в ip filter INPUT (policy drop)
-# добавляется разрешающее правило только для LAN_IF; WAN-доступ остаётся
-# закрытым. Правило INPUT помечено комментарием retry-relay и убирается
-# при disable.
-# Endpoint'ы туннелей исключать не требуется: LAN-клиенты к ним не ходят, а
-# собственный трафик роутера (OUTPUT) в prerouting не попадает.
+# добавляется разрешающее правило только для LAN_IF; WAN-доступ закрыт.
+# Перехват ставится на dstnat - 4 — после классификатора awg_split
+# (dstnat - 5), поэтому пакеты с mark 0x100 (VPN-IP-цели) в relay не попадают.
+# LAN_IF берётся из /etc/amnezia/split.env.
 set -u
 ENV=${RETRY_ENV:-/etc/amnezia/split.env}
 PORT=${RETRY_RELAY_PORT:-11080}
 TABLE=retry_relay
 COMMENT="retry-relay"
+DESIRED=${RETRY_DESIRED_FILE:-/var/lib/amnezia/retry-relay/intercept.enabled}
 
 if [ -r "$ENV" ]; then
     # shellcheck disable=SC1090
@@ -52,22 +56,43 @@ remove_input_rule() {
     done
 }
 
+apply_rules() {
+    nft list table inet $TABLE >/dev/null 2>&1 && nft delete table inet $TABLE
+    remove_input_rule
+    rules | nft -f - || return 1
+    nft add rule ip filter INPUT iifname "$LAN_IF" tcp dport "$PORT" counter accept comment "$COMMENT" \
+        || { nft delete table inet $TABLE 2>/dev/null; return 1; }
+    return 0
+}
+
+remove_rules() {
+    remove_input_rule
+    nft delete table inet $TABLE 2>/dev/null || true
+}
+
+write_desired() {
+    mkdir -p "$(dirname "$DESIRED")"
+    printf 'enabled %s\n' "$(date -Is)" > "$DESIRED"
+}
+
 case "${1:-status}" in
     enable)
-        nft list table inet $TABLE >/dev/null 2>&1 && nft delete table inet $TABLE
-        remove_input_rule
-        rules | nft -f - || { echo "не удалось включить перехват" >&2; exit 1; }
-        nft add rule ip filter INPUT iifname "$LAN_IF" tcp dport "$PORT" counter accept comment "$COMMENT" \
-            || { echo "не удалось добавить правило INPUT (firewall?)" >&2; exit 1; }
+        apply_rules || { echo "не удалось включить перехват" >&2; exit 1; }
+        write_desired
         echo "retry-relay: перехват LAN TCP 80/443 → порт $PORT включён (+ INPUT для $LAN_IF)"
         ;;
     disable)
-        remove_input_rule
-        if nft delete table inet $TABLE 2>/dev/null; then
-            echo "retry-relay: перехват выключен"
-        else
-            echo "retry-relay: перехват и так выключен"
-        fi
+        remove_rules
+        rm -f "$DESIRED"
+        echo "retry-relay: перехват выключен (желаемое состояние снято)"
+        ;;
+    apply)
+        apply_rules || { echo "не удалось применить правила" >&2; exit 1; }
+        echo "retry-relay: правила применены"
+        ;;
+    remove)
+        remove_rules
+        echo "retry-relay: правила сняты"
         ;;
     check)
         rules | nft -c -f - && echo "retry-relay: правила валидны (не применены)"
@@ -75,9 +100,10 @@ case "${1:-status}" in
     status)
         nft list table inet $TABLE 2>/dev/null || echo "retry-relay: перехват выключен"
         nft -a list chain ip filter INPUT 2>/dev/null | grep "$COMMENT" || echo "retry-relay: правила INPUT нет"
+        if [ -f "$DESIRED" ]; then echo "желаемое состояние: $(cat "$DESIRED")"; else echo "желаемое состояние: выключено"; fi
         ;;
     *)
-        echo "использование: $0 enable|disable|check|status" >&2
+        echo "использование: $0 enable|disable|apply|remove|check|status" >&2
         exit 2
         ;;
 esac

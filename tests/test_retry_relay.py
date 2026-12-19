@@ -203,6 +203,27 @@ def test_initial_complete():
     assert rr.initial_complete(b"x" * 100, 100)
 
 
+def test_append_line_rotates(tmp_path):
+    p = tmp_path / "events.jsonl"
+    p.write_text("old-data", encoding="utf-8")
+    cfg = make_cfg(tmp_path, events_file=str(p), log_max_bytes=5)
+    relay = rr.Relay(cfg)
+    relay._append_line(str(p), "new\n")
+    assert (tmp_path / "events.jsonl.1").read_text(encoding="utf-8") == "old-data"
+    assert p.read_text(encoding="utf-8") == "new\n"
+
+
+def test_learned_loaded_on_start(tmp_path):
+    (tmp_path / "learned.jsonl").write_text(
+        '{"domain": "old.example", "ip": "1.2.3.4"}\nnot-json\n{"domain": null}\n',
+        encoding="utf-8",
+    )
+    relay = rr.Relay(make_cfg(tmp_path))
+    assert relay._is_vpn_domain("old.example")
+    assert relay._is_vpn_domain("sub.old.example")
+    assert not relay._is_vpn_domain("other.example")
+
+
 # ---------------------------------------------------------------------------
 # Интеграционные сценарии (loopback, без nft)
 # ---------------------------------------------------------------------------

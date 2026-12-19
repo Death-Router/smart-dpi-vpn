@@ -136,10 +136,12 @@ EOF
     # прототип прозрачного retry: юнит ставится ВЫКЛЮЧЕННЫМ, перехват не включается
     install -m 0755 "$DIR/../tools/retry-relay/retry_relay.py" /usr/local/sbin/retry-relay.py
     install -m 0755 "$DIR/scripts/retry-relay-nft.sh" /usr/local/sbin/retry-relay-nft.sh
+    install -m 0755 "$DIR/scripts/retry-relay-watchdog.sh" /usr/local/sbin/retry-relay-watchdog.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
                   "$F/vless-client.service" "$F/retry-relay.service" \
+                  "$F/retry-relay-watchdog.service" "$F/retry-relay-watchdog.timer" \
                   /etc/systemd/system/
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
@@ -261,6 +263,10 @@ EOF
         warn "nftables.service не включён — таблица awg_split не загрузится после ребута"
     systemctl enable vpn-smart.timer >/dev/null 2>&1
     systemctl start  vpn-smart.timer
+    # сторож перехвата retry-relay: включён всегда, но инертен без
+    # /var/lib/amnezia/retry-relay/intercept.enabled (см. retry-relay-nft.sh)
+    systemctl enable retry-relay-watchdog.timer >/dev/null 2>&1 || true
+    systemctl start  retry-relay-watchdog.timer 2>/dev/null || true
     rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
 
     # Транспорт: awg (по умолчанию) или vless. В VLESS-режиме awg0 не
@@ -338,7 +344,7 @@ do_uninstall() {
     fi
 
     log "файлы"
-    systemctl disable --now retry-relay >/dev/null 2>&1 || true
+    systemctl disable --now retry-relay retry-relay-watchdog.timer retry-relay-watchdog.service >/dev/null 2>&1 || true
     nft delete table inet retry_relay 2>/dev/null || true
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-split-reload.sh \
@@ -352,10 +358,14 @@ do_uninstall() {
           /usr/local/sbin/vless-route-up.sh \
           /usr/local/sbin/update-project.sh \
           /usr/local/sbin/retry-relay.py /usr/local/sbin/retry-relay-nft.sh \
+          /usr/local/sbin/retry-relay-watchdog.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \
-          /etc/systemd/system/retry-relay.service
+          /etc/systemd/system/retry-relay.service \
+          /etc/systemd/system/retry-relay-watchdog.service \
+          /etc/systemd/system/retry-relay-watchdog.timer
+    rm -rf /var/lib/amnezia/retry-relay
     rm -rf /etc/systemd/system/amneziawg.service.d
     # только свои drop-in'ы: в этом каталоге могут быть чужие правки zapret2
     rm -f /etc/systemd/system/zapret2.service.d/10-after-nftables.conf \

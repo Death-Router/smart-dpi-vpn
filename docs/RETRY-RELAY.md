@@ -89,6 +89,33 @@ sudo systemctl disable --now retry-relay
 Таблица удаляется при `disable`; существующие правила `awg_split`/`zapret2`
 не меняются.
 
+### Устойчивость: watchdog, автозапуск, ротация
+
+- **Желаемое состояние:** `enable` пишет
+  `/var/lib/amnezia/retry-relay/intercept.enabled`; `disable` его удаляет.
+  `apply`/`remove` меняют только правила (нужны watchdog'у).
+- **`retry-relay-watchdog.timer`** (каждые 10 с, `OnBootSec=20s`) +
+  `retry-relay-watchdog.service`: если перехват включён, а `retry-relay` не
+  `active` или не слушает `:11080` → снимает перехват (`retry-relay-nft.sh
+  remove`) — **fail-open**: LAN TCP 80/443 снова идут напрямую, интернет не
+  падает; желаемое состояние сохраняется. Когда relay снова здоров —
+  возвращает перехват после **2 подряд** здоровых проверок (~20 с), чтобы не
+  дёргать правила при рестарте. Если таблица/правило INPUT пропали (reload
+  nftables, reboot) — применяет заново. Без `intercept.enabled` watchdog
+  ничего не делает (ручное отключение не перебивается).
+- **Автозапуск после reboot:** `retry-relay.service` — `Restart=always` и
+  `enabled` (после `enable`); `retry-relay-watchdog.timer` включается
+  `install.sh`; после загрузки watchdog восстановит перехват, если есть
+  `intercept.enabled` и relay здоров.
+- **Наблюдение:** `/run/retry-relay-watchdog/state.json` (`healthy`,
+  `desired`, `table`, `input`, `auto_off`, `action`), журнал
+  `journalctl -t retry-relay-watchdog`.
+- **Логи:** `events.jsonl` и `learned.jsonl` ротируются при размере >2 МБ в
+  `*.1` (одна предыдущая копия); `events`/`learned` — JSONL.
+- **Learned при старте:** relay читает `learned.jsonl` и подхватывает
+  домены прошлого запуска (поддомены тоже матчатся). TTL/лимит целей — на
+  стороне VPN-ядра (следующий этап).
+
 ### Если после enable пропал интернет
 
 1. Немедленно откатить: `sudo /usr/local/sbin/retry-relay-nft.sh disable`
@@ -124,8 +151,9 @@ cat /tmp/rr-status.json; cat /tmp/rr-events.jsonl
 - Только новые TCP-соединения на перехваченных портах (80/443); уже открытые
   потоки, UDP/QUIC и прочие порты не ретраятся — для них VPN-IP/домен-списки
   и L4-датчик.
-- Нет чтения `learned.jsonl`/`events.jsonl` ядром VPN-блока (это следующий
-  этап: списки, TTL, возврат, датчик).
+- Нет чтения `learned.jsonl`/`events.jsonl` ядром VPN-блока (relay сам
+  подхватывает learned-домены при старте; TTL/лимит/возврат — следующий
+  этап: списки, датчик).
 - `fail_policy` (fail-closed) пока не реализован в relay: при мёртвом
   туннеле retry не удастся, соединение закроется (fail-closed для relay
   получается естественно); для не-relay трафика blackhole — этап VPN-ядра.

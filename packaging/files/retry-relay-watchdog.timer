@@ -1,0 +1,14 @@
+[Unit]
+Description=retry-relay interception watchdog timer
+Documentation=file:/opt/smart-dpi-vpn.src/docs/RETRY-RELAY.md
+After=network-online.target
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=10s
+AccuracySec=2s
+Persistent=false
+Unit=retry-relay-watchdog.service
+
+[Install]
+WantedBy=timers.target
