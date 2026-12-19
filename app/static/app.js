@@ -5063,6 +5063,21 @@
     return (lines || []).map(formatUpgradeLogLine).join("\n");
   }
 
+  async function refreshUpgradesLog() {
+    try {
+      const state = await api("/api/upgrades/status");
+      const log = $("upgrades-log");
+      if (!log) return;
+      if (state.log && state.log.length) {
+        log.hidden = false;
+        log.textContent = formatUpgradeLog(state.log);
+        log.scrollTop = log.scrollHeight;
+      }
+    } catch (error) {
+      // журнал не критичен для проверки
+    }
+  }
+
   function setUpgradesCheckBusy(busy) {
     const btn = $("btn-upgrades-check");
     if (!btn) return;
@@ -5179,6 +5194,7 @@
     upgradesChecking = true;
     setUpgradesCheckBusy(true);
     upgradesInfo(force ? "проверяю GitHub (свежая проверка)…" : "проверяю GitHub…");
+    const logPoller = setInterval(refreshUpgradesLog, 800);
     try {
       upgradesData = await api("/api/upgrades/check" + (force ? "?refresh=1" : ""));
       renderUpgrades();
@@ -5187,6 +5203,8 @@
       upgradesInfo("ошибка проверки: " + error.message);
       showToast("Проверка обновлений: " + error.message, "err");
     } finally {
+      clearInterval(logPoller);
+      await refreshUpgradesLog();
       upgradesChecking = false;
       setUpgradesCheckBusy(false);
     }

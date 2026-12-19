@@ -701,7 +701,31 @@ def upgrades_check(refresh: bool = False) -> dict:
                     "retry_after_sec": retry_after,
                     "cache_ttl_sec": int(CHECK_CACHE_TTL),
                 }
-    data = check_all(control, xray)
+    log_start = getattr(upgrades, "check_log_start", None)
+    log_result = getattr(upgrades, "check_log_result", None)
+    started = None
+    if callable(log_start):
+        try:
+            started = log_start()
+        except Exception:  # noqa: BLE001 - журнал не должен ломать проверку
+            started = None
+    try:
+        data = check_all(control, xray)
+    except Exception:
+        if started and callable(log_result):
+            try:
+                log_result({"items": [{
+                    "id": "check", "label": "проверка обновлений",
+                    "error": "исключение при обращении к GitHub",
+                }]})
+            except Exception:  # noqa: BLE001
+                pass
+        raise
+    if started and callable(log_result):
+        try:
+            log_result(data)
+        except Exception:  # noqa: BLE001 - журнал не должен ломать проверку
+            pass
     # ошибки (в т.ч. лимит GitHub) не кэшируем — пусть можно повторить
     if not any(item.get("error") for item in data.get("items") or []):
         with _check_cache_lock:

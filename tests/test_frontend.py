@@ -286,3 +286,6 @@ def test_upgrades_log_human_datetime_and_refresh_on_open():
     assert "setUpgradesCheckBusy(" in script
     assert "data.cached && data.throttled" in script
     assert "data.retry_after_sec" in script
+    assert "function refreshUpgradesLog(" in script
+    assert "setInterval(refreshUpgradesLog" in script
+    assert "await refreshUpgradesLog()" in script

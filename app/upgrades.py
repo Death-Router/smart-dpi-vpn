@@ -360,6 +360,52 @@ class UpgradeRunner:
     def _log(self, message: str) -> None:
         self._update(log_line=f"{_now()} {message}")
 
+    # --- журнал проверок обновлений --------------------------------------
+
+    def check_log_start(self) -> str:
+        """Отметить в общем логе начало свежей проверки GitHub."""
+        started = _now()
+        with self._lock:
+            data = self._read()
+            data.setdefault("log", []).append(
+                f"{started} проверка обновлений: начало (GitHub)"
+            )
+            self._save(data)
+        return started
+
+    def check_log_result(self, result: dict) -> None:
+        """Добавить в общий лог итог проверки: обновления / актуально / ошибки."""
+        updates: list[str] = []
+        current: list[str] = []
+        errors: list[str] = []
+        for item in (result.get("items") or []):
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or COMPONENTS.get(item.get("id"))
+                        or item.get("id") or "?")
+            if item.get("error"):
+                errors.append(f"{label}: {item.get('error')}")
+            elif item.get("update_available"):
+                updates.append(
+                    f"{label}: {item.get('current') or '—'} → {item.get('latest') or '—'}"
+                )
+            else:
+                current.append(label)
+        parts: list[str] = []
+        if updates:
+            parts.append("доступны обновления: " + "; ".join(updates))
+        if current:
+            parts.append("актуально: " + ", ".join(current))
+        if errors:
+            parts.append("ошибки: " + "; ".join(errors))
+        summary = " | ".join(parts) or "нет данных"
+        with self._lock:
+            data = self._read()
+            data.setdefault("log", []).append(
+                f"{_now()} проверка обновлений: {summary}"
+            )
+            self._save(data)
+
     def _run(self, components: list[str], force: bool = False) -> None:
         try:
             for comp_id in components:

@@ -193,3 +193,40 @@ def test_check_cache_reports_age_and_throttle(client, monkeypatch):
     assert data3["cached"] is True and not data3.get("throttled")
     assert "cache_age_sec" in data3
     assert calls == [1]
+
+
+def test_fresh_check_logs_start_and_result(client, monkeypatch, tmp_path):
+    import app.upgrades as up
+
+    monkeypatch.setattr(up, "STATE_PATH", tmp_path / "upgrades.json")
+    monkeypatch.setattr(
+        main,
+        "check_all",
+        lambda control, xray: {
+            "items": [
+                {"id": "project", "label": "Проект (панель + роутер)",
+                 "current": "1.0", "latest": "1.0", "update_available": False},
+                {"id": "zapret2", "label": "zapret2",
+                 "current": "1.0", "latest": "1.1", "update_available": True},
+                {"id": "vless", "label": "VLESS (sing-box)",
+                 "current": "1.4", "latest": "1.4", "update_available": False},
+            ],
+            "checked_at": "2026-12-19T12:00:00+00:00",
+        },
+    )
+    first = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    assert first.status_code == 200
+    status = client.get("/api/upgrades/status", headers=auth_header()).json()
+    logs = status.get("log") or []
+    assert any("проверка обновлений: начало (GitHub)" in line for line in logs)
+    results = [line for line in logs
+               if "проверка обновлений:" in line and "начало" not in line]
+    assert results
+    assert "доступны обновления: zapret2: 1.0 → 1.1" in results[-1]
+    assert "актуально: Проект (панель + роутер), VLESS (sing-box)" in results[-1]
+    # повторная проверка в пределах 30 с (кэш) новых строк в лог не добавляет
+    before = len(logs)
+    second = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    assert second.status_code == 200 and second.json().get("cached") is True
+    status2 = client.get("/api/upgrades/status", headers=auth_header()).json()
+    assert len(status2.get("log") or []) == before
