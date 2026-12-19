@@ -13,16 +13,20 @@
 |---|---|
 | `tunnel_ok` / `tunnel_first_ok`, есть домен | домен → learned (TTL 6 ч), снять из hopeless |
 | `tunnel_ok` / `tunnel_first_ok`, домена нет | IP → learned IP (TTL 1 ч) → nft set `vpn_learned_ip` |
-| `direct_ok` по learned-домену/IP | счётчик возврата; **3 подряд** → снять из learned |
+| `direct_ok` по learned-домену/IP | счётчик возврата; **3 подряд** → снять из learned (relay раз в 60 с сам пробует direct для learned-домена; неудача → прозрачный retry) |
 | `both_fail`, есть домен | если туннель жив (socks-проба) → hopeless (TTL 24 ч) |
 | `hopeless_skip` | игнор (relay сам не пробует hopeless) |
 
 Также:
 - **TTL:** домен 6 ч, IP-only 1 ч, hopeless 24 ч; **лимит 40** целей (вытесняется
   самая старая).
-- **Возврат на прямой канал:** direct-пробы learned-доменов (через zapret,
-  `curl --interface WAN_IF https://domain/`), порциями по 5 за цикл, интервал
-  30 с; 3 успеха подряд → домен снимается (сбрасывается при неудаче).
+- **Возврат на прямой канал:** relay раз в `--direct-retry-interval` (60 с)
+  пробует direct и для learned-домена; при неудаче — прозрачный retry через
+  туннель, событие `direct_fail`/`tunnel_ok`; при успехе — `direct_ok`.
+  Ядро считает `direct_ok`: 3 подряд → домен снимается с туннеля (oks
+  сбрасывается при неудаче). Дополнительные curl direct-пробы из ядра
+  выключены по умолчанию (резолв роутера может отличаться от клиентского);
+  включаются `--probe-returns` при необходимости.
 - **Ручные списки**: `/var/lib/amnezia/vpn/manual-domains.txt` (включаются в
   domains.txt навсегда) и `manual-ips.txt` (в nft set `vpn_learned_ip`).
 - **`domains.txt`** — домены, которые relay ведёт сразу через туннель

@@ -43,6 +43,7 @@ class RelayConfig:
     tunnel_bind_iface: str = ""
     connect_timeout: float = 2.0
     first_byte_timeout: float = 4.0
+    direct_retry_interval: float = 60.0
     initial_read_timeout: float = 1.5
     socks_timeout: float = 4.0
     buffer_bytes: int = 16384
@@ -224,6 +225,8 @@ class Relay:
         self._stats: dict[str, int] = {"connections": 0}
         self._domain_cache = {"path": "", "mtime": None, "entries": []}
         self._hopeless_cache = {"path": "", "mtime": None, "entries": []}
+        self._last_direct_probe: dict[str, float] = {}
+        self._seen_tunnel_domains: set[str] = set()
 
     # --- служебное ------------------------------------------------------
 
@@ -462,7 +465,20 @@ class Relay:
             if self._is_hopeless(domain):
                 self._event("hopeless_skip", dst_s, domain)
                 return
-            if self._is_vpn_domain(domain):
+            tunnel_first = self._is_vpn_domain(domain)
+            force_direct = False
+            if tunnel_first and domain:
+                # Возврат direct ok ×3: раз в direct_retry_interval пробуем
+                # direct и для learned-домена; при неудаче — прозрачный retry.
+                now_m = time.monotonic()
+                if domain not in self._seen_tunnel_domains:
+                    self._seen_tunnel_domains.add(domain)
+                    self._last_direct_probe[domain] = now_m
+                last = self._last_direct_probe.get(domain, -1e9)
+                if now_m - last >= self.cfg.direct_retry_interval:
+                    self._last_direct_probe[domain] = now_m
+                    force_direct = True
+            if tunnel_first and not force_direct:
                 self._event("tunnel_first_try", dst_s, domain)
                 res = await self._attempt("tunnel", initial, dst, domain)
                 if res:
@@ -554,6 +570,7 @@ def build_config(args) -> RelayConfig:
         tunnel_bind_iface=args.bind_iface,
         connect_timeout=args.connect_timeout,
         first_byte_timeout=args.first_byte_timeout,
+        direct_retry_interval=args.direct_retry_interval,
         initial_read_timeout=args.initial_read_timeout,
         socks_timeout=args.socks_timeout,
         buffer_bytes=args.buffer,
@@ -575,6 +592,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bind-iface", default="", help="bind к интерфейсу (AWG) вместо socks")
     p.add_argument("--connect-timeout", type=float, default=2.0)
     p.add_argument("--first-byte-timeout", type=float, default=4.0)
+    p.add_argument("--direct-retry-interval", type=float, default=60.0,
+                   help="как часто для learned-домена пробовать direct (возврат)")
     p.add_argument("--initial-read-timeout", type=float, default=1.5)
     p.add_argument("--socks-timeout", type=float, default=4.0)
     p.add_argument("--buffer", type=int, default=16384)

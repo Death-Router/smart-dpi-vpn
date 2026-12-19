@@ -432,3 +432,42 @@ def test_relay_hopeless_skip(tmp_path):
         await relay.stop()
 
     asyncio.run(scenario())
+
+
+def test_learned_domain_periodic_direct_probe(tmp_path):
+    """Для learned-домена direct пробуется раз в interval; неудача → retry в туннель."""
+    async def scenario():
+        http_srv, http_port = await start_http_server()
+        socks_srv, socks_port = await start_fake_socks(http_port)
+        (tmp_path / "domains.txt").write_text("probe.example\n", encoding="utf-8")
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.60:80",
+            test_direct_target=f"127.0.0.1:{closed_port()}",
+            socks_port=socks_port,
+            direct_retry_interval=0.15,
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET /1 HTTP/1.1\r\nHost: probe.example\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(4096), timeout=8)
+        assert data.startswith(b"HTTP/1.1 200 OK")
+        writer.close()
+        await asyncio.sleep(0.2)
+        reader2, writer2 = await asyncio.open_connection("127.0.0.1", port)
+        writer2.write(b"GET /2 HTTP/1.1\r\nHost: probe.example\r\n\r\n")
+        await writer2.drain()
+        data2 = await asyncio.wait_for(reader2.read(4096), timeout=8)
+        assert data2.startswith(b"HTTP/1.1 200 OK")
+        writer2.close()
+        await asyncio.sleep(0.1)
+        events = [e["event"] for e in await read_events(tmp_path)]
+        assert events == ["tunnel_first_try", "tunnel_first_ok", "direct_fail", "tunnel_ok"]
+        await relay.stop()
+        for srv in (http_srv, socks_srv):
+            srv.close()
+            await srv.wait_closed()
+
+    asyncio.run(scenario())

@@ -74,7 +74,7 @@ class CoreConfig:
     probe_timeout: int = 6
     socks: str = "127.0.0.1:10809"
     health_url: str = "https://www.telegram.org/"
-    probe_returns: bool = True
+    probe_returns: bool = False  # возврат — по direct_ok от relay; curl-пробы опционально
 
     def __post_init__(self) -> None:
         d = Path(self.vpn_dir)
@@ -107,7 +107,7 @@ class CoreConfig:
             max_targets=_env_int("VPN_CORE_MAX_TARGETS", 40),
             probe_interval=_env_int("VPN_CORE_PROBE_INTERVAL", 30),
             probe_batch=_env_int("VPN_CORE_PROBE_BATCH", 5),
-            probe_returns=_env_bool("VPN_CORE_PROBE_RETURNS", True),
+            probe_returns=_env_bool("VPN_CORE_PROBE_RETURNS", False),
             socks=e.get("VPN_CORE_SOCKS", "127.0.0.1:10809"),
             health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
         )
@@ -458,6 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="VPN-ядро: списки/события relay/nft-сеты")
     p.add_argument("--dry-run", action="store_true", help="не менять nft (списки пишутся)")
     p.add_argument("--no-probe-returns", action="store_true", help="не делать direct-пробы")
+    p.add_argument("--probe-returns", action="store_true", help="включить curl direct-пробы (возврат)")
     p.add_argument("--events", default="")
     p.add_argument("--vpn-dir", default="")
     p.add_argument("--nft-bin", default="")
@@ -477,6 +478,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg.nft_bin = args.nft_bin
     if args.no_probe_returns:
         cfg.probe_returns = False
+    if args.probe_returns:
+        cfg.probe_returns = True
     core = VpnCore(cfg)
     res = core.run(dry_run=args.dry_run)
     for note in res["notes"]:

@@ -167,6 +167,7 @@ def test_endpoints_collected_to_nft_and_nozapret(tmp_path):
 
 def test_return_by_direct_probes(tmp_path):
     core, t = make_core(tmp_path)
+    core.cfg.probe_returns = True
     core.cfg.wan_if = "enp2s0"  # чтобы проба не пропускалась
     core.cfg.probe_interval = 30
     core.probe_direct = lambda d: True  # type: ignore[method-assign]
@@ -181,6 +182,7 @@ def test_return_by_direct_probes(tmp_path):
 
 def test_direct_probe_fail_resets_oks(tmp_path):
     core, t = make_core(tmp_path)
+    core.cfg.probe_returns = True
     core.cfg.wan_if = "enp2s0"
     core.probe_direct = lambda d: False  # type: ignore[method-assign]
     write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.51:443", "domain": "stay.example"}])

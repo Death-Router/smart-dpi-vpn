@@ -120,6 +120,9 @@ sudo systemctl disable --now retry-relay
   `/run/retry-relay/events.jsonl` (и `relay-learned.jsonl` — журнал), а
   `vpn-core` обновляет `domains.txt` (tunnel-first) и `hopeless.txt`
   (hopeless-skip). TTL 6ч/1ч/24ч, лимит 40 и возврат direct ok ×3 — в ядре.
+- **Возврат:** для learned-домена relay раз в `--direct-retry-interval`
+  (60 с) пробует direct; при неудаче — прозрачный retry через туннель;
+  успех даёт событие `direct_ok` (ядро считает 3 подряд → снимает домен).
 
 ### Если после enable пропал интернет
 
