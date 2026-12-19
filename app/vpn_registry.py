@@ -1,0 +1,551 @@
+"""Единый реестр VPN-серверов (XRAY VLESS + ручные ссылки; позже AWG).
+
+Файлы на хосте (панель видит через /host):
+  /var/lib/amnezia/vpn/servers.json  — серверы (id = protocol:host:port)
+  /var/lib/amnezia/vpn/sources.json  — источники: подписки и ручные ссылки
+
+Правила:
+  * новая подписка/ссылка НЕ удаляет старые серверы;
+  * сервер, пропавший из подписки → state="missing" (не выбирается),
+    хранится 14 дней (избранные — бессрочно), затем prune();
+  * ручные ссылки удаляются только вручную;
+  * активный сервер привязан к id (endpoint), а не к имени/индексу;
+  * страны/пинг/избранное сохраняются при обновлении подписки.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+MISSING_RETENTION_DAYS = 14
+_LOCK = threading.Lock()
+_VLESS_RE = re.compile(r"^vless://[^\s]+@[^\s]+:\d+", re.I)
+_URL_RE = re.compile(r"^https?://\S+$", re.I)
+
+
+def _prefix() -> Path:
+    return Path((os.getenv("VPN_REGISTRY_PREFIX") or "/host").rstrip("/"))
+
+
+def _vpn_dir() -> Path:
+    return _prefix() / "var/lib/amnezia/vpn"
+
+
+def _vless_dir() -> Path:
+    return _prefix() / "var/lib/amnezia/vless"
+
+
+def _servers_path() -> Path:
+    return _vpn_dir() / "servers.json"
+
+
+def _sources_path() -> Path:
+    return _vpn_dir() / "sources.json"
+
+
+def _now(now: float | None = None) -> int:
+    return int(time.time() if now is None else now)
+
+
+def _read_json(path: Path, default: dict) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+    return data if isinstance(data, dict) else default
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+                   encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def _load() -> tuple[dict, dict]:
+    servers = _read_json(_servers_path(), {}).get("servers")
+    sources = _read_json(_sources_path(), {}).get("sources")
+    return (servers if isinstance(servers, dict) else {},
+            sources if isinstance(sources, dict) else {})
+
+
+def _save(servers: dict, sources: dict) -> None:
+    _write_json(_servers_path(), {"version": 1, "servers": servers})
+    _write_json(_sources_path(), {"version": 1, "sources": sources})
+
+
+def server_id(protocol: str, host: str, port: int) -> str:
+    return f"{protocol}:{host}:{port}"
+
+
+def _source_id(kind: str, value: str) -> str:
+    digest = hashlib.sha1(f"{kind}|{value}".encode("utf-8")).hexdigest()[:12]
+    return ("sub-" if kind == "subscription" else "link-") + digest
+
+
+def _vless_host_port(link: str) -> tuple[str, int] | None:
+    try:
+        parsed = urlparse(link.strip())
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if not host or not port:
+        # порт по умолчанию 443, если не указан
+        m = re.match(r"^vless://[^@]+@([^:/?#]+)(?::(\d+))?", link.strip(), re.I)
+        if not m:
+            return None
+        host = m.group(1)
+        port = int(m.group(2) or 443)
+    return host, int(port)
+
+
+def _new_server(protocol: str, host: str, port: int) -> dict:
+    return {
+        "id": server_id(protocol, host, port),
+        "protocol": protocol,
+        "host": host,
+        "port": port,
+        "name": f"{host}:{port}",
+        "transport": "",
+        "security": "",
+        "country": "",
+        "country_code": "",
+        "exit_ip": "",
+        "refs": {},
+        "favorite": False,
+        "enabled": True,
+        "state": "reserve",
+        "first_seen": _now(),
+        "last_seen": _now(),
+        "missing_since": None,
+    }
+
+
+def migrate_from_xray(now: float | None = None) -> dict:
+    """Импортировать текущие subscription.json/link.*/active в реестр (идемпотентно)."""
+    now = _now(now)
+    with _LOCK:
+        servers, sources = _load()
+        if servers:
+            return {"migrated": False, "servers": len(servers)}
+        vdir = _vless_dir()
+        sub = _read_json(vdir / "subscription.json", {})
+        entries = sub.get("entries") if isinstance(sub.get("entries"), list) else []
+        url = ""
+        try:
+            url = (vdir / "subscription.url").read_text(encoding="utf-8").strip()
+        except OSError:
+            url = str(sub.get("url") or "")
+        try:
+            active = (vdir / "active").read_text(encoding="utf-8").strip()
+        except OSError:
+            active = ""
+        active_meta = _read_json(vdir / "active-meta.json", {})
+        if url and entries:
+            sid = _source_id("subscription", url)
+            sources[sid] = {
+                "id": sid, "kind": "subscription", "label": "XRAY подписка",
+                "url": url, "created_at": now, "last_refresh": now,
+                "last_error": None, "auto_refresh_hours": 12,
+            }
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                host = str(entry.get("server") or "").strip()
+                try:
+                    port = int(entry.get("port") or 0)
+                except (TypeError, ValueError):
+                    port = 0
+                if not host or not port or not entry.get("supported", False):
+                    continue
+                rec = _new_server("vless", host, port)
+                rec.update({
+                    "name": str(entry.get("name") or rec["name"]),
+                    "transport": str(entry.get("transport") or ""),
+                    "security": str(entry.get("security") or ""),
+                    "country": str(entry.get("exit_country") or ""),
+                    "country_code": str(entry.get("exit_country_code") or "").lower(),
+                    "exit_ip": str(entry.get("exit_ip") or ""),
+                    "first_seen": now, "last_seen": now,
+                })
+                rec["refs"] = {sid: {"index": entry.get("index"), "name": entry.get("name")}}
+                is_active = False
+                if active.startswith("sub/"):
+                    is_active = str(entry.get("name") or "") == active.split("/", 1)[1]
+                elif active == "link" and active_meta.get("server") == host and active_meta.get("port") == port:
+                    is_active = True
+                if is_active:
+                    rec["state"] = "active"
+                servers.setdefault(rec["id"], rec)
+        link = ""
+        try:
+            link = (vdir / "link.url").read_text(encoding="utf-8").strip()
+        except OSError:
+            link = ""
+        if link and _VLESS_RE.match(link):
+            hp = _vless_host_port(link)
+            if hp:
+                sid = _source_id("manual_link", link)
+                meta = _read_json(vdir / "link-meta.json", {})
+                sources[sid] = {
+                    "id": sid, "kind": "manual_link",
+                    "label": str(meta.get("name") or "Ручная ссылка"),
+                    "link": link, "created_at": now, "last_refresh": now,
+                    "last_error": None, "auto_refresh_hours": 0,
+                }
+                rec = servers.get(server_id("vless", hp[0], hp[1]))
+                if rec is None:
+                    rec = _new_server("vless", hp[0], hp[1])
+                    servers[rec["id"]] = rec
+                rec["name"] = str(meta.get("name") or rec["name"])
+                rec["transport"] = str(meta.get("transport") or rec["transport"])
+                rec["security"] = str(meta.get("security") or rec["security"])
+                rec["refs"][sid] = {}
+                if active == "link":
+                    rec["state"] = "active"
+        # ровно один active
+        actives = [s for s in servers.values() if s.get("state") == "active"]
+        if len(actives) > 1:
+            for rec in actives[1:]:
+                rec["state"] = "reserve"
+        _save(servers, sources)
+        return {"migrated": bool(servers), "servers": len(servers), "sources": len(sources)}
+
+
+def merge_subscription(sid: str, entries: list[dict], now: float | None = None) -> dict:
+    """Слить ответ подписки в реестр; пропавшие серверы → missing (не удаляем)."""
+    now = _now(now)
+    with _LOCK:
+        servers, sources = _load()
+        if sid not in sources:
+            raise ValueError(f"неизвестный источник: {sid}")
+        seen: set[str] = set()
+        added = updated = 0
+        for entry in entries or []:
+            if not isinstance(entry, dict) or not entry.get("supported", False):
+                continue
+            host = str(entry.get("server") or "").strip()
+            try:
+                port = int(entry.get("port") or 0)
+            except (TypeError, ValueError):
+                port = 0
+            if not host or not port:
+                continue
+            rec = servers.get(server_id("vless", host, port))
+            if rec is None:
+                rec = _new_server("vless", host, port)
+                rec["first_seen"] = now
+                servers[rec["id"]] = rec
+                added += 1
+            else:
+                updated += 1
+            rec["name"] = str(entry.get("name") or rec.get("name") or rec["id"])
+            rec["transport"] = str(entry.get("transport") or rec.get("transport") or "")
+            rec["security"] = str(entry.get("security") or rec.get("security") or "")
+            # страны/exit сохраняем, если в новом ответе их нет
+            if entry.get("exit_country"):
+                rec["country"] = str(entry["exit_country"])
+            if entry.get("exit_country_code"):
+                rec["country_code"] = str(entry["exit_country_code"]).lower()
+            if entry.get("exit_ip"):
+                rec["exit_ip"] = str(entry["exit_ip"])
+            rec.setdefault("refs", {})[sid] = {"index": entry.get("index"), "name": entry.get("name")}
+            rec["last_seen"] = now
+            rec["missing_since"] = None
+            if rec.get("state") == "missing":
+                rec["state"] = "reserve"
+            seen.add(rec["id"])
+        # что было в этом источнике, но пропало
+        for rec in servers.values():
+            refs = rec.get("refs") or {}
+            if sid in refs and rec["id"] not in seen:
+                refs.pop(sid, None)
+                if not refs:
+                    rec["state"] = "missing"
+                    rec["missing_since"] = now
+        sources[sid]["last_refresh"] = now
+        sources[sid]["last_error"] = None
+        _save(servers, sources)
+        return {"added": added, "updated": updated, "seen": len(seen)}
+
+
+def update_source_error(sid: str, error: str, now: float | None = None) -> None:
+    with _LOCK:
+        servers, sources = _load()
+        if sid in sources:
+            sources[sid]["last_error"] = error[:500]
+            sources[sid]["last_refresh"] = _now(now)
+            _save(servers, sources)
+
+
+def add_subscription(url: str, label: str = "", auto_refresh_hours: int = 12) -> str:
+    url = (url or "").strip()
+    if not _URL_RE.match(url):
+        raise ValueError("ожидается http(s):// ссылка на подписку")
+    sid = _source_id("subscription", url)
+    with _LOCK:
+        servers, sources = _load()
+        if sid not in sources:
+            sources[sid] = {
+                "id": sid, "kind": "subscription", "label": label or "XRAY подписка",
+                "url": url, "created_at": _now(), "last_refresh": 0,
+                "last_error": None, "auto_refresh_hours": max(1, int(auto_refresh_hours or 12)),
+            }
+            _save(servers, sources)
+    return sid
+
+
+def add_manual_link(link: str, name: str = "") -> str:
+    link = (link or "").strip()
+    if not _VLESS_RE.match(link):
+        raise ValueError("ожидается ссылка вида vless://uuid@host:port?...")
+    hp = _vless_host_port(link)
+    if not hp:
+        raise ValueError("не удалось разобрать host:port из ссылки")
+    sid = _source_id("manual_link", link)
+    with _LOCK:
+        servers, sources = _load()
+        sources.setdefault(sid, {
+            "id": sid, "kind": "manual_link", "label": name or "Ручная ссылка",
+            "link": link, "created_at": _now(), "last_refresh": _now(),
+            "last_error": None, "auto_refresh_hours": 0,
+        })
+        rec = servers.get(server_id("vless", hp[0], hp[1]))
+        if rec is None:
+            rec = _new_server("vless", hp[0], hp[1])
+            servers[rec["id"]] = rec
+        rec.setdefault("refs", {})[sid] = {}
+        rec["last_seen"] = _now()
+        rec["missing_since"] = None
+        if rec.get("state") == "missing":
+            rec["state"] = "reserve"
+        if name:
+            rec["name"] = name
+        _save(servers, sources)
+    return sid
+
+
+def remove_source(sid: str, now: float | None = None) -> dict:
+    now = _now(now)
+    with _LOCK:
+        servers, sources = _load()
+        src = sources.pop(sid, None)
+        if src is None:
+            raise ValueError(f"неизвестный источник: {sid}")
+        removed = 0
+        for rec_id in list(servers):
+            rec = servers[rec_id]
+            refs = rec.get("refs") or {}
+            if sid not in refs:
+                continue
+            refs.pop(sid, None)
+            if src.get("kind") == "manual_link":
+                if not refs:
+                    servers.pop(rec_id, None)
+                    removed += 1
+            elif not refs:
+                rec["state"] = "missing"
+                rec["missing_since"] = now
+        _save(servers, sources)
+        return {"removed_source": sid, "removed_servers": removed}
+
+
+def favorite_server(sid_server: str, favorite: bool) -> dict:
+    with _LOCK:
+        servers, sources = _load()
+        rec = servers.get(sid_server)
+        if rec is None:
+            raise ValueError(f"сервер не найден: {sid_server}")
+        rec["favorite"] = bool(favorite)
+        _save(servers, sources)
+        return rec
+
+
+def delete_server(sid_server: str) -> dict:
+    with _LOCK:
+        servers, sources = _load()
+        rec = servers.pop(sid_server, None)
+        if rec is None:
+            raise ValueError(f"сервер не найден: {sid_server}")
+        for ref in (rec.get("refs") or {}):
+            src = sources.get(ref)
+            if src and src.get("kind") == "manual_link":
+                others = [s for s in servers.values() if ref in (s.get("refs") or {})]
+                if not others:
+                    sources.pop(ref, None)
+        _save(servers, sources)
+        return {"deleted": sid_server}
+
+
+def prune(now: float | None = None) -> int:
+    """Удалить missing-серверы старше 14 дней (избранные — навсегда)."""
+    now = _now(now)
+    limit = now - MISSING_RETENTION_DAYS * 86400
+    with _LOCK:
+        servers, sources = _load()
+        drop = [rid for rid, rec in servers.items()
+                if rec.get("state") == "missing" and not rec.get("favorite")
+                and int(rec.get("missing_since") or now) < limit]
+        for rid in drop:
+            servers.pop(rid, None)
+        if drop:
+            _save(servers, sources)
+        return len(drop)
+
+
+def mark_active(sid_server: str) -> dict:
+    with _LOCK:
+        servers, sources = _load()
+        rec = servers.get(sid_server)
+        if rec is None:
+            raise ValueError(f"сервер не найден: {sid_server}")
+        for other in servers.values():
+            if other.get("state") == "active":
+                other["state"] = "reserve"
+        rec["state"] = "active"
+        rec["missing_since"] = None
+        rec["last_seen"] = _now()
+        _save(servers, sources)
+        return rec
+
+
+def _best_reserve(servers: dict) -> str | None:
+    cands = [rec for rec in servers.values()
+             if rec.get("state") == "reserve" and rec.get("enabled", True)
+             and not rec.get("missing_since")]
+    if not cands:
+        return None
+    cands.sort(key=lambda r: (0 if r.get("favorite") else 1, int(r.get("ping") or 9999),
+                              str(r.get("name") or "")))
+    return cands[0]["id"]
+
+
+def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
+    """Скачать подписку на хосте через vless-tool и слить в реестр."""
+    servers, sources = _load()
+    src = sources.get(sid)
+    if not src or src.get("kind") != "subscription":
+        raise ValueError(f"подписка не найдена: {sid}")
+    try:
+        proc = run_host("python3", ["/usr/local/sbin/vless-tool.py", "sub", src["url"], "--list"],
+                        timeout=120)
+        if proc.returncode != 0:
+            raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+                               or "vless-tool вернул ошибку")
+        entries = json.loads(proc.stdout or "[]")
+        if not isinstance(entries, list):
+            raise RuntimeError("неожиданный ответ подписки")
+    except Exception as exc:  # noqa: BLE001
+        update_source_error(sid, str(exc), now)
+        raise
+    stats = merge_subscription(sid, entries, now)
+    servers, sources = _load()
+    active = next((r for r in servers.values() if r.get("state") == "active"), None)
+    switched_to = None
+    if active is None or active.get("state") == "missing":
+        best = _best_reserve(servers)
+        if best:
+            try:
+                res = activate_server(best, run_host, already_locked=False)
+                switched_to = best
+                stats["auto_activated"] = switched_to
+                stats["activate_result"] = res
+            except Exception as exc:  # noqa: BLE001
+                stats["auto_activate_error"] = str(exc)
+    stats["active"] = next((r["id"] for r in _load()[0].values() if r.get("state") == "active"), None)
+    return stats
+
+
+def activate_server(sid_server: str, run_host, already_locked: bool = False) -> dict:
+    """Переключить туннель на сервер реестра (vless-switch sub/link) и отметить active."""
+    servers, sources = _load()
+    rec = servers.get(sid_server)
+    if rec is None:
+        raise ValueError(f"сервер не найден: {sid_server}")
+    refs = rec.get("refs") or {}
+    sub_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "subscription"), None)
+    link_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "manual_link"), None)
+    if sub_ref:
+        src = sources[sub_ref]
+        idx = (refs[sub_ref] or {}).get("index")
+        if idx is None:
+            raise ValueError("у сервера нет индекса в подписке")
+        args = ["/usr/local/sbin/vless-switch.sh", "sub", src["url"], "--index", str(idx)]
+    elif link_ref:
+        args = ["/usr/local/sbin/vless-switch.sh", "link", sources[link_ref]["link"]]
+    else:
+        raise ValueError("у сервера нет активного источника")
+    proc = run_host("bash", args, timeout=300)
+    if proc.returncode != 0:
+        detail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+        raise RuntimeError(detail[-1] if detail else "vless-switch не удался")
+    mark_active(sid_server)
+    return {"ok": True, "id": sid_server, "message": (proc.stdout or "").strip().splitlines()[-1]
+            if (proc.stdout or "").strip() else "переключено"}
+
+
+def _public_server(rec: dict, now: int) -> dict:
+    out = {k: rec.get(k) for k in ("id", "protocol", "host", "port", "name", "transport",
+                                   "security", "country", "country_code", "exit_ip",
+                                   "favorite", "enabled", "state", "first_seen",
+                                   "last_seen", "missing_since")}
+    out["source_ids"] = list((rec.get("refs") or {}).keys())
+    if rec.get("state") == "missing" and rec.get("missing_since"):
+        out["missing_expires"] = int(rec["missing_since"]) + MISSING_RETENTION_DAYS * 86400
+    out["missing_age_sec"] = max(0, now - int(rec["missing_since"])) if rec.get("missing_since") else 0
+    return out
+
+
+def _public_source(src: dict, servers: dict) -> dict:
+    out = {k: src.get(k) for k in ("id", "kind", "label", "created_at", "last_refresh",
+                                   "last_error", "auto_refresh_hours")}
+    out["server_count"] = sum(1 for rec in servers.values() if src["id"] in (rec.get("refs") or {}))
+    if src.get("kind") == "subscription":
+        try:
+            parsed = urlparse(str(src.get("url") or ""))
+            out["url_hint"] = f"{parsed.scheme}://{parsed.netloc}/…"
+        except ValueError:
+            out["url_hint"] = "—"
+    else:
+        out["url_hint"] = "vless://…"
+    return out
+
+
+def payload(now: float | None = None, run_prune: bool = False) -> dict:
+    now = _now(now)
+    if run_prune:
+        prune(now)
+    servers, sources = _load()
+    items = [_public_server(rec, now) for rec in servers.values()]
+    items.sort(key=lambda r: (
+        0 if r.get("state") == "active" else 1,
+        0 if r.get("favorite") else 1,
+        1 if r.get("state") == "missing" else 0,
+        str(r.get("country") or "яяя"),
+        str(r.get("name") or ""),
+    ))
+    active = next((r["id"] for r in items if r.get("state") == "active"), None)
+    return {
+        "servers": items,
+        "sources": sorted((_public_source(s, servers) for s in sources.values()),
+                          key=lambda s: (s["kind"], s.get("label") or "")),
+        "active": active,
+        "counts": {
+            "total": len(items),
+            "active": sum(1 for r in items if r["state"] == "active"),
+            "reserve": sum(1 for r in items if r["state"] == "reserve"),
+            "missing": sum(1 for r in items if r["state"] == "missing"),
+            "favorite": sum(1 for r in items if r.get("favorite")),
+        },
+        "missing_retention_days": MISSING_RETENTION_DAYS,
+        "checked_at": now,
+    }

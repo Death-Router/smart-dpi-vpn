@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import vpn_lists as vpn_lists_store
+from app import vpn_registry as vpn_registry_store
 from app import vpn_settings as vpn_settings_store
 from app.auth import (
     AuthConfigError,
@@ -877,6 +878,92 @@ def vpn_lists_manual(payload: VpnManualPayload) -> dict:
     applied = vpn_lists_store.apply_core(control.run_host)
     return {"ok": True, **result, "applied": applied,
             "lists": vpn_lists_store.load_lists()}
+
+
+# --- единый реестр VPN-серверов (XRAY + ручные ссылки) ----------------------
+
+
+class VpnSourceCreate(BaseModel):
+    kind: str = "subscription"
+    url: str = ""
+    link: str = ""
+    label: str = ""
+    auto_refresh_hours: int = 12
+
+
+class VpnSourceRef(BaseModel):
+    id: str
+
+
+class VpnServerAction(BaseModel):
+    id: str
+    action: str
+    favorite: bool | None = None
+
+
+@app.get("/api/vpn/servers")
+def vpn_servers_get() -> dict:
+    vpn_registry_store.migrate_from_xray()
+    return vpn_registry_store.payload(run_prune=True)
+
+
+@app.post("/api/vpn/sources")
+def vpn_sources_add(payload: VpnSourceCreate) -> dict:
+    try:
+        if payload.kind == "manual_link":
+            sid = vpn_registry_store.add_manual_link(payload.link, payload.label)
+            return {"ok": True, "source_id": sid,
+                    **vpn_registry_store.payload(run_prune=True)}
+        sid = vpn_registry_store.add_subscription(
+            payload.url, payload.label, payload.auto_refresh_hours)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stats: dict = {}
+    try:
+        stats = vpn_registry_store.refresh_subscription(sid, control.run_host)
+    except Exception as exc:  # noqa: BLE001 - источник сохранён, покажем ошибку
+        stats = {"error": str(exc)}
+    return {"ok": "error" not in stats, "source_id": sid, "refresh": stats,
+            **vpn_registry_store.payload(run_prune=True)}
+
+
+@app.post("/api/vpn/sources/refresh")
+def vpn_sources_refresh(payload: VpnSourceRef) -> dict:
+    try:
+        stats = vpn_registry_store.refresh_subscription(payload.id, control.run_host)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"ok": True, "refresh": stats, **vpn_registry_store.payload(run_prune=True)}
+
+
+@app.post("/api/vpn/sources/remove")
+def vpn_sources_remove(payload: VpnSourceRef) -> dict:
+    try:
+        result = vpn_registry_store.remove_source(payload.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, **result, **vpn_registry_store.payload(run_prune=True)}
+
+
+@app.post("/api/vpn/servers/action")
+def vpn_servers_action(payload: VpnServerAction) -> dict:
+    try:
+        if payload.action == "favorite":
+            vpn_registry_store.favorite_server(payload.id, bool(payload.favorite))
+            result: dict = {"ok": True}
+        elif payload.action == "activate":
+            result = vpn_registry_store.activate_server(payload.id, control.run_host)
+        elif payload.action == "delete":
+            result = vpn_registry_store.delete_server(payload.id)
+        else:
+            raise ValueError(f"неизвестное действие: {payload.action!r}")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - ошибка переключения
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {**result, **vpn_registry_store.payload(run_prune=True)}
 
 
 @app.get("/api/vless/status")

@@ -1,0 +1,193 @@
+"""Тесты единого реестра VPN-серверов (app/vpn_registry.py)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from app import vpn_registry as vr  # noqa: E402
+
+NOW = 1_800_000_000
+
+
+def completed(stdout="", returncode=0, stderr=""):
+    import subprocess
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def make_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir.mkdir(parents=True)
+    entries = [
+        {"index": 0, "name": "DE#1", "supported": True, "server": "203.0.113.10", "port": 443,
+         "transport": "grpc", "security": "reality", "exit_country": "Германия",
+         "exit_country_code": "de", "exit_ip": "198.51.100.10"},
+        {"index": 1, "name": "NL#2", "supported": True, "server": "203.0.113.11", "port": 443,
+         "transport": "tcp", "security": "reality", "exit_country": "Нидерланды",
+         "exit_country_code": "nl"},
+        {"index": 2, "name": "xhttp", "supported": False},
+    ]
+    (vdir / "subscription.json").write_text(json.dumps({"url": "https://sub.example/x", "entries": entries}), encoding="utf-8")
+    (vdir / "subscription.url").write_text("https://sub.example/x\n", encoding="utf-8")
+    (vdir / "active").write_text("sub/DE#1\n", encoding="utf-8")
+    (vdir / "active-meta.json").write_text(json.dumps({"name": "DE#1", "server": "203.0.113.10", "port": 443}), encoding="utf-8")
+    return vdir, entries
+
+
+def make_env_with_link(tmp_path, monkeypatch):
+    vdir, entries = make_env(tmp_path, monkeypatch)
+    (vdir / "link.url").write_text("vless://uuid@203.0.113.50:8443?security=tls#Manual\n", encoding="utf-8")
+    (vdir / "link-meta.json").write_text(json.dumps({"name": "Manual", "server": "203.0.113.50", "port": 8443, "transport": "tcp", "security": "tls"}), encoding="utf-8")
+    return vdir, entries
+
+
+def test_migration_imports_subscription_and_link(tmp_path, monkeypatch):
+    make_env_with_link(tmp_path, monkeypatch)
+    res = vr.migrate_from_xray(now=NOW)
+    assert res["migrated"] is True and res["servers"] == 3
+    data = vr.payload(now=NOW)
+    ids = {s["id"]: s for s in data["servers"]}
+    assert ids["vless:203.0.113.10:443"]["state"] == "active"
+    assert ids["vless:203.0.113.10:443"]["country"] == "Германия"
+    assert ids["vless:203.0.113.11:443"]["state"] == "reserve"
+    assert ids["vless:203.0.113.50:8443"]["state"] == "reserve"
+    kinds = {s["kind"] for s in data["sources"]}
+    assert kinds == {"subscription", "manual_link"}
+    # повторная миграция идемпотентна
+    assert vr.migrate_from_xray(now=NOW + 1)["migrated"] is False
+
+
+def test_new_subscription_preserves_old_as_missing_and_keeps_country(tmp_path, monkeypatch):
+    vdir, entries = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.payload()["sources"][0]["id"]
+    # в новой подписке DE#1 остался (без стран), NL#2 пропал, добавился FR#3
+    new_entries = [
+        {"index": 0, "name": "DE#1", "supported": True, "server": "203.0.113.10", "port": 443,
+         "transport": "grpc", "security": "reality"},
+        {"index": 1, "name": "FR#3", "supported": True, "server": "203.0.113.12", "port": 443,
+         "transport": "tcp", "security": "reality", "exit_country": "Франция", "exit_country_code": "fr"},
+    ]
+    stats = vr.merge_subscription(sid, new_entries, now=NOW + 100)
+    assert stats["added"] == 1 and stats["seen"] == 2
+    servers = {s["id"]: s for s in vr.payload(now=NOW + 100)["servers"]}
+    de = servers["vless:203.0.113.10:443"]
+    assert de["state"] == "active"
+    assert de["country"] == "Германия"  # страна сохранилась, хотя новый ответ её не содержит
+    assert servers["vless:203.0.113.11:443"]["state"] == "missing"
+    assert servers["vless:203.0.113.11:443"]["missing_since"] == NOW + 100
+    assert servers["vless:203.0.113.12:443"]["state"] == "reserve"
+    # вернулся в подписку → missing снимается
+    vr.merge_subscription(sid, new_entries + [
+        {"index": 2, "name": "NL#2", "supported": True, "server": "203.0.113.11", "port": 443,
+         "transport": "tcp", "security": "reality"}
+    ], now=NOW + 200)
+    nl = {s["id"]: s for s in vr.payload(now=NOW + 200)["servers"]}["vless:203.0.113.11:443"]
+    assert nl["state"] == "reserve" and nl["missing_since"] is None
+
+
+def test_missing_retention_favorite_forever(tmp_path, monkeypatch):
+    vdir, entries = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.payload()["sources"][0]["id"]
+    vr.favorite_server("vless:203.0.113.11:443", True)
+    # оба пропали
+    vr.merge_subscription(sid, [], now=NOW + 100)
+    servers = {s["id"]: s for s in vr.payload(now=NOW + 100)["servers"]}
+    assert servers["vless:203.0.113.10:443"]["state"] == "missing"
+    assert servers["vless:203.0.113.11:443"]["state"] == "missing"
+    assert servers["vless:203.0.113.11:443"]["favorite"] is True
+    # через 15 дней не-избранный удаляется, избранный остаётся
+    dropped = vr.prune(now=NOW + 100 + 15 * 86400)
+    assert dropped == 1
+    ids = {s["id"] for s in vr.payload(now=NOW + 100 + 15 * 86400)["servers"]}
+    assert ids == {"vless:203.0.113.11:443"}
+
+
+def test_manual_links_accumulate_and_do_not_overwrite(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    l1 = "vless://u1@203.0.113.60:443?security=reality#One"
+    l2 = "vless://u2@203.0.113.61:8443?security=tls#Two"
+    vr.add_manual_link(l1, "One")
+    vr.add_manual_link(l2, "Two")
+    servers = {s["id"]: s for s in vr.payload()["servers"]}
+    assert servers["vless:203.0.113.60:443"]["state"] == "reserve"
+    assert servers["vless:203.0.113.61:8443"]["state"] == "reserve"
+    kinds = [s["kind"] for s in vr.payload()["sources"]]
+    assert kinds.count("manual_link") == 2
+    # удаление источника ручной ссылки удаляет её сервер, остальные целы
+    link_sid = next(s["id"] for s in vr.payload()["sources"] if s["kind"] == "manual_link" and "60" in s["label"] or s["label"] == "One")
+    vr.remove_source(link_sid)
+    ids = {s["id"] for s in vr.payload()["servers"]}
+    assert "vless:203.0.113.60:443" not in ids
+    assert "vless:203.0.113.61:8443" in ids
+
+
+def test_refresh_subscription_uses_host_tool_and_autoactivates(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.payload()["sources"][0]["id"]
+    new_entries = json.dumps([
+        {"index": 0, "name": "NEW#1", "supported": True, "server": "203.0.113.70", "port": 443,
+         "transport": "tcp", "security": "reality"},
+    ])
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if tool == "python3":
+            return completed(stdout=new_entries)
+        return completed(stdout="переключено")
+
+    stats = vr.refresh_subscription(sid, run_host, now=NOW + 10)
+    assert calls[0][0] == "python3" and "/usr/local/sbin/vless-tool.py" in calls[0][1]
+    assert stats["seen"] == 1
+    data = vr.payload(now=NOW + 10)
+    servers = {s["id"]: s for s in data["servers"]}
+    # старые стали missing, новый стал active (авто-переключение)
+    assert servers["vless:203.0.113.10:443"]["state"] == "missing"
+    assert servers["vless:203.0.113.70:443"]["state"] == "active"
+    assert any(c[0] == "bash" and "vless-switch.sh" in c[1][0] for c in calls)
+
+
+def test_activate_manual_link_marks_active(tmp_path, monkeypatch):
+    make_env_with_link(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        return completed(stdout="ok")
+
+    res = vr.activate_server("vless:203.0.113.50:8443", run_host)
+    assert res["ok"] is True
+    assert calls[0][0] == "bash" and calls[0][1][1] == "link"
+    servers = {s["id"]: s for s in vr.payload()["servers"]}
+    assert servers["vless:203.0.113.50:8443"]["state"] == "active"
+    assert servers["vless:203.0.113.10:443"]["state"] == "reserve"
+
+
+def test_remove_subscription_marks_missing_not_delete(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.payload()["sources"][0]["id"]
+    vr.remove_source(sid, now=NOW + 5)
+    servers = {s["id"]: s for s in vr.payload(now=NOW + 5)["servers"]}
+    assert len(servers) == 2
+    assert all(s["state"] == "missing" for s in servers.values())
+
+
+def test_add_subscription_validates_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    with pytest.raises(ValueError):
+        vr.add_subscription("ftp://bad")
+    with pytest.raises(ValueError):
+        vr.add_manual_link("http://not-vless")
+    sid = vr.add_subscription("https://sub.example/abc")
+    assert sid.startswith("sub-")
