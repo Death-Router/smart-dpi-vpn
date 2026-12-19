@@ -3788,56 +3788,49 @@
     return badge;
   }
 
+  function vpnFlatRow(state, stateLabel, name, desc) {
+    const row = document.createElement("div");
+    row.className = "svc-row vpn-row";
+    row.append(badgeEl(state, stateLabel));
+    const n = document.createElement("span");
+    n.className = "svc-name";
+    n.textContent = name;
+    const d = document.createElement("span");
+    d.className = "svc-desc";
+    d.textContent = desc || "";
+    d.title = desc || "";
+    row.append(n, d);
+    return row;
+  }
+
   function renderVpnCore(core) {
-    const card = document.createElement("div");
-    card.className = "vpn-core-card";
-    const head = document.createElement("div");
-    head.className = "vpn-core-head";
-    const h = document.createElement("b");
-    h.textContent = "VPN ядро";
+    const wrap = document.createElement("div");
+    wrap.className = "vpn-core-flat";
     const timer = core.timer || {};
-    const timerBadge = badgeEl(timer.state, "таймер 10 с · " + (timer.state_label || "неизвестно"));
-    timerBadge.title = timer.unit || "vpn-core.timer";
-    head.append(h, timerBadge);
-    card.append(head);
-
-    const protos = document.createElement("div");
-    protos.className = "vpn-protos";
+    wrap.append(vpnFlatRow(
+      timer.state || "unknown",
+      timer.state_label || "неизвестно",
+      "VPN ядро",
+      "таймер 10 с · политика: " + (core.fail_policy || "closed")
+    ));
     for (const p of core.protocols || []) {
-      const row = document.createElement("div");
-      row.className = "vpn-proto" + (p.active ? " active" : "");
-      const top = document.createElement("div");
-      top.className = "vpn-proto-top";
-      top.append(badgeEl(p.state, p.state_label || "неизвестно"));
-      const name = document.createElement("b");
-      name.className = "svc-name";
-      name.textContent = p.label || p.protocol;
-      top.append(name);
-      const role = document.createElement("span");
-      role.className = "svc-desc";
-      role.textContent = p.active ? "активен · " + (p.role || "") : (p.role || "");
-      top.append(role);
-      const detail = document.createElement("div");
-      detail.className = "vpn-proto-detail";
-      detail.textContent = p.detail || "";
-      detail.title = detail.textContent;
-      row.append(top, detail);
-      protos.append(row);
+      const role = p.active ? "активен · " + (p.role || "") : (p.role || "");
+      const desc = [role, p.detail].filter(Boolean).join(" · ");
+      wrap.append(vpnFlatRow(
+        p.state || "unknown",
+        p.state_label || "неизвестно",
+        p.label || p.protocol || "—",
+        desc
+      ));
     }
-    card.append(protos);
-
     const lists = core.lists || {};
     const meta = document.createElement("div");
     meta.className = "vpn-core-meta";
-    const bits = [
-      "списки: " + (lists.learned || 0) + " дом. · " + (lists.learned_ips || 0) + " IP · " +
-        (lists.hopeless || 0) + " безнад.",
-      "политика: " + (core.fail_policy || "closed"),
-      "удержание: " + (core.hold ? "да" : "нет"),
-    ];
-    meta.textContent = bits.join(" · ");
-    card.append(meta);
-    return card;
+    meta.textContent = "списки: " + (lists.learned || 0) + " дом. · " +
+      (lists.learned_ips || 0) + " IP · " + (lists.hopeless || 0) +
+      " безнад. · удержание: " + (core.hold ? "да" : "нет");
+    wrap.append(meta);
+    return wrap;
   }
 
   function renderServices(data) {

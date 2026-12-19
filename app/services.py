@@ -284,8 +284,8 @@ class ServicesMonitor:
             vless_detail = "не используется (активен AmneziaWG)"
         vless.update({"protocol": "vless", "role": "основной",
                       "active": transport == "vless", "detail": vless_detail})
-        awg_detail = ("активен · свои конфиги" if transport == "awg"
-                      else "резерв · свои конфиги (Amnezia Premium не используется)")
+        awg_detail = ("свои конфиги" if transport == "awg"
+                      else "свои конфиги (Amnezia Premium не используется)")
         awg.update({"protocol": "awg", "role": "резерв",
                     "active": transport == "awg", "detail": awg_detail})
 
