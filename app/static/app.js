@@ -4318,9 +4318,32 @@
     try {
       const data = await api("/api/vpn/servers");
       renderVpnRegistry(data);
+      try {
+        const health = await api("/api/xray/health");
+        if ($("vpn-failover")) $("vpn-failover").checked = Boolean(health && health.enabled);
+      } catch (error) {
+        // health не критичен
+      }
     } catch (error) {
       if ($("vpn-servers-list")) $("vpn-servers-list").replaceChildren(emptyNote("ошибка: " + error.message));
       showToast("VPN-серверы: " + error.message, "err");
+    }
+  }
+
+  async function toggleVpnFailover() {
+    const cb = $("vpn-failover");
+    if (!cb) return;
+    const enabled = cb.checked;
+    try {
+      await api("/api/xray/health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      showToast("Автопереключение " + (enabled ? "включено" : "выключено"), "ok");
+    } catch (error) {
+      cb.checked = !enabled;
+      showToast(error.message, "err");
     }
   }
 
@@ -5272,6 +5295,10 @@
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
   $("btn-vpn-sub-add").addEventListener("click", addVpnSubscription);
   $("btn-vpn-link-add").addEventListener("click", addVpnLink);
+  $("btn-vpn-ping").addEventListener("click", pingVpnServers);
+  $("btn-vpn-speed").addEventListener("click", measureVpnSpeed);
+  $("btn-vpn-geo").addEventListener("click", detectVpnCountries);
+  $("vpn-failover").addEventListener("change", toggleVpnFailover);
   document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
     btn.addEventListener("click", () => selectSource(btn.dataset.vpnLevel));
   });
