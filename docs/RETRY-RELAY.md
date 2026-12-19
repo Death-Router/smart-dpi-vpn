@@ -41,7 +41,7 @@ LAN TCP 80/443 → nft redirect :11080 → retry-relay
 
 | Параметр | Значение |
 |---|---|
-| listen | `127.0.0.1:11080` |
+| listen | `0.0.0.0:11080` (в юните; `redirect to :11080` в prerouting ведёт на LAN-адрес роутера) |
 | VLESS-апстрим | socks5 `127.0.0.1:10809` (sing-box) |
 | AWG-апстрим | `--bind-iface awg0` (вместо socks) |
 | порты перехвата (nft) | TCP 80, 443 |
@@ -82,8 +82,24 @@ sudo systemctl disable --now retry-relay
 `prerouting priority dstnat - 4` (после классификатора `awg_split` на
 `dstnat - 5`) — пакеты с `mark 0x100` (VPN-IP-цели) в relay не попадают;
 `lan_private` исключены; `LAN_IF` берётся из `/etc/amnezia/split.env`.
+В `ip filter INPUT` (политика `drop`) добавляется правило
+`iifname LAN_IF tcp dport 11080 accept comment "retry-relay"` — иначе
+перенаправленный на LAN-адрес пакет будет отброшен; WAN-доступ к relay
+остаётся закрытым. При `disable` правило INPUT и таблица удаляются.
 Таблица удаляется при `disable`; существующие правила `awg_split`/`zapret2`
 не меняются.
+
+### Если после enable пропал интернет
+
+1. Немедленно откатить: `sudo /usr/local/sbin/retry-relay-nft.sh disable`
+   (трафик LAN TCP 80/443 снова идёт напрямую).
+2. Проверить, что relay слушает нужный адрес: `ss -lntp | grep 11080`
+   (должно быть `0.0.0.0:11080`, не `127.0.0.1`), и что в INPUT есть
+   правило `retry-relay`: `sudo nft -a list chain ip filter INPUT | grep retry`.
+3. Журнал: `journalctl -u retry-relay -n 50`; события/статистика:
+   `/run/retry-relay/events.jsonl`, `status.json`.
+4. Не оставлять перехват включённым, если relay не слушает 0.0.0.0:11080 или
+   нет правила INPUT — все новые TCP 80/443 LAN будут падать.
 
 ## Проверка на роутере (без включения перехвата)
 

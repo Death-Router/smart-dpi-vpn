@@ -9,7 +9,7 @@ Type=simple
 RuntimeDirectory=retry-relay
 RuntimeDirectoryMode=0755
 ExecStart=/usr/bin/python3 /usr/local/sbin/retry-relay.py \
-    --listen 127.0.0.1:11080 \
+    --listen 0.0.0.0:11080 \
     --socks 127.0.0.1:10809 \
     --status /run/retry-relay/status.json \
     --events /run/retry-relay/events.jsonl \
