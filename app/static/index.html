@@ -64,8 +64,8 @@
 
   <nav class="tabs" id="tabs">
     <button class="tab active" data-panel="control">Действия</button>
-    <button class="tab" data-panel="split">Smart VPN</button>
     <button class="tab" data-panel="config">Zapret2</button>
+    <button class="tab" data-panel="split">Smart VPN</button>
     <button class="tab" data-panel="diagnostics">Диагностика</button>
     <button class="tab" data-panel="logs">Журнал службы</button>
     <button class="btn small tab-refresh" id="btn-global-refresh">Обновить</button>
@@ -85,13 +85,45 @@
   <section class="panel" id="panel-split">
 
     <div class="toolbar split-topbar" id="split-topbar">
-      <button class="btn small toolbar-tab active" data-vpn-level="amnezia" id="btn-lvl-amnezia">Amnezia Premium</button>
+      <button class="btn small toolbar-tab" data-vpn-level="settings" id="btn-lvl-settings">Настройки</button>
+      <button class="btn small toolbar-tab" data-vpn-level="amnezia" id="btn-lvl-amnezia">Amnezia Premium</button>
       <button class="btn small toolbar-tab" data-vpn-level="xray" id="btn-lvl-xray">XRAY</button>
       <span class="topbar-sep"></span>
       <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
       <button class="btn small toolbar-tab" data-split-view="log" id="btn-sv-log">Журнал</button>
       <span class="hint" id="split-status"></span>
+    </div>
+
+    <div id="level-settings" hidden>
+      <section class="split-view" id="settings-view">
+        <div class="sv-panel-head">Настройки VPN-блока <span class="hint" id="vpn-settings-info">—</span></div>
+        <div class="vpn-settings-grid">
+          <div class="vpn-setting">
+            <div class="vpn-setting-head"><b>Политика при недоступном туннеле</b><span class="hint" id="set-fail-policy-hint"></span></div>
+            <div class="vpn-setting-options">
+              <label class="check"><input type="radio" name="fail-policy" value="closed" id="set-fail-closed" /> fail-closed — удерживать VPN-трафик, не пускать напрямую</label>
+              <label class="check"><input type="radio" name="fail-policy" value="open" id="set-fail-open" /> fail-open — временно пускать через WAN/zapret</label>
+            </div>
+          </div>
+          <div class="vpn-setting">
+            <div class="vpn-setting-head"><b>DNS для VPN-целей</b><span class="hint" id="set-dns-mode-hint"></span></div>
+            <div class="vpn-setting-options">
+              <label class="check"><input type="radio" name="dns-mode" value="direct" id="set-dns-direct" /> напрямую (dnsmasq → DoT) — по умолчанию</label>
+              <label class="check"><input type="radio" name="dns-mode" value="vpn_for_targets" id="set-dns-vpn" /> через туннель для доменов из VPN-списка</label>
+            </div>
+          </div>
+          <div class="view-actions">
+            <button class="btn small apply" id="btn-vpn-settings-save">Сохранить и применить</button>
+            <span class="hint" id="vpn-settings-result"></span>
+          </div>
+          <div class="vpn-settings-summary" id="vpn-settings-summary">—</div>
+          <details class="vpn-settings-lists">
+            <summary>Списки и ручные цели VPN-блока</summary>
+            <div class="hint" id="vpn-settings-lists-info">—</div>
+          </details>
+        </div>
+      </section>
     </div>
 
     <div id="level-amnezia">

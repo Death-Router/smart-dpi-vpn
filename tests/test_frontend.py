@@ -234,3 +234,36 @@ def test_manual_check_forces_refresh():
     assert "async function checkUpgrades(force = false)" in script
     assert '"?refresh=1"' in script
     assert 'addEventListener("click", () => checkUpgrades(true))' in script
+
+
+def test_menu_order_zapret2_second_and_vpn_settings_tab():
+    html = INDEX.read_text(encoding="utf-8")
+    # Главные вкладки: Действия, Zapret2, Smart VPN, ...
+    assert html.index('data-panel="config"') < html.index('data-panel="split"')
+    assert html.index('data-panel="control"') < html.index('data-panel="config"')
+    # Smart VPN: первой кнопкой идёт «Настройки»; Amnezia Premium остаётся
+    topbar = html.split('id="split-topbar"', 1)[1].split("</div>", 1)[0]
+    first = re.search(r'class="[^"]*toolbar-tab[^"]*"[^>]*data-vpn-level="([^"]+)"', topbar)
+    assert first and first.group(1) == "settings"
+    assert 'id="btn-lvl-settings"' in topbar and ">Настройки<" in topbar
+    assert 'data-vpn-level="amnezia"' in topbar and "Amnezia Premium" in topbar
+    assert 'data-vpn-level="xray"' in topbar
+    # Панель настроек и все новые переключатели
+    for element in (
+        'id="level-settings"', 'id="settings-view"',
+        'id="set-fail-closed"', 'id="set-fail-open"',
+        'id="set-dns-direct"', 'id="set-dns-vpn"',
+        'id="btn-vpn-settings-save"', 'id="vpn-settings-summary"',
+        'id="vpn-settings-lists-info"',
+    ):
+        assert element in html, element
+
+
+def test_vpn_settings_js_wired_to_api():
+    script = APP_JS.read_text(encoding="utf-8")
+    assert re.search(r"async function loadVpnSettings\(", script)
+    assert re.search(r"async function saveVpnSettings\(", script)
+    assert 'api("/api/vpn/settings"' in script
+    assert "fail_policy" in script and "dns_mode" in script
+    assert 'sourcePane = "settings"' in script
+    assert 'level-settings' in script and 'settings-view' in script

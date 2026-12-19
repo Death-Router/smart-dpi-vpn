@@ -4024,7 +4024,7 @@
   }
 
   // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
-  let sourcePane = "amnezia";   // amnezia | xray
+  let sourcePane = "settings";  // settings | amnezia | xray
   let amneziaView = "servers";  // servers | premium
   let commonView = null;        // null | tspu | hopeless | log
 
@@ -4136,6 +4136,7 @@
   function fitCurrent() {
     if (commonView) fitCommonView();
     else if (sourcePane === "xray") fitXrayView();
+    else if (sourcePane === "settings") fitScrollView("settings-view");
     else fitSplitView();
   }
 
@@ -4164,9 +4165,11 @@
     const amnezia = $("level-amnezia");
     const xray = $("level-xray");
     const common = $("level-common");
+    const settings = $("level-settings");
     if (amnezia) amnezia.hidden = isCommon || sourcePane !== "amnezia";
     if (xray) xray.hidden = isCommon || sourcePane !== "xray";
     if (common) common.hidden = !isCommon;
+    if (settings) settings.hidden = isCommon || sourcePane !== "settings";
     if (isCommon) {
       document.querySelectorAll("#common-view .split-view-panel").forEach((panel) => {
         panel.classList.toggle("active", panel.id === "sv-panel-" + commonView);
@@ -4176,6 +4179,9 @@
     } else if (sourcePane === "xray") {
       loadXray();
       fitXrayView();
+    } else if (sourcePane === "settings") {
+      loadVpnSettings();
+      fitScrollView("settings-view");
     } else {
       document.querySelectorAll("#split-view .split-view-panel").forEach((panel) => {
         panel.classList.toggle("active", panel.id === "sv-panel-" + amneziaView);
@@ -4188,7 +4194,7 @@
   }
 
   function selectSource(name) {
-    sourcePane = name === "xray" ? "xray" : "amnezia";
+    sourcePane = name === "xray" ? "xray" : (name === "settings" ? "settings" : "amnezia");
     commonView = null;
     showPane();
   }
@@ -4203,6 +4209,108 @@
   function selectCommonView(name) {
     commonView = name;
     showPane();
+  }
+
+  // --- Настройки VPN-блока (подвкладка «Настройки» в Smart VPN) -----------
+  let vpnSettingsData = null;
+
+  function setVpnSettingsResult(text) {
+    const el = $("vpn-settings-result");
+    if (el) el.textContent = text || "";
+  }
+
+  function renderVpnSettingsSummary(core) {
+    const box = $("vpn-settings-summary");
+    const listsBox = $("vpn-settings-lists-info");
+    if (!box) return;
+    if (!core) {
+      box.textContent = "VPN-ядро: статус недоступен";
+      if (listsBox) listsBox.textContent = "—";
+      return;
+    }
+    const timer = core.timer || {};
+    const lists = core.lists || {};
+    box.textContent = "VPN-ядро: таймер " + (timer.state_label || "неизвестно") +
+      " · политика: " + (core.fail_policy || "closed") +
+      " · удержание: " + (core.hold ? "да" : "нет") +
+      " · списки: " + (lists.learned || 0) + " дом. · " + (lists.learned_ips || 0) +
+      " IP · " + (lists.hopeless || 0) + " безнад.";
+    if (listsBox) {
+      listsBox.textContent = "Авто-цели ведёт VPN-ядро (learned, TTL 6 ч/1 ч, hopeless 24 ч, лимит 40). " +
+        "Ручные списки — файлы на роутере: /var/lib/amnezia/vpn/manual-domains.txt и manual-ips.txt " +
+        "(добавление целей из панели — позже).";
+    }
+  }
+
+  async function loadVpnSettings(keepResult) {
+    setVpnSettingsResult("загрузка…");
+    try {
+      const settings = await api("/api/vpn/settings");
+      let svc = null;
+      try {
+        svc = await api("/api/services");
+      } catch (error) {
+        svc = null;
+      }
+      vpnSettingsData = settings || {};
+      const failOpen = settings.fail_policy === "open";
+      const dnsVpn = settings.dns_mode === "vpn_for_targets";
+      if ($("set-fail-closed")) $("set-fail-closed").checked = !failOpen;
+      if ($("set-fail-open")) $("set-fail-open").checked = failOpen;
+      if ($("set-dns-direct")) $("set-dns-direct").checked = !dnsVpn;
+      if ($("set-dns-vpn")) $("set-dns-vpn").checked = dnsVpn;
+      if ($("set-fail-policy-hint")) {
+        $("set-fail-policy-hint").textContent = failOpen
+          ? "VPN-трафик пускается напрямую, если туннель недоступен"
+          : "по умолчанию: VPN-трафик удерживается при мёртвом туннеле";
+      }
+      if ($("set-dns-mode-hint")) {
+        $("set-dns-mode-hint").textContent = dnsVpn
+          ? "DNS для доменов из VPN-списка идёт через туннель (127.0.0.1:5353)"
+          : "DNS идёт как обычно: dnsmasq → systemd-resolved → DoT";
+      }
+      if ($("vpn-settings-info")) {
+        $("vpn-settings-info").textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");
+      }
+      renderVpnSettingsSummary(svc && svc.vpn_core);
+      if (!keepResult) setVpnSettingsResult("");
+    } catch (error) {
+      if ($("vpn-settings-info")) $("vpn-settings-info").textContent = "ошибка: " + error.message;
+      setVpnSettingsResult("не удалось прочитать настройки: " + error.message);
+    }
+  }
+
+  async function saveVpnSettings() {
+    const btn = $("btn-vpn-settings-save");
+    const failOpen = Boolean($("set-fail-open") && $("set-fail-open").checked);
+    const dnsVpn = Boolean($("set-dns-vpn") && $("set-dns-vpn").checked);
+    const payload = {
+      fail_policy: failOpen ? "open" : "closed",
+      dns_mode: dnsVpn ? "vpn_for_targets" : "direct",
+    };
+    btn.disabled = true;
+    setVpnSettingsResult("сохраняю и применяю…");
+    try {
+      const data = await api("/api/vpn/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const applied = data.applied || {};
+      const bad = Object.keys(applied).filter((k) => applied[k] && applied[k].ok === false);
+      const msg = "сохранено: fail_policy=" + payload.fail_policy +
+        ", dns_mode=" + payload.dns_mode + (bad.length ? " (не применено: " + bad.join(", ") + ")" : "");
+      showToast("VPN: настройки применены", bad.length ? "err" : "ok");
+      log("VPN: " + msg, bad.length ? "err" : "ok");
+      await loadVpnSettings(true);
+      setVpnSettingsResult(msg);
+      loadServices();
+    } catch (error) {
+      setVpnSettingsResult("ошибка: " + error.message);
+      showToast(error.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   async function loadHopelessText() {
@@ -4240,6 +4348,7 @@
   function refreshSplitPane() {
     if (commonView) selectCommonView(commonView);
     else if (sourcePane === "xray") loadXray(true);
+    else if (sourcePane === "settings") loadVpnSettings();
     else selectAmneziaView(amneziaView);
   }
   $("btn-global-refresh").addEventListener("click", () => {
@@ -4691,6 +4800,7 @@
 
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
+  $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
   document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
     btn.addEventListener("click", () => selectSource(btn.dataset.vpnLevel));
   });
