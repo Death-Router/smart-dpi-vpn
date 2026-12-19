@@ -1443,3 +1443,6 @@
 @media (max-width: 1100px) {
   .svc-grid-v2 { grid-template-columns: 1fr; }
 }
+
+/* старый блок метаданных split-big не показываем: его данные теперь в VPN-ядре */
+#split-meta[hidden], #split-meta-holder[hidden] { display: none !important; }
