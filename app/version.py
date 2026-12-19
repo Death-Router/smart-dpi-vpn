@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-WEB_VERSION = "1.0.29"
+WEB_VERSION = "1.1.0"
 
 
 def revision() -> str:
@@ -19,7 +19,6 @@ def revision() -> str:
     # Обновление из GitHub-архива пишет в APP_REVISION полный sha; в шапке
     # и отчётах достаточно короткого хэша (git-стиль, 7 символов).
     return value[:7]
-
 
 
 
