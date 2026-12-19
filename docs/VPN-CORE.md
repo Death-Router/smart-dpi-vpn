@@ -137,3 +137,6 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
   (без утечки запроса в прямой WAN). При `direct` блок убирается.
 - Сервис `vpn-dns-proxy.service` ставится/включается всегда, но до включения
   `dns_mode` dnsmasq в него не ходит.
+
+- **DNS-журнал для L4:** `dnsmasq` раньше не логировал запросы, поэтому маппинг IP→домен не работал. Теперь `install.sh` ставит drop-in `/etc/dnsmasq.d/zz-vpn-core-l4.conf` (`log-queries`, `log-facility=/var/log/dnsmasq-queries.log`); `vpn-core` читает последние 512 КБ этого файла (fallback — `journalctl -u dnsmasq`). Проверено вживую: UDP/QUIC 443 к `telegram.org` → через 2 цикла проба (direct fail, VPN ok) → `learned` (`source=l4`), IP в `learned_ips`/`domains.txt`/nft `vpn_learned_ip`.
+- Журнал `/var/log/dnsmasq-queries.log` пока без ротации (добавить logrotate при необходимости).

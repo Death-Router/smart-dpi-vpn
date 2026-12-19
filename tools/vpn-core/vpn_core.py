@@ -84,6 +84,7 @@ class CoreConfig:
     l4_ok_n: int = 3
     l4_hopeless_n: int = 3
     l4_probe_timeout: int = 8
+    dns_query_log: str = "/var/log/dnsmasq-queries.log"
     settings_file: str = ""
     manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
     dnsmasq_conf: str = "/etc/dnsmasq.conf"
@@ -131,6 +132,7 @@ class CoreConfig:
             l4_bare_fail_n=_env_int("VPN_CORE_L4_BARE_FAIL_N", 5),
             l4_ok_n=_env_int("VPN_CORE_L4_OK_N", 3),
             l4_hopeless_n=_env_int("VPN_CORE_L4_HOPELESS_N", 3),
+            dns_query_log=e.get("VPN_CORE_DNS_QUERY_LOG", "/var/log/dnsmasq-queries.log"),
             socks=e.get("VPN_CORE_SOCKS", "127.0.0.1:10809"),
             health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
             settings_file=e.get("VPN_CORE_SETTINGS", ""),
@@ -345,14 +347,23 @@ class VpnCore:
         return sorted(ips)
 
     def l4_dns_map(self) -> dict[str, str]:
-        """ip → домен из журнала dnsmasq за 15 минут."""
+        """ip → домен из журнала DNS-запросов dnsmasq (файл, затем journal)."""
+        out = ""
         try:
-            out = subprocess.run(
-                ["journalctl", "-u", "dnsmasq", "--since", "-15 min", "--no-pager"],
-                capture_output=True, text=True, timeout=15, errors="replace",
-            ).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return {}
+            size = os.path.getsize(self.cfg.dns_query_log)
+            with open(self.cfg.dns_query_log, "rb") as fh:
+                fh.seek(max(0, size - 512 * 1024))
+                out = fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            out = ""
+        if not out:
+            try:
+                out = subprocess.run(
+                    ["journalctl", "-u", "dnsmasq", "--since", "-15 min", "--no-pager"],
+                    capture_output=True, text=True, timeout=15, errors="replace",
+                ).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                return {}
         mapping: dict[str, str] = {}
         for line in out.splitlines():
             m = re.search(r"(\S+)\s+is\s+(\d+\.\d+\.\d+\.\d+)\s*$", line)

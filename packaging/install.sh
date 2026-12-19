@@ -144,6 +144,8 @@ EOF
     [ -f /var/lib/amnezia/vpn/settings.json ] || \
         install -m 0644 "$F/vpn-settings.json" /var/lib/amnezia/vpn/settings.json
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
+    install -d -m 0755 /etc/dnsmasq.d
+    install -m 0644 "$F/dnsmasq-vpn-core.conf" /etc/dnsmasq.d/zz-vpn-core-l4.conf
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vless-client.service" "$F/retry-relay.service" \
                   "$F/retry-relay-watchdog.service" "$F/retry-relay-watchdog.timer" \
@@ -384,6 +386,7 @@ do_uninstall() {
           /etc/systemd/system/vpn-core.service /etc/systemd/system/vpn-core.timer
     rm -f /etc/systemd/system/vpn-dns-proxy.service
     rm -rf /var/lib/amnezia/retry-relay
+    rm -f /etc/dnsmasq.d/zz-vpn-core-l4.conf
     rm -rf /etc/systemd/system/amneziawg.service.d
     # только свои drop-in'ы: в этом каталоге могут быть чужие правки zapret2
     rm -f /etc/systemd/system/zapret2.service.d/10-after-nftables.conf \
