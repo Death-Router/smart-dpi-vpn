@@ -4286,6 +4286,9 @@
           s.transport ? (s.protocol + "/" + s.transport) : (s.protocol || ""),
           s.country || "",
         ];
+        if (typeof s.ping === "number") bits.push("пинг " + s.ping + " мс");
+        else if (s.ping === null && s.ping_at) bits.push("пинг нет");
+        if (typeof s.speed === "number") bits.push(s.speed.toFixed(1) + " Мбит/с");
         if (s.state === "missing" && s.missing_expires) {
           const days = Math.max(0, Math.ceil((s.missing_expires - Date.now() / 1000) / 86400));
           bits.push("удалится через ~" + days + " дн.");
@@ -4318,6 +4321,49 @@
     } catch (error) {
       if ($("vpn-servers-list")) $("vpn-servers-list").replaceChildren(emptyNote("ошибка: " + error.message));
       showToast("VPN-серверы: " + error.message, "err");
+    }
+  }
+
+  async function pingVpnServers() {
+    const btn = $("btn-vpn-ping");
+    if (btn) { btn.disabled = true; btn.textContent = "Пингую…"; }
+    try {
+      const data = await api("/api/vpn/servers/ping", { method: "POST" });
+      renderVpnRegistry(data);
+      showToast("Пинги обновлены", "ok");
+    } catch (error) {
+      showToast(error.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Пинги"; }
+    }
+  }
+
+  async function measureVpnSpeed() {
+    const btn = $("btn-vpn-speed");
+    if (btn) { btn.disabled = true; btn.textContent = "Замеряю…"; }
+    try {
+      const data = await api("/api/vpn/servers/speed", { method: "POST" });
+      renderVpnRegistry(data);
+      const bench = data.bench || {};
+      showToast(typeof bench.mbit === "number" ? "Скорость: " + bench.mbit.toFixed(1) + " Мбит/с" : "Замер выполнен", "ok");
+    } catch (error) {
+      showToast(error.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Замерить скорость"; }
+    }
+  }
+
+  async function detectVpnCountries() {
+    const btn = $("btn-vpn-geo");
+    if (btn) { btn.disabled = true; btn.textContent = "Определяю…"; }
+    try {
+      const data = await api("/api/vpn/servers/geo", { method: "POST" });
+      renderVpnRegistry(data);
+      showToast("Страны определены", "ok");
+    } catch (error) {
+      showToast(error.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Определить страны"; }
     }
   }
 
@@ -4444,7 +4490,6 @@
       if (action === "activate") {
         showToast("Туннель переключён", "ok");
         loadSplit();
-        loadXray(false);
       } else if (action === "favorite") {
         showToast(favorite ? "Добавлен в избранное" : "Убран из избранного", "ok");
       } else {

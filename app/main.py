@@ -968,6 +968,35 @@ def vpn_servers_action(payload: VpnServerAction) -> dict:
     return {**result, **vpn_registry_store.payload(run_prune=True)}
 
 
+@app.post("/api/vpn/servers/ping")
+def vpn_servers_ping() -> dict:
+    try:
+        result = vpn_registry_store.ping_servers(control.run_host)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"ok": True, **result, **vpn_registry_store.payload()}
+
+
+@app.post("/api/vpn/servers/speed")
+def vpn_servers_speed() -> dict:
+    try:
+        result = xray.bench()
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    vpn_registry_store.set_active_speed(result)
+    return {"ok": True, "bench": result, **vpn_registry_store.payload()}
+
+
+@app.post("/api/vpn/servers/geo")
+def vpn_servers_geo() -> dict:
+    try:
+        result = xray.detect_countries()
+    except XrayError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _registry_sync("geo", vpn_registry_store.sync_current_subscription)
+    return {"ok": True, "detected": result, **vpn_registry_store.payload()}
+
+
 @app.get("/api/vless/status")
 def vless_status(probe: bool = False) -> dict:
     return vless.status(probe=probe)

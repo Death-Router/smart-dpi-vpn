@@ -131,7 +131,12 @@
         <div class="sv-panel-head">VPN-серверы <span class="hint" id="vpn-servers-count">—</span>
           <button class="btn small" id="btn-vpn-servers-refresh" style="margin-left:auto">Обновить</button>
         </div>
-        <div class="view-actions"><span class="hint" id="vpn-servers-info">—</span></div>
+        <div class="view-actions">
+          <button class="btn small" id="btn-vpn-ping">Пинги</button>
+          <button class="btn small" id="btn-vpn-speed">Замерить скорость</button>
+          <button class="btn small" id="btn-vpn-geo">Определить страны</button>
+          <span class="hint" id="vpn-servers-info">—</span>
+        </div>
         <div class="vpn-server-toolbar">
           <input type="text" id="vpn-sub-url" placeholder="https://… — URL новой подписки (добавится к существующим)" autocomplete="off" spellcheck="false" />
           <input type="text" id="vpn-sub-label" placeholder="название (необязательно)" autocomplete="off" />

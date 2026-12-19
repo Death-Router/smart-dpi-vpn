@@ -499,7 +499,8 @@ def _public_server(rec: dict, now: int) -> dict:
     out = {k: rec.get(k) for k in ("id", "protocol", "host", "port", "name", "transport",
                                    "security", "country", "country_code", "exit_ip",
                                    "favorite", "enabled", "state", "first_seen",
-                                   "last_seen", "missing_since")}
+                                   "last_seen", "missing_since", "ping", "ping_at",
+                                   "speed", "speed_at")}
     out["source_ids"] = list((rec.get("refs") or {}).keys())
     if rec.get("state") == "missing" and rec.get("missing_since"):
         out["missing_expires"] = int(rec["missing_since"]) + MISSING_RETENTION_DAYS * 86400
@@ -661,10 +662,66 @@ def auto_refresh_loop(run_host, stop_event: threading.Event,
                     refresh_subscription(src["id"], run_host)
                 except Exception:  # noqa: BLE001 - ошибка сохраняется в last_error
                     pass
+            try:
+                ping_servers(run_host)
+            except Exception:  # noqa: BLE001 - пинги не критичны
+                pass
         except Exception:  # noqa: BLE001
             pass
         if stop_event.wait(tick):
             return
+
+
+def ping_servers(run_host, now: float | None = None, timeout: float = 2.0) -> dict:
+    """TCP-пинг всех серверов реестра через vless-tool (результаты в записи)."""
+    now = _now(now)
+    servers, sources = _load()
+    targets = [rec for rec in servers.values()
+               if rec.get("enabled", True) and rec.get("state") != "missing"]
+    entries = []
+    by_index: dict[str, str] = {}
+    for i, rec in enumerate(targets):
+        entries.append({"index": i, "name": rec.get("name") or rec["id"],
+                        "supported": True, "server": rec["host"], "port": int(rec["port"])})
+        by_index[str(i)] = rec["id"]
+    list_path = _vpn_dir() / "ping_list.json"
+    _write_json(list_path, {"url": "", "entries": entries})
+    host_path = "/var/lib/amnezia/vpn/ping_list.json"
+    proc = run_host("python3", ["/usr/local/sbin/vless-tool.py", "ping", host_path,
+                                "--json", "--timeout", str(timeout)], timeout=120)
+    if proc.returncode != 0:
+        raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+                           or "vless-tool ping не удался")
+    data = json.loads(proc.stdout or "{}")
+    results = data.get("results") or {}
+    at = int(data.get("at") or now)
+    updated = 0
+    for key, sid in by_index.items():
+        item = results.get(key) or results.get(key.lstrip("0")) or {}
+        rec = servers.get(sid)
+        if rec is None:
+            continue
+        rec["ping"] = int(item["ms"]) if item.get("ok") is True and isinstance(item.get("ms"), (int, float)) else None
+        rec["ping_at"] = at
+        updated += 1
+    _save(servers, sources)
+    return {"pinged": updated, "at": at}
+
+
+def set_active_speed(result: dict, now: float | None = None) -> dict | None:
+    """Сохранить скорость замера (xray.bench) на активном сервере реестра."""
+    now = _now(now)
+    with _LOCK:
+        servers, sources = _load()
+        active = next((r for r in servers.values() if r.get("state") == "active"), None)
+        if active is None:
+            return None
+        mbit = result.get("mbit")
+        if isinstance(mbit, (int, float)):
+            active["speed"] = float(mbit)
+            active["speed_at"] = int(result.get("at") or now)
+            _save(servers, sources)
+        return active
 
 
 def start_auto_refresh(run_host) -> None:
