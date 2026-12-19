@@ -289,3 +289,6 @@ def test_upgrades_log_human_datetime_and_refresh_on_open():
     assert "function refreshUpgradesLog(" in script
     assert "setInterval(refreshUpgradesLog" in script
     assert "await refreshUpgradesLog()" in script
+    # статус «готово: ЧЧ:ММ:СС» убран; время завершения видно в логе
+    assert 'готово: " +' not in script
+    assert 'upgradesStatusText("")' in script

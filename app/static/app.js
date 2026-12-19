@@ -5277,9 +5277,9 @@
     }
     if (state.error) {
       upgradesStatusText("ошибка: " + state.error);
-    } else if (state.finished_at) {
-      upgradesStatusText("готово: " +
-        new Date(state.finished_at).toLocaleTimeString("ru-RU"));
+    } else {
+      // Без строки «готово: ЧЧ:ММ:СС» — время завершения уже есть в логе.
+      upgradesStatusText("");
     }
     if (state.finished_at && state.finished_at !== upgradesFinishedSeen) {
       // zapret2/AWG/VLESS обновляются без перезапуска панели — версии
