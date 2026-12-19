@@ -3826,7 +3826,7 @@
     const lists = core.lists || {};
     const meta = document.createElement("div");
     meta.className = "vpn-core-meta";
-    meta.textContent = "списки: " + (lists.learned || 0) + " дом. · " +
+    meta.textContent = "списки: " + (lists.learned || 0) + " domains · " +
       (lists.learned_ips || 0) + " IP · " + (lists.hopeless || 0) +
       " безнад. · удержание: " + (core.hold ? "да" : "нет");
     wrap.append(meta);
@@ -4196,7 +4196,7 @@
     box.textContent = "VPN-ядро: таймер " + (timer.state_label || "неизвестно") +
       " · политика: " + (core.fail_policy || "closed") +
       " · удержание: " + (core.hold ? "да" : "нет") +
-      " · списки: " + (lists.learned || 0) + " дом. · " + (lists.learned_ips || 0) +
+      " · списки: " + (lists.learned || 0) + " domains · " + (lists.learned_ips || 0) +
       " IP · " + (lists.hopeless || 0) + " безнад.";
     if (listsBox) {
       listsBox.textContent = "Авто-цели ведёт VPN-ядро (learned, TTL 6 ч/1 ч, hopeless 24 ч, лимит 40). " +
@@ -4327,7 +4327,7 @@
     const hopeless = $("vpn-hopeless-list");
     if ($("split-tspu-count")) {
       $("split-tspu-count").textContent =
-        "(" + (counts.learned || 0) + " дом. · " + (counts.learned_ips || 0) + " IP)";
+        "(" + (counts.learned || 0) + " domains · " + (counts.learned_ips || 0) + " IP)";
     }
     if ($("vpn-hopeless-count")) {
       $("vpn-hopeless-count").textContent = "(" + (counts.hopeless || 0) + ")";
@@ -4362,7 +4362,7 @@
     if ($("vpn-manual-ips")) $("vpn-manual-ips").value = (data.manual_ips || []).join("\n");
     if ($("vpn-manual-status")) {
       $("vpn-manual-status").textContent =
-        "ручные: " + (counts.manual_domains || 0) + " дом. · " + (counts.manual_ips || 0) + " IP";
+        "ручные: " + (counts.manual_domains || 0) + " domains · " + (counts.manual_ips || 0) + " IP";
     }
   }
 
