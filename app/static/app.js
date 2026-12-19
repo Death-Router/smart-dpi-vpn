@@ -3984,46 +3984,6 @@
     $("split-tunnel").textContent = t.endpoint || "—";
     setText("split-active-country", t.active_name || t.active || "—");
 
-    const tspu = data.tspu || { routed: [], hopeless_auto: [] };
-    splitVpnHosts = (tspu.routed || []).length;
-    updateVpnHostsCell();
-    const list = $("split-tspu-list");
-    list.replaceChildren();
-    const oldCount = $("tspu-routed-count");
-    if (oldCount) {
-      oldCount.textContent = "(" + (tspu.routed || []).length + " в dst_vpn" +
-        ((tspu.hopeless_auto || []).length ? ", " + tspu.hopeless_auto.length + " авто-безнад." : "") + ")";
-    }
-    for (const item of tspu.routed) {
-      const row = document.createElement("div");
-      row.className = "split-item";
-      const badge = document.createElement("span");
-      badge.className = "badge active";
-      badge.textContent = "VPN";
-      const name = document.createElement("span");
-      name.className = "mono";
-      name.textContent = item.name + (item.bare ? " (pure IP)" : "");
-      row.append(badge, name);
-      list.append(row);
-    }
-    for (const item of tspu.hopeless_auto || []) {
-      const row = document.createElement("div");
-      row.className = "split-item";
-      const badge = document.createElement("span");
-      badge.className = "badge inactive";
-      badge.textContent = "down";
-      const name = document.createElement("span");
-      name.className = "mono";
-      name.textContent = item;
-      row.append(badge, name);
-      list.append(row);
-    }
-    if (!(tspu.routed || []).length && !(tspu.hopeless_auto || []).length) {
-      const empty = document.createElement("div");
-      empty.className = "log-empty";
-      empty.textContent = "старый детектор ничего не маршрутизирует через dst_vpn";
-      list.append(empty);
-    }
   }
 
   // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
@@ -4149,7 +4109,7 @@
   }
 
   function loadCommonView(name) {
-    if (name === "tspu") { loadVpnLists(); loadSplit(); }
+    if (name === "tspu") loadVpnLists();
     if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }
     if (name === "log") loadSplitLog();
   }

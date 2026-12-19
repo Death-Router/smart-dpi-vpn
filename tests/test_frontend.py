@@ -299,9 +299,8 @@ def test_vpn_targets_and_hopeless_tabs_use_core_lists():
     script = APP_JS.read_text(encoding="utf-8")
     # Вкладка «ТСПУ» переименована в «VPN-цели»; старый детектор — отдельной секцией
     assert 'id="btn-sv-tspu">VPN-цели</button>' in html
-    assert "Старый TSPU-детектор" in html
     for element in (
-        'id="vpn-targets-list"', 'id="tspu-routed-count"',
+        'id="vpn-targets-list"',
         'id="vpn-hopeless-list"', 'id="vpn-hopeless-count"',
         'id="vpn-manual-domains"', 'id="vpn-manual-ips"',
         'id="btn-vpn-manual-save"', 'id="btn-vpn-hopeless-clear"',
@@ -314,5 +313,5 @@ def test_vpn_targets_and_hopeless_tabs_use_core_lists():
                  "/api/vpn/lists/clear", "/api/vpn/lists/manual"):
         assert path in script, path
     assert "renderSplit(data)" in script
-    assert 'if (name === "tspu") { loadVpnLists(); loadSplit(); }' in script
+    assert 'if (name === "tspu") loadVpnLists();' in script
     assert 'if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }' in script

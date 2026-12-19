@@ -228,3 +228,48 @@ def test_manual_hopeless_merged_into_output(tmp_path):
     core.run(now=NOW, tunnel_healthy=True)
     hop = (t / "vpn" / "hopeless.txt").read_text(encoding="utf-8").splitlines()
     assert hop == ["auto-dead.example", "manual-dead.example"]
+
+
+def test_l4_udp_domain_learn_then_return(tmp_path):
+    core, t = make_core(tmp_path, l4_cycle_sec=0, l4_fail_n=2, l4_ok_n=3)
+    core.l4_sample_ips = lambda: ["203.0.113.77"]  # type: ignore[method-assign]
+    core.l4_dns_map = lambda: {"203.0.113.77": "quic.example"}  # type: ignore[method-assign]
+    core.l4_resolve = lambda d: ["203.0.113.78"]  # type: ignore[method-assign]
+    seq = iter([(False, True), (True, False), (True, False), (True, False)])
+    core.l4_probe = lambda d: next(seq)  # type: ignore[method-assign]
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "quic.example" not in core.state["learned"]  # 1 цикл < 2
+    core.run(now=NOW + 10, tunnel_healthy=False)  # 2-й цикл → проба → learn
+    assert core.state["learned"]["quic.example"]["source"] == "l4"
+    assert "203.0.113.78" in core.state["learned_ips"]
+    assert read_domains(t) == ["quic.example"]
+    core.run(now=NOW + 20, tunnel_healthy=False)  # direct ok 1/3
+    assert "quic.example" in core.state["learned"]
+    core.run(now=NOW + 30, tunnel_healthy=False)  # direct ok 2/3
+    core.run(now=NOW + 40, tunnel_healthy=False)  # direct ok 3/3 → возврат
+    assert "quic.example" not in core.state["learned"]
+    assert "203.0.113.78" not in core.state["learned_ips"]
+    assert read_domains(t) == []
+
+
+def test_l4_pure_ip_after_five_cycles_and_nft(tmp_path):
+    core, t = make_core(tmp_path, l4_cycle_sec=0, l4_bare_fail_n=5)
+    core.l4_sample_ips = lambda: ["203.0.113.90"]  # type: ignore[method-assign]
+    core.l4_dns_map = lambda: {}  # type: ignore[method-assign]
+    for i in range(4):
+        core.run(now=NOW + i * 10, tunnel_healthy=False)
+        assert "203.0.113.90" not in core.state["learned_ips"]
+    core.run(now=NOW + 40, tunnel_healthy=False)
+    assert core.state["learned_ips"]["203.0.113.90"]["source"] == "l4"
+    assert "vpn_learned_ip { 203.0.113.90 }" in nft_log(core)
+
+
+def test_l4_both_fail_marks_hopeless(tmp_path):
+    core, t = make_core(tmp_path, l4_cycle_sec=0, l4_fail_n=2)
+    core.l4_sample_ips = lambda: ["203.0.113.91"]  # type: ignore[method-assign]
+    core.l4_dns_map = lambda: {"203.0.113.91": "deadquic.example"}  # type: ignore[method-assign]
+    core.l4_probe = lambda d: (False, False)  # type: ignore[method-assign]
+    core.run(now=NOW, tunnel_healthy=False)
+    core.run(now=NOW + 10, tunnel_healthy=False)
+    assert "deadquic.example" in core.state["hopeless"]
+    assert "deadquic.example" not in core.state["learned"]

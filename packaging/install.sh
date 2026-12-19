@@ -117,7 +117,6 @@ EOF
     install -m 0755 "$F/awg-hook.sh"       /usr/local/sbin/awg-hook.sh
     install -m 0755 "$F/awg-prestart.sh"   /usr/local/sbin/awg-prestart.sh
     install -m 0755 "$F/awg-split-reload.sh" /usr/local/sbin/awg-split-reload.sh
-    install -m 0755 "$F/vpn-smart.sh" /usr/local/sbin/vpn-smart.sh
     install -m 0755 "$DIR/scripts/premium-switch.sh" /usr/local/sbin/premium-switch.sh
     install -m 0755 "$DIR/scripts/premium-failover.sh" /usr/local/sbin/premium-failover.sh
     install -m 0755 "$DIR/../tools/premium-fetch/premium_fetch.py" /usr/local/sbin/premium_fetch.py
@@ -146,7 +145,6 @@ EOF
         install -m 0644 "$F/vpn-settings.json" /var/lib/amnezia/vpn/settings.json
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
-                  "$F/vpn-smart.service" "$F/vpn-smart.timer" \
                   "$F/vless-client.service" "$F/retry-relay.service" \
                   "$F/retry-relay-watchdog.service" "$F/retry-relay-watchdog.timer" \
                   "$F/vpn-core.service" "$F/vpn-core.timer" \
@@ -270,8 +268,11 @@ EOF
     # без enabled nftables awg_split не загрузится после ребута
     systemctl enable nftables >/dev/null 2>&1 || \
         warn "nftables.service не включён — таблица awg_split не загрузится после ребута"
-    systemctl enable vpn-smart.timer >/dev/null 2>&1
-    systemctl start  vpn-smart.timer
+    # старый TSPU-детектор (vpn-smart) выведен из эксплуатации: L4 перенесён в vpn-core
+    systemctl stop vpn-smart.timer vpn-smart.service 2>/dev/null || true
+    systemctl disable vpn-smart.timer vpn-smart.service 2>/dev/null || true
+    rm -f /etc/systemd/system/vpn-smart.timer /etc/systemd/system/vpn-smart.service
+    rm -f /usr/local/sbin/vpn-smart.sh; rm -rf /run/amnezia-smart
     # сторож перехвата retry-relay: включён всегда, но инертен без
     # /var/lib/amnezia/retry-relay/intercept.enabled (см. retry-relay-nft.sh)
     systemctl enable retry-relay-watchdog.timer >/dev/null 2>&1 || true
@@ -438,7 +439,6 @@ do_stop() {
 do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
-    systemctl start vpn-smart.timer 2>/dev/null || true
     if [ "$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)" = vless ]; then
         systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
     else
@@ -471,13 +471,13 @@ do_check() {
     transport=$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)
     ck "split.env"               '[ -r /etc/amnezia/split.env ]'
     ck "fwmark-правило"           'ip rule show | grep -q "fwmark 0x100"'
-    ck "nft set dst_vpn"          'nft list set inet awg_split dst_vpn'
+    ck "nft set vpn_learned_ip"   'nft list set inet awg_split vpn_learned_ip'
     ck "nft set tg_always"        'nft list set inet awg_split tg_always | grep -q 149.154'
     ck "DoT у resolved"           'resolvectl status | grep -q +DNSOverTLS'
     ck "DNS через dnsmasq (127.0.0.1)" 'dig +short +time=3 @127.0.0.1 google.com | grep -qE "^[0-9]"'
     ck "nftables enabled"         'systemctl is-enabled --quiet nftables'
     ck "zapret2 enabled"          '! systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service" || systemctl is-enabled --quiet zapret2'
-    ck "timer smart-vpn"          'systemctl is-active --quiet vpn-smart.timer'
+    ck "timer vpn-core"           'systemctl is-active --quiet vpn-core.timer'
     ck "premium: 2 слота"         '[ ! -s /etc/amnezia/premium/activation.key ] || grep -q "^SLOT_B=" /var/lib/amnezia/premium/router-slots'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     if [ "$transport" = vless ]; then

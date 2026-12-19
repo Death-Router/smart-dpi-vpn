@@ -76,12 +76,30 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 - UI панели под новые настройки/списки — после решения по компоновке (пользователь думает);
   API настроек уже есть: `GET/PUT /api/vpn/settings` (`fail_policy`, `dns_mode`).
 - Пороги TTL/лимита — константы (env `VPN_CORE_*` для отладки), не в settings.
-- `vpn-smart.sh` по-прежнему ведёт свой `dst_vpn` (TSPU-кандидаты, pure IP)
-  и health/failover; ядро ведёт отдельные `vpn_learned_ip`/`domains.txt`.
-  Детектор `vpn-smart` пробует direct через WAN, т.е. через zapret-путь;
-  L7-события relay (`direct_fail`/`tunnel_ok`) теперь питают ядро.
+- L7-события relay (`direct_fail`/`tunnel_ok`) питают ядро; L4/QUIC-детектор перенесён в ядро (см. ниже).
 - Amnezia Premium UI ещё не вычищен (API за freeze); панель — после решения
   по интерфейсу.
+
+## L4-детектор перенесён в ядро; старый vpn-smart выведен
+
+`vpn-smart.sh/.service/.timer` и nft-сет `dst_vpn` удалены. Всё, что оставалось
+у старого детектора, теперь делает `vpn-core` (тот же цикл 30 с):
+
+- **UDP/QUIC 443**: `conntrack -L -p udp` (`UNREPLIED`) → кандидаты по IP;
+  домен — из журнала dnsmasq; после 2 циклов — проба direct (WAN, zapret-путь)
+  и VPN (socks); direct fail + VPN ok → домен в `learned` (source `l4`) + A-IP
+  в `learned_ips` → nft `vpn_learned_ip` (mark 0x100 → TUN); оба fail → hopeless;
+- **pure IP** (без домена): после 5 циклов → `learned_ips` (TTL 1 ч);
+- **возврат/безнадёжные L4-доменов**: пробы direct/VPN раз в 30 с; 3 direct ok →
+  снять домен и его IP; 3 VPN-fail → hopeless (24 ч);
+- **health/failover**: VLESS — watchdog XRAY панели (`health.json`); при
+  необходимости AWG-адаптер добавится в ядро;
+- **GW-канарейка**: заменена индикатором WAN в панели + fail-closed удержанием
+  (`vpn_hold`); отдельного ping-цикла нет.
+
+Пороги — env `VPN_CORE_L4_*` (цикл 30 с, 2/5/3, hopeless ×3). Старые списки
+`dst_vpn`/`/run/amnezia-smart` больше не используются; вкладка «VPN-цели»
+показывает только списки ядра.
 
 ## Блок C: fail_policy и dns_mode
 

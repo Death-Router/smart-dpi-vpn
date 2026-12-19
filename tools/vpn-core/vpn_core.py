@@ -20,6 +20,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -75,6 +76,14 @@ class CoreConfig:
     socks: str = "127.0.0.1:10809"
     health_url: str = "https://www.telegram.org/"
     probe_returns: bool = False  # возврат — по direct_ok от relay; curl-пробы опционально
+    # L4-детектор (перенесён из vpn-smart): UDP/QUIC 443, pure IP, возврат/hopeless
+    l4_enabled: bool = True
+    l4_cycle_sec: int = 30
+    l4_fail_n: int = 2
+    l4_bare_fail_n: int = 5
+    l4_ok_n: int = 3
+    l4_hopeless_n: int = 3
+    l4_probe_timeout: int = 8
     settings_file: str = ""
     manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
     dnsmasq_conf: str = "/etc/dnsmasq.conf"
@@ -116,6 +125,12 @@ class CoreConfig:
             probe_interval=_env_int("VPN_CORE_PROBE_INTERVAL", 30),
             probe_batch=_env_int("VPN_CORE_PROBE_BATCH", 5),
             probe_returns=_env_bool("VPN_CORE_PROBE_RETURNS", False),
+            l4_enabled=_env_bool("VPN_CORE_L4_ENABLED", True),
+            l4_cycle_sec=_env_int("VPN_CORE_L4_CYCLE", 30),
+            l4_fail_n=_env_int("VPN_CORE_L4_FAIL_N", 2),
+            l4_bare_fail_n=_env_int("VPN_CORE_L4_BARE_FAIL_N", 5),
+            l4_ok_n=_env_int("VPN_CORE_L4_OK_N", 3),
+            l4_hopeless_n=_env_int("VPN_CORE_L4_HOPELESS_N", 3),
             socks=e.get("VPN_CORE_SOCKS", "127.0.0.1:10809"),
             health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
             settings_file=e.get("VPN_CORE_SETTINGS", ""),
@@ -184,6 +199,7 @@ class VpnCore:
         defaults = {
             "version": 1, "events_offset": 0, "learned": {}, "learned_ips": {},
             "hopeless": {}, "endpoints_added": [], "last_run": 0,
+            "l4": {"cand": {}, "last_cycle": 0},
         }
         try:
             data = json.loads(Path(self.cfg.state_file).read_text(encoding="utf-8"))
@@ -194,6 +210,10 @@ class VpnCore:
         for key in ("learned", "learned_ips", "hopeless"):
             if not isinstance(defaults.get(key), dict):
                 defaults[key] = {}
+        if not isinstance(defaults.get("l4"), dict):
+            defaults["l4"] = {"cand": {}, "last_cycle": 0}
+        defaults["l4"].setdefault("cand", {})
+        defaults["l4"].setdefault("last_cycle", 0)
         return defaults
 
     def save_state(self) -> None:
@@ -292,6 +312,203 @@ class VpnCore:
                                   stderr=subprocess.DEVNULL).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
+
+    # --- L4-детектор (перенесён из vpn-smart): UDP/QUIC 443 + pure IP --------
+
+    @staticmethod
+    def _is_private_ip(ip: str) -> bool:
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return True
+        return bool(addr.is_private or addr.is_loopback or addr.is_link_local
+                    or addr.is_multicast or addr.is_reserved)
+
+    def l4_sample_ips(self) -> list[str]:
+        """dst IP из conntrack: UDP 443 в состоянии UNREPLIED."""
+        try:
+            out = subprocess.run(["conntrack", "-L", "-p", "udp"], capture_output=True,
+                                 text=True, timeout=10, errors="replace").stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        ips: set[str] = set()
+        for line in out.splitlines():
+            if "UNREPLIED" not in line:
+                continue
+            m_dst = re.search(r"dst=(\d+\.\d+\.\d+\.\d+)", line)
+            m_port = re.search(r"dport=(\d+)", line)
+            if not m_dst or not m_port or int(m_port.group(1)) != 443:
+                continue
+            ip = m_dst.group(1)
+            if not self._is_private_ip(ip):
+                ips.add(ip)
+        return sorted(ips)
+
+    def l4_dns_map(self) -> dict[str, str]:
+        """ip → домен из журнала dnsmasq за 15 минут."""
+        try:
+            out = subprocess.run(
+                ["journalctl", "-u", "dnsmasq", "--since", "-15 min", "--no-pager"],
+                capture_output=True, text=True, timeout=15, errors="replace",
+            ).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        mapping: dict[str, str] = {}
+        for line in out.splitlines():
+            m = re.search(r"(\S+)\s+is\s+(\d+\.\d+\.\d+\.\d+)\s*$", line)
+            if m:
+                mapping[m.group(2)] = m.group(1).strip(".").lower()
+        return mapping
+
+    def l4_resolve(self, domain: str) -> list[str]:
+        try:
+            out = subprocess.run(
+                ["dig", "+short", "+time=3", "+tries=1", "@127.0.0.1", domain, "A"],
+                capture_output=True, text=True, timeout=8, errors="replace",
+            ).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        ips = []
+        for token in out.split():
+            if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", token) and not self._is_private_ip(token):
+                ips.append(token)
+        return sorted(set(ips))
+
+    def l4_probe(self, domain: str) -> tuple[bool, bool]:
+        """(direct_ok, vpn_ok): проба через WAN (zapret-путь) и через socks туннеля."""
+        timeout = max(1, int(self.cfg.l4_probe_timeout))
+
+        def run(cmd: list[str]) -> bool:
+            try:
+                return subprocess.run(cmd, timeout=timeout + 2, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+
+        direct_cmd = ["curl", "-s", "-o", "/dev/null", "-m", str(timeout)]
+        if self.cfg.wan_if:
+            direct_cmd += ["--interface", self.cfg.wan_if]
+        direct_cmd.append(f"https://{domain}/")
+        direct_ok = run(direct_cmd)
+        vpn_ok = False
+        if self.cfg.socks:
+            vpn_ok = run(["curl", "-s", "-o", "/dev/null", "-m", str(timeout),
+                          "--socks5-hostname", self.cfg.socks, f"https://{domain}/"])
+        return direct_ok, vpn_ok
+
+    def _l4_remove_domain(self, domain: str) -> None:
+        entry = self.state["learned"].pop(domain, None)
+        if not entry:
+            return
+        for ip in entry.get("ips") or []:
+            ip_entry = self.state["learned_ips"].get(ip)
+            if isinstance(ip_entry, dict) and ip_entry.get("source") == "l4":
+                self.state["learned_ips"].pop(ip, None)
+
+    def l4_cycle(self, now: int) -> None:
+        """Перенесённый L4-детектор: UDP/QUIC 443 без ответа → кандидаты →
+        пробы direct/VPN → learned (домен + IP) или pure IP; возврат ×3 и
+        hopeless ×3; цикл 30 с (как у vpn-smart)."""
+        if not self.cfg.l4_enabled:
+            return
+        l4 = self.state.get("l4")
+        if not isinstance(l4, dict):
+            l4 = {"cand": {}, "last_cycle": 0}
+            self.state["l4"] = l4
+        if now - int(l4.get("last_cycle") or 0) < self.cfg.l4_cycle_sec:
+            return
+        l4["last_cycle"] = now
+        sample = set(self.l4_sample_ips())
+        endpoints = set(self.collect_endpoints())
+        cand: dict[str, int] = {
+            ip: int(c) for ip, c in (l4.get("cand") or {}).items() if ip in sample
+        }
+        for ip in sample:
+            if ip in endpoints:
+                continue
+            cand[ip] = cand.get(ip, 0) + 1
+        l4["cand"] = cand
+        if not cand:
+            self._l4_return_probes(now, set())
+            return
+        dnsmap = self.l4_dns_map()
+        pending: dict[str, list[str]] = {}
+        for ip, count in list(cand.items()):
+            domain = dnsmap.get(ip)
+            if domain:
+                if is_ignored(domain) or domain in self.state["hopeless"]:
+                    cand.pop(ip, None)
+                    continue
+                if domain in self.state["learned"]:
+                    cand.pop(ip, None)
+                    continue
+                if count < self.cfg.l4_fail_n:
+                    continue
+                pending.setdefault(domain, []).append(ip)
+            else:
+                if count < self.cfg.l4_bare_fail_n:
+                    continue
+                if ip in self.state["learned_ips"]:
+                    cand.pop(ip, None)
+                    continue
+                self.state["learned_ips"][ip] = {"ts": now, "source": "l4"}
+                cand.pop(ip, None)
+                self.notes.append(
+                    f"L4: {ip} — UDP/QUIC 443 без ответа {count} циклов → IP в VPN (TTL {self.cfg.ip_ttl}с)"
+                )
+        added: set[str] = set()
+        for domain, ips in pending.items():
+            direct_ok, vpn_ok = self.l4_probe(domain)
+            if direct_ok:
+                for ip in ips:
+                    cand.pop(ip, None)
+                continue
+            if vpn_ok:
+                resolved = self.l4_resolve(domain) or sorted(ips)
+                self.state["learned"][domain] = {
+                    "ts": now, "oks": 0, "last_probe": now,
+                    "source": "l4", "ips": resolved,
+                }
+                for ip in resolved:
+                    self.state["learned_ips"][ip] = {"ts": now, "source": "l4"}
+                for ip in ips:
+                    cand.pop(ip, None)
+                added.add(domain)
+                self.notes.append(
+                    f"L4: {domain} — UDP/QUIC без ответа напрямую, через VPN доступен → VPN"
+                )
+            else:
+                self.state["hopeless"][domain] = now + self.cfg.hopeless_ttl
+                for ip in ips:
+                    cand.pop(ip, None)
+                self.notes.append(
+                    f"L4: {domain} — недоступен ни напрямую, ни через VPN → безнадёжные"
+                )
+        l4["cand"] = cand
+        self._l4_return_probes(now, added)
+
+    def _l4_return_probes(self, now: int, skip: set[str]) -> None:
+        """Возврат/безнадёжные для L4-доменов: пробы direct+VPN раз в цикл."""
+        for domain in list(self.state["learned"]):
+            if domain in skip:
+                continue
+            entry = self.state["learned"].get(domain)
+            if not isinstance(entry, dict) or entry.get("source") != "l4":
+                continue
+            direct_ok, vpn_ok = self.l4_probe(domain)
+            entry["oks"] = int(entry.get("oks", 0)) + 1 if direct_ok else 0
+            entry["vf"] = 0 if vpn_ok else int(entry.get("vf", 0)) + 1
+            if entry["oks"] >= self.cfg.l4_ok_n:
+                self._l4_remove_domain(domain)
+                self.notes.append(
+                    f"L4: {domain} снова доступен напрямую {self.cfg.l4_ok_n}x — возврат в zapret"
+                )
+            elif entry["vf"] >= self.cfg.l4_hopeless_n:
+                self._l4_remove_domain(domain)
+                self.state["hopeless"][domain] = now + self.cfg.hopeless_ttl
+                self.notes.append(
+                    f"L4: {domain} перестал работать через VPN {self.cfg.l4_hopeless_n}x → безнадёжные"
+                )
 
     def purge_and_probe(self, now: int) -> None:
         learned = self.state["learned"]
@@ -515,6 +732,7 @@ class VpnCore:
         if tunnel_healthy is None:
             tunnel_healthy = self.probe_tunnel() if need_health else False
         self.process_events(events, now, tunnel_healthy)
+        self.l4_cycle(now)
         self.purge_and_probe(now)
         domains = self.write_lists(now)
         settings = self.load_settings()
