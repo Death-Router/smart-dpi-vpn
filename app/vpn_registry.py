@@ -549,3 +549,79 @@ def payload(now: float | None = None, run_prune: bool = False) -> dict:
         "missing_retention_days": MISSING_RETENTION_DAYS,
         "checked_at": now,
     }
+
+
+# --- синхронизация с существующими XRAY-файлами (старая вкладка/swith) --------
+
+def sync_active_from_xray(now: float | None = None) -> dict:
+    """Отметить active в реестре по файлам active/active-meta.json (после switch)."""
+    now = _now(now)
+    migrated = migrate_from_xray(now)
+    servers, sources = _load()
+    try:
+        active = (_vless_dir() / "active").read_text(encoding="utf-8").strip()
+    except OSError:
+        active = ""
+    meta = _read_json(_vless_dir() / "active-meta.json", {})
+    target = None
+    if active == "link":
+        link = ""
+        try:
+            link = (_vless_dir() / "link.url").read_text(encoding="utf-8").strip()
+        except OSError:
+            link = ""
+        sid = _source_id("manual_link", link) if link else None
+        if sid:
+            target = next((r["id"] for r in servers.values() if sid in (r.get("refs") or {})), None)
+    elif active.startswith("sub/"):
+        name = active.split("/", 1)[1]
+        for rec in servers.values():
+            refs = rec.get("refs") or {}
+            if any((ref or {}).get("name") == name for ref in refs.values()):
+                target = rec["id"]
+                break
+        if target is None and meta:
+            hp = (str(meta.get("server") or ""), meta.get("port"))
+            for rec in servers.values():
+                if rec.get("host") == hp[0] and rec.get("port") == hp[1]:
+                    target = rec["id"]
+                    break
+    if target:
+        mark_active(target)
+    return {"active": target, "migrated": bool(migrated.get("migrated")), "now": now}
+
+
+def sync_current_subscription(now: float | None = None) -> dict:
+    """После сохранения/обновления подписки старой вкладкой: добавить источник и слить."""
+    now = _now(now)
+    migrate_from_xray(now)
+    vdir = _vless_dir()
+    sub = _read_json(vdir / "subscription.json", {})
+    entries = sub.get("entries") if isinstance(sub.get("entries"), list) else []
+    try:
+        url = (vdir / "subscription.url").read_text(encoding="utf-8").strip()
+    except OSError:
+        url = ""
+    if not url:
+        return {"ok": False, "error": "subscription.url не найден"}
+    sid = add_subscription(url, "XRAY подписка")
+    stats = merge_subscription(sid, entries, now)
+    act = sync_active_from_xray(now)
+    return {"ok": True, "source_id": sid, "stats": stats, "active": act.get("active")}
+
+
+def sync_current_link(link: str, name: str = "", now: float | None = None) -> dict:
+    """После импорта ручной ссылки старой вкладкой: добавить в реестр и отметить active."""
+    now = _now(now)
+    migrate_from_xray(now)
+    try:
+        sid = add_manual_link(link, name)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    meta = _read_json(_vless_dir() / "link-meta.json", {})
+    hp = _vless_host_port(link)
+    target = server_id("vless", hp[0], hp[1]) if hp else None
+    if target:
+        mark_active(target)
+    return {"ok": True, "source_id": sid, "active": target,
+            "label": str(meta.get("name") or name or "")}

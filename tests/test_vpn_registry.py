@@ -191,3 +191,32 @@ def test_add_subscription_validates_url(tmp_path, monkeypatch):
         vr.add_manual_link("http://not-vless")
     sid = vr.add_subscription("https://sub.example/abc")
     assert sid.startswith("sub-")
+
+
+def test_sync_current_subscription_keeps_old_source(tmp_path, monkeypatch):
+    vdir, entries = make_env(tmp_path, monkeypatch)
+    vr.sync_current_subscription(now=NOW)
+    # новая подписка в старом XRAY-хранилище (URL сменился)
+    new_entries = [{"index": 0, "name": "NEW#1", "supported": True, "server": "203.0.113.80", "port": 443}]
+    (vdir / "subscription.json").write_text(json.dumps({"url": "https://sub2.example/y", "entries": new_entries}), encoding="utf-8")
+    (vdir / "subscription.url").write_text("https://sub2.example/y\n", encoding="utf-8")
+    vr.sync_current_subscription(now=NOW + 10)
+    data = vr.payload(now=NOW + 10)
+    ids = {x["id"]: x for x in data["servers"]}
+    assert "vless:203.0.113.10:443" in ids and "vless:203.0.113.80:443" in ids
+    assert len([s for s in data["sources"] if s["kind"] == "subscription"]) == 2
+    # старый сервер не missing — его источник ещё существует
+    assert ids["vless:203.0.113.10:443"]["state"] in ("active", "reserve")
+
+
+def test_sync_current_link_marks_active(tmp_path, monkeypatch):
+    vdir, entries = make_env(tmp_path, monkeypatch)
+    (vdir / "active").write_text("link\n", encoding="utf-8")
+    vr.sync_current_subscription(now=NOW)
+    link = "vless://u@203.0.113.90:443?security=reality#L"
+    (vdir / "link.url").write_text(link + "\n", encoding="utf-8")
+    (vdir / "link-meta.json").write_text(json.dumps({"name": "L", "server": "203.0.113.90", "port": 443}), encoding="utf-8")
+    res = vr.sync_current_link(link, "L", now=NOW + 5)
+    assert res["ok"] is True
+    servers = {x["id"]: x for x in vr.payload(now=NOW + 5)["servers"]}
+    assert servers["vless:203.0.113.90:443"]["state"] == "active"

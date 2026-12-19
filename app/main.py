@@ -995,20 +995,32 @@ def xray_status(probe: bool = False) -> dict:
     return xray.status(probe=probe)
 
 
+def _registry_sync(label: str, fn) -> None:
+    """Синхронизация реестра серверов после действий старой XRAY-вкладки."""
+    try:
+        fn()
+    except Exception as exc:  # noqa: BLE001 - реестр не должен ломать XRAY API
+        logger.warning("VPN registry sync (%s): %s", label, exc)
+
+
 @app.post("/api/xray/subscription")
 def xray_subscription(payload: XraySubPayload) -> dict:
     try:
-        return xray.save_subscription(payload.url)
+        result = xray.save_subscription(payload.url)
     except XrayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _registry_sync("subscription", vpn_registry_store.sync_current_subscription)
+    return result
 
 
 @app.post("/api/xray/refresh")
 def xray_refresh() -> dict:
     try:
-        return xray.refresh()
+        result = xray.refresh()
     except XrayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _registry_sync("refresh", vpn_registry_store.sync_current_subscription)
+    return result
 
 
 @app.post("/api/xray/switch")
@@ -1024,15 +1036,18 @@ def xray_switch(payload: XraySwitchPayload) -> dict:
         logger.warning("XRAY: скорость после переключения не замерена: %s", exc)
     except Exception:  # noqa: BLE001 - замер не должен ломать переключение
         logger.exception("XRAY: замер скорости после переключения не удался")
+    _registry_sync("switch", vpn_registry_store.sync_active_from_xray)
     return result
 
 
 @app.post("/api/xray/import")
 def xray_import(payload: VlessLinkPayload) -> dict:
     try:
-        return xray.import_link(payload.link)
+        result = xray.import_link(payload.link)
     except XrayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _registry_sync("import", lambda: vpn_registry_store.sync_current_link(payload.link))
+    return result
 
 
 @app.post("/api/xray/off")
@@ -1055,9 +1070,11 @@ def xray_speed() -> dict:
 @app.post("/api/xray/geo")
 def xray_geo() -> dict:
     try:
-        return xray.detect_countries()
+        result = xray.detect_countries()
     except XrayError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _registry_sync("geo", vpn_registry_store.sync_current_subscription)
+    return result
 
 
 @app.get("/api/xray/versions")
