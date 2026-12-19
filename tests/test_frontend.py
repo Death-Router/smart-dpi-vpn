@@ -335,3 +335,26 @@ def test_vpn_servers_registry_ui():
                  "/api/vpn/servers/ping", "/api/vpn/servers/speed", "/api/vpn/servers/geo"):
         assert path in script, path
     assert 'else if (sourcePane === "servers")' in script
+
+
+def test_legacy_xray_ui_removed_and_shared_listeners_intact():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    # старой XRAY-панели больше нет
+    for legacy in ('id="level-xray"', 'data-vpn-level="xray"', 'id="btn-xray-save"',
+                   'id="xray-failover"', 'id="xray-servers"', 'id="xray-sub-url"'):
+        assert legacy not in html, legacy
+    for legacy in ("loadXray(", "updateXrayTimer", "fitXrayView", "xrayData",
+                   "renderXray(", "saveXraySub", "btn-xray-save", "xray-failover"):
+        assert legacy not in script, legacy
+    # общие слушатели подвкладок и VPN-серверов на месте
+    for listener in ('$("btn-vpn-settings-save").addEventListener',
+                     '$("btn-vpn-servers-refresh").addEventListener',
+                     '$("btn-vpn-ping").addEventListener',
+                     '$("vpn-failover").addEventListener',
+                     'document.querySelectorAll("[data-vpn-level]").forEach',
+                     'document.querySelectorAll("[data-amnezia-view]").forEach',
+                     'origShowTab(name)'):
+        assert listener in script, listener
+    # версии движков (нужны шапке/обновлениям) остались
+    assert "async function loadXrayVersions(" in script

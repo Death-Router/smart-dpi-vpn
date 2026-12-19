@@ -3987,7 +3987,7 @@
   }
 
   // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
-  let sourcePane = "settings";  // settings | servers | amnezia | xray
+  let sourcePane = "settings";  // settings | servers | amnezia
   let amneziaView = "servers";  // servers | premium
   let commonView = null;        // null | tspu | hopeless | log
 
@@ -4092,13 +4092,8 @@
     fitHopeless();
   }
 
-  function fitXrayView() {
-    fitScrollView("xray-view");
-  }
-
   function fitCurrent() {
     if (commonView) fitCommonView();
-    else if (sourcePane === "xray") fitXrayView();
     else if (sourcePane === "settings") fitScrollView("settings-view");
     else if (sourcePane === "servers") fitScrollView("servers-view");
     else fitSplitView();
@@ -4127,12 +4122,10 @@
       btn.classList.toggle("active", btn.dataset.amneziaView === amneziaView);
     });
     const amnezia = $("level-amnezia");
-    const xray = $("level-xray");
     const common = $("level-common");
     const settings = $("level-settings");
     const servers = $("level-servers");
     if (amnezia) amnezia.hidden = isCommon || sourcePane !== "amnezia";
-    if (xray) xray.hidden = isCommon || sourcePane !== "xray";
     if (common) common.hidden = !isCommon;
     if (settings) settings.hidden = isCommon || sourcePane !== "settings";
     if (servers) servers.hidden = isCommon || sourcePane !== "servers";
@@ -4145,9 +4138,6 @@
     } else if (sourcePane === "servers") {
       loadVpnRegistry();
       fitScrollView("servers-view");
-    } else if (sourcePane === "xray") {
-      loadXray();
-      fitXrayView();
     } else if (sourcePane === "settings") {
       loadVpnSettings();
       fitScrollView("settings-view");
@@ -4159,11 +4149,10 @@
       fitSplitView();
     }
     updateSplitLogTimer();
-    updateXrayTimer();
   }
 
   function selectSource(name) {
-    sourcePane = name === "xray" ? "xray" : (name === "settings" ? "settings" : (name === "servers" ? "servers" : "amnezia"));
+    sourcePane = name === "settings" ? "settings" : (name === "servers" ? "servers" : "amnezia");
     commonView = null;
     showPane();
   }
@@ -4833,7 +4822,6 @@
   });
   function refreshSplitPane() {
     if (commonView) selectCommonView(commonView);
-    else if (sourcePane === "xray") loadXray(true);
     else if (sourcePane === "servers") loadVpnRegistry();
     else if (sourcePane === "settings") loadVpnSettings();
     else selectAmneziaView(amneziaView);
@@ -4942,353 +4930,7 @@
     }
   }
 
-  // --- XRAY подписка (отдельный список серверов, не Amnezia) --------------
-  let xrayData = null;
-  let xrayBusy = false;
-
-  function xrayInfo(text) {
-    const el = $("xray-info");
-    if (el) el.textContent = text || "—";
-  }
-
-  function renderXray() {
-    const box = $("xray-servers");
-    if (!box) return;
-    box.replaceChildren();
-    const servers = ((xrayData && xrayData.servers) || []).filter((item) => item.supported);
-    if (!servers.length) {
-      const empty = document.createElement("div");
-      empty.className = "log-empty";
-      empty.textContent = xrayData && xrayData.configured
-        ? "в подписке нет поддерживаемых серверов"
-        : "сохраните URL подписки, чтобы увидеть серверы";
-      box.append(empty);
-      return;
-    }
-    const activeName = xrayData && xrayData.active_name;
-    const pings = (xrayData && xrayData.pings) || {};
-    for (const server of servers) {
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "server-tile" + (server.name === activeName ? " active" : "");
-      const dot = document.createElement("span");
-      dot.className = "server-dot";
-      const name = document.createElement("span");
-      name.className = "server-name";
-      const geoTxt = server.country_name
-        ? ((server.flag ? server.flag + " " : "") + server.country_name).trim()
-        : "";
-      name.textContent = geoTxt || server.name || ("#" + server.index);
-      const code = document.createElement("span");
-      code.className = "server-code mono";
-      const remark = geoTxt && server.name && server.name !== geoTxt
-        ? (server.name + " · ")
-        : "";
-      if (server.link) {
-        // сервер из ручной vless:// ссылки: показываем «вручную» и endpoint
-        code.textContent = "вручную · " + (server.server || "") +
-          (server.port ? ":" + server.port : "") + " · " + (server.transport || "");
-      } else {
-        code.textContent = remark + (server.transport || "");
-      }
-      row.title = (server.name || "") + " — " + (server.server || "") + ":" +
-        (server.port || "");
-      const ping = pings[String(server.index)] || pings[server.index];
-      const speed = typeof server.speed_mbit === "number" ? server.speed_mbit : null;
-      const pingEl = document.createElement("span");
-      pingEl.className = "server-ping";
-      if (ping && ping.ok) {
-        pingEl.textContent = ping.ms + " мс";
-        pingEl.classList.add("ok");
-      } else if (ping) {
-        pingEl.textContent = "нет";
-        pingEl.classList.add("bad");
-      } else {
-        pingEl.textContent = "—";
-      }
-      if (speed !== null) {
-        pingEl.textContent += " · " + speed + " Мбит/с";
-        if (xrayData && typeof xrayData.min_speed_mbit === "number" &&
-            speed < xrayData.min_speed_mbit) {
-          pingEl.classList.remove("ok");
-          pingEl.classList.add("bad");
-        }
-      }
-      row.append(dot, name, code, pingEl);
-      row.addEventListener("click", () => xraySwitch(server));
-      box.append(row);
-    }
-  }
-
-  function renderXrayHealth(health) {
-    const toggle = $("xray-failover");
-    if (toggle) toggle.checked = Boolean(health.enabled);
-    const el = $("xray-health");
-    if (!el) return;
-    if (!health.enabled) {
-      el.textContent = "автопереключение выключено";
-      return;
-    }
-    const bits = ["watchdog: раз в " + (health.interval || 60) + " с"];
-    if (health.fails) {
-      bits.push("сбоев подряд: " + health.fails + "/" + (health.after || 2));
-    }
-    const last = health.last_failover;
-    if (last && last.at) {
-      const when = new Date(last.at * 1000).toLocaleTimeString("ru-RU");
-      bits.push("авто: " + (last.from || "?") + " → " + (last.to || "?") +
-        " в " + when);
-    }
-    if (health.last_error) bits.push("ошибка: " + health.last_error);
-    el.textContent = bits.join(" · ");
-  }
-
-  async function loadXray(probe) {
-    try {
-      xrayData = await api("/api/xray/status" + (probe ? "?probe=1" : ""));
-      renderXray();
-      const refreshBtn = $("btn-xray-refresh");
-      if (refreshBtn) refreshBtn.disabled = !xrayData.configured;
-      const geoBtn = $("btn-xray-geo");
-      if (geoBtn) geoBtn.disabled = !xrayData.configured || xrayBusy;
-      const speedBtn = $("btn-xray-speed");
-      if (speedBtn) {
-        speedBtn.disabled = !xrayData.active_name || xrayData.transport !== "vless" ||
-          xrayBusy;
-      }
-      const activeEl = $("xray-active");
-      if (activeEl) {
-        const activeName = xrayData.active_name;
-        let label = activeName || "—";
-        if (activeName) {
-          const activeServer = (xrayData.servers || []).find(
-            (item) => item.name === activeName
-          );
-          if (activeServer && activeServer.country_name) {
-            const geo = ((activeServer.flag || "") + " " +
-              activeServer.country_name).trim();
-            label = geo + " (" + activeName + ")";
-          }
-          if (activeServer && typeof activeServer.speed_mbit === "number") {
-            label += " · " + activeServer.speed_mbit + " Мбит/с";
-          }
-        }
-        activeEl.textContent = "активный сервер: " + label;
-      }
-      const probeEl = $("xray-probe");
-      const result = xrayData.probe;
-      if (probeEl) {
-        const traffic = result
-          ? (result.ok ? "трафик ok" : "трафика нет (" + (result.code || "?") + ")")
-          : "";
-        const pingAt = xrayData.pings_at
-          ? new Date(xrayData.pings_at * 1000).toLocaleTimeString("ru-RU")
-          : "—";
-        probeEl.textContent = (traffic ? traffic + " · " : "") + "пинги: " + pingAt;
-      }
-      renderXrayHealth(xrayData.health || {});
-      xrayInfo(xrayData.configured
-        ? "серверов: " + ((xrayData.servers || []).filter((item) => item.supported).length)
-        : "URL подписки не сохранён");
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-    }
-  }
-
-  let xrayTimer = null;
-
-  function updateXrayTimer() {
-    const enabled = activeTab() === "split" && !commonView && sourcePane === "xray";
-    if (xrayTimer) {
-      clearInterval(xrayTimer);
-      xrayTimer = null;
-    }
-    if (enabled) xrayTimer = setInterval(() => loadXray(false), 30000);
-  }
-
-  async function xraySwitch(server) {
-    if (xrayBusy) return;
-    xrayBusy = true;
-    xrayInfo("переключаю: " + (server.name || ("#" + server.index)) + "…");
-    try {
-      const data = await api("/api/xray/switch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ index: server.index }),
-      });
-      showToast("XRAY: " + data.message, "ok");
-      log("XRAY: " + data.message, "ok");
-      await loadXray(true);
-      await loadSplit();
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-      await loadXray(false);
-    } finally {
-      xrayBusy = false;
-    }
-  }
-
-  async function saveXraySub() {
-    const input = $("xray-sub-url");
-    const url = (input && input.value ? input.value : "").trim();
-    if (!url) {
-      xrayInfo("вставьте URL подписки");
-      return;
-    }
-    if (xrayBusy) return;
-    xrayBusy = true;
-    xrayInfo("читаю подписку…");
-    try {
-      await api("/api/xray/subscription", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
-      });
-      if (input) input.value = "";
-      showToast("XRAY: подписка сохранена", "ok");
-      log("XRAY: подписка сохранена", "ok");
-      await loadXray(false);
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-    } finally {
-      xrayBusy = false;
-    }
-  }
-
-  async function refreshXrayList() {
-    if (xrayBusy) return;
-    xrayBusy = true;
-    xrayInfo("обновляю список…");
-    try {
-      await api("/api/xray/refresh", { method: "POST" });
-      await loadXray(false);
-      showToast("XRAY: список обновлён", "ok");
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-    } finally {
-      xrayBusy = false;
-    }
-  }
-
-  async function detectXrayCountries() {
-    if (xrayBusy) return;
-    const confirmed = await confirmDialog(
-      "Определить страны выхода? Панель по очереди переключится на каждый " +
-      "сервер подписки и проверит внешний IP. Это займёт 1–3 минуты, " +
-      "интернет будет коротко прерываться. В конце вернётся прежний сервер.",
-      { okLabel: "Определить" }
-    );
-    if (!confirmed) return;
-    xrayBusy = true;
-    xrayInfo("определяю страны выхода… 1–3 мин, не закрывай страницу");
-    const geoBtn = $("btn-xray-geo");
-    if (geoBtn) geoBtn.disabled = true;
-    try {
-      await api("/api/xray/geo", { method: "POST" });
-      await loadXray(true);
-      showToast("XRAY: страны определены", "ok");
-      log("XRAY: страны выхода определены", "ok");
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-    } finally {
-      xrayBusy = false;
-      if (geoBtn) geoBtn.disabled = false;
-    }
-  }
-
-  async function xraySpeed() {
-    if (xrayBusy) return;
-    if (!xrayData || !xrayData.active_name) {
-      showToast("сначала выберите активный сервер", "err");
-      return;
-    }
-    xrayBusy = true;
-    const speedBtn = $("btn-xray-speed");
-    if (speedBtn) speedBtn.disabled = true;
-    xrayInfo("замеряю скорость активного сервера…");
-    try {
-      const result = await api("/api/xray/speed", { method: "POST" });
-      const mbit = typeof result.mbit === "number" ? result.mbit : null;
-      const text = mbit === null
-        ? "скорость не измерена"
-        : mbit + " Мбит/с";
-      xrayInfo(result.name + ": " + text);
-      showToast("XRAY: " + result.name + " — " + text, result.ok ? "ok" : "err");
-      await loadXray(false);
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-    } finally {
-      xrayBusy = false;
-      if (speedBtn) speedBtn.disabled = false;
-    }
-  }
-
-  async function xrayOff() {
-    if (xrayBusy) return;
-    xrayBusy = true;
-    xrayInfo("возвращаю AmneziaWG…");
-    try {
-      await api("/api/xray/off", { method: "POST" });
-      showToast("XRAY: возврат на AmneziaWG", "ok");
-      log("XRAY: транспорт AmneziaWG", "ok");
-      await loadXray(true);
-      await loadServers();
-      await loadSplit();
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-    } finally {
-      xrayBusy = false;
-    }
-  }
-
-  async function importXrayLink() {
-    const input = $("xray-link");
-    const link = (input && input.value ? input.value : "").trim();
-    if (!link) {
-      xrayInfo("вставьте vless:// ссылку");
-      return;
-    }
-    if (xrayBusy) return;
-    xrayBusy = true;
-    xrayInfo("подключаю по ссылке… до ~40 с");
-    try {
-      const data = await api("/api/xray/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ link }),
-      });
-      showToast("XRAY: " + data.message, "ok");
-      log("XRAY: " + data.message, "ok");
-      if (input) input.value = "";
-      await loadXray(true);
-      await loadSplit();
-    } catch (error) {
-      xrayInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-    } finally {
-      xrayBusy = false;
-    }
-  }
-
-  async function toggleFavorite(cc, on) {
-    try {
-      await api("/api/servers/favorite", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cc, favorite: on }),
-      });
-      await loadServers();
-    } catch (error) {
-      serversInfo("ошибка: " + error.message);
-    }
-  }
-
+  // общие слушатели подвкладок Smart VPN и VPN-серверов
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
@@ -5305,34 +4947,6 @@
   document.querySelectorAll("[data-amnezia-view]").forEach((btn) => {
     btn.addEventListener("click", () => selectAmneziaView(btn.dataset.amneziaView));
   });
-  $("btn-xray-save").addEventListener("click", saveXraySub);
-  $("btn-xray-refresh").addEventListener("click", refreshXrayList);
-  $("btn-xray-geo").addEventListener("click", detectXrayCountries);
-  $("btn-xray-speed").addEventListener("click", xraySpeed);
-  $("xray-failover").addEventListener("change", async () => {
-    const enabled = $("xray-failover").checked;
-    try {
-      const data = await api("/api/xray/health", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
-      });
-      renderXrayHealth(data);
-      showToast("XRAY: автопереключение " + (enabled ? "включено" : "выключено"),
-        "ok");
-    } catch (error) {
-      $("xray-failover").checked = !enabled;
-      showToast(error.message, "err");
-    }
-  });
-  $("btn-xray-off").addEventListener("click", xrayOff);
-  $("btn-xray-import").addEventListener("click", importXrayLink);
-  $("xray-sub-url").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") saveXraySub();
-  });
-  $("xray-link").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") importXrayLink();
-  });
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
   const origShowTab = showTab;
@@ -5348,7 +4962,6 @@
       }
     }
     updateSplitLogTimer();
-    updateXrayTimer();
   };
 
   // --- версии движков (zapret2/AWG/VLESS) в шапке ------------------------

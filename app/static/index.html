@@ -186,37 +186,6 @@
     </section>
     </div>
 
-    <div id="level-xray" hidden>
-      <section class="split-view" id="xray-view">
-        <div class="sv-panel-head">XRAY подписка <span class="hint" id="xray-info">—</span></div>
-        <div class="xray-block">
-          <div class="xray-row">
-            <input type="text" id="xray-sub-url" placeholder="https://…/list.json — URL подписки xray-list" autocomplete="off" spellcheck="false" />
-            <button class="btn small apply" id="btn-xray-save">Сохранить и обновить</button>
-            <button class="btn small" id="btn-xray-refresh" disabled>Обновить список</button>
-            <button class="btn small" id="btn-xray-geo" disabled>Определить страны</button>
-            <button class="btn small" id="btn-xray-speed" disabled>Замерить скорость</button>
-            <button class="btn small" id="btn-xray-off">Вернуть AmneziaWG</button>
-          </div>
-          <div class="xray-row" style="margin-top:8px">
-            <input type="text" id="xray-link" placeholder="vless://… — подключить одну ссылку (необязательно)" autocomplete="off" spellcheck="false" />
-            <button class="btn small" id="btn-xray-import">Подключить по ссылке</button>
-          </div>
-        </div>
-        <div class="view-actions">
-          <span class="hint" id="xray-active">активный сервер: —</span>
-          <span class="hint" id="xray-probe"></span>
-        </div>
-        <div class="view-actions xray-health-row">
-          <label class="check" title="Панель проверяет соединение раз в минуту; при двух сбоях подряд переключается на сервер с лучшей замеренной скоростью, затем — с наименьшим пингом">
-            <input type="checkbox" id="xray-failover" checked /> автопереключение при сбое (по скорости, затем по пингу)
-          </label>
-          <span class="hint" id="xray-health">—</span>
-        </div>
-        <div id="xray-servers" class="servers-grid">загрузка…</div>
-      </section>
-    </div>
-
     <div id="level-common" hidden>
       <section class="split-view" id="common-view">
         <div class="split-view-panel active" id="sv-panel-tspu">
