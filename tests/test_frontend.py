@@ -247,7 +247,8 @@ def test_menu_order_zapret2_second_and_vpn_settings_tab():
     assert first and first.group(1) == "settings"
     assert 'id="btn-lvl-settings"' in topbar and ">Настройки<" in topbar
     assert 'data-vpn-level="amnezia"' in topbar and "Amnezia Premium" in topbar
-    assert 'data-vpn-level="xray"' in topbar
+    assert 'data-vpn-level="servers"' in topbar
+    assert 'id="btn-lvl-servers"' in topbar and ">VPN-серверы<" in topbar
     # Панель настроек и все новые переключатели
     for element in (
         'id="level-settings"', 'id="settings-view"',
@@ -315,3 +316,19 @@ def test_vpn_targets_and_hopeless_tabs_use_core_lists():
     assert "renderSplit(data)" in script
     assert 'if (name === "tspu") loadVpnLists();' in script
     assert 'if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }' in script
+
+
+def test_vpn_servers_registry_ui():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    for element in ('id="level-servers"', 'id="vpn-servers-list"', 'id="vpn-sources-list"',
+                    'id="vpn-sub-url"', 'id="vpn-link-url"', 'id="btn-vpn-sub-add"',
+                    'id="btn-vpn-link-add"', 'id="btn-vpn-servers-refresh"'):
+        assert element in html, element
+    for fn in ("loadVpnRegistry", "renderVpnRegistry", "addVpnSubscription",
+               "addVpnLink", "refreshVpnSource", "removeVpnSource", "vpnServerAction"):
+        assert re.search(rf"(async )?function {fn}\(", script), fn
+    for path in ("/api/vpn/servers", "/api/vpn/sources", "/api/vpn/sources/refresh",
+                 "/api/vpn/sources/remove", "/api/vpn/servers/action"):
+        assert path in script, path
+    assert 'else if (sourcePane === "servers")' in script

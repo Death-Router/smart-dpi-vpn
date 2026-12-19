@@ -3987,7 +3987,7 @@
   }
 
   // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
-  let sourcePane = "settings";  // settings | amnezia | xray
+  let sourcePane = "settings";  // settings | servers | amnezia | xray
   let amneziaView = "servers";  // servers | premium
   let commonView = null;        // null | tspu | hopeless | log
 
@@ -4100,6 +4100,7 @@
     if (commonView) fitCommonView();
     else if (sourcePane === "xray") fitXrayView();
     else if (sourcePane === "settings") fitScrollView("settings-view");
+    else if (sourcePane === "servers") fitScrollView("servers-view");
     else fitSplitView();
   }
 
@@ -4129,16 +4130,21 @@
     const xray = $("level-xray");
     const common = $("level-common");
     const settings = $("level-settings");
+    const servers = $("level-servers");
     if (amnezia) amnezia.hidden = isCommon || sourcePane !== "amnezia";
     if (xray) xray.hidden = isCommon || sourcePane !== "xray";
     if (common) common.hidden = !isCommon;
     if (settings) settings.hidden = isCommon || sourcePane !== "settings";
+    if (servers) servers.hidden = isCommon || sourcePane !== "servers";
     if (isCommon) {
       document.querySelectorAll("#common-view .split-view-panel").forEach((panel) => {
         panel.classList.toggle("active", panel.id === "sv-panel-" + commonView);
       });
       loadCommonView(commonView);
       fitCommonView();
+    } else if (sourcePane === "servers") {
+      loadVpnRegistry();
+      fitScrollView("servers-view");
     } else if (sourcePane === "xray") {
       loadXray();
       fitXrayView();
@@ -4157,7 +4163,7 @@
   }
 
   function selectSource(name) {
-    sourcePane = name === "xray" ? "xray" : (name === "settings" ? "settings" : "amnezia");
+    sourcePane = name === "xray" ? "xray" : (name === "settings" ? "settings" : (name === "servers" ? "servers" : "amnezia"));
     commonView = null;
     showPane();
   }
@@ -4172,6 +4178,283 @@
   function selectCommonView(name) {
     commonView = name;
     showPane();
+  }
+
+  // --- VPN-серверы: единый реестр (подписки + ручные ссылки) ---------------
+  let vpnRegistryData = null;
+
+  function vpnRegistrySourceBadge(kind) {
+    return kind === "subscription" ? "подписка" : "ссылка";
+  }
+
+  function fmtAgo(ts) {
+    const n = Number(ts) || 0;
+    if (!n) return "ещё не обновлялась";
+    const sec = Math.max(0, Math.floor(Date.now() / 1000 - n));
+    if (sec < 90) return "только что";
+    if (sec < 3600) return Math.round(sec / 60) + " мин назад";
+    if (sec < 86400) return Math.round(sec / 3600) + " ч назад";
+    return Math.round(sec / 86400) + " дн назад";
+  }
+
+  function renderVpnRegistry(data) {
+    vpnRegistryData = data;
+    const counts = data.counts || {};
+    const active = (data.servers || []).find((s) => s.id === data.active);
+    if ($("vpn-servers-count")) {
+      $("vpn-servers-count").textContent =
+        "(всего " + (counts.total || 0) + " · активно " + (counts.active || 0) +
+        " · резерв " + (counts.reserve || 0) + " · нет в подписке " + (counts.missing || 0) +
+        " · ★ " + (counts.favorite || 0) + ")";
+    }
+    if ($("vpn-servers-info")) {
+      $("vpn-servers-info").textContent =
+        "активный: " + (active ? (active.name + " · " + active.host + ":" + active.port) : "—") +
+        " · пропавшие из подписки хранятся " + (data.missing_retention_days || 14) + " дн (★ — бессрочно)";
+    }
+    const sources = $("vpn-sources-list");
+    if (sources) {
+      sources.replaceChildren();
+      const list = data.sources || [];
+      if (!list.length) {
+        sources.append(emptyNote("источников нет — добавьте подписку или ссылку"));
+      }
+      for (const src of list) {
+        const row = document.createElement("div");
+        row.className = "split-item vpn-source-row";
+        const badge = document.createElement("span");
+        badge.className = "badge " + (src.kind === "subscription" ? "active" : "inactive");
+        badge.textContent = vpnRegistrySourceBadge(src.kind);
+        const name = document.createElement("span");
+        name.className = "svc-name";
+        name.textContent = src.label || src.url_hint || src.id;
+        const meta = document.createElement("span");
+        meta.className = "vpn-ttl";
+        const bits = [
+          src.url_hint || "",
+          "серверов: " + (src.server_count || 0),
+          "обновлён: " + fmtAgo(src.last_refresh),
+        ];
+        if (src.last_error) bits.push("ошибка: " + src.last_error);
+        meta.textContent = bits.filter(Boolean).join(" · ");
+        meta.title = meta.textContent;
+        row.append(badge, name, meta);
+        if (src.kind === "subscription") {
+          const refresh = document.createElement("button");
+          refresh.className = "btn small";
+          refresh.textContent = "⟳ Обновить";
+          refresh.title = "обновить подписку (старые пропавшие серверы сохранятся 14 дней)";
+          refresh.addEventListener("click", () => refreshVpnSource(src.id));
+          row.append(refresh);
+        }
+        const del = document.createElement("button");
+        del.className = "btn small stop";
+        del.textContent = "Удалить";
+        del.title = "удалить источник";
+        del.addEventListener("click", () => removeVpnSource(src.id, src));
+        row.append(del);
+        sources.append(row);
+      }
+    }
+    const box = $("vpn-servers-list");
+    if (box) {
+      box.replaceChildren();
+      const list = data.servers || [];
+      if (!list.length) {
+        box.append(emptyNote("серверов нет — добавьте подписку или ручную ссылку"));
+      }
+      for (const s of list) {
+        const row = document.createElement("div");
+        row.className = "split-item vpn-server-row" + (s.state === "active" ? " active" : "");
+        const badge = document.createElement("span");
+        badge.className = "badge " + (s.state === "active" ? "active"
+          : (s.state === "missing" ? "failed" : "inactive"));
+        badge.textContent = s.state === "active" ? "активен"
+          : (s.state === "missing" ? "нет в подписке" : "резерв");
+        const star = document.createElement("button");
+        star.className = "star-btn" + (s.favorite ? " on" : "");
+        star.textContent = s.favorite ? "★" : "☆";
+        star.title = s.favorite ? "снять из избранного" : "в избранное (не удалять при пропаже)";
+        star.addEventListener("click", () => vpnServerAction(s.id, "favorite", !s.favorite));
+        const name = document.createElement("b");
+        name.className = "svc-name";
+        name.textContent = s.name || s.id;
+        const meta = document.createElement("span");
+        meta.className = "vpn-ttl";
+        const bits = [
+          s.host + ":" + s.port,
+          s.transport ? (s.protocol + "/" + s.transport) : (s.protocol || ""),
+          s.country || "",
+        ];
+        if (s.state === "missing" && s.missing_expires) {
+          const days = Math.max(0, Math.ceil((s.missing_expires - Date.now() / 1000) / 86400));
+          bits.push("удалится через ~" + days + " дн.");
+        }
+        meta.textContent = bits.filter(Boolean).join(" · ");
+        row.append(star, badge, name, meta);
+        if (s.state === "reserve") {
+          const go = document.createElement("button");
+          go.className = "btn small apply";
+          go.textContent = "Подключить";
+          go.addEventListener("click", () => vpnServerAction(s.id, "activate"));
+          row.append(go);
+        }
+        if (s.state !== "active") {
+          const del = document.createElement("button");
+          del.className = "btn small";
+          del.textContent = "Удалить";
+          del.addEventListener("click", () => vpnServerAction(s.id, "delete"));
+          row.append(del);
+        }
+        box.append(row);
+      }
+    }
+  }
+
+  async function loadVpnRegistry() {
+    try {
+      const data = await api("/api/vpn/servers");
+      renderVpnRegistry(data);
+    } catch (error) {
+      if ($("vpn-servers-list")) $("vpn-servers-list").replaceChildren(emptyNote("ошибка: " + error.message));
+      showToast("VPN-серверы: " + error.message, "err");
+    }
+  }
+
+  async function addVpnSubscription() {
+    const url = ($("vpn-sub-url") ? $("vpn-sub-url").value : "").trim();
+    if (!url) {
+      showToast("Укажите URL подписки", "err");
+      return;
+    }
+    const btn = $("btn-vpn-sub-add");
+    btn.disabled = true;
+    try {
+      const data = await api("/api/vpn/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "subscription", url,
+          label: ($("vpn-sub-label") ? $("vpn-sub-label").value : "").trim(),
+          auto_refresh_hours: 12,
+        }),
+      });
+      if (data.refresh && data.refresh.error) {
+        showToast("Подписка добавлена, но не обновилась: " + data.refresh.error, "err");
+      } else {
+        showToast("Подписка добавлена; старые серверы сохранены", "ok");
+        $("vpn-sub-url").value = "";
+        if ($("vpn-sub-label")) $("vpn-sub-label").value = "";
+      }
+      renderVpnRegistry(data);
+      loadSplit();
+      loadServices();
+    } catch (error) {
+      showToast(error.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function addVpnLink() {
+    const link = ($("vpn-link-url") ? $("vpn-link-url").value : "").trim();
+    if (!link) {
+      showToast("Укажите vless:// ссылку", "err");
+      return;
+    }
+    try {
+      const data = await api("/api/vpn/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "manual_link", link }),
+      });
+      showToast("Ручная ссылка добавлена (прежние сохранены)", "ok");
+      $("vpn-link-url").value = "";
+      renderVpnRegistry(data);
+    } catch (error) {
+      showToast(error.message, "err");
+    }
+  }
+
+  async function refreshVpnSource(id) {
+    try {
+      const data = await api("/api/vpn/sources/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      renderVpnRegistry(data);
+      showToast("Подписка обновлена", "ok");
+      loadSplit();
+      loadServices();
+    } catch (error) {
+      showToast(error.message, "err");
+      loadVpnRegistry();
+    }
+  }
+
+  async function removeVpnSource(id, src) {
+    const label = (src && (src.label || src.url_hint)) || id;
+    const ok = await confirmDialog(
+      "Удалить источник «" + label + "»?\n\n" +
+      (src && src.kind === "manual_link"
+        ? "Ручная ссылка и её сервер будут удалены."
+        : "Серверы этого источника, оставшиеся только в нём, станут «нет в подписке» (хранятся 14 дней)."),
+      { title: "Удаление источника", danger: true },
+    );
+    if (!ok) return;
+    try {
+      const data = await api("/api/vpn/sources/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      renderVpnRegistry(data);
+      showToast("Источник удалён", "ok");
+      loadServices();
+    } catch (error) {
+      showToast(error.message, "err");
+    }
+  }
+
+  async function vpnServerAction(id, action, favorite) {
+    const srv = vpnRegistryData && (vpnRegistryData.servers || []).find((s) => s.id === id);
+    if (action === "delete") {
+      const ok = await confirmDialog("Удалить сервер «" + (srv ? (srv.name || srv.id) : id) + "» из реестра?", {
+        title: "Удаление сервера", danger: true,
+      });
+      if (!ok) return;
+    }
+    if (action === "activate") {
+      const ok = await confirmDialog("Переключить VPN-туннель на «" + (srv ? (srv.name || srv.id) : id) + "»?", {
+        title: "Подключение сервера",
+      });
+      if (!ok) return;
+      showToast("Переключаю туннель…", "ok");
+    }
+    try {
+      const payload = { id, action };
+      if (action === "favorite") payload.favorite = Boolean(favorite);
+      const data = await api("/api/vpn/servers/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      renderVpnRegistry(data);
+      if (action === "activate") {
+        showToast("Туннель переключён", "ok");
+        loadSplit();
+        loadXray(false);
+      } else if (action === "favorite") {
+        showToast(favorite ? "Добавлен в избранное" : "Убран из избранного", "ok");
+      } else {
+        showToast("Сервер удалён", "ok");
+      }
+      loadServices();
+    } catch (error) {
+      showToast(error.message, "err");
+      loadVpnRegistry();
+    }
   }
 
   // --- Настройки VPN-блока (подвкладка «Настройки» в Smart VPN) -----------
@@ -4483,6 +4766,7 @@
   function refreshSplitPane() {
     if (commonView) selectCommonView(commonView);
     else if (sourcePane === "xray") loadXray(true);
+    else if (sourcePane === "servers") loadVpnRegistry();
     else if (sourcePane === "settings") loadVpnSettings();
     else selectAmneziaView(amneziaView);
   }
@@ -4940,6 +5224,9 @@
   $("btn-servers-refresh").addEventListener("click", loadServers);
   $("servers-search").addEventListener("input", renderServers);
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
+  $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
+  $("btn-vpn-sub-add").addEventListener("click", addVpnSubscription);
+  $("btn-vpn-link-add").addEventListener("click", addVpnLink);
   document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
     btn.addEventListener("click", () => selectSource(btn.dataset.vpnLevel));
   });

@@ -25,6 +25,8 @@ from urllib.parse import urlparse
 
 MISSING_RETENTION_DAYS = 14
 _LOCK = threading.Lock()
+_AUTO_STOP: threading.Event | None = None
+_AUTO_THREAD: threading.Thread | None = None
 _VLESS_RE = re.compile(r"^vless://[^\s]+@[^\s]+:\d+", re.I)
 _URL_RE = re.compile(r"^https?://\S+$", re.I)
 
@@ -625,3 +627,62 @@ def sync_current_link(link: str, name: str = "", now: float | None = None) -> di
         mark_active(target)
     return {"ok": True, "source_id": sid, "active": target,
             "label": str(meta.get("name") or name or "")}
+
+
+# --- автообновление подписок (6–12 ч, настраивается auto_refresh_hours) -----
+
+def due_sources(now: float | None = None) -> list[dict]:
+    now = _now(now)
+    _, sources = _load()
+    due = []
+    for src in sources.values():
+        if src.get("kind") != "subscription" or not src.get("url"):
+            continue
+        try:
+            hours = float(src.get("auto_refresh_hours") or 0)
+        except (TypeError, ValueError):
+            hours = 0
+        if hours <= 0:
+            continue
+        last = int(src.get("last_refresh") or 0)
+        if now - last >= hours * 3600:
+            due.append(src)
+    return due
+
+
+def auto_refresh_loop(run_host, stop_event: threading.Event,
+                      start_delay: float = 60.0, tick: float = 300.0) -> None:
+    if stop_event.wait(start_delay):
+        return
+    while not stop_event.is_set():
+        try:
+            for src in due_sources():
+                try:
+                    refresh_subscription(src["id"], run_host)
+                except Exception:  # noqa: BLE001 - ошибка сохраняется в last_error
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+        if stop_event.wait(tick):
+            return
+
+
+def start_auto_refresh(run_host) -> None:
+    global _AUTO_STOP, _AUTO_THREAD
+    if os.getenv("VPN_REGISTRY_AUTOREFRESH", "1") == "0":
+        return
+    if _AUTO_THREAD is not None and _AUTO_THREAD.is_alive():
+        return
+    _AUTO_STOP = threading.Event()
+    _AUTO_THREAD = threading.Thread(
+        target=auto_refresh_loop, args=(run_host, _AUTO_STOP),
+        name="vpn-registry-autorefresh", daemon=True,
+    )
+    _AUTO_THREAD.start()
+
+
+def stop_auto_refresh() -> None:
+    global _AUTO_STOP
+    if _AUTO_STOP is not None:
+        _AUTO_STOP.set()
+        _AUTO_STOP = None

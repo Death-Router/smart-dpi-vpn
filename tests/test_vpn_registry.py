@@ -220,3 +220,16 @@ def test_sync_current_link_marks_active(tmp_path, monkeypatch):
     assert res["ok"] is True
     servers = {x["id"]: x for x in vr.payload(now=NOW + 5)["servers"]}
     assert servers["vless:203.0.113.90:443"]["state"] == "active"
+
+
+def test_due_sources_schedule(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    assert len(vr.due_sources(now=NOW + 3600)) == 0
+    assert len(vr.due_sources(now=NOW + 12 * 3600 + 1)) == 1
+    sid = vr.payload()["sources"][0]["id"]
+    # выключаем автообновление
+    servers, sources = vr._load()
+    sources[sid]["auto_refresh_hours"] = 0
+    vr._save(servers, sources)
+    assert vr.due_sources(now=NOW + 99 * 3600) == []

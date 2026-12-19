@@ -1497,3 +1497,17 @@
 .vpn-manual-block, .vpn-old-detector { margin-top: 14px; }
 .vpn-manual-block summary, .vpn-old-detector summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
 #vpn-manual-domains, #vpn-manual-ips { width: 100%; margin: 4px 0 8px; }
+
+
+/* --- VPN-серверы (единый реестр серверов) --- */
+.vpn-server-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.vpn-server-toolbar input { flex: 1 1 280px; min-width: 0; }
+.vpn-sources { display: flex; flex-direction: column; gap: 5px; margin: 8px 0 12px; }
+.vpn-servers-grid { display: flex; flex-direction: column; gap: 5px; }
+.vpn-server-row { flex-wrap: wrap; }
+.vpn-server-row.active { background: rgba(63,185,80,.07); }
+.vpn-server-row .vpn-ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpn-source-row .vpn-ttl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.star-btn { background: none; border: 0; cursor: pointer; font-size: 15px; line-height: 1; color: var(--muted); padding: 0 2px; }
+.star-btn.on { color: #f0c040; }
+.vpn-server-row .btn.small, .vpn-source-row .btn.small { padding: 1px 8px; font-size: 11px; flex: none; }
