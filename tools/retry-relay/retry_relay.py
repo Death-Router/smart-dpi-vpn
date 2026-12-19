@@ -508,7 +508,13 @@ class Relay:
     async def stop(self) -> None:
         if self.server is not None:
             self.server.close()
-            await self.server.wait_closed()
+            # В Python 3.12+ wait_closed() ждёт завершения всех handler'ов —
+            # при активных соединениях stop висел бы до SIGKILL. Ждём недолго,
+            # остальные задачи отменит asyncio.run().
+            try:
+                await asyncio.wait_for(self.server.wait_closed(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
             self.server = None
 
 

@@ -8,6 +8,7 @@ Wants=network-online.target
 Type=oneshot
 RuntimeDirectory=retry-relay-watchdog
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/local/sbin/retry-relay-watchdog.sh
 NoNewPrivileges=yes
 ProtectHome=yes

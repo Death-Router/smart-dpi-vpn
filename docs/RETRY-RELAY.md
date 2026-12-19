@@ -110,6 +110,9 @@ sudo systemctl disable --now retry-relay
 - **Наблюдение:** `/run/retry-relay-watchdog/state.json` (`healthy`,
   `desired`, `table`, `input`, `auto_off`, `action`), журнал
   `journalctl -t retry-relay-watchdog`.
+- **Остановка relay:** `TimeoutStopSec=10`; `Relay.stop()` не ждёт активные
+  соединения (в Python 3.12+ `Server.wait_closed()` иначе висит) — `stop`
+  занимает ≤1 с, watchdog сразу снимает перехват.
 - **Логи:** `events.jsonl` и `learned.jsonl` ротируются при размере >2 МБ в
   `*.1` (одна предыдущая копия); `events`/`learned` — JSONL.
 - **Learned при старте:** relay читает `learned.jsonl` и подхватывает
