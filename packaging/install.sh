@@ -138,12 +138,19 @@ EOF
     install -m 0755 "$DIR/scripts/retry-relay-nft.sh" /usr/local/sbin/retry-relay-nft.sh
     install -m 0755 "$DIR/scripts/retry-relay-watchdog.sh" /usr/local/sbin/retry-relay-watchdog.sh
     install -m 0755 "$DIR/../tools/vpn-core/vpn_core.py" /usr/local/sbin/vpn-core.py
+    install -m 0755 "$DIR/../tools/vpn-dns-proxy/vpn_dns_proxy.py" /usr/local/sbin/vpn-dns-proxy.py
+    install -m 0755 "$DIR/scripts/vpn-policy-ctl.sh" /usr/local/sbin/vpn-policy-ctl.sh
+    # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
+    install -d -m 0755 /var/lib/amnezia/vpn
+    [ -f /var/lib/amnezia/vpn/settings.json ] || \
+        install -m 0644 "$F/vpn-settings.json" /var/lib/amnezia/vpn/settings.json
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
                   "$F/vless-client.service" "$F/retry-relay.service" \
                   "$F/retry-relay-watchdog.service" "$F/retry-relay-watchdog.timer" \
                   "$F/vpn-core.service" "$F/vpn-core.timer" \
+                  "$F/vpn-dns-proxy.service" \
                   /etc/systemd/system/
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
@@ -271,6 +278,7 @@ EOF
     systemctl start  retry-relay-watchdog.timer 2>/dev/null || true
     systemctl enable vpn-core.timer >/dev/null 2>&1 || true
     systemctl start  vpn-core.timer 2>/dev/null || true
+    systemctl enable --now vpn-dns-proxy >/dev/null 2>&1 || true
     rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
 
     # Транспорт: awg (по умолчанию) или vless. В VLESS-режиме awg0 не
@@ -349,7 +357,7 @@ do_uninstall() {
 
     log "файлы"
     systemctl disable --now retry-relay retry-relay-watchdog.timer retry-relay-watchdog.service \
-        vpn-core.timer vpn-core.service >/dev/null 2>&1 || true
+        vpn-core.timer vpn-core.service vpn-dns-proxy.service >/dev/null 2>&1 || true
     nft delete table inet retry_relay 2>/dev/null || true
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-split-reload.sh \
@@ -365,6 +373,7 @@ do_uninstall() {
           /usr/local/sbin/retry-relay.py /usr/local/sbin/retry-relay-nft.sh \
           /usr/local/sbin/retry-relay-watchdog.sh \
           /usr/local/sbin/vpn-core.py \
+          /usr/local/sbin/vpn-dns-proxy.py /usr/local/sbin/vpn-policy-ctl.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \
@@ -372,6 +381,7 @@ do_uninstall() {
           /etc/systemd/system/retry-relay-watchdog.service \
           /etc/systemd/system/retry-relay-watchdog.timer \
           /etc/systemd/system/vpn-core.service /etc/systemd/system/vpn-core.timer
+    rm -f /etc/systemd/system/vpn-dns-proxy.service
     rm -rf /var/lib/amnezia/retry-relay
     rm -rf /etc/systemd/system/amneziawg.service.d
     # только свои drop-in'ы: в этом каталоге могут быть чужие правки zapret2

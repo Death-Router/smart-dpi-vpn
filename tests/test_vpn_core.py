@@ -21,6 +21,9 @@ def make_core(tmp_path: Path, **kw):
         split_env=str(tmp_path / "split.env"),
         nft_bin="nft",
         wan_if="",
+        dnsmasq_conf=str(tmp_path / "dnsmasq.conf"),
+        dns_reload=False,
+        policy_ctl="",
         probe_interval=30,
         probe_batch=5,
     )
@@ -191,3 +194,27 @@ def test_direct_probe_fail_resets_oks(tmp_path):
         core.run(now=NOW + i * 31, tunnel_healthy=False)
     assert "stay.example" in core.state["learned"]
     assert int(core.state["learned"]["stay.example"]["oks"]) == 0
+
+
+def test_dns_mode_block_and_direct(tmp_path):
+    core, t = make_core(tmp_path)
+    conf = t / "dnsmasq.conf"
+    conf.write_text("bind-interfaces\nno-resolv\nserver=127.0.0.53\n", encoding="utf-8")
+    (t / "vpn").mkdir(parents=True, exist_ok=True)
+    (t / "vpn" / "settings.json").write_text('{"dns_mode":"vpn_for_targets"}', encoding="utf-8")
+    (t / "vpn" / "manual-domains.txt").write_text("dns.example\n", encoding="utf-8")
+    core.run(now=NOW, tunnel_healthy=False)
+    text = conf.read_text(encoding="utf-8")
+    assert "server=/dns.example/127.0.0.1#5353" in text
+    assert "server=127.0.0.53" in text
+    assert text.count("# >>> vpn-core dns >>>") == 1
+    assert "dnsmasq:" in " ".join(core.notes)
+    # повторный прогон идемпотентен
+    core.run(now=NOW + 1, tunnel_healthy=False)
+    assert conf.read_text(encoding="utf-8") == text
+    # возврат на direct — блок убирается
+    (t / "vpn" / "settings.json").write_text('{"dns_mode":"direct"}', encoding="utf-8")
+    core.run(now=NOW + 2, tunnel_healthy=False)
+    text2 = conf.read_text(encoding="utf-8")
+    assert "vpn-core dns" not in text2
+    assert "server=127.0.0.53" in text2

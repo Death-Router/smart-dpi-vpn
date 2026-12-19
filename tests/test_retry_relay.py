@@ -471,3 +471,34 @@ def test_learned_domain_periodic_direct_probe(tmp_path):
             await srv.wait_closed()
 
     asyncio.run(scenario())
+
+
+def test_fail_policy_open_falls_back_to_direct(tmp_path):
+    """fail_policy=open: туннель для learned-домена мёртв → fallback direct."""
+    async def scenario():
+        http_srv, http_port = await start_http_server()
+        (tmp_path / "domains.txt").write_text("open.example\n", encoding="utf-8")
+        (tmp_path / "settings.json").write_text('{"fail_policy":"open"}', encoding="utf-8")
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.70:80",
+            test_direct_target=f"127.0.0.1:{http_port}",
+            socks_port=closed_port(),
+            settings_file=str(tmp_path / "settings.json"),
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET / HTTP/1.1\r\nHost: open.example\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(4096), timeout=8)
+        assert data.startswith(b"HTTP/1.1 200 OK")
+        writer.close()
+        await asyncio.sleep(0.1)
+        events = [e["event"] for e in await read_events(tmp_path)]
+        assert events == ["tunnel_first_try", "fallback_direct_ok"]
+        await relay.stop()
+        http_srv.close()
+        await http_srv.wait_closed()
+
+    asyncio.run(scenario())

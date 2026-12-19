@@ -28,6 +28,7 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import vpn_settings as vpn_settings_store
 from app.auth import (
     AuthConfigError,
     AuthSettings,
@@ -762,6 +763,27 @@ def premium_check() -> dict:
 
 
 # --- VLESS-транспорт (sing-box) -------------------------------------------
+
+
+class VpnSettingsUpdate(BaseModel):
+    fail_policy: str | None = None
+    dns_mode: str | None = None
+
+
+@app.get("/api/vpn/settings")
+def vpn_settings_get() -> dict:
+    return vpn_settings_store.load_settings()
+
+
+@app.put("/api/vpn/settings")
+def vpn_settings_put(payload: VpnSettingsUpdate) -> dict:
+    updates = {k: v for k, v in payload.model_dump().items() if v is not None}
+    try:
+        saved = vpn_settings_store.save_settings(updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    applied = vpn_settings_store.apply_settings(control.run_host)
+    return {"settings": saved, "applied": applied}
 
 
 @app.get("/api/vless/status")

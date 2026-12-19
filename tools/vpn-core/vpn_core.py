@@ -75,6 +75,11 @@ class CoreConfig:
     socks: str = "127.0.0.1:10809"
     health_url: str = "https://www.telegram.org/"
     probe_returns: bool = False  # возврат — по direct_ok от relay; curl-пробы опционально
+    settings_file: str = ""
+    dnsmasq_conf: str = "/etc/dnsmasq.conf"
+    dns_proxy_server: str = "127.0.0.1#5353"
+    dns_reload: bool = True
+    policy_ctl: str = "/usr/local/sbin/vpn-policy-ctl.sh"
 
     def __post_init__(self) -> None:
         d = Path(self.vpn_dir)
@@ -88,6 +93,8 @@ class CoreConfig:
             self.manual_domains_file = str(d / "manual-domains.txt")
         if not self.manual_ips_file:
             self.manual_ips_file = str(d / "manual-ips.txt")
+        if not self.settings_file:
+            self.settings_file = str(d / "settings.json")
 
     @classmethod
     def from_env(cls) -> "CoreConfig":
@@ -110,6 +117,10 @@ class CoreConfig:
             probe_returns=_env_bool("VPN_CORE_PROBE_RETURNS", False),
             socks=e.get("VPN_CORE_SOCKS", "127.0.0.1:10809"),
             health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
+            settings_file=e.get("VPN_CORE_SETTINGS", ""),
+            dnsmasq_conf=e.get("VPN_CORE_DNSMASQ_CONF", "/etc/dnsmasq.conf"),
+            dns_reload=_env_bool("VPN_CORE_DNS_RELOAD", True),
+            policy_ctl=e.get("VPN_CORE_POLICY_CTL", "/usr/local/sbin/vpn-policy-ctl.sh"),
         )
         if not cfg.wan_if:
             try:
@@ -417,7 +428,7 @@ class VpnCore:
 
     # --- вывод списков --------------------------------------------------
 
-    def write_lists(self, now: int) -> None:
+    def write_lists(self, now: int) -> list[str]:
         manual_domains = [norm_domain(x) for x in read_lines(self.cfg.manual_domains_file)]
         learned_domains = sorted(self.state["learned"])
         domains = sorted(set(learned_domains) | set(d for d in manual_domains if d))
@@ -427,6 +438,66 @@ class VpnCore:
         hopeless = sorted(d for d, exp in self.state["hopeless"].items() if int(exp) > now)
         if atomic_write(self.cfg.hopeless_file, "".join(d + "\n" for d in hopeless)):
             self.notes.append(f"hopeless.txt обновлён ({len(hopeless)})")
+        return domains
+
+    # --- настройки / DNS ------------------------------------------------
+
+    def load_settings(self) -> dict:
+        data = {"fail_policy": "closed", "dns_mode": "direct"}
+        try:
+            raw = json.loads(Path(self.cfg.settings_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return data
+        if isinstance(raw, dict):
+            if raw.get("fail_policy") in ("closed", "open"):
+                data["fail_policy"] = raw["fail_policy"]
+            if raw.get("dns_mode") in ("direct", "vpn_for_targets"):
+                data["dns_mode"] = raw["dns_mode"]
+        return data
+
+    def _dns_block(self, domains: list[str]) -> str:
+        if not domains:
+            return ""
+        lines = ["# >>> vpn-core dns >>>"]
+        lines += [f"server=/{d}/{self.cfg.dns_proxy_server}" for d in domains]
+        lines.append("# <<< vpn-core dns <<<")
+        return "\n".join(lines) + "\n"
+
+    def apply_dns(self, domains: list[str], settings: dict) -> None:
+        """Управлять блоком server=/domain/127.0.0.1#5353 в /etc/dnsmasq.conf."""
+        conf = Path(self.cfg.dnsmasq_conf)
+        try:
+            old = conf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        import re
+        base = re.sub(r"\n?# >>> vpn-core dns >>>.*?# <<< vpn-core dns <<<\n?", "\n", old, flags=re.S)
+        base = base.rstrip("\n") + "\n"
+        block = ""
+        if settings.get("dns_mode") == "vpn_for_targets" and domains:
+            block = "\n" + self._dns_block(domains)
+        new = base + block
+        if new == old:
+            return
+        tmp = conf.with_name(conf.name + ".vpncore.tmp")
+        try:
+            tmp.write_text(new, encoding="utf-8")
+            os.replace(tmp, conf)
+        except OSError:
+            self.notes.append("dnsmasq: не удалось записать конфиг")
+            return
+        if block:
+            self.notes.append(f"dnsmasq: DNS для {len(domains)} VPN-доменов → {self.cfg.dns_proxy_server}")
+        else:
+            self.notes.append("dnsmasq: блок VPN-доменов убран (dns_mode=direct)")
+        if self.cfg.dns_reload:
+            for cmd in (["systemctl", "reload", "dnsmasq"], ["systemctl", "restart", "dnsmasq"]):
+                try:
+                    if subprocess.run(cmd, timeout=10, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL).returncode == 0:
+                        break
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
 
     # --- цикл -----------------------------------------------------------
 
@@ -440,9 +511,17 @@ class VpnCore:
             tunnel_healthy = self.probe_tunnel() if need_health else False
         self.process_events(events, now, tunnel_healthy)
         self.purge_and_probe(now)
-        self.write_lists(now)
+        domains = self.write_lists(now)
+        settings = self.load_settings()
+        self.apply_dns(domains, settings)
         if not dry_run:
             self.sync_nft(now)
+            if self.cfg.policy_ctl and os.path.exists(self.cfg.policy_ctl):
+                try:
+                    subprocess.run([self.cfg.policy_ctl, "apply"], timeout=15,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
         self.state["last_run"] = now
         self.save_state()
         return {

@@ -73,12 +73,49 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 
 ## Ограничения / что не входит
 
-- Панель/API настроек (`fail_policy`, DNS-режим, TTL/пороги) — этап C;
-  сейчас пороги константы (env `VPN_CORE_*` для отладки).
-- fail-closed (blackhole `mark 0x100` при мёртвом TUN) — этап C.
+- UI панели под новые настройки/списки — после решения по компоновке (пользователь думает);
+  API настроек уже есть: `GET/PUT /api/vpn/settings` (`fail_policy`, `dns_mode`).
+- Пороги TTL/лимита — константы (env `VPN_CORE_*` для отладки), не в settings.
 - `vpn-smart.sh` по-прежнему ведёт свой `dst_vpn` (TSPU-кандидаты, pure IP)
   и health/failover; ядро ведёт отдельные `vpn_learned_ip`/`domains.txt`.
   Детектор `vpn-smart` пробует direct через WAN, т.е. через zapret-путь;
   L7-события relay (`direct_fail`/`tunnel_ok`) теперь питают ядро.
 - Amnezia Premium UI ещё не вычищен (API за freeze); панель — после решения
   по интерфейсу.
+
+## Блок C: fail_policy и dns_mode
+
+Настройки: `/var/lib/amnezia/vpn/settings.json` (по умолчанию
+`{"fail_policy":"closed","dns_mode":"direct"}`), API:
+`GET /api/vpn/settings`, `PUT /api/vpn/settings` (панель → хост-файл
+`/host/var/lib/amnezia/vpn/settings.json`; после PUT вызываются
+`vpn-policy-ctl.sh apply` и прогон `vpn-core.py`).
+
+### fail_policy (по умолчанию `closed` → fail-closed)
+
+- `vpn-policy-ctl.sh apply` (вызывается `vpn-core` каждые 10 с и `vpn-smart`):
+  смотрит `fail_policy` и здоровье активного туннеля (есть `default dev` в
+  table 100 и интерфейс UP);
+- **closed + туннель мёртв** → создаётся таблица `inet vpn_hold`
+  (`prerouting/output priority dstnat - 4`: `meta mark & 0x100 != 0 drop`) —
+  помеченный VPN-трафик удерживается, утечки в WAN нет; состояния/списки
+  сохраняются;
+- **open** (или туннель здоров) → `vpn_hold` снимается;
+- `vpn-smart.sh` при `fail_policy=closed` больше НЕ снимает `dst_vpn` при
+  падении туннеля/шлюза (раньше был `_revert_all`); при `open` — как раньше;
+- relay: при `fail_policy=open` для learned-домена с мёртвым туннелем делает
+  fallback direct (`fallback_direct_ok`); при `closed` — закрывает соединение
+  (`both_fail`), в direct не пускает;
+- состояние: `/var/lib/amnezia/vpn/policy-state.json`; журнал `vpn-policy`.
+
+### dns_mode (по умолчанию `direct`)
+
+- `direct` — как сейчас: `dnsmasq → systemd-resolved → DoT`, DNS мимо VPN;
+- `vpn_for_targets` — для доменов из `domains.txt` (learned + ручные) ядро
+  добавляет в `/etc/dnsmasq.conf` блок `server=/domain/127.0.0.1#5353`
+  (маркеры `# >>> vpn-core dns >>>`) и перезагружает dnsmasq;
+  `vpn-dns-proxy.service` (127.0.0.1:5353) пересылает DNS-over-TCP через
+  SOCKS5 активного VLESS к 1.1.1.1/8.8.8.8; при мёртвом туннеле — SERVFAIL
+  (без утечки запроса в прямой WAN). При `direct` блок убирается.
+- Сервис `vpn-dns-proxy.service` ставится/включается всегда, но до включения
+  `dns_mode` dnsmasq в него не ходит.

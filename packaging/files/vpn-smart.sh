@@ -41,6 +41,16 @@ EP_CACHE=${VPN_SMART_EP_CACHE:-/var/lib/amnezia/endpoint}
 TRANSPORT=$(cat "${VPN_SMART_TRANSPORT:-/var/lib/amnezia/premium/transport}" 2>/dev/null || echo awg)
 VLESS_SOCKS=127.0.0.1:10809
 
+# Политика при недоступном туннеле/шлюзе:
+#   closed (по умолчанию) — TSPU-блоки НЕ снимаем, помеченный трафик
+#                           удерживается (vpn-policy-ctl: drop в vpn_hold);
+#   open                  — как раньше: снять блоки, пустить напрямую.
+FAIL_POLICY=${VPN_SMART_FAIL_POLICY:-}
+if [ -z "$FAIL_POLICY" ]; then
+    FAIL_POLICY=$(python3 -c 'import json;d=json.load(open("/var/lib/amnezia/vpn/settings.json"));print(d.get("fail_policy","closed"))' 2>/dev/null || echo closed)
+fi
+case "$FAIL_POLICY" in open|closed) ;; *) FAIL_POLICY=closed ;; esac
+
 # Кросс-транспортный fallback: если Amnezia не поднимается — уходим на VLESS
 # (если сохранена xray-подписка), а пока активен VLESS — периодически проверяем
 # текущий awg0.conf на временном интерфейсе и возвращаемся на Amnezia, когда
@@ -104,8 +114,12 @@ gw_dead=0
 if ! ping -c 2 -W $GW_TIMEOUT -I "$WAN_IF" "$WAN_GW" >/dev/null 2>&1; then
     gw_dead=1
     if [ -n "$(ls "$ST"/routed 2>/dev/null | grep -vcE '\.(ips|chk|vchk|bare)$')" ]; then
-        _revert_all
-        logger -t smart-vpn "КАНАРЬКА: шлюз $WAN_GW недоступен — TSPU-блоки сняты, cooldown 300с"
+        if [ "$FAIL_POLICY" = open ]; then
+            _revert_all
+            logger -t smart-vpn "КАНАРЬКА: шлюз $WAN_GW недоступен — TSPU-блоки сняты (fail-open), cooldown 300с"
+        else
+            logger -t smart-vpn "КАНАРЬКА: шлюз $WAN_GW недоступен — fail-closed: TSPU-блоки удерживаются, cooldown 300с"
+        fi
         echo $((now + 300)) > "$ST/cooldown_until"
     else
         logger -t smart-vpn "шлюз $WAN_GW недоступен — авария апстрима, VPN не используем"
@@ -171,7 +185,11 @@ if [ "$gw_dead" = 0 ]; then
         bf=$(( $(cat "$ST/health_fails" 2>/dev/null || echo 0) + 1 ))
         echo "$bf" > "$ST/health_fails"
         if [ "$bf" -ge "$HEALTH_FAIL_N" ]; then
-            _revert_all
+            if [ "$FAIL_POLICY" = open ]; then
+                _revert_all
+            else
+                logger -t smart-vpn "туннель down — fail-closed: TSPU-блоки удерживаются (без снятия)"
+            fi
             [ "$TRANSPORT" = awg ] && [ -x /usr/local/sbin/awg-select.sh ] \
                 && /usr/local/sbin/awg-select.sh fail 2>/dev/null
             echo 0 > "$ST/health_fails"
@@ -500,6 +518,11 @@ if [ $(( ${n:-0} + ${nb:-0} )) -gt "$TSPU_MAX" ]; then
         rm -f "$oldest" "$oldest.ips" "$oldest.chk" "$oldest.vchk"
         logger -t smart-vpn "TSPU: переполнение (>$TSPU_MAX), снят $dom"
     fi
+fi
+
+# --- политика удержания (fail-closed) ---
+if [ -x /usr/local/sbin/vpn-policy-ctl.sh ]; then
+    /usr/local/sbin/vpn-policy-ctl.sh apply >/dev/null 2>&1 || true
 fi
 
 exit 0

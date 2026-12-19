@@ -1,0 +1,4 @@
+{
+ "fail_policy": "closed",
+ "dns_mode": "direct"
+}

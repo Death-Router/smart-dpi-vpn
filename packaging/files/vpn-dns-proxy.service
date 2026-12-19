@@ -1,0 +1,17 @@
+[Unit]
+Description=Smart VPN DNS proxy through tunnel (for dns_mode=vpn_for_targets)
+Documentation=file:/opt/smart-dpi-vpn.src/docs/VPN-CORE.md
+After=network-online.target vless-client.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/vpn-dns-proxy.py --listen 127.0.0.1:5353 --socks 127.0.0.1:10809
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

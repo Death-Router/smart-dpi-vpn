@@ -15,7 +15,8 @@ ExecStart=/usr/bin/python3 /usr/local/sbin/retry-relay.py \
     --events /run/retry-relay/events.jsonl \
     --learned /var/lib/amnezia/vpn/relay-learned.jsonl \
     --vpn-domains /var/lib/amnezia/vpn/domains.txt \
-    --hopeless-file /var/lib/amnezia/vpn/hopeless.txt
+    --hopeless-file /var/lib/amnezia/vpn/hopeless.txt \
+    --settings-file /var/lib/amnezia/vpn/settings.json
 Restart=always
 RestartSec=2
 TimeoutStopSec=10

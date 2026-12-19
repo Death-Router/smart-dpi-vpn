@@ -50,6 +50,7 @@ class RelayConfig:
     log_max_bytes: int = 2 * 1024 * 1024
     vpn_domains_file: str = ""
     hopeless_file: str = ""
+    settings_file: str = ""
     learned_file: str = ""
     events_file: str = ""
     status_file: str = ""
@@ -225,6 +226,7 @@ class Relay:
         self._stats: dict[str, int] = {"connections": 0}
         self._domain_cache = {"path": "", "mtime": None, "entries": []}
         self._hopeless_cache = {"path": "", "mtime": None, "entries": []}
+        self._policy_cache = {"mtime": None, "value": "closed"}
         self._last_direct_probe: dict[str, float] = {}
         self._seen_tunnel_domains: set[str] = set()
 
@@ -304,6 +306,27 @@ class Relay:
         if self.cfg.learned_file:
             rec = {"ts": round(time.time(), 3), "domain": domain, "ip": ip, "dst": dst}
             self._append_line(self.cfg.learned_file, json.dumps(rec, ensure_ascii=False) + "\n")
+
+    def _fail_policy(self) -> str:
+        """fail_policy из settings.json (closed по умолчанию)."""
+        path = self.cfg.settings_file
+        if not path:
+            return "closed"
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            return "closed"
+        cache = self._policy_cache
+        if cache["mtime"] != mtime:
+            value = "closed"
+            try:
+                data = json.loads(Path(path).read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("fail_policy") in ("closed", "open"):
+                    value = data["fail_policy"]
+            except (OSError, ValueError):
+                pass
+            cache.update(mtime=mtime, value=value)
+        return cache["value"]
 
     # --- исходный адрес / апстримы ---------------------------------------
 
@@ -485,6 +508,12 @@ class Relay:
                     self._event("tunnel_first_ok", dst_s, domain)
                     await self._relay_session(creader, cwriter, res)
                 else:
+                    if self._fail_policy() == "open":
+                        res = await self._attempt("direct", initial, dst, domain)
+                        if res:
+                            self._event("fallback_direct_ok", dst_s, domain)
+                            await self._relay_session(creader, cwriter, res)
+                            return
                     self._event("both_fail", dst_s, domain)
                 return
             res = await self._attempt("direct", initial, dst, domain)
@@ -577,6 +606,7 @@ def build_config(args) -> RelayConfig:
         log_max_bytes=args.log_max_bytes,
         vpn_domains_file=args.vpn_domains,
         hopeless_file=args.hopeless_file,
+        settings_file=args.settings_file,
         learned_file=args.learned,
         events_file=args.events,
         status_file=args.status,
@@ -600,6 +630,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--log-max-bytes", type=int, default=2 * 1024 * 1024)
     p.add_argument("--vpn-domains", default="")
     p.add_argument("--hopeless-file", default="")
+    p.add_argument("--settings-file", default="",
+                   help="settings.json (fail_policy=open → fallback direct при мёртвом туннеле)")
     p.add_argument("--learned", default="")
     p.add_argument("--events", default="")
     p.add_argument("--status", default="")
