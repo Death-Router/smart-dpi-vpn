@@ -292,3 +292,27 @@ def test_upgrades_log_human_datetime_and_refresh_on_open():
     # статус «готово: ЧЧ:ММ:СС» убран; время завершения видно в логе
     assert 'готово: " +' not in script
     assert 'upgradesStatusText("")' in script
+
+
+def test_vpn_targets_and_hopeless_tabs_use_core_lists():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    # Вкладка «ТСПУ» переименована в «VPN-цели»; старый детектор — отдельной секцией
+    assert 'id="btn-sv-tspu">VPN-цели</button>' in html
+    assert "Старый TSPU-детектор" in html
+    for element in (
+        'id="vpn-targets-list"', 'id="tspu-routed-count"',
+        'id="vpn-hopeless-list"', 'id="vpn-hopeless-count"',
+        'id="vpn-manual-domains"', 'id="vpn-manual-ips"',
+        'id="btn-vpn-manual-save"', 'id="btn-vpn-hopeless-clear"',
+    ):
+        assert element in html, element
+    for fn in ("loadVpnLists", "removeVpnListEntry", "clearVpnHopeless",
+               "saveVpnManual", "renderVpnLists", "fmtVpnTtl"):
+        assert re.search(rf"function {fn}\(", script), fn
+    for path in ("/api/vpn/lists", "/api/vpn/lists/remove",
+                 "/api/vpn/lists/clear", "/api/vpn/lists/manual"):
+        assert path in script, path
+    assert "renderSplit(data)" in script
+    assert 'if (name === "tspu") { loadVpnLists(); loadSplit(); }' in script
+    assert 'if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }' in script

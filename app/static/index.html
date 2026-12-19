@@ -89,7 +89,7 @@
       <button class="btn small toolbar-tab" data-vpn-level="amnezia" id="btn-lvl-amnezia">Amnezia Premium</button>
       <button class="btn small toolbar-tab" data-vpn-level="xray" id="btn-lvl-xray">XRAY</button>
       <span class="topbar-sep"></span>
-      <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">ТСПУ</button>
+      <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">VPN-цели</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
       <button class="btn small toolbar-tab" data-split-view="log" id="btn-sv-log">Журнал</button>
       <span class="hint" id="split-status"></span>
@@ -194,17 +194,43 @@
     <div id="level-common" hidden>
       <section class="split-view" id="common-view">
         <div class="split-view-panel active" id="sv-panel-tspu">
-          <div class="sv-panel-head">TSPU-блоки <span class="hint mono" id="split-tspu-count"></span></div>
-          <div id="split-tspu-list" class="split-list">загрузка…</div>
+          <div class="sv-panel-head">VPN-цели <span class="hint mono" id="split-tspu-count"></span></div>
+          <div class="view-actions">
+            <button class="btn small" id="btn-vpn-targets-refresh">Обновить</button>
+            <span class="hint">Авто-список VPN-ядра (learned): relay ведёт эти домены/IP сразу через туннель. «убрать» — удалить цель.</span>
+          </div>
+          <div id="vpn-targets-list" class="split-list">загрузка…</div>
+          <details class="vpn-manual-block" id="vpn-manual-block">
+            <summary>Ручные цели VPN-блока</summary>
+            <div class="hint">Домены — по одному на строку (# — комментарий); всегда идут через VPN.</div>
+            <textarea class="editor" id="vpn-manual-domains" rows="4" spellcheck="false"></textarea>
+            <div class="hint">IP-адреса — по одному на строку; попадают в nft set vpn_learned_ip.</div>
+            <textarea class="editor" id="vpn-manual-ips" rows="3" spellcheck="false"></textarea>
+            <div class="view-actions">
+              <button class="btn small apply" id="btn-vpn-manual-save">Сохранить ручные списки</button>
+              <span class="hint" id="vpn-manual-status"></span>
+            </div>
+          </details>
+          <details class="vpn-old-detector" id="vpn-old-detector">
+            <summary>Старый TSPU-детектор — маршруты dst_vpn <span class="hint" id="tspu-routed-count"></span></summary>
+            <div id="split-tspu-list" class="split-list">загрузка…</div>
+          </details>
         </div>
 
         <div class="split-view-panel" id="sv-panel-hopeless">
-          <div class="sv-panel-head">Безнадёжные — не проверять вовсе</div>
+          <div class="sv-panel-head">Безнадёжные — не проверять вовсе <span class="hint mono" id="vpn-hopeless-count"></span></div>
           <div class="view-actions">
-            <span class="hint">Один домен на строку,
+            <button class="btn small" id="btn-vpn-hopeless-refresh">Обновить</button>
+            <button class="btn small stop" id="btn-vpn-hopeless-clear">Очистить автоматические</button>
+            <span class="hint">Авто — VPN-ядро (TTL 24 ч, после both_fail при живом туннеле): relay сразу закрывает соединение.</span>
+          </div>
+          <div id="vpn-hopeless-list" class="split-list">загрузка…</div>
+          <div class="sv-panel-head" style="margin-top:16px">Ручной список — не проверять вовсе</div>
+          <div class="view-actions">
+            <span class="hint">Один домен на строку (# — комментарий). Действует для relay и TSPU-детектора до удаления.</span>
             <button class="btn small start" id="btn-split-hopeless-save" disabled>Сохранить</button>
           </div>
-          <textarea class="editor" id="split-hopeless-text" rows="14" spellcheck="false"></textarea>
+          <textarea class="editor" id="split-hopeless-text" rows="10" spellcheck="false"></textarea>
         </div>
 
         <div class="split-view-panel" id="sv-panel-log">

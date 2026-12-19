@@ -22,6 +22,7 @@ def make_core(tmp_path: Path, **kw):
         nft_bin="nft",
         wan_if="",
         dnsmasq_conf=str(tmp_path / "dnsmasq.conf"),
+        manual_hopeless_file=str(tmp_path / "manual-hopeless.txt"),
         dns_reload=False,
         policy_ctl="",
         probe_interval=30,
@@ -218,3 +219,12 @@ def test_dns_mode_block_and_direct(tmp_path):
     text2 = conf.read_text(encoding="utf-8")
     assert "vpn-core dns" not in text2
     assert "server=127.0.0.53" in text2
+
+
+def test_manual_hopeless_merged_into_output(tmp_path):
+    core, t = make_core(tmp_path)
+    (t / "manual-hopeless.txt").write_text("# ручной\nmanual-dead.example\n", encoding="utf-8")
+    write_events(t, [{"event": "both_fail", "dst": "203.0.113.90:443", "domain": "auto-dead.example"}])
+    core.run(now=NOW, tunnel_healthy=True)
+    hop = (t / "vpn" / "hopeless.txt").read_text(encoding="utf-8").splitlines()
+    assert hop == ["auto-dead.example", "manual-dead.example"]

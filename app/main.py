@@ -28,6 +28,7 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import vpn_lists as vpn_lists_store
 from app import vpn_settings as vpn_settings_store
 from app.auth import (
     AuthConfigError,
@@ -600,9 +601,12 @@ def split_get_hopeless() -> dict:
 @app.put("/api/split/hopeless")
 def split_put_hopeless(payload: SplitTextPayload) -> dict:
     try:
-        return split.set_hopeless(payload.text)
+        result = split.set_hopeless(payload.text)
     except SplitError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # ручной список «не проверять» общий: relay/VPN-ядро тоже должны его видеть
+    result["core_applied"] = vpn_lists_store.apply_core(control.run_host)
+    return result
 
 
 @app.post("/api/auth/password")
@@ -821,6 +825,58 @@ def vpn_settings_put(payload: VpnSettingsUpdate) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     applied = vpn_settings_store.apply_settings(control.run_host)
     return {"settings": saved, "applied": applied}
+
+
+class VpnListRemovePayload(BaseModel):
+    list: str
+    value: str
+
+
+class VpnListClearPayload(BaseModel):
+    list: str
+
+
+class VpnManualPayload(BaseModel):
+    domains: str = ""
+    ips: str = ""
+
+
+@app.get("/api/vpn/lists")
+def vpn_lists_get() -> dict:
+    return vpn_lists_store.load_lists()
+
+
+@app.post("/api/vpn/lists/remove")
+def vpn_lists_remove(payload: VpnListRemovePayload) -> dict:
+    try:
+        result = vpn_lists_store.remove_entry(payload.list, payload.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    applied = vpn_lists_store.apply_core(control.run_host)
+    return {"ok": True, **result, "applied": applied,
+            "lists": vpn_lists_store.load_lists()}
+
+
+@app.post("/api/vpn/lists/clear")
+def vpn_lists_clear(payload: VpnListClearPayload) -> dict:
+    try:
+        result = vpn_lists_store.clear_list(payload.list)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    applied = vpn_lists_store.apply_core(control.run_host)
+    return {"ok": True, **result, "applied": applied,
+            "lists": vpn_lists_store.load_lists()}
+
+
+@app.put("/api/vpn/lists/manual")
+def vpn_lists_manual(payload: VpnManualPayload) -> dict:
+    try:
+        result = vpn_lists_store.save_manual(payload.domains, payload.ips)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    applied = vpn_lists_store.apply_core(control.run_host)
+    return {"ok": True, **result, "applied": applied,
+            "lists": vpn_lists_store.load_lists()}
 
 
 @app.get("/api/vless/status")

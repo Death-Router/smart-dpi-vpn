@@ -76,6 +76,7 @@ class CoreConfig:
     health_url: str = "https://www.telegram.org/"
     probe_returns: bool = False  # возврат — по direct_ok от relay; curl-пробы опционально
     settings_file: str = ""
+    manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
     dnsmasq_conf: str = "/etc/dnsmasq.conf"
     dns_proxy_server: str = "127.0.0.1#5353"
     dns_reload: bool = True
@@ -118,6 +119,7 @@ class CoreConfig:
             socks=e.get("VPN_CORE_SOCKS", "127.0.0.1:10809"),
             health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
             settings_file=e.get("VPN_CORE_SETTINGS", ""),
+            manual_hopeless_file=e.get("VPN_CORE_MANUAL_HOPELESS", "/etc/amnezia/hopeless.txt"),
             dnsmasq_conf=e.get("VPN_CORE_DNSMASQ_CONF", "/etc/dnsmasq.conf"),
             dns_reload=_env_bool("VPN_CORE_DNS_RELOAD", True),
             policy_ctl=e.get("VPN_CORE_POLICY_CTL", "/usr/local/sbin/vpn-policy-ctl.sh"),
@@ -435,7 +437,10 @@ class VpnCore:
         text = "".join(d + "\n" for d in domains)
         if atomic_write(self.cfg.domains_file, text):
             self.notes.append(f"domains.txt обновлён ({len(domains)})")
-        hopeless = sorted(d for d, exp in self.state["hopeless"].items() if int(exp) > now)
+        hopeless = sorted(
+            {d for d, exp in self.state["hopeless"].items() if int(exp) > now}
+            | {d.strip().lower() for d in read_lines(self.cfg.manual_hopeless_file)}
+        )
         if atomic_write(self.cfg.hopeless_file, "".join(d + "\n" for d in hopeless)):
             self.notes.append(f"hopeless.txt обновлён ({len(hopeless)})")
         return domains
