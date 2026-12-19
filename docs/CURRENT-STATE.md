@@ -1,6 +1,6 @@
 # Текущее состояние проекта — smart-dpi-vpn v1.1.0
 
-**Снимок:** 19.12.2026, 22:40 МСК · версия панели **1.1.0** · ревизия **`c0dac87`** · ветка `main`.
+**Снимок:** 19.12.2026, 22:40 МСК · версия панели **1.1.0** · ревизия на момент снимка **`c0dac87`** (далее — `01410a5` + docs) · ветка `main`.
 Этот документ — актуальная карта того, что реально работает на роутере. Исторические
 описания (Amnezia Premium 65 стран, старый TSPU-детектор `vpn-smart`) — в
 [`DEVELOPMENT-SUMMARY.md`](DEVELOPMENT-SUMMARY.md), §10 там — срез на 1.0.29.
@@ -35,7 +35,7 @@ Amnezia Premium **заморожен** (`/var/lib/amnezia/premium/freeze`, за�
 | Retry-перехват | `retry-relay.service` (0.0.0.0:11080) | прозрачный retry LAN TCP 80/443 | active |
 | Watchdog перехвата | `retry-relay-watchdog.timer` (10 с) | fail-open: relay мёртв → снять redirect; поднялся → вернуть | active |
 | VPN-ядро | `vpn-core.timer` (10 с, `vpn-core.service` oneshot) | списки, TTL, L4, политика, DNS-режим, endpoint'ы | active |
-| DNS-прокси | `vpn-dns-proxy.service` (127.0.0.1:5353) | DNS через SOCKS VLESS для `dns_mode=vpn_for_targets` | active |
+| DNS-прокси | `vpn-dns-proxy.service` (127.0.0.1:5354; 5353 занят avahi) | DNS через SOCKS VLESS для `dns_mode=vpn_for_targets` | active |
 | dnsmasq | `dnsmasq.service` | DNS LAN; drop-in `/etc/dnsmasq.d/zz-vpn-core-l4.conf` (журнал запросов) | active |
 | AmneziaWG | `amneziawg.service` | резерв/legacy (Premium заморожен) | inactive |
 | TSPU-детектор `vpn-smart` | юниты/скрипт **удалены** | его L4-функции перенесены в `vpn-core` | — |
@@ -111,7 +111,7 @@ Amnezia Premium **заморожен** (`/var/lib/amnezia/premium/freeze`, за�
 - TTL/лимиты: домен 6 ч, IP 1 ч, hopeless 24 ч, лимит 40 (learned+learned_ips); ручные списки;
 - `vpn_hold` (fail-closed) по `fail_policy` и здоровью `vless0`/table 100;
 - endpoint'ы XRAY/AWG (13 IP) → nft `vpn_endpoints` + `nozapret`;
-- `dns_mode=vpn_for_targets`: блок `server=/домен/127.0.0.1#5353` в `/etc/dnsmasq.conf`;
+- `dns_mode=vpn_for_targets`: блок `server=/домен/127.0.0.1#5354` в `/etc/dnsmasq.conf`;
 - `vpn_hold`, `domains.txt`, `hopeless.txt`, nft-сеты — идемпотентно каждый цикл.
 
 ### Реестр VPN-серверов (`vpn_registry`)

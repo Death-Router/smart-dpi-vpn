@@ -4550,7 +4550,7 @@
       }
       if ($("set-dns-mode-hint")) {
         $("set-dns-mode-hint").textContent = dnsVpn
-          ? "DNS для доменов из VPN-списка идёт через туннель (127.0.0.1:5353)"
+          ? "DNS для доменов из VPN-списка идёт через туннель (127.0.0.1:5354)"
           : "DNS идёт как обычно: dnsmasq → systemd-resolved → DoT";
       }
       if ($("vpn-settings-info")) {
