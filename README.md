@@ -1,15 +1,26 @@
 # smart-dpi-vpn
 
-Единая панель управления роутером Ubuntu, которая объединяет два проекта:
+Единая панель управления роутером Ubuntu: zapret2 (обход DPI) + Smart VPN v2
+(прозрачный retry, VPN-ядро и реестр серверов).
 
-- **zapret2-web** — веб-интерфейс для обхода DPI (zapret2): стратегии,
-  пресеты, списки, бэкапы, журналы;
-- **amnezia-split** — «Smart VPN»: серверы Amnezia Premium (65 стран, два
-  слота, failover), TSPU-детектор по conntrack, DoT-DNS и точечная
-  маршрутизация в туннель.
+> **Актуальное состояние (19.12.2026, v1.1.0, rev `c0dac87`):**
+> см. **[docs/CURRENT-STATE.md](docs/CURRENT-STATE.md)** — карта того, что реально
+> работает на роутере: сервисы, списки, nft, API, настройки, лимиты, живой снимок.
+>
+> Кратко: **zapret2** — первый контур; **retry-relay + watchdog** прозрачно
+> повторяют LAN TCP 80/443 через туннель, если direct/zapret не дал ответа;
+> **vpn-core** ведёт learned/hopeless-списки, L4-детектор UDP/QUIC, fail-closed
+> удержание и DNS-режим; **реестр VPN-серверов** (`servers.json`/`sources.json`)
+> управляет подписками и ручными ссылками (старые серверы сохраняются 14 дней,
+> ★ — бессрочно; автообновление 12 ч; пинги/скорость/страны; автопереключение).
+> **Amnezia Premium заморожен**, старый TSPU-детектор `vpn-smart` (`dst_vpn`)
+> выведен, его L4-функции перенесены в `vpn-core`; **AWG** в новый реестр пока
+> не перенесён. Разделы ниже про Amnezia Premium/старый TSPU-детектор —
+> исторические (см. также [docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md),
+> §10 — срез на 1.0.29).
 
 Идея: **в VPN уходит только то, что не открывается напрямую** (дурение
-бессильно), всё остальное — напрямую с реальным IP.
+бессильно или ответа нет), всё остальное — напрямую с реальным IP.
 
 ## Возможности
 
@@ -63,9 +74,12 @@
 
 ## Установка на роутер
 
+Текущее состояние — **[docs/CURRENT-STATE.md](docs/CURRENT-STATE.md)**.
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
 Презентация проекта со схемами — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
 Краткая выжимка по архитектуре и урокам — **[docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md)**.
+Архитектура VPN-блока — **[docs/VPN-BLOCK-ARCHITECTURE.md](docs/VPN-BLOCK-ARCHITECTURE.md)**,
+**[docs/RETRY-RELAY.md](docs/RETRY-RELAY.md)**, **[docs/VPN-CORE.md](docs/VPN-CORE.md)**.
 План совместной работы AmneziaWG и XRAY (отложен до починки канала) —
 **[docs/DUAL-TRANSPORT-PLAN.md](docs/DUAL-TRANSPORT-PLAN.md)**.
 Короткий путь на чистой машине:
