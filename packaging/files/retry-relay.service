@@ -13,8 +13,9 @@ ExecStart=/usr/bin/python3 /usr/local/sbin/retry-relay.py \
     --socks 127.0.0.1:10809 \
     --status /run/retry-relay/status.json \
     --events /run/retry-relay/events.jsonl \
-    --learned /run/retry-relay/learned.jsonl \
-    --vpn-domains /var/lib/amnezia/vpn/domains.txt
+    --learned /var/lib/amnezia/vpn/relay-learned.jsonl \
+    --vpn-domains /var/lib/amnezia/vpn/domains.txt \
+    --hopeless-file /var/lib/amnezia/vpn/hopeless.txt
 Restart=always
 RestartSec=2
 TimeoutStopSec=10

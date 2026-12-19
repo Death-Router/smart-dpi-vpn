@@ -1,0 +1,191 @@
+"""Тесты VPN-ядра (vpn_core.py): события relay, TTL, возврат, лимит, endpoints, nft."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "vpn-core"))
+import vpn_core as vc  # noqa: E402
+
+NOW = 1_800_000_000
+
+
+def make_core(tmp_path: Path, **kw):
+    cfg = vc.CoreConfig(
+        vpn_dir=str(tmp_path / "vpn"),
+        events_file=str(tmp_path / "events.jsonl"),
+        vless_dir=str(tmp_path / "vless"),
+        awg_endpoint_file=str(tmp_path / "endpoint"),
+        split_env=str(tmp_path / "split.env"),
+        nft_bin="nft",
+        wan_if="",
+        probe_interval=30,
+        probe_batch=5,
+    )
+    for k, v in kw.items():
+        setattr(cfg, k, v)
+    cfg.__post_init__()
+    core = vc.VpnCore(cfg)
+    core.calls = []  # type: ignore[attr-defined]
+
+    def fake_nft(args, script=None):
+        core.calls.append((list(args), script or ""))  # type: ignore[attr-defined]
+        return True
+
+    core._run_nft = fake_nft  # type: ignore[method-assign]
+    return core, tmp_path
+
+
+def nft_log(core) -> str:
+    parts = []
+    for args, script in core.calls:
+        parts.append("ARGS: " + " ".join(args))
+        if script:
+            parts.append(script.rstrip())
+    return "\n".join(parts) + "\n"
+
+
+def write_events(tmp_path: Path, events: list[dict]) -> None:
+    p = tmp_path / "events.jsonl"
+    with open(p, "a", encoding="utf-8") as fh:
+        for e in events:
+            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+
+
+def read_domains(tmp_path: Path) -> list[str]:
+    p = tmp_path / "vpn" / "domains.txt"
+    return [x for x in p.read_text(encoding="utf-8").splitlines() if x] if p.exists() else []
+
+
+def test_tunnel_ok_adds_domain_and_direct_ok_returns(tmp_path):
+    core, t = make_core(tmp_path)
+    write_events(t, [
+        {"event": "direct_fail", "dst": "203.0.113.10:443", "domain": "learn.example"},
+        {"event": "tunnel_ok", "dst": "203.0.113.10:443", "domain": "learn.example"},
+    ])
+    res = core.run(now=NOW, tunnel_healthy=False)
+    assert res["learned_domains"] == 1
+    assert read_domains(t) == ["learn.example"]
+    assert "learn.example" in core.state["learned"]
+    # direct_ok x2 — ещё не возврат
+    write_events(t, [{"event": "direct_ok", "dst": "203.0.113.10:443", "domain": "learn.example"}] * 2)
+    core.run(now=NOW + 5, tunnel_healthy=False)
+    assert "learn.example" in core.state["learned"]
+    # третий direct_ok — возврат
+    write_events(t, [{"event": "direct_ok", "dst": "203.0.113.10:443", "domain": "learn.example"}])
+    core.run(now=NOW + 10, tunnel_healthy=False)
+    assert "learn.example" not in core.state["learned"]
+    assert read_domains(t) == []
+
+
+def test_both_fail_hopeless_only_when_tunnel_healthy(tmp_path):
+    core, t = make_core(tmp_path)
+    write_events(t, [{"event": "both_fail", "dst": "203.0.113.20:443", "domain": "dead.example"}])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "dead.example" not in core.state["hopeless"]
+    core.run(now=NOW + 1, tunnel_healthy=True)
+    # событие уже прочитано (offset), поэтому специально добавим новое
+    write_events(t, [{"event": "both_fail", "dst": "203.0.113.21:443", "domain": "dead2.example"}])
+    core.run(now=NOW + 2, tunnel_healthy=True)
+    assert "dead2.example" in core.state["hopeless"]
+    hop = (t / "vpn" / "hopeless.txt").read_text(encoding="utf-8").splitlines()
+    assert hop == ["dead2.example"]
+    # протухание TTL 24ч
+    core.run(now=NOW + 2 + 86400 + 1, tunnel_healthy=False)
+    assert "dead2.example" not in core.state["hopeless"]
+
+
+def test_ttl_expiry_and_limit(tmp_path):
+    core, t = make_core(tmp_path, max_targets=3)
+    write_events(t, [
+        {"event": "tunnel_ok", "dst": f"203.0.113.{i}:443", "domain": f"d{i}.example"}
+        for i in range(1, 5)
+    ])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert len(core.state["learned"]) == 3
+    assert "d1.example" not in core.state["learned"]  # самый старый вытеснен
+    core.run(now=NOW + 21601, tunnel_healthy=False)
+    assert core.state["learned"] == {}
+
+
+def test_ip_only_and_manual_lists_and_nft(tmp_path):
+    core, t = make_core(tmp_path)
+    (t / "vpn").mkdir(parents=True, exist_ok=True)
+    (t / "vpn" / "manual-domains.txt").write_text("# ручной\nmanual.example\n", encoding="utf-8")
+    (t / "vpn" / "manual-ips.txt").write_text("198.51.100.7\n", encoding="utf-8")
+    write_events(t, [
+        {"event": "tunnel_ok", "dst": "203.0.113.30:443", "domain": None},
+        {"event": "tunnel_ok", "dst": "203.0.113.31:443", "domain": "learned.example"},
+    ])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "203.0.113.30" in core.state["learned_ips"]
+    assert set(read_domains(t)) == {"manual.example", "learned.example"}
+    log = nft_log(core)
+    assert "vpn_learned_ip { 198.51.100.7, 203.0.113.30 }" in log
+    # ручной IP переживает TTL
+    core.run(now=NOW + 4000, tunnel_healthy=False)
+    assert "198.51.100.7" in log
+
+
+def test_events_offset_and_rotation(tmp_path):
+    core, t = make_core(tmp_path)
+    write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.40:443", "domain": "a.example"}])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert core.state["events_offset"] > 0
+    write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.41:443", "domain": "b.example"}])
+    core.run(now=NOW + 1, tunnel_healthy=False)
+    assert set(read_domains(t)) == {"a.example", "b.example"}
+    # «ротация»: файл стал короче offset — читаем заново
+    (t / "events.jsonl").write_text(
+        json.dumps({"event": "tunnel_ok", "dst": "203.0.113.42:443", "domain": "c.example"}) + "\n",
+        encoding="utf-8",
+    )
+    core.run(now=NOW + 2, tunnel_healthy=False)
+    assert "c.example" in core.state["learned"]
+
+
+def test_endpoints_collected_to_nft_and_nozapret(tmp_path):
+    core, t = make_core(tmp_path)
+    v = t / "vless"
+    v.mkdir(parents=True, exist_ok=True)
+    (v / "outbound.json").write_text(json.dumps({"type": "vless", "server": "185.86.147.182", "server_port": 443}), encoding="utf-8")
+    (v / "subscription.json").write_text(json.dumps({"entries": [
+        {"supported": True, "server": "185.230.142.39", "port": 443},
+        {"supported": False, "name": "x"},
+    ]}), encoding="utf-8")
+    (t / "endpoint").write_text("37.235.244.17\n", encoding="utf-8")
+    core.run(now=NOW, tunnel_healthy=False)
+    log = nft_log(core)
+    for ip in ("185.86.147.182", "185.230.142.39", "37.235.244.17"):
+        assert ip in log
+    assert "vpn_endpoints {" in log
+    assert "add element inet zapret2 nozapret { 185.86.147.182 }" in log
+    assert core.state["endpoints_added"] == ["37.235.244.17", "185.86.147.182", "185.230.142.39"]
+
+
+def test_return_by_direct_probes(tmp_path):
+    core, t = make_core(tmp_path)
+    core.cfg.wan_if = "enp2s0"  # чтобы проба не пропускалась
+    core.cfg.probe_interval = 30
+    core.probe_direct = lambda d: True  # type: ignore[method-assign]
+    write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.50:443", "domain": "probe.example"}])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "probe.example" in core.state["learned"]
+    for i in range(1, 4):
+        core.run(now=NOW + i * 31, tunnel_healthy=False)
+    assert "probe.example" not in core.state["learned"]
+    assert "возврат" in " ".join(core.notes)
+
+
+def test_direct_probe_fail_resets_oks(tmp_path):
+    core, t = make_core(tmp_path)
+    core.cfg.wan_if = "enp2s0"
+    core.probe_direct = lambda d: False  # type: ignore[method-assign]
+    write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.51:443", "domain": "stay.example"}])
+    core.run(now=NOW, tunnel_healthy=False)
+    for i in range(1, 4):
+        core.run(now=NOW + i * 31, tunnel_healthy=False)
+    assert "stay.example" in core.state["learned"]
+    assert int(core.state["learned"]["stay.example"]["oks"]) == 0

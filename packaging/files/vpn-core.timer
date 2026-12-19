@@ -1,0 +1,14 @@
+[Unit]
+Description=Smart VPN core timer (lists/events/nft sets)
+Documentation=file:/opt/smart-dpi-vpn.src/docs/VPN-CORE.md
+After=network-online.target
+
+[Timer]
+OnBootSec=25s
+OnUnitActiveSec=10s
+AccuracySec=2s
+Persistent=false
+Unit=vpn-core.service
+
+[Install]
+WantedBy=timers.target

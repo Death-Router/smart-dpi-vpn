@@ -48,6 +48,7 @@ class RelayConfig:
     buffer_bytes: int = 16384
     log_max_bytes: int = 2 * 1024 * 1024
     vpn_domains_file: str = ""
+    hopeless_file: str = ""
     learned_file: str = ""
     events_file: str = ""
     status_file: str = ""
@@ -222,8 +223,7 @@ class Relay:
         self._started = time.time()
         self._stats: dict[str, int] = {"connections": 0}
         self._domain_cache = {"path": "", "mtime": None, "entries": []}
-        self._learned_domains: set[str] = set()
-        self._load_learned()
+        self._hopeless_cache = {"path": "", "mtime": None, "entries": []}
 
     # --- служебное ------------------------------------------------------
 
@@ -245,23 +245,6 @@ class Relay:
                 fh.write(line)
         except OSError:
             pass
-
-    def _load_learned(self) -> None:
-        """Подхватить learned-домены прошлого запуска (файл JSONL)."""
-        if not self.cfg.learned_file:
-            return
-        try:
-            text = Path(self.cfg.learned_file).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return
-        for line in text.splitlines():
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            domain = rec.get("domain") if isinstance(rec, dict) else None
-            if domain:
-                self._learned_domains.add(normalize_domain(str(domain)))
 
     def _event(self, name: str, dst: str, domain: str | None, **extra) -> None:
         self._stats[name] = self._stats.get(name, 0) + 1
@@ -297,14 +280,24 @@ class Relay:
     def _is_vpn_domain(self, domain: str | None) -> bool:
         if not domain:
             return False
-        if any(domain_matches(domain, [entry]) for entry in self._learned_domains):
-            return True
         return domain_matches(domain, self._vpn_domains())
+
+    def _is_hopeless(self, domain: str | None) -> bool:
+        """Домен в hopeless-списке (T => не тратим время на direct/tunnel)."""
+        path = self.cfg.hopeless_file
+        if not domain or not path:
+            return False
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            return False
+        cache = self._hopeless_cache
+        if cache["path"] != path or cache["mtime"] != mtime:
+            cache.update(path=path, mtime=mtime, entries=load_domain_file(path))
+        return domain_matches(domain, cache["entries"])
 
     def _learn(self, dst: str, domain: str | None) -> None:
         ip = dst.rsplit(":", 1)[0]
-        if domain:
-            self._learned_domains.add(normalize_domain(domain))
         if self.cfg.learned_file:
             rec = {"ts": round(time.time(), 3), "domain": domain, "ip": ip, "dst": dst}
             self._append_line(self.cfg.learned_file, json.dumps(rec, ensure_ascii=False) + "\n")
@@ -466,6 +459,9 @@ class Relay:
             domain = extract_domain(initial)
             dst_s = f"{dst[0]}:{dst[1]}"
             self._stats["connections"] += 1
+            if self._is_hopeless(domain):
+                self._event("hopeless_skip", dst_s, domain)
+                return
             if self._is_vpn_domain(domain):
                 self._event("tunnel_first_try", dst_s, domain)
                 res = await self._attempt("tunnel", initial, dst, domain)
@@ -563,6 +559,7 @@ def build_config(args) -> RelayConfig:
         buffer_bytes=args.buffer,
         log_max_bytes=args.log_max_bytes,
         vpn_domains_file=args.vpn_domains,
+        hopeless_file=args.hopeless_file,
         learned_file=args.learned,
         events_file=args.events,
         status_file=args.status,
@@ -583,6 +580,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--buffer", type=int, default=16384)
     p.add_argument("--log-max-bytes", type=int, default=2 * 1024 * 1024)
     p.add_argument("--vpn-domains", default="")
+    p.add_argument("--hopeless-file", default="")
     p.add_argument("--learned", default="")
     p.add_argument("--events", default="")
     p.add_argument("--status", default="")

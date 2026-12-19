@@ -1,0 +1,12 @@
+[Unit]
+Description=Smart VPN core: lists/events/nft sets for retry-relay
+Documentation=file:/opt/smart-dpi-vpn.src/docs/VPN-CORE.md
+After=network-online.target nftables.service retry-relay.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/vpn-core.py
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectHome=yes

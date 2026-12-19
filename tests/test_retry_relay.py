@@ -213,15 +213,13 @@ def test_append_line_rotates(tmp_path):
     assert p.read_text(encoding="utf-8") == "new\n"
 
 
-def test_learned_loaded_on_start(tmp_path):
-    (tmp_path / "learned.jsonl").write_text(
-        '{"domain": "old.example", "ip": "1.2.3.4"}\nnot-json\n{"domain": null}\n',
-        encoding="utf-8",
-    )
-    relay = rr.Relay(make_cfg(tmp_path))
-    assert relay._is_vpn_domain("old.example")
-    assert relay._is_vpn_domain("sub.old.example")
-    assert not relay._is_vpn_domain("other.example")
+def test_hopeless_file_loaded(tmp_path):
+    (tmp_path / "hopeless.txt").write_text("dead.example\n", encoding="utf-8")
+    relay = rr.Relay(make_cfg(tmp_path, hopeless_file=str(tmp_path / "hopeless.txt")))
+    assert relay._is_hopeless("dead.example")
+    assert relay._is_hopeless("sub.dead.example")
+    assert not relay._is_hopeless("other.example")
+    assert not relay._is_hopeless(None)
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +288,9 @@ def test_relay_direct_fail_retries_via_tunnel(tmp_path):
         learned = [json.loads(x) for x in (tmp_path / "learned.jsonl").read_text(encoding="utf-8").splitlines()]
         assert learned[0]["domain"] == "retry.example"
         assert learned[0]["ip"] == "203.0.113.10"
-        # повторный запрос к тому же домену идёт сразу через туннель (learned)
+        # домен попал в domains.txt (это делает VPN-ядро по событиям relay) —
+        # следующий запрос идёт сразу через туннель
+        (tmp_path / "domains.txt").write_text("retry.example\n", encoding="utf-8")
         reader2, writer2 = await asyncio.open_connection("127.0.0.1", port)
         writer2.write(b"GET /2 HTTP/1.1\r\nHost: retry.example\r\n\r\n")
         await writer2.drain()
@@ -299,7 +299,7 @@ def test_relay_direct_fail_retries_via_tunnel(tmp_path):
         writer2.close()
         await asyncio.sleep(0.1)
         events = [e["event"] for e in await read_events(tmp_path)]
-        assert "tunnel_first_ok" in events
+        assert events == ["direct_fail", "tunnel_ok", "tunnel_first_try", "tunnel_first_ok"]
         await relay.stop()
         for srv in (http_srv, socks_srv):
             srv.close()
@@ -398,6 +398,37 @@ def test_relay_both_fail(tmp_path):
         assert stats.get("tunnel_ok", 0) == 0
         events = [e["event"] for e in await read_events(tmp_path)]
         assert events == ["direct_fail", "both_fail"]
+        await relay.stop()
+
+    asyncio.run(scenario())
+
+
+def test_relay_hopeless_skip(tmp_path):
+    async def scenario():
+        (tmp_path / "hopeless.txt").write_text("dead.example\n", encoding="utf-8")
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.50:80",
+            test_direct_target=f"127.0.0.1:{closed_port()}",
+            socks_port=closed_port(),
+            hopeless_file=str(tmp_path / "hopeless.txt"),
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET / HTTP/1.1\r\nHost: dead.example\r\n\r\n")
+        await writer.drain()
+        try:
+            data = await asyncio.wait_for(reader.read(4096), timeout=3)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            data = b""
+        assert data == b""
+        writer.close()
+        await asyncio.sleep(0.1)
+        stats = relay.stats()
+        assert stats["hopeless_skip"] == 1
+        assert stats.get("direct_fail", 0) == 0
+        assert [e["event"] for e in await read_events(tmp_path)] == ["hopeless_skip"]
         await relay.stop()
 
     asyncio.run(scenario())

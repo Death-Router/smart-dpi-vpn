@@ -14,16 +14,35 @@ table inet awg_split {
 			     149.154.160.0/20, 185.76.151.0/24 }
 	}
 
+	# Endpoint'ы VPN-серверов (XRAY-подписка + AWG): никогда не маркируем,
+	# чтобы трафик самого туннеля не ушёл в туннель (петля).
+	set vpn_endpoints {
+		type ipv4_addr
+		flags interval
+		auto-merge
+	}
+
+	# IP-only learned/ручные цели VPN-ядра (доменные цели идут через relay).
+	set vpn_learned_ip {
+		type ipv4_addr
+		flags interval
+		auto-merge
+	}
+
 	chain prerouting_mark {
 		type filter hook prerouting priority dstnat - 5; policy accept;
+		ip daddr @vpn_endpoints counter return
 		ip daddr @tg_always counter meta mark set meta mark | 0x100
 		ip daddr @dst_vpn counter meta mark set meta mark | 0x100
+		ip daddr @vpn_learned_ip counter meta mark set meta mark | 0x100
 	}
 
 	chain output_mark {
 		type filter hook output priority dstnat - 5; policy accept;
+		ip daddr @vpn_endpoints counter return
 		ip daddr @tg_always counter meta mark set meta mark | 0x100
 		ip daddr @dst_vpn counter meta mark set meta mark | 0x100
+		ip daddr @vpn_learned_ip counter meta mark set meta mark | 0x100
 	}
 
 	# LAN -> awg0: разрешаем транзит в туннель (постоянно, без правок firewall)

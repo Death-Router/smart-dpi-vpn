@@ -51,7 +51,8 @@ LAN TCP 80/443 → nft redirect :11080 → retry-relay
 | socks timeout | 4.0 с |
 | буфер | 16384 байт |
 | VPN-домены | `/var/lib/amnezia/vpn/domains.txt` (по строке; `example.com` = сам домен и поддомены) |
-| learned / events / status | `/run/retry-relay/learned.jsonl`, `events.jsonl`, `status.json` |
+| hopeless-домены | `/var/lib/amnezia/vpn/hopeless.txt` — relay сразу закрывает соединение (`hopeless_skip`) |
+| learned / events / status | `/var/lib/amnezia/vpn/relay-learned.jsonl`, `/run/retry-relay/events.jsonl`, `status.json` |
 
 Переопределяются аргументами командной строки (`--connect-timeout`,
 `--first-byte-timeout`, `--ports` пока нет — порты в nft-скрипте через
@@ -115,9 +116,10 @@ sudo systemctl disable --now retry-relay
   занимает ≤1 с, watchdog сразу снимает перехват.
 - **Логи:** `events.jsonl` и `learned.jsonl` ротируются при размере >2 МБ в
   `*.1` (одна предыдущая копия); `events`/`learned` — JSONL.
-- **Learned при старте:** relay читает `learned.jsonl` и подхватывает
-  домены прошлого запуска (поддомены тоже матчатся). TTL/лимит целей — на
-  стороне VPN-ядра (следующий этап).
+- **Списки ведёт VPN-ядро** (`docs/VPN-CORE.md`): relay пишет события в
+  `/run/retry-relay/events.jsonl` (и `relay-learned.jsonl` — журнал), а
+  `vpn-core` обновляет `domains.txt` (tunnel-first) и `hopeless.txt`
+  (hopeless-skip). TTL 6ч/1ч/24ч, лимит 40 и возврат direct ok ×3 — в ядре.
 
 ### Если после enable пропал интернет
 
@@ -154,9 +156,9 @@ cat /tmp/rr-status.json; cat /tmp/rr-events.jsonl
 - Только новые TCP-соединения на перехваченных портах (80/443); уже открытые
   потоки, UDP/QUIC и прочие порты не ретраятся — для них VPN-IP/домен-списки
   и L4-датчик.
-- Нет чтения `learned.jsonl`/`events.jsonl` ядром VPN-блока (relay сам
-  подхватывает learned-домены при старте; TTL/лимит/возврат — следующий
-  этап: списки, датчик).
+- Списки/события теперь ведёт `vpn-core` (learned, TTL, возврат, hopeless,
+  endpoint'ы); см. `docs/VPN-CORE.md`. Ручные списки — файлами
+  `manual-domains.txt`/`manual-ips.txt` (UI позже).
 - `fail_policy` (fail-closed) пока не реализован в relay: при мёртвом
   туннеле retry не удастся, соединение закроется (fail-closed для relay
   получается естественно); для не-relay трафика blackhole — этап VPN-ядра.

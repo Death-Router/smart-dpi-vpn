@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""vpn-core — VPN-ядро Smart-DPI-VPN (этап B).
+
+Читает события retry-relay, ведёт списки VPN-целей и управляет nft-сетами:
+  * learned-домены (TTL 6 ч) и IP-only цели (TTL 1 ч), лимит 40;
+  * возврат домена на прямой канал после 3 успешных direct-проб (через zapret);
+  * «безнадёжные» домены (TTL 24 ч) — только если туннель жив;
+  * ручные списки (файлы manual-domains.txt / manual-ips.txt);
+  * /var/lib/amnezia/vpn/domains.txt — домены для tunnel-first в relay;
+  * /var/lib/amnezia/vpn/hopeless.txt — домены, которые relay не пробует;
+  * nft set vpn_learned_ip (IP-only learned + ручные IP), set vpn_endpoints
+    (endpoint'ы XRAY/AWG) и nozapret (endpoint'ы исключены из дурения).
+
+Запускается таймером vpn-core.timer (10 с), state — /var/lib/amnezia/vpn/state.json.
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import logging
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+LOG = logging.getLogger("vpn-core")
+SKIP_SUFFIXES = (
+    "googlevideo.com", "ggpht.com", "ytimg.com", "gstatic.com",
+    "googleusercontent.com", "googleapis.com", "akamaized.net", "akamai.net",
+    "akamaihd.net", "network-lc.ru", "yandex-net.ru",
+)
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass
+class CoreConfig:
+    vpn_dir: str = "/var/lib/amnezia/vpn"
+    events_file: str = "/run/retry-relay/events.jsonl"
+    state_file: str = ""
+    domains_file: str = ""
+    hopeless_file: str = ""
+    manual_domains_file: str = ""
+    manual_ips_file: str = ""
+    vless_dir: str = "/var/lib/amnezia/vless"
+    awg_endpoint_file: str = "/var/lib/amnezia/endpoint"
+    wan_if: str = ""
+    split_env: str = "/etc/amnezia/split.env"
+    nft_bin: str = "nft"
+    nft_table: str = "awg_split"
+    zapret_table: str = "zapret2"
+    domain_ttl: int = 21600
+    ip_ttl: int = 3600
+    hopeless_ttl: int = 86400
+    ok_n: int = 3
+    max_targets: int = 40
+    probe_interval: int = 30
+    probe_batch: int = 5
+    probe_timeout: int = 6
+    socks: str = "127.0.0.1:10809"
+    health_url: str = "https://www.telegram.org/"
+    probe_returns: bool = True
+
+    def __post_init__(self) -> None:
+        d = Path(self.vpn_dir)
+        if not self.state_file:
+            self.state_file = str(d / "state.json")
+        if not self.domains_file:
+            self.domains_file = str(d / "domains.txt")
+        if not self.hopeless_file:
+            self.hopeless_file = str(d / "hopeless.txt")
+        if not self.manual_domains_file:
+            self.manual_domains_file = str(d / "manual-domains.txt")
+        if not self.manual_ips_file:
+            self.manual_ips_file = str(d / "manual-ips.txt")
+
+    @classmethod
+    def from_env(cls) -> "CoreConfig":
+        e = os.environ
+        cfg = cls(
+            vpn_dir=e.get("VPN_CORE_VPN_DIR", "/var/lib/amnezia/vpn"),
+            events_file=e.get("VPN_CORE_EVENTS", "/run/retry-relay/events.jsonl"),
+            vless_dir=e.get("VPN_CORE_VLESS_DIR", "/var/lib/amnezia/vless"),
+            awg_endpoint_file=e.get("VPN_CORE_AWG_ENDPOINT", "/var/lib/amnezia/endpoint"),
+            split_env=e.get("VPN_CORE_SPLIT_ENV", "/etc/amnezia/split.env"),
+            nft_bin=e.get("VPN_CORE_NFT_BIN", "nft"),
+            wan_if=e.get("VPN_CORE_WAN_IF", ""),
+            domain_ttl=_env_int("VPN_CORE_DOMAIN_TTL", 21600),
+            ip_ttl=_env_int("VPN_CORE_IP_TTL", 3600),
+            hopeless_ttl=_env_int("VPN_CORE_HOPELESS_TTL", 86400),
+            ok_n=_env_int("VPN_CORE_OK_N", 3),
+            max_targets=_env_int("VPN_CORE_MAX_TARGETS", 40),
+            probe_interval=_env_int("VPN_CORE_PROBE_INTERVAL", 30),
+            probe_batch=_env_int("VPN_CORE_PROBE_BATCH", 5),
+            probe_returns=_env_bool("VPN_CORE_PROBE_RETURNS", True),
+            socks=e.get("VPN_CORE_SOCKS", "127.0.0.1:10809"),
+            health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
+        )
+        if not cfg.wan_if:
+            try:
+                for line in Path(cfg.split_env).read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line.startswith("WAN_IF="):
+                        cfg.wan_if = line.split("=", 1)[1].strip().strip('"')
+            except OSError:
+                pass
+        return cfg
+
+
+def read_lines(path: str) -> list[str]:
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            out.append(line)
+    return out
+
+
+def norm_domain(value: str) -> str:
+    return (value or "").strip().strip(".").lower()
+
+
+def is_ignored(domain: str, suffixes=SKIP_SUFFIXES) -> bool:
+    d = norm_domain(domain)
+    return any(d == s or d.endswith("." + s) for s in suffixes)
+
+
+def atomic_write(path: str, text: str) -> bool:
+    """Записать файл, только если содержимое изменилось."""
+    p = Path(path)
+    try:
+        if p.read_text(encoding="utf-8") == text:
+            return False
+    except OSError:
+        pass
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, p)
+    return True
+
+
+class VpnCore:
+    def __init__(self, cfg: CoreConfig) -> None:
+        self.cfg = cfg
+        self.state = self._load_state()
+        self.notes: list[str] = []
+
+    # --- состояние ------------------------------------------------------
+
+    def _load_state(self) -> dict:
+        defaults = {
+            "version": 1, "events_offset": 0, "learned": {}, "learned_ips": {},
+            "hopeless": {}, "endpoints_added": [], "last_run": 0,
+        }
+        try:
+            data = json.loads(Path(self.cfg.state_file).read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                defaults.update(data)
+        except (OSError, ValueError):
+            pass
+        for key in ("learned", "learned_ips", "hopeless"):
+            if not isinstance(defaults.get(key), dict):
+                defaults[key] = {}
+        return defaults
+
+    def save_state(self) -> None:
+        text = json.dumps(self.state, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+        atomic_write(self.cfg.state_file, text)
+
+    # --- события relay --------------------------------------------------
+
+    def read_events(self) -> list[dict]:
+        try:
+            raw = Path(self.cfg.events_file).read_bytes()
+        except OSError:
+            return []
+        offset = int(self.state.get("events_offset", 0) or 0)
+        if offset < 0 or offset > len(raw):
+            offset = 0  # файл пересоздан/ротирован
+        events: list[dict] = []
+        consumed = 0
+        for line in raw[offset:].splitlines(keepends=True):
+            if not line.endswith(b"\n"):
+                break  # недописанная строка — в следующий цикл
+            consumed += len(line)
+            text = line.decode("utf-8", errors="replace").strip()
+            if not text:
+                continue
+            try:
+                rec = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                events.append(rec)
+        self.state["events_offset"] = offset + consumed
+        return events
+
+    def process_events(self, events: list[dict], now: int, tunnel_healthy: bool) -> None:
+        learned = self.state["learned"]
+        learned_ips = self.state["learned_ips"]
+        hopeless = self.state["hopeless"]
+        new_fail: list[str] = []
+        for ev in events:
+            name = ev.get("event")
+            domain = norm_domain(str(ev.get("domain") or ""))
+            dst = str(ev.get("dst") or "")
+            ip = dst.rsplit(":", 1)[0] if ":" in dst else dst
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                ip = ""
+            if name in ("tunnel_ok", "tunnel_first_ok"):
+                if domain:
+                    entry = learned.setdefault(domain, {"ts": now, "oks": 0, "last_probe": now})
+                    entry["ts"] = now
+                    hopeless.pop(domain, None)
+                elif ip:
+                    entry = learned_ips.setdefault(ip, {"ts": now, "oks": 0})
+                    entry["ts"] = now
+                    hopeless.pop(ip, None)
+            elif name == "both_fail":
+                if domain and not is_ignored(domain):
+                    new_fail.append(domain)
+            elif name == "direct_ok":
+                if domain and domain in learned:
+                    learned[domain]["oks"] = int(learned[domain].get("oks", 0)) + 1
+                    if learned[domain]["oks"] >= self.cfg.ok_n:
+                        learned.pop(domain, None)
+                elif ip and ip in learned_ips:
+                    learned_ips[ip]["oks"] = int(learned_ips[ip].get("oks", 0)) + 1
+                    if learned_ips[ip]["oks"] >= self.cfg.ok_n:
+                        learned_ips.pop(ip, None)
+        if new_fail and tunnel_healthy:
+            for domain in new_fail:
+                hopeless[domain] = now + self.cfg.hopeless_ttl
+        elif new_fail:
+            self.notes.append(f"both_fail без пометки hopeless (туннель нездоров): {len(new_fail)}")
+
+    # --- TTL / возврат --------------------------------------------------
+
+    def probe_direct(self, domain: str) -> bool | None:
+        if not self.cfg.wan_if:
+            return None
+        cmd = ["curl", "-s", "-o", "/dev/null", "-m", str(self.cfg.probe_timeout),
+               "--interface", self.cfg.wan_if, f"https://{domain}/"]
+        try:
+            return subprocess.run(cmd, timeout=self.cfg.probe_timeout + 3,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    def probe_tunnel(self) -> bool:
+        if not self.cfg.socks:
+            return False
+        cmd = ["curl", "-s", "-o", "/dev/null", "-m", "6",
+               "--socks5-hostname", self.cfg.socks, self.cfg.health_url]
+        try:
+            return subprocess.run(cmd, timeout=9, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def purge_and_probe(self, now: int) -> None:
+        learned = self.state["learned"]
+        learned_ips = self.state["learned_ips"]
+        hopeless = self.state["hopeless"]
+        for d in list(learned):
+            if now - int(learned[d].get("ts", now)) > self.cfg.domain_ttl:
+                learned.pop(d, None)
+                self.notes.append(f"TTL: снят домен {d}")
+        for ip in list(learned_ips):
+            if now - int(learned_ips[ip].get("ts", now)) > self.cfg.ip_ttl:
+                learned_ips.pop(ip, None)
+                self.notes.append(f"TTL: снят IP {ip}")
+        for d in list(hopeless):
+            if int(hopeless[d]) <= now:
+                hopeless.pop(d, None)
+        # лимит целей
+        while len(learned) + len(learned_ips) > self.cfg.max_targets:
+            cand = [(int(learned[d].get("ts", 0)), "d", d) for d in learned]
+            cand += [(int(learned_ips[i].get("ts", 0)), "i", i) for i in learned_ips]
+            if not cand:
+                break
+            _, kind, key = min(cand)
+            (learned if kind == "d" else learned_ips).pop(key, None)
+            self.notes.append(f"лимит {self.cfg.max_targets}: вытеснен {key}")
+        # возврат: direct-пробы по learned-доменам порциями
+        if not self.cfg.probe_returns:
+            return
+        due = [d for d, e in learned.items()
+               if now - int(e.get("last_probe", 0) or 0) >= self.cfg.probe_interval]
+        due.sort(key=lambda d: int(learned[d].get("last_probe", 0) or 0))
+        for d in due[: self.cfg.probe_batch]:
+            res = self.probe_direct(d)
+            if res is None:
+                break  # пробы недоступны (нет WAN_IF) — не трогаем oks
+            e = learned.get(d)
+            if e is None:
+                continue
+            e["last_probe"] = now
+            if res:
+                e["oks"] = int(e.get("oks", 0)) + 1
+                if e["oks"] >= self.cfg.ok_n:
+                    learned.pop(d, None)
+                    self.notes.append(f"возврат: {d} доступен напрямую {self.cfg.ok_n}x")
+            else:
+                e["oks"] = 0
+
+    # --- endpoints ------------------------------------------------------
+
+    def collect_endpoints(self) -> list[str]:
+        ips: set[str] = set()
+
+        def add(value) -> None:
+            value = str(value or "").strip()
+            if not value:
+                return
+            try:
+                ips.add(str(ipaddress.ip_address(value)))
+            except ValueError:
+                pass
+
+        vdir = Path(self.cfg.vless_dir)
+        for name in ("link-meta.json",):
+            try:
+                data = json.loads((vdir / name).read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    add(data.get("server"))
+            except (OSError, ValueError):
+                pass
+        try:
+            ob = json.loads((vdir / "outbound.json").read_text(encoding="utf-8"))
+            if isinstance(ob, dict):
+                add(ob.get("server"))
+                for out in ob.get("outbounds", []) or []:
+                    if isinstance(out, dict):
+                        add(out.get("server"))
+        except (OSError, ValueError):
+            pass
+        try:
+            sub = json.loads((vdir / "subscription.json").read_text(encoding="utf-8"))
+            for entry in (sub.get("entries") or []) if isinstance(sub, dict) else []:
+                if isinstance(entry, dict):
+                    add(entry.get("server"))
+        except (OSError, ValueError):
+            pass
+        try:
+            add(Path(self.cfg.awg_endpoint_file).read_text(encoding="utf-8").strip().split()[0])
+        except (OSError, IndexError):
+            pass
+        return sorted(ips, key=lambda x: ipaddress.ip_address(x))
+
+    # --- nft ------------------------------------------------------------
+
+    def _run_nft(self, args: list[str], script: str | None = None) -> bool:
+        cmd = [self.cfg.nft_bin] + args
+        try:
+            res = subprocess.run(cmd, input=script, text=True, timeout=15,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return res.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def _has_set(self, table: str, name: str) -> bool:
+        return self._run_nft(["list", "set", "inet", table, name])
+
+    def sync_nft(self, now: int) -> None:
+        cfg = self.cfg
+        # 1) IP-only learned + ручные IP
+        ips = sorted(set(self.state["learned_ips"]) | set(read_lines(cfg.manual_ips_file)))
+        valid = []
+        for ip in ips:
+            try:
+                valid.append(str(ipaddress.ip_address(ip)))
+            except ValueError:
+                pass
+        if self._has_set(cfg.nft_table, "vpn_learned_ip"):
+            script = "flush set inet %s vpn_learned_ip\n" % cfg.nft_table
+            if valid:
+                script += "add element inet %s vpn_learned_ip { %s }\n" % (cfg.nft_table, ", ".join(valid))
+            if not self._run_nft(["-f", "-"], script):
+                self.notes.append("nft: не удалось обновить vpn_learned_ip")
+        # 2) endpoints туннелей: set + nozapret
+        endpoints = self.collect_endpoints()
+        if self._has_set(cfg.nft_table, "vpn_endpoints"):
+            script = "flush set inet %s vpn_endpoints\n" % cfg.nft_table
+            if endpoints:
+                script += "add element inet %s vpn_endpoints { %s }\n" % (cfg.nft_table, ", ".join(endpoints))
+            self._run_nft(["-f", "-"], script)
+        if endpoints and self._has_set(cfg.zapret_table, "nozapret"):
+            for ip in endpoints:
+                self._run_nft(["add", "element", "inet", cfg.zapret_table, "nozapret", "{", ip, "}"])
+        # запомнить endpoint'ы для диагностики
+        prev = set(self.state.get("endpoints_added") or [])
+        if set(endpoints) != prev:
+            self.state["endpoints_added"] = endpoints
+
+    # --- вывод списков --------------------------------------------------
+
+    def write_lists(self, now: int) -> None:
+        manual_domains = [norm_domain(x) for x in read_lines(self.cfg.manual_domains_file)]
+        learned_domains = sorted(self.state["learned"])
+        domains = sorted(set(learned_domains) | set(d for d in manual_domains if d))
+        text = "".join(d + "\n" for d in domains)
+        if atomic_write(self.cfg.domains_file, text):
+            self.notes.append(f"domains.txt обновлён ({len(domains)})")
+        hopeless = sorted(d for d, exp in self.state["hopeless"].items() if int(exp) > now)
+        if atomic_write(self.cfg.hopeless_file, "".join(d + "\n" for d in hopeless)):
+            self.notes.append(f"hopeless.txt обновлён ({len(hopeless)})")
+
+    # --- цикл -----------------------------------------------------------
+
+    def run(self, now: int | None = None, tunnel_healthy: bool | None = None,
+            dry_run: bool = False) -> dict:
+        now = int(time.time()) if now is None else int(now)
+        self.notes = []
+        events = self.read_events()
+        need_health = any(e.get("event") == "both_fail" and e.get("domain") for e in events)
+        if tunnel_healthy is None:
+            tunnel_healthy = self.probe_tunnel() if need_health else False
+        self.process_events(events, now, tunnel_healthy)
+        self.purge_and_probe(now)
+        self.write_lists(now)
+        if not dry_run:
+            self.sync_nft(now)
+        self.state["last_run"] = now
+        self.save_state()
+        return {
+            "events": len(events),
+            "learned_domains": len(self.state["learned"]),
+            "learned_ips": len(self.state["learned_ips"]),
+            "hopeless": len(self.state["hopeless"]),
+            "notes": list(self.notes),
+        }
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="VPN-ядро: списки/события relay/nft-сеты")
+    p.add_argument("--dry-run", action="store_true", help="не менять nft (списки пишутся)")
+    p.add_argument("--no-probe-returns", action="store_true", help="не делать direct-пробы")
+    p.add_argument("--events", default="")
+    p.add_argument("--vpn-dir", default="")
+    p.add_argument("--nft-bin", default="")
+    p.add_argument("--verbose", action="store_true")
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    cfg = CoreConfig.from_env()
+    if args.events:
+        cfg.events_file = args.events
+    if args.vpn_dir:
+        cfg.vpn_dir = args.vpn_dir
+        cfg.state_file = cfg.domains_file = cfg.hopeless_file = ""
+        cfg.manual_domains_file = cfg.manual_ips_file = ""
+        cfg.__post_init__()
+    if args.nft_bin:
+        cfg.nft_bin = args.nft_bin
+    if args.no_probe_returns:
+        cfg.probe_returns = False
+    core = VpnCore(cfg)
+    res = core.run(dry_run=args.dry_run)
+    for note in res["notes"]:
+        LOG.info("%s", note)
+    LOG.info("итог: events=%s learned=%s ips=%s hopeless=%s",
+             res["events"], res["learned_domains"], res["learned_ips"], res["hopeless"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
