@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """vpn-dns-proxy — локальный DNS-прокси через туннель (dns_mode=vpn_for_targets).
 
-dnsmasq для доменов из VPN-списка шлёт запросы сюда (127.0.0.1:5353), а прокси
+dnsmasq для доменов из VPN-списка шлёт запросы сюда (127.0.0.1:5354), а прокси
 пересылает DNS-запрос по TCP через SOCKS5 активного VLESS (sing-box) к
 1.1.1.1:53 / 8.8.8.8:53. Ответ возвращается dnsmasq. При недоступности
 туннеля — SERVFAIL (без утечки запроса в прямой WAN).
@@ -129,7 +129,7 @@ async def amain(args) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="DNS-прокси через туннель (SOCKS5) для dnsmasq")
-    p.add_argument("--listen", default="127.0.0.1:5353")
+    p.add_argument("--listen", default="127.0.0.1:5354")
     p.add_argument("--socks", default="127.0.0.1:10809")
     p.add_argument("--upstream", action="append", default=None,
                    help="IP DNS-сервера (несколько раз; по умолчанию 1.1.1.1 и 8.8.8.8)")

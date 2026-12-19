@@ -481,6 +481,7 @@ do_check() {
     ck "nftables enabled"         'systemctl is-enabled --quiet nftables'
     ck "zapret2 enabled"          '! systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service" || systemctl is-enabled --quiet zapret2'
     ck "timer vpn-core"           'systemctl is-active --quiet vpn-core.timer'
+    ck "vpn-dns-proxy active"     'systemctl is-active --quiet vpn-dns-proxy'
     ck "premium: 2 слота"         '[ ! -s /etc/amnezia/premium/activation.key ] || grep -q "^SLOT_B=" /var/lib/amnezia/premium/router-slots'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     if [ "$transport" = vless ]; then

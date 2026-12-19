@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /usr/local/sbin/vpn-dns-proxy.py --listen 127.0.0.1:5353 --socks 127.0.0.1:10809
+ExecStart=/usr/bin/python3 /usr/local/sbin/vpn-dns-proxy.py --listen 127.0.0.1:5354 --socks 127.0.0.1:10809
 Restart=always
 RestartSec=2
 NoNewPrivileges=yes

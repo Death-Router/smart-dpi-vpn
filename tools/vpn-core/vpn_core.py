@@ -88,7 +88,8 @@ class CoreConfig:
     settings_file: str = ""
     manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
     dnsmasq_conf: str = "/etc/dnsmasq.conf"
-    dns_proxy_server: str = "127.0.0.1#5353"
+    # 5353 занят avahi-daemon (mDNS) на Ubuntu — берём свободный 5354
+    dns_proxy_server: str = "127.0.0.1#5354"
     dns_reload: bool = True
     policy_ctl: str = "/usr/local/sbin/vpn-policy-ctl.sh"
 
@@ -697,7 +698,7 @@ class VpnCore:
         return "\n".join(lines) + "\n"
 
     def apply_dns(self, domains: list[str], settings: dict) -> None:
-        """Управлять блоком server=/domain/127.0.0.1#5353 в /etc/dnsmasq.conf."""
+        """Управлять блоком server=/domain/127.0.0.1#5354 в /etc/dnsmasq.conf."""
         conf = Path(self.cfg.dnsmasq_conf)
         try:
             old = conf.read_text(encoding="utf-8", errors="replace")

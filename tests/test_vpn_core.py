@@ -206,7 +206,7 @@ def test_dns_mode_block_and_direct(tmp_path):
     (t / "vpn" / "manual-domains.txt").write_text("dns.example\n", encoding="utf-8")
     core.run(now=NOW, tunnel_healthy=False)
     text = conf.read_text(encoding="utf-8")
-    assert "server=/dns.example/127.0.0.1#5353" in text
+    assert "server=/dns.example/127.0.0.1#5354" in text
     assert "server=127.0.0.53" in text
     assert text.count("# >>> vpn-core dns >>>") == 1
     assert "dnsmasq:" in " ".join(core.notes)

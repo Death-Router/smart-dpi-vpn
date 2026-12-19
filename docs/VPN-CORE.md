@@ -130,9 +130,9 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 
 - `direct` — как сейчас: `dnsmasq → systemd-resolved → DoT`, DNS мимо VPN;
 - `vpn_for_targets` — для доменов из `domains.txt` (learned + ручные) ядро
-  добавляет в `/etc/dnsmasq.conf` блок `server=/domain/127.0.0.1#5353`
+  добавляет в `/etc/dnsmasq.conf` блок `server=/domain/127.0.0.1#5354`
   (маркеры `# >>> vpn-core dns >>>`) и перезагружает dnsmasq;
-  `vpn-dns-proxy.service` (127.0.0.1:5353) пересылает DNS-over-TCP через
+  `vpn-dns-proxy.service` (127.0.0.1:5354; 5353 занят avahi) пересылает DNS-over-TCP через
   SOCKS5 активного VLESS к 1.1.1.1/8.8.8.8; при мёртвом туннеле — SERVFAIL
   (без утечки запроса в прямой WAN). При `direct` блок убирается.
 - Сервис `vpn-dns-proxy.service` ставится/включается всегда, но до включения
