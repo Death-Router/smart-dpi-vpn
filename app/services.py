@@ -69,7 +69,34 @@ UNITS: tuple[dict, ...] = (
     },
 )
 
-UNITS_BY_NAME = {item["unit"]: item for item in UNITS}
+# Новый вид панели (rows / VPN-ядро) показывает юниты вне старого списка
+# групп — управлять ими тоже нужно, иначе «Старт» у Retry-перехвата падает
+# с «Служба не под управлением панели».
+EXTRA_UNITS: tuple[dict, ...] = (
+    {
+        "unit": "retry-relay",
+        "label": "Retry-перехват",
+        "group": "Smart VPN",
+        "desc": "прозрачный retry TCP 80/443",
+        "actions": ALLOWED_ACTIONS,
+    },
+    {
+        "unit": "vpn-core.timer",
+        "label": "VPN-ядро",
+        "group": "Smart VPN",
+        "desc": "таймер 10 с",
+        "actions": ("restart",),
+    },
+    {
+        "unit": "vpn-dns-proxy",
+        "label": "VPN DNS-прокси",
+        "group": "Smart VPN",
+        "desc": "DNS для vpn_for_targets",
+        "actions": ALLOWED_ACTIONS,
+    },
+)
+
+UNITS_BY_NAME = {item["unit"]: item for item in (*UNITS, *EXTRA_UNITS)}
 
 _STATE_LABELS = {
     "active": "работает",

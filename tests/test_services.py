@@ -296,6 +296,27 @@ def test_action_allows_start_stop_for_smart_units():
             assert data["action"] == action
 
 
+def test_action_allows_new_panel_units():
+    # Retry-перехват и DNS-прокси видны в новом виде панели — их можно
+    # запускать/останавливать, VPN-ядро (таймер) — только перезапускать.
+    for unit in ("retry-relay", "vpn-dns-proxy"):
+        for action in ("start", "stop", "restart"):
+            data = make({("systemctl", "show"): show_output()}).action(unit, action)
+            assert data["ok"] is True
+            assert data["action"] == action
+    data = make({("systemctl", "show"): show_output()}).action("vpn-core.timer", "restart")
+    assert data["ok"] is True
+    with pytest.raises(ServicesError, match="недоступно"):
+        make().action("vpn-core.timer", "start")
+
+
+def test_action_retry_relay_runs_systemctl_start():
+    host = FakeHost({("systemctl", "show"): show_output()})
+    data = ServicesMonitor(host).action("retry-relay", "start")
+    assert data["ok"] is True
+    assert ("systemctl", ["start", "--", "retry-relay"]) in host.calls
+
+
 def test_action_failure_reports_stderr():
     responses = {
         ("systemctl", "restart"): completed("", returncode=1, stderr="Unit not found"),
