@@ -1,0 +1,122 @@
+# Retry-relay (этап 1): прозрачный TCP retry для схемы «zapret → VPN»
+
+**Статус:** прототип. Устанавливается **выключенным**; nft-перехват не
+включён, боевой трафик не затронут. Включать после проверки на тестовых
+доменах/портах.
+
+См. общую архитектуру: [`VPN-BLOCK-ARCHITECTURE.md`](VPN-BLOCK-ARCHITECTURE.md),
+§6.5.
+
+## Что делает
+
+```
+LAN TCP 80/443 → nft redirect :11080 → retry-relay
+    │  читает ClientHello (SNI) / HTTP Host, буфер первых байт (≤16 КБ)
+    ├─ домен в VPN-доменах/learned → сразу через TUN (socks VLESS / bind AWG)
+    ├─ иначе DIRECT: сокет в WAN (проходит zapret NFQUEUE и дурит по спискам)
+    │     ├─ ответ сервера есть → splice клиент↔сервер (direct_ok)
+    │     └─ connect timeout 2 с / нет первых байт 4 с / RST:
+    │            RETRY через TUN тем же буфером в том же TCP-клиента
+    │              ├─ ответ есть → splice + домен/IP в learned (tunnel_ok)
+    │              └─ нет → закрыть соединение (both_fail)
+```
+
+- TLS **не терминируется**: читается только SNI, сертификаты не подменяются.
+- После первого ответа сервера relay — прозрачный TCP-splice (TLS/H2/WS и
+  т.п. идут как есть, half-close поддерживается).
+- События пишутся в JSONL (`direct_ok`, `direct_fail`, `tunnel_first_try`,
+  `tunnel_first_ok`, `tunnel_ok`, `both_fail`), статистика — в `status.json`,
+  learned-цели — в `learned.jsonl`.
+
+## Файлы
+
+| Файл | Назначение |
+|---|---|
+| `tools/retry-relay/retry_relay.py` | сам relay (stdlib Python ≥3.10, asyncio); ставится в `/usr/local/sbin/retry-relay.py` |
+| `packaging/files/retry-relay.service` | systemd-юнит (НЕ включается install.sh; `systemctl enable --now retry-relay` — вручную) |
+| `packaging/scripts/retry-relay-nft.sh` | `enable|disable|check|status` — таблица `inet retry_relay` с redirect LAN TCP 80/443 |
+| `tests/test_retry_relay.py` | unit + loopback-интеграция (direct ok, retry через socks, tunnel-first по домену и SNI, оба fail) |
+
+## Параметры (по умолчанию)
+
+| Параметр | Значение |
+|---|---|
+| listen | `127.0.0.1:11080` |
+| VLESS-апстрим | socks5 `127.0.0.1:10809` (sing-box) |
+| AWG-апстрим | `--bind-iface awg0` (вместо socks) |
+| порты перехвата (nft) | TCP 80, 443 |
+| connect timeout direct | 2.0 с |
+| первые байты ответа | 4.0 с |
+| чтение ClientHello/заголовков | 1.5 с |
+| socks timeout | 4.0 с |
+| буфер | 16384 байт |
+| VPN-домены | `/var/lib/amnezia/vpn/domains.txt` (по строке; `example.com` = сам домен и поддомены) |
+| learned / events / status | `/run/retry-relay/learned.jsonl`, `events.jsonl`, `status.json` |
+
+Переопределяются аргументами командной строки (`--connect-timeout`,
+`--first-byte-timeout`, `--ports` пока нет — порты в nft-скрипте через
+`RETRY_RELAY_PORT`; список портов 80/443 зашит в `retry-relay-nft.sh`, при
+необходимости расширяется).
+
+## Включение (вручную, после проверки)
+
+```bash
+# 1. запустить relay (юнит выключен по умолчанию)
+sudo systemctl enable --now retry-relay
+sudo systemctl status retry-relay --no-pager
+curl -s http://127.0.0.1:11080/ >/dev/null || true   # просто проверка, что слушает
+
+# 2. проверить правила nft без применения
+sudo /usr/local/sbin/retry-relay-nft.sh check
+
+# 3. включить перехват LAN TCP 80/443
+sudo /usr/local/sbin/retry-relay-nft.sh enable
+sudo /usr/local/sbin/retry-relay-nft.sh status
+
+# откат:
+sudo /usr/local/sbin/retry-relay-nft.sh disable
+sudo systemctl disable --now retry-relay
+```
+
+`retry-relay-nft.sh enable` создаёт отдельную таблицу `inet retry_relay`:
+`prerouting priority dstnat - 4` (после классификатора `awg_split` на
+`dstnat - 5`) — пакеты с `mark 0x100` (VPN-IP-цели) в relay не попадают;
+`lan_private` исключены; `LAN_IF` берётся из `/etc/amnezia/split.env`.
+Таблица удаляется при `disable`; существующие правила `awg_split`/`zapret2`
+не меняются.
+
+## Проверка на роутере (без включения перехвата)
+
+```bash
+# relay в тестовом режиме: original dst фиктивный, direct — локальный HTTP-сервер
+mkdir -p /tmp/rr-www && echo ok > /tmp/rr-www/index.html
+(cd /tmp/rr-www && python3 -m http.server 18080 --bind 127.0.0.1) &
+python3 /usr/local/sbin/retry-relay.py --listen 127.0.0.1:11081 \
+  --test-target 203.0.113.10:80 --test-direct-target 127.0.0.1:18080 \
+  --status /tmp/rr-status.json --events /tmp/rr-events.jsonl &
+sleep 1
+curl -s http://127.0.0.1:11081/ | head -1
+cat /tmp/rr-status.json; cat /tmp/rr-events.jsonl
+```
+
+Ожидается: `ok`, `direct_ok: 1`. Retry через туннель проверяется тестом
+`tests/test_retry_relay.py` (фейковый SOCKS5) и — после запуска relay —
+на реальном заблокированном домене.
+
+## Ограничения прототипа
+
+- Только новые TCP-соединения на перехваченных портах (80/443); уже открытые
+  потоки, UDP/QUIC и прочие порты не ретраятся — для них VPN-IP/домен-списки
+  и L4-датчик.
+- Нет чтения `learned.jsonl`/`events.jsonl` ядром VPN-блока (это следующий
+  этап: списки, TTL, возврат, датчик).
+- `fail_policy` (fail-closed) пока не реализован в relay: при мёртвом
+  туннеле retry не удастся, соединение закроется (fail-closed для relay
+  получается естественно); для не-relay трафика blackhole — этап VPN-ядра.
+- DNS-режим (`direct|vpn_for_targets`) — задел на будущее, в relay не входит.
+- Производительность userspace-relay не измерялась на боевом трафике; после
+  включения — замерить CPU/задержку; при необходимости переписать на Go/Rust.
+- Прямой поток relay идёт от роутера через WAN и NFQUEUE zapret: на этапе
+  проверки нужно убедиться, что zapret корректно дурит local-origin
+  соединения (если нет — пропускать direct-поток relay через ту же цепочку
+  zapret отдельным правилом).

@@ -1,0 +1,382 @@
+"""Тесты прототипа retry-relay (без реального nft/TPROXY)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+import struct
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "retry-relay"))
+import retry_relay as rr  # noqa: E402
+
+
+def make_client_hello(host: str) -> bytes:
+    sni = host.encode("ascii")
+    server_name = b"\x00" + len(sni).to_bytes(2, "big") + sni
+    sni_list = len(server_name).to_bytes(2, "big") + server_name
+    ext = b"\x00\x00" + len(sni_list).to_bytes(2, "big") + sni_list
+    body = (
+        b"\x03\x03" + b"\x11" * 32 + b"\x00"
+        + b"\x00\x02\x13\x01" + b"\x01\x00"
+        + len(ext).to_bytes(2, "big") + ext
+    )
+    hs = b"\x01" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x01" + len(hs).to_bytes(2, "big") + hs
+
+
+def closed_port() -> int:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+async def start_http_server(body: bytes = b"OK"):
+    async def handle(reader, writer):
+        try:
+            await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=3)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode()
+                + b"\r\nConnection: close\r\n\r\n" + body
+            )
+            await writer.drain()
+        except Exception:  # noqa: BLE001
+            pass
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:  # noqa: BLE001
+            pass
+
+    srv = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return srv, srv.sockets[0].getsockname()[1]
+
+
+async def start_raw_server(response: bytes = b"RAW-OK"):
+    """Сервер, который после первых байт клиента отдаёт фиксированный ответ."""
+    async def handle(reader, writer):
+        try:
+            await asyncio.wait_for(reader.read(4096), timeout=3)
+            writer.write(response)
+            await writer.drain()
+        except Exception:  # noqa: BLE001
+            pass
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:  # noqa: BLE001
+            pass
+
+    srv = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return srv, srv.sockets[0].getsockname()[1]
+
+
+async def start_fake_socks(target_port: int):
+    """Простейший SOCKS5-сервер: игнорирует dst и ведёт на target_port."""
+    async def handle(reader, writer):
+        uw = None
+        try:
+            greet = await asyncio.wait_for(reader.readexactly(2), timeout=3)
+            await reader.readexactly(greet[1])
+            writer.write(b"\x05\x00")
+            await writer.drain()
+            hdr = await asyncio.wait_for(reader.readexactly(4), timeout=3)
+            atyp = hdr[3]
+            if atyp == 1:
+                await reader.readexactly(4)
+            elif atyp == 3:
+                ln = (await reader.readexactly(1))[0]
+                await reader.readexactly(ln)
+            elif atyp == 4:
+                await reader.readexactly(16)
+            await reader.readexactly(2)
+            ur, uw = await asyncio.open_connection("127.0.0.1", target_port)
+            writer.write(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
+            await writer.drain()
+
+            async def pipe(a, b):
+                try:
+                    while True:
+                        data = await a.read(65536)
+                        if not data:
+                            break
+                        b.write(data)
+                        await b.drain()
+                except Exception:  # noqa: BLE001
+                    pass
+                finally:
+                    try:
+                        if b.can_write_eof():
+                            b.write_eof()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+            await asyncio.gather(pipe(reader, uw), pipe(ur, writer),
+                                 return_exceptions=True)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:  # noqa: BLE001
+                pass
+
+    srv = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return srv, srv.sockets[0].getsockname()[1]
+
+
+def make_cfg(tmp_path: Path, **kw) -> rr.RelayConfig:
+    cfg = rr.RelayConfig(
+        listen_host="127.0.0.1",
+        listen_port=0,
+        connect_timeout=0.8,
+        first_byte_timeout=0.8,
+        initial_read_timeout=1.0,
+        socks_timeout=0.8,
+        vpn_domains_file=str(tmp_path / "domains.txt"),
+        learned_file=str(tmp_path / "learned.jsonl"),
+        events_file=str(tmp_path / "events.jsonl"),
+        status_file=str(tmp_path / "status.json"),
+    )
+    for key, value in kw.items():
+        setattr(cfg, key, value)
+    return cfg
+
+
+async def read_events(tmp_path: Path) -> list[dict]:
+    path = tmp_path / "events.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+# ---------------------------------------------------------------------------
+# Юнит-тесты разбора
+# ---------------------------------------------------------------------------
+
+def test_parse_tls_sni():
+    data = make_client_hello("Example.COM")
+    assert rr.parse_tls_sni(data) == "example.com"
+    assert rr.parse_tls_sni(b"not tls") is None
+    assert rr.parse_tls_sni(data[:10]) is None
+
+
+def test_parse_http_host():
+    req = b"GET /path HTTP/1.1\r\nHost: Shop.Example.org:443\r\nUser-Agent: x\r\n\r\n"
+    assert rr.parse_http_host(req) == "shop.example.org"
+    assert rr.parse_http_host(b"GET / HTTP/1.1\r\nUser-Agent: x\r\n\r\n") is None
+    assert rr.parse_http_host(b"\x16\x03\x01") is None
+
+
+def test_extract_domain():
+    assert rr.extract_domain(make_client_hello("tls.example")) == "tls.example"
+    assert rr.extract_domain(b"POST / HTTP/1.0\r\nHost: h.example\r\n\r\n") == "h.example"
+    assert rr.extract_domain(b"") is None
+
+
+def test_domain_matches():
+    assert rr.domain_matches("example.com", ["example.com"])
+    assert rr.domain_matches("www.example.com", ["example.com"])
+    assert rr.domain_matches("www.example.com", ["*.example.com"])
+    assert not rr.domain_matches("notexample.com", ["example.com"])
+    assert not rr.domain_matches(None, ["example.com"])
+
+
+def test_parse_original_dst():
+    raw = b"\x02\x00" + struct.pack("!H", 443) + socket.inet_aton("1.2.3.4") + b"\x00" * 8
+    assert rr.parse_original_dst(raw) == ("1.2.3.4", 443)
+    assert rr.parse_original_dst(b"") is None
+
+
+def test_initial_complete():
+    assert rr.initial_complete(make_client_hello("a.b"), 16384)
+    assert rr.initial_complete(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", 16384)
+    assert not rr.initial_complete(b"GET / HTTP/1.1\r\nHost: a", 16384)
+    assert rr.initial_complete(b"x" * 100, 100)
+
+
+# ---------------------------------------------------------------------------
+# Интеграционные сценарии (loopback, без nft)
+# ---------------------------------------------------------------------------
+
+def test_relay_direct_ok(tmp_path):
+    async def scenario():
+        http_srv, http_port = await start_http_server()
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.10:80",
+            test_direct_target=f"127.0.0.1:{http_port}",
+            socks_port=closed_port(),
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET / HTTP/1.1\r\nHost: direct.example\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(4096), timeout=5)
+        assert data.startswith(b"HTTP/1.1 200 OK") and data.endswith(b"OK")
+        writer.close()
+        await asyncio.sleep(0.05)
+        stats = relay.stats()
+        assert stats["connections"] == 1
+        assert stats["direct_ok"] == 1
+        assert stats.get("tunnel_ok", 0) == 0
+        assert stats.get("both_fail", 0) == 0
+        assert json.loads((tmp_path / "status.json").read_text(encoding="utf-8"))["direct_ok"] == 1
+        events = await read_events(tmp_path)
+        assert [e["event"] for e in events] == ["direct_ok"]
+        assert events[0]["domain"] == "direct.example"
+        await relay.stop()
+        http_srv.close()
+        await http_srv.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_relay_direct_fail_retries_via_tunnel(tmp_path):
+    async def scenario():
+        http_srv, http_port = await start_http_server()
+        socks_srv, socks_port = await start_fake_socks(http_port)
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.10:80",
+            test_direct_target=f"127.0.0.1:{closed_port()}",
+            socks_port=socks_port,
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET / HTTP/1.1\r\nHost: retry.example\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(4096), timeout=8)
+        assert data.startswith(b"HTTP/1.1 200 OK") and data.endswith(b"OK")
+        writer.close()
+        await asyncio.sleep(0.1)
+        stats = relay.stats()
+        assert stats["direct_fail"] == 1
+        assert stats["tunnel_ok"] == 1
+        assert stats.get("direct_ok", 0) == 0
+        events = [e["event"] for e in await read_events(tmp_path)]
+        assert events == ["direct_fail", "tunnel_ok"]
+        learned = [json.loads(x) for x in (tmp_path / "learned.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert learned[0]["domain"] == "retry.example"
+        assert learned[0]["ip"] == "203.0.113.10"
+        # повторный запрос к тому же домену идёт сразу через туннель (learned)
+        reader2, writer2 = await asyncio.open_connection("127.0.0.1", port)
+        writer2.write(b"GET /2 HTTP/1.1\r\nHost: retry.example\r\n\r\n")
+        await writer2.drain()
+        data2 = await asyncio.wait_for(reader2.read(4096), timeout=8)
+        assert data2.startswith(b"HTTP/1.1 200 OK")
+        writer2.close()
+        await asyncio.sleep(0.1)
+        events = [e["event"] for e in await read_events(tmp_path)]
+        assert "tunnel_first_ok" in events
+        await relay.stop()
+        for srv in (http_srv, socks_srv):
+            srv.close()
+            await srv.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_relay_tunnel_first_for_vpn_domain(tmp_path):
+    async def scenario():
+        http_srv, http_port = await start_http_server()
+        socks_srv, socks_port = await start_fake_socks(http_port)
+        (tmp_path / "domains.txt").write_text("# комментарий\nvpn.example\n", encoding="utf-8")
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.20:80",
+            test_direct_target=f"127.0.0.1:{closed_port()}",
+            socks_port=socks_port,
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET / HTTP/1.1\r\nHost: vpn.example\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(4096), timeout=8)
+        assert data.startswith(b"HTTP/1.1 200 OK")
+        writer.close()
+        await asyncio.sleep(0.1)
+        stats = relay.stats()
+        assert stats["tunnel_first_ok"] == 1
+        assert stats.get("direct_fail", 0) == 0
+        assert stats.get("direct_ok", 0) == 0
+        assert not (tmp_path / "learned.jsonl").exists()
+        await relay.stop()
+        for srv in (http_srv, socks_srv):
+            srv.close()
+            await srv.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_relay_tls_sni_tunnel_first(tmp_path):
+    async def scenario():
+        raw_srv, raw_port = await start_raw_server(b"RAW-OK")
+        socks_srv, socks_port = await start_fake_socks(raw_port)
+        (tmp_path / "domains.txt").write_text("tls.example\n", encoding="utf-8")
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.30:443",
+            test_direct_target=f"127.0.0.1:{closed_port()}",
+            socks_port=socks_port,
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(make_client_hello("tls.example"))
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(4096), timeout=8)
+        assert data == b"RAW-OK"
+        writer.close()
+        await asyncio.sleep(0.1)
+        events = await read_events(tmp_path)
+        assert events[-1]["event"] == "tunnel_first_ok"
+        assert events[-1]["domain"] == "tls.example"
+        await relay.stop()
+        for srv in (raw_srv, socks_srv):
+            srv.close()
+            await srv.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_relay_both_fail(tmp_path):
+    async def scenario():
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.40:80",
+            test_direct_target=f"127.0.0.1:{closed_port()}",
+            socks_port=closed_port(),
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET / HTTP/1.1\r\nHost: dead.example\r\n\r\n")
+        await writer.drain()
+        try:
+            data = await asyncio.wait_for(reader.read(4096), timeout=5)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            data = b""
+        assert data == b""
+        writer.close()
+        await asyncio.sleep(0.1)
+        stats = relay.stats()
+        assert stats["both_fail"] == 1
+        assert stats["direct_fail"] == 1
+        assert stats.get("tunnel_ok", 0) == 0
+        events = [e["event"] for e in await read_events(tmp_path)]
+        assert events == ["direct_fail", "both_fail"]
+        await relay.stop()
+
+    asyncio.run(scenario())

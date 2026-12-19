@@ -133,10 +133,13 @@ EOF
     install -m 0755 "$F/vless-route-up.sh" /usr/local/sbin/vless-route-up.sh
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
+    # прототип прозрачного retry: юнит ставится ВЫКЛЮЧЕННЫМ, перехват не включается
+    install -m 0755 "$DIR/../tools/retry-relay/retry_relay.py" /usr/local/sbin/retry-relay.py
+    install -m 0755 "$DIR/scripts/retry-relay-nft.sh" /usr/local/sbin/retry-relay-nft.sh
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -m 0644 "$F/amneziawg.service" \
                   "$F/vpn-smart.service" "$F/vpn-smart.timer" \
-                  "$F/vless-client.service" \
+                  "$F/vless-client.service" "$F/retry-relay.service" \
                   /etc/systemd/system/
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
@@ -335,6 +338,8 @@ do_uninstall() {
     fi
 
     log "файлы"
+    systemctl disable --now retry-relay >/dev/null 2>&1 || true
+    nft delete table inet retry_relay 2>/dev/null || true
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-split-reload.sh \
           /usr/local/sbin/vpn-smart.sh \
@@ -346,9 +351,11 @@ do_uninstall() {
           /usr/local/sbin/awg-probe.sh /usr/local/sbin/install-vless.sh \
           /usr/local/sbin/vless-route-up.sh \
           /usr/local/sbin/update-project.sh \
+          /usr/local/sbin/retry-relay.py /usr/local/sbin/retry-relay-nft.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
-          /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service
+          /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \
+          /etc/systemd/system/retry-relay.service
     rm -rf /etc/systemd/system/amneziawg.service.d
     # только свои drop-in'ы: в этом каталоге могут быть чужие правки zapret2
     rm -f /etc/systemd/system/zapret2.service.d/10-after-nftables.conf \
