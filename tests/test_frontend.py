@@ -267,3 +267,22 @@ def test_vpn_settings_js_wired_to_api():
     assert "fail_policy" in script and "dns_mode" in script
     assert 'sourcePane = "settings"' in script
     assert 'level-settings' in script and 'settings-view' in script
+
+
+def test_upgrades_log_human_datetime_and_refresh_on_open():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    assert 'id="upgrades-check-hint"' in html
+    assert "function formatUpgradeLogLine(" in script
+    assert "function formatUpgradeLog(" in script
+    # ISO-время преобразуется в локальное ДД.ММ.ГГГГ ЧЧ:ММ:СС
+    assert "pad(d.getDate())" in script and "pad(d.getHours())" in script
+    assert "formatUpgradeLog(state.log)" in script
+    # при открытии модалки — принудительная свежая проверка
+    open_fn = script.split("function openUpgrades() {", 1)[1].split("}", 1)[0]
+    assert "checkUpgrades(true)" in open_fn
+    # состояние проверки и кэш/троттлинг объясняются пользователю
+    assert "upgradesChecking" in script and "Проверяю…" in script
+    assert "setUpgradesCheckBusy(" in script
+    assert "data.cached && data.throttled" in script
+    assert "data.retry_after_sec" in script

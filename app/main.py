@@ -685,9 +685,22 @@ def upgrades_check(refresh: bool = False) -> dict:
         age = time.time() - float(_check_cache.get("at") or 0.0)
         if cached is not None:
             if not refresh and age < CHECK_CACHE_TTL:
-                return {**cached, "cached": True}
+                return {
+                    **cached,
+                    "cached": True,
+                    "cache_age_sec": int(max(0.0, age)),
+                    "cache_ttl_sec": int(CHECK_CACHE_TTL),
+                }
             if refresh and age < CHECK_CACHE_MIN_INTERVAL:
-                return {**cached, "cached": True, "throttled": True}
+                retry_after = max(1, int(CHECK_CACHE_MIN_INTERVAL - age) + 1)
+                return {
+                    **cached,
+                    "cached": True,
+                    "throttled": True,
+                    "cache_age_sec": int(max(0.0, age)),
+                    "retry_after_sec": retry_after,
+                    "cache_ttl_sec": int(CHECK_CACHE_TTL),
+                }
     data = check_all(control, xray)
     # ошибки (в т.ч. лимит GitHub) не кэшируем — пусть можно повторить
     if not any(item.get("error") for item in data.get("items") or []):

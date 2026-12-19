@@ -5031,6 +5031,7 @@
   let upgradesData = null;
   let upgradesTimer = null;
   let upgradesBusy = false;
+  let upgradesChecking = false;
   let upgradesReloadTimer = null;
   // Отметка последнего обработанного завершения: версии в шапке обновляем
   // один раз на каждое завершённое обновление, без перезагрузки страницы.
@@ -5044,6 +5045,46 @@
   function upgradesStatusText(text) {
     const el = $("upgrades-status");
     if (el) el.textContent = text || "";
+  }
+
+  function formatUpgradeLogLine(line) {
+    const text = String(line == null ? "" : line);
+    const m = text.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+(.*)$/);
+    if (!m) return text;
+    const d = new Date(m[1]);
+    if (Number.isNaN(d.getTime())) return m[2];
+    const pad = (n) => String(n).padStart(2, "0");
+    return pad(d.getDate()) + "." + pad(d.getMonth() + 1) + "." + d.getFullYear() +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) +
+      "  " + m[2];
+  }
+
+  function formatUpgradeLog(lines) {
+    return (lines || []).map(formatUpgradeLogLine).join("\n");
+  }
+
+  function setUpgradesCheckBusy(busy) {
+    const btn = $("btn-upgrades-check");
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.textContent = busy ? "Проверяю…" : "Проверить";
+  }
+
+  function upgradesInfoText(data) {
+    const ts = data.checked_at
+      ? new Date(data.checked_at).toLocaleString("ru-RU", { hour12: false })
+      : "—";
+    const count = (data.items || []).filter((item) => item.update_available).length;
+    if (data.cached && data.throttled) {
+      return "показаны данные проверки " + ts + " · доступно обновлений: " + count +
+        " · GitHub проверялся " + (data.cache_age_sec || 0) + " с назад, " +
+        "повторная проверка через ~" + (data.retry_after_sec || 30) + " с";
+    }
+    if (data.cached) {
+      return "кэш: проверено " + ts + " · доступно обновлений: " + count +
+        " · нажмите «Проверить» для свежей проверки GitHub";
+    }
+    return "проверено " + ts + " · доступно обновлений: " + count;
   }
 
   function upgradesChecks() {
@@ -5134,16 +5175,20 @@
   }
 
   async function checkUpgrades(force = false) {
-    if (upgradesBusy) return;
-    upgradesInfo("проверяю GitHub…");
+    if (upgradesChecking || upgradesBusy) return;
+    upgradesChecking = true;
+    setUpgradesCheckBusy(true);
+    upgradesInfo(force ? "проверяю GitHub (свежая проверка)…" : "проверяю GitHub…");
     try {
       upgradesData = await api("/api/upgrades/check" + (force ? "?refresh=1" : ""));
       renderUpgrades();
-      const count = (upgradesData.items || []).filter((item) => item.update_available).length;
-      upgradesInfo("проверено " + new Date(upgradesData.checked_at).toLocaleTimeString("ru-RU") +
-        " · доступно обновлений: " + count);
+      upgradesInfo(upgradesInfoText(upgradesData));
     } catch (error) {
-      upgradesInfo("ошибка: " + error.message);
+      upgradesInfo("ошибка проверки: " + error.message);
+      showToast("Проверка обновлений: " + error.message, "err");
+    } finally {
+      upgradesChecking = false;
+      setUpgradesCheckBusy(false);
     }
   }
 
@@ -5193,7 +5238,7 @@
     const log = $("upgrades-log");
     if (state.log && state.log.length) {
       log.hidden = false;
-      log.textContent = state.log.join("\n");
+      log.textContent = formatUpgradeLog(state.log);
       log.scrollTop = log.scrollHeight;
     }
     if (state.running) {
@@ -5284,8 +5329,10 @@
     $("upgrades-overlay").classList.remove("hidden");
     upgradesStatusText("");
     renderUpgrades();
-    checkUpgrades();
     loadUpgradesStatus();
+    // При каждом открытии — свежая проверка GitHub (сервер кэширует
+    // результат на 30 с и явно сообщает, если показан кэш).
+    checkUpgrades(true);
   }
 
   function closeUpgrades() {

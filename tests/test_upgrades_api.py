@@ -164,3 +164,32 @@ def test_check_errors_are_not_cached(client, monkeypatch):
     client.get("/api/upgrades/check", headers=auth_header())
     client.get("/api/upgrades/check", headers=auth_header())
     assert len(calls) == 2
+
+
+def test_check_cache_reports_age_and_throttle(client, monkeypatch):
+    calls = []
+
+    def fake_check(control, xray):
+        calls.append(1)
+        return {"items": [{"id": "project", "update_available": False}],
+                "checked_at": "2026-01-01T12:00:00+00:00"}
+
+    monkeypatch.setattr(main, "check_all", fake_check)
+    first = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    assert first.status_code == 200
+    assert not first.json().get("cached")
+    assert calls == [1]
+    # повторный refresh в пределах 30 с — кэш + throttled + retry_after_sec
+    second = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    assert second.status_code == 200
+    data = second.json()
+    assert data["cached"] is True and data["throttled"] is True
+    assert data["retry_after_sec"] >= 1
+    assert "cache_age_sec" in data and data["cache_ttl_sec"] >= 0
+    assert calls == [1]
+    # обычный запрос в пределах TTL — кэш без throttled, с возрастом
+    third = client.get("/api/upgrades/check", headers=auth_header())
+    data3 = third.json()
+    assert data3["cached"] is True and not data3.get("throttled")
+    assert "cache_age_sec" in data3
+    assert calls == [1]
