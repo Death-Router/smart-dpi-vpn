@@ -113,6 +113,7 @@ def test_extended_settings_defaults_validation(tmp_path):
     assert d["l4_fail_n"] == 2 and d["l4_bare_fail_n"] == 5 and d["l4_ok_n"] == 3
     assert d["l4_hopeless_n"] == 3 and d["l4_probe_timeout"] == 8
     assert "googlevideo.com" in d["skip_suffixes"]
+    assert "rambler.ru" in d["skip_suffixes"] and "ad-tech.ru" in d["skip_suffixes"]
     assert d["missing_retention_days"] == 14 and d["default_auto_refresh_hours"] == 12
     assert d["ping_timeout"] == 2.0 and d["ping_interval_min"] == 5
     assert d["failover_after"] == 2 and d["failover_interval"] == 60.0

@@ -32,6 +32,7 @@ SKIP_SUFFIXES = (
     "googlevideo.com", "ggpht.com", "ytimg.com", "gstatic.com",
     "googleusercontent.com", "googleapis.com", "akamaized.net", "akamai.net",
     "akamaihd.net", "network-lc.ru", "yandex-net.ru",
+    "rambler.ru", "ad-tech.ru",
 )
 
 
