@@ -52,6 +52,15 @@ Amnezia Premium **заморожен** (`/var/lib/amnezia/premium/freeze`, за�
 Удалены: `vpn-smart.sh/.service/.timer`, nft-сет `dst_vpn`, старый XRAY DOM/JS в панели
 (кнопка XRAY убрана; backend `xray.py` и `/api/xray/*` оставлены для status/health/bench/geo/версий).
 
+**Обновление через панель / запуск сервисов.** `install.sh install` (его вызывает
+`update-project.sh` при обновлении через панель) включает и запускает `retry-relay`,
+`retry-relay-watchdog.timer`, `vpn-core.timer`, `vpn-dns-proxy` и транспорт (`vless-client`
+или `amneziawg`); `install.sh start` тоже поднимает эти сервисы. Кнопки ▶/⟳ в новой
+панели (`/api/services/<unit>/<action>`) работают для `retry-relay`, `vpn-core.timer`
+(только restart), `vpn-dns-proxy` — они добавлены в `EXTRA_UNITS` в `app/services.py`
+(раньше action() отвечал «Служба не под управлением панели» — исправлено
+после обкатки на второй машине).
+
 ## 3. Где что лежит
 
 ### VPN-блок — `/var/lib/amnezia/vpn/`

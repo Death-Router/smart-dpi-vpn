@@ -1,6 +1,7 @@
 """Тесты панели статуса служб: разбор systemctl, индикаторы, действия."""
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -536,3 +537,25 @@ def test_v2_retry_watchdog_intercept_off_desc():
     retry = rows[2]
     assert retry["intercept"] is False
     assert retry["desc"] == "перехват снят watchdog"
+
+
+def test_action_rejects_start_stop_for_vpn_core_timer():
+    with pytest.raises(ServicesError, match="недоступно"):
+        make().action("vpn-core.timer", "stop")
+    with pytest.raises(ServicesError, match="недоступно"):
+        make().action("vpn-core.timer", "start")
+
+
+def test_install_sh_enables_and_starts_new_services():
+    # После обновления через панель сервисы должны подниматься сами,
+    # а не оставаться остановленными до ручного запуска.
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "packaging/install.sh").read_text(encoding="utf-8")
+    assert "systemctl enable retry-relay" in text
+    assert "systemctl restart retry-relay" in text
+    assert "systemctl enable retry-relay-watchdog.timer" in text
+    assert "systemctl enable vpn-core.timer" in text
+    assert "systemctl start  vpn-core.timer" in text
+    assert "systemctl enable vpn-dns-proxy" in text
+    assert "systemctl restart vpn-dns-proxy" in text
+    assert "systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer" in text

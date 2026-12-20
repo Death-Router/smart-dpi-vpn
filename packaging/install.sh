@@ -277,11 +277,14 @@ EOF
     rm -f /usr/local/sbin/vpn-smart.sh; rm -rf /run/amnezia-smart
     # сторож перехвата retry-relay: включён всегда, но инертен без
     # /var/lib/amnezia/retry-relay/intercept.enabled (см. retry-relay-nft.sh)
+    systemctl enable retry-relay >/dev/null 2>&1 || true
+    systemctl restart retry-relay 2>/dev/null || warn "retry-relay не стартовал"
     systemctl enable retry-relay-watchdog.timer >/dev/null 2>&1 || true
     systemctl start  retry-relay-watchdog.timer 2>/dev/null || true
     systemctl enable vpn-core.timer >/dev/null 2>&1 || true
     systemctl start  vpn-core.timer 2>/dev/null || true
-    systemctl enable --now vpn-dns-proxy >/dev/null 2>&1 || true
+    systemctl enable vpn-dns-proxy >/dev/null 2>&1 || true
+    systemctl restart vpn-dns-proxy 2>/dev/null || warn "vpn-dns-proxy не стартовал"
     rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
 
     # Транспорт: awg (по умолчанию) или vless. В VLESS-режиме awg0 не
@@ -442,6 +445,7 @@ do_stop() {
 do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
+    systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
     if [ "$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)" = vless ]; then
         systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
     else
@@ -452,7 +456,7 @@ do_start() {
 
 # -------------------------------------------------------- status / check
 do_status() {
-    for u in amneziawg vless-client vpn-smart.timer dnsmasq zapret2; do
+    for u in amneziawg vless-client vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer dnsmasq zapret2; do
         printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
     done
     echo "транспорт: $(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)"
@@ -482,6 +486,8 @@ do_check() {
     ck "zapret2 enabled"          '! systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service" || systemctl is-enabled --quiet zapret2'
     ck "timer vpn-core"           'systemctl is-active --quiet vpn-core.timer'
     ck "vpn-dns-proxy active"     'systemctl is-active --quiet vpn-dns-proxy'
+    ck "retry-relay active"       'systemctl is-active --quiet retry-relay'
+    ck "watchdog retry активен"   'systemctl is-active --quiet retry-relay-watchdog.timer'
     ck "premium: 2 слота"         '[ ! -s /etc/amnezia/premium/activation.key ] || grep -q "^SLOT_B=" /var/lib/amnezia/premium/router-slots'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     if [ "$transport" = vless ]; then

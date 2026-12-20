@@ -33,7 +33,7 @@ LAN TCP 80/443 → nft redirect :11080 → retry-relay
 | Файл | Назначение |
 |---|---|
 | `tools/retry-relay/retry_relay.py` | сам relay (stdlib Python ≥3.10, asyncio); ставится в `/usr/local/sbin/retry-relay.py` |
-| `packaging/files/retry-relay.service` | systemd-юнит (НЕ включается install.sh; `systemctl enable --now retry-relay` — вручную) |
+| `packaging/files/retry-relay.service` | systemd-юнит: `install.sh install` включает и запускает его (`enable` + `restart`); `install.sh start` тоже поднимает |
 | `packaging/scripts/retry-relay-nft.sh` | `enable|disable|check|status` — таблица `inet retry_relay` с redirect LAN TCP 80/443 |
 | `tests/test_retry_relay.py` | unit + loopback-интеграция (direct ok, retry через socks, tunnel-first по домену и SNI, оба fail) |
 
@@ -59,10 +59,15 @@ LAN TCP 80/443 → nft redirect :11080 → retry-relay
 `RETRY_RELAY_PORT`; список портов 80/443 зашит в `retry-relay-nft.sh`, при
 необходимости расширяется).
 
-## Включение (вручную, после проверки)
+## Включение сервиса и перехвата
+
+`install.sh install` (и обновление через панель) уже включает и запускает
+`retry-relay`, `vpn-core.timer`, `vpn-dns-proxy` и watchdog. Перехват
+LAN TCP 80/443 при этом остаётся выключенным до явного `retry-relay-nft.sh
+enable` (желаемое состояние `intercept.enabled`). Ниже — ручной путь/повтор.
 
 ```bash
-# 1. запустить relay (юнит выключен по умолчанию)
+# 1. запустить relay (обычно уже запущен install.sh)
 sudo systemctl enable --now retry-relay
 sudo systemctl status retry-relay --no-pager
 curl -s http://127.0.0.1:11080/ >/dev/null || true   # просто проверка, что слушает
@@ -104,9 +109,10 @@ sudo systemctl disable --now retry-relay
   дёргать правила при рестарте. Если таблица/правило INPUT пропали (reload
   nftables, reboot) — применяет заново. Без `intercept.enabled` watchdog
   ничего не делает (ручное отключение не перебивается).
-- **Автозапуск после reboot:** `retry-relay.service` — `Restart=always` и
-  `enabled` (после `enable`); `retry-relay-watchdog.timer` включается
-  `install.sh`; после загрузки watchdog восстановит перехват, если есть
+- **Автозапуск после reboot:** `retry-relay.service` — `Restart=always`,
+  `enabled` и запущен `install.sh`; `retry-relay-watchdog.timer`, `vpn-core.timer`
+  и `vpn-dns-proxy` тоже включаются/запускаются `install.sh`; после загрузки
+  watchdog восстановит перехват, если есть
   `intercept.enabled` и relay здоров.
 - **Наблюдение:** `/run/retry-relay-watchdog/state.json` (`healthy`,
   `desired`, `table`, `input`, `auto_off`, `action`), журнал
