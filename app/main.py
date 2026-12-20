@@ -777,6 +777,8 @@ class VpnSettingsUpdate(BaseModel):
     probe_timeout: int | None = None
     probe_returns: bool | None = None
     health_url: str | None = None
+    skip_countries: list[str] | None = None
+    geoip_update_days: int | None = None
 
 
 @app.get("/api/vpn/settings")
@@ -793,6 +795,24 @@ def vpn_settings_put(payload: VpnSettingsUpdate) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     applied = vpn_settings_store.apply_settings(control.run_host)
     return {"settings": saved, "applied": applied}
+
+
+@app.get("/api/vpn/geo/status")
+def vpn_geo_status() -> dict:
+    return vpn_settings_store.load_geo_status()
+
+
+@app.post("/api/vpn/geo/refresh")
+def vpn_geo_refresh() -> dict:
+    try:
+        proc = control.run_host(
+            "/usr/bin/python3", ["/usr/local/sbin/vpn-core.py", "--geo-refresh"], timeout=90
+        )
+    except Exception as exc:  # noqa: BLE001 - отдаём причину в UI
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-400:]
+    return {"ok": proc.returncode == 0, "detail": detail,
+            "status": vpn_settings_store.load_geo_status()}
 
 
 class VpnListRemovePayload(BaseModel):

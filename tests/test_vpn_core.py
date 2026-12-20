@@ -368,3 +368,32 @@ def test_extended_core_settings_ttl_limits_l4_skip_suffixes(tmp_path):
     # TTL из настроек: через 3601 с normal.example протухает
     core.run(now=NOW + 3601, tunnel_healthy=False)
     assert "normal.example" not in core.state["learned"]
+
+
+def test_geoip_exclusions_in_core(tmp_path):
+    core, t = make_core(tmp_path, relay_learn_n=1, relay_hopeless_n=1, skip_countries=("ru",))
+    gdir = t / "vpn" / "geo"
+    gdir.mkdir(parents=True, exist_ok=True)
+    (gdir / "ru.zone").write_text("203.0.113.0/24\n", encoding="utf-8")
+    (t / "vpn" / "settings.json").write_text(json.dumps({
+        "skip_countries": ["ru"], "geoip_update_days": 7,
+    }), encoding="utf-8")
+    assert core.geo_excluded("203.0.113.10") is True
+    assert core.geo_excluded("198.51.100.10") is False
+    core.state["learned"]["old.example"] = {"ts": NOW, "oks": 0, "last_probe": NOW}
+    write_events(t, [
+        {"event": "tunnel_ok", "dst": "203.0.113.10:443", "domain": "ru.example"},
+        {"event": "tunnel_ok", "dst": "203.0.113.11:443", "domain": "old.example"},
+    ])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "ru.example" not in core.state["learned"]
+    assert "old.example" not in core.state["learned"]  # RU IP снимает ранее learned
+    write_events(t, [{"event": "both_fail", "dst": "203.0.113.12:443", "domain": "ru2.example"}])
+    core.run(now=NOW + 5, tunnel_healthy=True)
+    assert "ru2.example" not in core.state["hopeless"]  # RU не хороним
+    write_events(t, [{"event": "tunnel_ok", "dst": "198.51.100.20:443", "domain": "foreign.example"}])
+    core.run(now=NOW + 10, tunnel_healthy=False)
+    assert "foreign.example" in core.state["learned"]  # не-RU учится как раньше
+    core.state["learned_ips"]["203.0.113.30"] = {"ts": NOW + 10, "oks": 0}
+    core.run(now=NOW + 15, tunnel_healthy=False)
+    assert "203.0.113.30" not in core.state["learned_ips"]  # RU learned-IP вычищен

@@ -161,6 +161,22 @@
             </div>
           </div>
           <div class="vpn-setting">
+            <div class="vpn-setting-head"><b>GeoIP-исключения (страны)</b><span class="hint">авто-learned домены/IP в этих странах не идут через VPN; коды ISO через запятую</span></div>
+            <div class="vpn-num-grid">
+              <label class="wide" title="ISO-коды стран через запятую: ru, by, kz, am, kg, uz…; пусто — GeoIP-исключения выключены">страны (ISO)
+                <input type="text" id="set-skip-countries" spellcheck="false" placeholder="ru, by, kz" />
+              </label>
+              <label title="Как часто обновлять country CIDR-базы (1..90 дней)">обновлять GeoIP, дн
+                <input type="number" id="set-geoip-update-days" min="1" max="90" step="1" />
+              </label>
+            </div>
+            <div class="vpn-setting-options" style="flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;">
+              <button class="btn small" id="btn-geoip-refresh" type="button">Обновить GeoIP</button>
+              <span class="hint" id="geoip-status">—</span>
+            </div>
+            <div class="hint">Сейчас: <b>ru</b> также добавлен в «Домены-исключения» — все <b>.ru</b> идут напрямую. GeoIP ловит и .com-сайты, размещённые в РФ/Беларуси/Казахстане и т.п. (по IP назначения).</div>
+          </div>
+          <div class="vpn-setting">
             <div class="vpn-setting-head"><b>L4-детектор (UDP/QUIC 443, pure IP)</b><span class="hint">цикл 30 с; ловит QUIC без ответа и pure-IP</span></div>
             <div class="vpn-setting-options">
               <label class="check"><input type="checkbox" id="set-l4-enabled" /> включён (выключить, если QUIC-пробы мешают)</label>

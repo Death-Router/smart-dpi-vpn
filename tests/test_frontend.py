@@ -452,3 +452,13 @@ def test_vpn_settings_expose_ttl_l4_failover_and_advanced():
     for key in ("domain_ttl", "l4_enabled", "skip_suffixes", "missing_retention_days",
                 "failover_after", "buffer_bytes", "health_url"):
         assert key in script, key
+
+
+def test_vpn_settings_expose_geoip_controls():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    for ident in ("set-skip-countries", "set-geoip-update-days", "btn-geoip-refresh", "geoip-status"):
+        assert f'id="{ident}"' in html, ident
+        assert ident in script, ident
+    for key in ("skip_countries", "/api/vpn/geo/status", "/api/vpn/geo/refresh", "GeoIP-исключения"):
+        assert key in script or key in html, key

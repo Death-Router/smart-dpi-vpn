@@ -1515,6 +1515,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .vpn-num-grid input:focus { outline: none; border-color: var(--blue); }
+.vpn-num-grid .wide { grid-column: span 2; }
 @media (max-width: 760px) { .vpn-num-grid { grid-template-columns: repeat(2, minmax(0, 132px)); } }
 .vpn-advanced { margin-top: 4px; max-width: 760px; }
 .vpn-advanced > summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 6px; }

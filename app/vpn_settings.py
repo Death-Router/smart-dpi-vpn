@@ -39,8 +39,11 @@ DEFAULTS: dict = {
         "googlevideo.com", "ggpht.com", "ytimg.com", "gstatic.com",
         "googleusercontent.com", "googleapis.com", "akamaized.net", "akamai.net",
         "akamaihd.net", "network-lc.ru", "yandex-net.ru",
-        "rambler.ru", "ad-tech.ru",
+        "rambler.ru", "ad-tech.ru", "ru",
     ],
+    # GeoIP-исключения: авто-learned в этих странах не учим (ISO-коды)
+    "skip_countries": ["ru", "by", "kz"],
+    "geoip_update_days": 7,
     # реестр серверов / пинги
     "missing_retention_days": 14,
     "default_auto_refresh_hours": 12,
@@ -104,10 +107,11 @@ RANGES: dict[str, tuple[type, float, float]] = {
     "log_max_bytes": (int, 65536, 20971520),
     "probe_batch": (int, 1, 50),
     "probe_timeout": (int, 1, 30),
+    "geoip_update_days": (int, 1, 90),
 }
 BOOL_KEYS = {"l4_enabled", "probe_returns"}
 TEXT_KEYS = {"health_url"}
-LIST_KEYS = {"skip_suffixes"}
+LIST_KEYS = {"skip_suffixes", "skip_countries"}
 
 
 def settings_path() -> Path:
@@ -139,6 +143,21 @@ def _validate_value(key: str, value):
             raise ValueError(f"{key}: слишком длинное значение")
         return text
     if key in LIST_KEYS:
+        if key == "skip_countries":
+            items = value if isinstance(value, list) else str(value or "").replace(",", " ").split()
+            codes: list[str] = []
+            for item in items:
+                for part in str(item).replace(",", " ").split():
+                    code = part.strip().lower()
+                    if not code:
+                        continue
+                    if len(code) != 2 or not code.isalpha():
+                        raise ValueError(f"{key}: ожидаются ISO-коды стран (ru, by, kz), получено {part!r}")
+                    if code not in codes:
+                        codes.append(code)
+            if len(codes) > 50:
+                raise ValueError(f"{key}: слишком много стран (макс. 50)")
+            return codes
         items = value if isinstance(value, list) else str(value or "").replace(",", "\n").splitlines()
         out: list[str] = []
         for item in items:
@@ -186,6 +205,25 @@ def load_settings(path: str | Path | None = None) -> dict:
                     data[key] = val
                 except ValueError:
                     pass
+    return data
+
+
+def load_geo_status() -> dict:
+    """Статус GeoIP-базы (пишется vpn-core в geo/status.json)."""
+    p = settings_path().parent / "geo" / "status.json"
+    data: dict = {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            data = raw
+    except (OSError, ValueError):
+        pass
+    settings = load_settings()
+    data.setdefault("enabled", bool(settings.get("skip_countries")))
+    data.setdefault("codes", list(settings.get("skip_countries") or []))
+    data.setdefault("countries", {})
+    data.setdefault("total_networks", 0)
+    data.setdefault("updated_at", None)
     return data
 
 

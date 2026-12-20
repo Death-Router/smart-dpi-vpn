@@ -4609,6 +4609,7 @@
     ["set-failover-cooldown", "failover_cooldown", "cooldown 10..3600 с", 10, 3600, false],
     ["set-probe-batch", "probe_batch", "probe_batch 1..50", 1, 50, true],
     ["set-probe-timeout", "probe_timeout", "probe_timeout 1..30 с", 1, 30, true],
+    ["set-geoip-update-days", "geoip_update_days", "обновлять GeoIP 1..90 дн", 1, 90, true],
   ];
   const VPN_SETTINGS_BOOL = [
     ["set-l4-enabled", "l4_enabled"],
@@ -4617,6 +4618,7 @@
   const VPN_SETTINGS_TEXT = [
     ["set-health-url", "health_url"],
     ["set-skip-suffixes", "skip_suffixes"],
+    ["set-skip-countries", "skip_countries"],
   ];
 
   async function loadVpnSettings(keepResult) {
@@ -4645,9 +4647,15 @@
       for (const [id, key] of VPN_SETTINGS_TEXT) {
         const el = $(id);
         if (!el) continue;
-        if (Array.isArray(settings[key])) el.value = settings[key].join("\n");
-        else el.value = settings[key] !== undefined && settings[key] !== null ? String(settings[key]) : "";
+        if (key === "skip_countries") {
+          el.value = Array.isArray(settings[key]) ? settings[key].join(", ") : String(settings[key] || "");
+        } else if (Array.isArray(settings[key])) {
+          el.value = settings[key].join("\n");
+        } else {
+          el.value = settings[key] !== undefined && settings[key] !== null ? String(settings[key]) : "";
+        }
       }
+      loadGeoStatus();
       if ($("set-fail-policy-hint")) {
         $("set-fail-policy-hint").textContent = failOpen
           ? "VPN-трафик пускается напрямую, если туннель недоступен"
@@ -4666,6 +4674,44 @@
     } catch (error) {
       if ($("vpn-settings-info")) $("vpn-settings-info").textContent = "ошибка: " + error.message;
       setVpnSettingsResult("не удалось прочитать настройки: " + error.message);
+    }
+  }
+
+  async function loadGeoStatus() {
+    const el = $("geoip-status");
+    if (!el) return;
+    try {
+      const st = await api("/api/vpn/geo/status");
+      const codes = (st.codes || []).map((c) => String(c).toUpperCase());
+      const countries = st.countries || {};
+      const errs = codes.filter((c) => (countries[c.toLowerCase()] || {}).error);
+      const hours = st.updated_at ? Math.max(0, Math.round((Date.now() / 1000 - Number(st.updated_at)) / 3600)) : null;
+      const when = hours === null ? "не обновлялась" : (hours < 1 ? "обновлена <1 ч назад" : "обновлена " + hours + " ч назад");
+      el.textContent = (codes.length ? codes.join("/") : "выкл") +
+        " · " + (st.total_networks || 0) + " сетей · " + when +
+        (errs.length ? " · ошибки: " + errs.join(", ") : "");
+      el.style.color = errs.length ? "var(--amber)" : "";
+    } catch (error) {
+      el.textContent = "статус недоступен: " + error.message;
+    }
+  }
+
+  async function refreshGeoip() {
+    const btn = $("btn-geoip-refresh");
+    if (btn) btn.disabled = true;
+    const el = $("geoip-status");
+    if (el) el.textContent = "обновляю GeoIP…";
+    try {
+      const data = await api("/api/vpn/geo/refresh", { method: "POST" });
+      showToast(data.ok ? "GeoIP обновлён" : "GeoIP: есть ошибки обновления", data.ok ? "ok" : "err");
+      log("GeoIP: " + (data.detail || "обновлено").slice(0, 200), data.ok ? "ok" : "err");
+      await loadGeoStatus();
+      await loadVpnSettings(true);
+    } catch (error) {
+      if (el) el.textContent = "ошибка: " + error.message;
+      showToast(error.message, "err");
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -4716,6 +4762,25 @@
       return;
     }
     payload.skip_suffixes = suffixes;
+    const countries = [];
+    const countriesEl = $("set-skip-countries");
+    for (const part of String(countriesEl ? countriesEl.value : "").split(/[\s,]+/)) {
+      const code = part.trim().toLowerCase();
+      if (!code) continue;
+      if (!/^[a-z]{2}$/.test(code)) {
+        setVpnSettingsResult("ошибка: страны — ISO-коды по 2 буквы (ru, by, kz)");
+        showToast("Проверьте список стран GeoIP", "err");
+        if (countriesEl) countriesEl.focus();
+        return;
+      }
+      if (!countries.includes(code)) countries.push(code);
+    }
+    if (countries.length > 50) {
+      setVpnSettingsResult("ошибка: слишком много стран (макс. 50)");
+      showToast("GeoIP: макс. 50 стран", "err");
+      return;
+    }
+    payload.skip_countries = countries;
     btn.disabled = true;
     setVpnSettingsResult("сохраняю и применяю…");
     try {
@@ -4732,6 +4797,7 @@
         ", TTL " + payload.domain_ttl + "/" + payload.ip_ttl + "/" + payload.hopeless_ttl + " с" +
         ", L4 " + (payload.l4_enabled ? "вкл" : "выкл") + ", целей " + payload.max_targets +
         ", missing " + payload.missing_retention_days + " дн, автообновление " + payload.default_auto_refresh_hours + " ч" +
+        ", GeoIP " + (payload.skip_countries.length ? payload.skip_countries.map((c) => c.toUpperCase()).join("/") : "выкл") +
         (bad.length ? " (не применено: " + bad.join(", ") + ")" : "");
       showToast("VPN: настройки применены", bad.length ? "err" : "ok");
       log("VPN: " + msg, bad.length ? "err" : "ok");
@@ -4971,6 +5037,7 @@
   $("btn-vpn-manual-save").addEventListener("click", saveVpnManual);
   // общие слушатели подвкладок Smart VPN и VPN-серверов
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
+  $("btn-geoip-refresh")?.addEventListener("click", refreshGeoip);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
   $("btn-vpn-add").addEventListener("click", addVpnSource);
   $("vpn-awg-file").addEventListener("change", importVpnAwgFile);

@@ -24,6 +24,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,7 +33,7 @@ SKIP_SUFFIXES = (
     "googlevideo.com", "ggpht.com", "ytimg.com", "gstatic.com",
     "googleusercontent.com", "googleapis.com", "akamaized.net", "akamai.net",
     "akamaihd.net", "network-lc.ru", "yandex-net.ru",
-    "rambler.ru", "ad-tech.ru",
+    "rambler.ru", "ad-tech.ru", "ru",
 )
 
 
@@ -91,6 +92,10 @@ class CoreConfig:
     l4_hopeless_n: int = 3
     l4_probe_timeout: int = 8
     skip_suffixes: tuple[str, ...] = SKIP_SUFFIXES
+    # GeoIP-исключения: авто-learned домены/IP, находящиеся в этих странах,
+    # не учатся и не попадают в hopeless (список ISO-кодов из настроек).
+    skip_countries: tuple[str, ...] = ()
+    geoip_update_days: int = 7
     dns_query_log: str = "/var/log/dnsmasq-queries.log"
     settings_file: str = ""
     manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
@@ -261,6 +266,129 @@ class VpnCore:
         self.state["events_offset"] = offset + consumed
         return events
 
+    # --- GeoIP-исключения: RU/BY/KZ и т.п. не учим и не гоним через VPN ---
+
+    def _geo_dir(self) -> Path:
+        return Path(self.cfg.vpn_dir) / "geo"
+
+    def geo_status(self) -> dict:
+        try:
+            data = json.loads((self._geo_dir() / "status.json").read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+        return {"enabled": bool(self.cfg.skip_countries), "codes": list(self.cfg.skip_countries),
+                "countries": {}, "total_networks": 0, "updated_at": None}
+
+    def geo_sync(self, force: bool = False) -> dict:
+        """Скачать/обновить country CIDR-зоны (ipdeny.com) для skip_countries."""
+        codes = [c for c in (self.cfg.skip_countries or ()) if isinstance(c, str) and len(c) == 2 and c.isalpha()]
+        codes = list(dict.fromkeys(c.lower() for c in codes))[:50]
+        gdir = self._geo_dir()
+        status_path = gdir / "status.json"
+        try:
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            if not isinstance(status, dict):
+                status = {}
+        except (OSError, ValueError):
+            status = {}
+        countries = status.get("countries") if isinstance(status.get("countries"), dict) else {}
+        max_age = max(1, int(self.cfg.geoip_update_days or 7)) * 86400
+        now_i = int(time.time())
+        for cc in codes:
+            fp = gdir / f"{cc}.zone"
+            try:
+                age = now_i - fp.stat().st_mtime
+            except OSError:
+                age = 10 ** 12
+            if not force and age <= max_age and fp.exists():
+                continue
+            prev = countries.get(cc) if isinstance(countries.get(cc), dict) else {}
+            if not force and age > max_age and prev.get("error") and now_i - int(prev.get("attempted_at") or 0) < 3600:
+                continue
+            try:
+                gdir.mkdir(parents=True, exist_ok=True)
+                url = f"https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone"
+                req = urllib.request.Request(url, headers={"User-Agent": "smart-dpi-vpn/1.0"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    raw = resp.read().decode("utf-8", "replace")
+                nets: list[str] = []
+                for line in raw.splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    try:
+                        nets.append(str(ipaddress.ip_network(line, strict=False)))
+                    except ValueError:
+                        continue
+                if not nets:
+                    raise ValueError("пустой список сетей")
+                tmpz = fp.with_name(fp.name + ".tmp")
+                tmpz.write_text("\n".join(nets) + "\n", encoding="utf-8")
+                os.replace(tmpz, fp)
+                countries[cc] = {"networks": len(nets), "updated_at": now_i, "attempted_at": now_i, "error": None}
+                self.notes.append(f"GeoIP: {cc.upper()} — {len(nets)} сетей")
+            except Exception as exc:  # noqa: BLE001 - сеть/источник могут быть недоступны
+                prev = countries.get(cc) if isinstance(countries.get(cc), dict) else {}
+                countries[cc] = {
+                    "networks": int(prev.get("networks") or 0),
+                    "updated_at": prev.get("updated_at"),
+                    "attempted_at": now_i,
+                    "error": str(exc)[:200],
+                }
+                self.notes.append(f"GeoIP: не удалось обновить {cc}: {str(exc)[:120]}")
+        status = {
+            "enabled": bool(codes), "codes": codes, "countries": countries,
+            "total_networks": sum(int(v.get("networks") or 0) for v in countries.values() if isinstance(v, dict)),
+            "updated_at": now_i,
+        }
+        try:
+            gdir.mkdir(parents=True, exist_ok=True)
+            tmp = gdir / "status.json.tmp"
+            tmp.write_text(json.dumps(status, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            os.replace(tmp, status_path)
+        except OSError:
+            pass
+        self._geo_cache = None
+        return status
+
+    def _geo_nets(self) -> list:
+        codes = tuple(c for c in (self.cfg.skip_countries or ()) if isinstance(c, str))
+        cache = getattr(self, "_geo_cache", None)
+        if isinstance(cache, tuple) and len(cache) == 2 and cache[0] == codes:
+            return cache[1]
+        nets: list = []
+        for cc in codes:
+            try:
+                text = (self._geo_dir() / f"{cc}.zone").read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    net = ipaddress.ip_network(line, strict=False)
+                except ValueError:
+                    continue
+                if net.version == 4:
+                    nets.append(net)
+        self._geo_cache = (codes, nets)
+        return nets
+
+    def geo_excluded(self, ip: str) -> bool:
+        """True, если IPv4 входит в GeoIP-исключения (RU/BY/KZ/...)."""
+        if not ip:
+            return False
+        try:
+            obj = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        if obj.version != 4:
+            return False
+        return any(obj in net for net in self._geo_nets())
+
     def process_events(self, events: list[dict], now: int, tunnel_healthy: bool) -> None:
         learned = self.state["learned"]
         learned_ips = self.state["learned_ips"]
@@ -284,7 +412,18 @@ class VpnCore:
                 ipaddress.ip_address(ip)
             except ValueError:
                 ip = ""
+            geo_skip = bool(ip and self.geo_excluded(ip))
             if name in ("tunnel_ok", "tunnel_first_ok"):
+                if geo_skip:
+                    # RU/BY/KZ/...: авто-learned не учим; уже выученное снимаем
+                    pending_learn.pop(domain or ip, None)
+                    pending_hopeless.pop(domain or ip, None)
+                    if domain:
+                        learned.pop(domain, None)
+                        hopeless.pop(domain, None)
+                    if ip:
+                        learned_ips.pop(ip, None)
+                    continue
                 if domain and is_ignored(domain, self.cfg.skip_suffixes):
                     # домен в списке исключений (CDN/служебные/RU): не учим
                     pending_learn.pop(domain, None)
@@ -323,7 +462,7 @@ class VpnCore:
                     hopeless.pop(ip, None)
                     pending_hopeless.pop(ip, None)
             elif name == "both_fail":
-                if domain and not is_ignored(domain, self.cfg.skip_suffixes):
+                if domain and not geo_skip and not is_ignored(domain, self.cfg.skip_suffixes):
                     new_fail.append(domain)
             elif name == "direct_ok":
                 # сайт открылся напрямую: сбрасываем кандидатов в learned/hopeless
@@ -515,6 +654,9 @@ class VpnCore:
         dnsmap = self.l4_dns_map()
         pending: dict[str, list[str]] = {}
         for ip, count in list(cand.items()):
+            if self.geo_excluded(ip):
+                cand.pop(ip, None)
+                continue
             domain = dnsmap.get(ip)
             if domain:
                 if is_ignored(domain, self.cfg.skip_suffixes) or domain in self.state["hopeless"]:
@@ -546,6 +688,11 @@ class VpnCore:
                 continue
             if vpn_ok:
                 resolved = self.l4_resolve(domain) or sorted(ips)
+                resolved = [x for x in resolved if not self.geo_excluded(x)]
+                if not resolved:
+                    for ip in ips:
+                        cand.pop(ip, None)
+                    continue
                 self.state["learned"][domain] = {
                     "ts": now, "oks": 0, "last_probe": now,
                     "source": "l4", "ips": resolved,
@@ -595,6 +742,9 @@ class VpnCore:
         learned = self.state["learned"]
         learned_ips = self.state["learned_ips"]
         hopeless = self.state["hopeless"]
+        for ip in list(learned_ips):
+            if self.geo_excluded(ip):
+                learned_ips.pop(ip, None)
         for d in list(learned):
             if now - int(learned[d].get("ts", now)) > self.cfg.domain_ttl:
                 learned.pop(d, None)
@@ -698,7 +848,8 @@ class VpnCore:
     def sync_nft(self, now: int) -> None:
         cfg = self.cfg
         # 1) IP-only learned + ручные IP
-        ips = sorted(set(self.state["learned_ips"]) | set(read_lines(cfg.manual_ips_file)))
+        learned_ips = [ip for ip in self.state["learned_ips"] if not self.geo_excluded(ip)]
+        ips = sorted(set(learned_ips) | set(read_lines(cfg.manual_ips_file)))
         valid = []
         for ip in ips:
             try:
@@ -812,6 +963,20 @@ class VpnCore:
                     if dom and len(dom) <= 200 and all(c.isalnum() or c in ".-_" for c in dom):
                         doms.append(dom)
                 data["skip_suffixes"] = doms[:200]
+            if isinstance(raw.get("skip_countries"), list):
+                codes: list[str] = []
+                for item in raw["skip_countries"]:
+                    code = str(item or "").strip().lower()
+                    if len(code) == 2 and code.isalpha() and code not in codes:
+                        codes.append(code)
+                data["skip_countries"] = codes[:50]
+            if "geoip_update_days" in raw:
+                try:
+                    days = int(raw["geoip_update_days"])
+                except (TypeError, ValueError):
+                    days = 0
+                if 1 <= days <= 90:
+                    data["geoip_update_days"] = days
         return data
 
     def _dns_block(self, domains: list[str]) -> str:
@@ -881,6 +1046,12 @@ class VpnCore:
             self.cfg.health_url = str(settings["health_url"])
         if "skip_suffixes" in settings:
             self.cfg.skip_suffixes = tuple(settings["skip_suffixes"])
+        if "skip_countries" in settings:
+            self.cfg.skip_countries = tuple(settings["skip_countries"])
+        if "geoip_update_days" in settings:
+            self.cfg.geoip_update_days = int(settings["geoip_update_days"])
+        self.geo_sync()
+        self._geo_cache = None
         events = self.read_events()
         need_health = any(e.get("event") == "both_fail" and e.get("domain") for e in events)
         if tunnel_healthy is None:
@@ -915,6 +1086,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-probe-returns", action="store_true", help="не делать direct-пробы")
     p.add_argument("--probe-returns", action="store_true", help="включить curl direct-пробы (возврат)")
     p.add_argument("--events", default="")
+    p.add_argument("--geo-refresh", action="store_true", help="принудительно обновить GeoIP-базы и выйти")
     p.add_argument("--vpn-dir", default="")
     p.add_argument("--nft-bin", default="")
     p.add_argument("--verbose", action="store_true")
@@ -936,6 +1108,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.probe_returns:
         cfg.probe_returns = True
     core = VpnCore(cfg)
+    if args.geo_refresh:
+        st = core.geo_sync(force=True)
+        print(json.dumps(st, ensure_ascii=False))
+        return 0 if all(not (v or {}).get("error") for v in (st.get("countries") or {}).values()) else 1
     res = core.run(dry_run=args.dry_run)
     for note in res["notes"]:
         LOG.info("%s", note)

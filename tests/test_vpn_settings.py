@@ -148,3 +148,20 @@ def test_extended_settings_defaults_validation(tmp_path):
                 {"probe_returns": "maybe"}, {"max_targets": 2}):
         with pytest.raises(ValueError):
             vs.save_settings(bad, p)
+
+
+def test_geoip_settings_defaults_and_validation(tmp_path):
+    p = tmp_path / "settings.json"
+    d = vs.load_settings(p)
+    assert d["skip_countries"] == ["ru", "by", "kz"]
+    assert "ru" in d["skip_suffixes"]
+    assert d["geoip_update_days"] == 7
+    saved = vs.save_settings({"skip_countries": ["RU", " by ", "kz", "ru"], "geoip_update_days": 14}, p)
+    assert saved["skip_countries"] == ["ru", "by", "kz"] and saved["geoip_update_days"] == 14
+    saved = vs.save_settings({"skip_countries": []}, p)
+    assert saved["skip_countries"] == []  # GeoIP-исключения выключены
+    for bad in ({"skip_countries": ["russia"]}, {"skip_countries": ["r1"]},
+                {"skip_countries": "ru, invalid"}, {"geoip_update_days": 0},
+                {"geoip_update_days": 100}):
+        with pytest.raises(ValueError):
+            vs.save_settings(bad, p)
