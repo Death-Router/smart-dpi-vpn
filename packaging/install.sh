@@ -139,6 +139,7 @@ EOF
     install -m 0755 "$DIR/../tools/vpn-core/vpn_core.py" /usr/local/sbin/vpn-core.py
     install -m 0755 "$DIR/../tools/vpn-dns-proxy/vpn_dns_proxy.py" /usr/local/sbin/vpn-dns-proxy.py
     install -m 0755 "$DIR/scripts/vpn-policy-ctl.sh" /usr/local/sbin/vpn-policy-ctl.sh
+    install -m 0755 "$DIR/scripts/vpn-restore-internet.sh" /usr/local/sbin/vpn-restore-internet.sh
     # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
     install -d -m 0755 /var/lib/amnezia/vpn
     [ -f /var/lib/amnezia/vpn/settings.json ] || \
@@ -380,6 +381,7 @@ do_uninstall() {
           /usr/local/sbin/retry-relay-watchdog.sh \
           /usr/local/sbin/vpn-core.py \
           /usr/local/sbin/vpn-dns-proxy.py /usr/local/sbin/vpn-policy-ctl.sh \
+          /usr/local/sbin/vpn-restore-internet.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \

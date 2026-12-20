@@ -3940,7 +3940,31 @@
     }
   }
 
+  async function restoreInternet() {
+    const ok = await confirmDialog(
+      "Аварийно восстановить штатный интернет?\n\nБудут остановлены retry-relay, VPN-туннель (VLESS/AWG) и VPN-ядро, сняты перехват и удержание (vpn_hold), очищена table 100. Zapret2, DNS и панель продолжат работать. Настройки, списки и серверы не удаляются. VPN-цели временно перестанут работать.",
+      { title: "Восстановить штатный интернет", danger: true }
+    );
+    if (!ok) return;
+    const btn = $("btn-restore-internet");
+    if (btn) { btn.disabled = true; btn.textContent = "Восстанавливаю…"; }
+    try {
+      const data = await api("/api/vpn/restore-internet", { method: "POST" });
+      showToast(data.message || "Штатный интернет восстановлен", "ok");
+      if (typeof log === "function") log("Штатный интернет восстановлен: " + (data.message || ""), "ok");
+      await loadServices();
+      loadSplit();
+      if (typeof loadVpnRegistry === "function") loadVpnRegistry();
+    } catch (error) {
+      showToast(error.message, "err");
+      if (typeof log === "function") log("Восстановление интернета: " + error.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Восстановить штатный интернет"; }
+    }
+  }
+
   $("btn-services-refresh").addEventListener("click", loadServices);
+  $("btn-restore-internet").addEventListener("click", restoreInternet);
   loadServices();
   setInterval(loadServices, 8000);
   loadSplit();

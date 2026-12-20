@@ -1020,6 +1020,25 @@ def vpn_servers_geo() -> dict:
     return {"ok": True, "detected": result, **vpn_registry_store.payload()}
 
 
+@app.post("/api/vpn/restore-internet")
+def vpn_restore_internet() -> dict:
+    """Аварийно вернуть штатный прямой интернет: стоп VPN/relay/ядра, снять hold."""
+    try:
+        proc = control.run_host(
+            "bash", ["/usr/local/sbin/vpn-restore-internet.sh"], timeout=90)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502, detail=f"не удалось запустить восстановление: {exc}") from exc
+    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    lines = [line for line in out.splitlines() if line.strip()]
+    last = lines[-1] if lines else ""
+    if proc.returncode != 0:
+        raise HTTPException(
+            status_code=502,
+            detail=last or "восстановление штатного интернета не удалось")
+    return {"ok": True, "message": last or "Штатный интернет восстановлен"}
+
+
 @app.get("/api/vless/status")
 def vless_status(probe: bool = False) -> dict:
     return vless.status(probe=probe)

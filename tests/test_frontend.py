@@ -360,3 +360,26 @@ def test_legacy_xray_ui_removed_and_shared_listeners_intact():
         assert listener in script, listener
     # версии движков (нужны шапке/обновлениям) остались
     assert "async function loadXrayVersions(" in script
+
+
+def test_restore_internet_button_and_script():
+    from pathlib import Path as _P
+    root = _P(__file__).resolve().parents[1]
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    main = (root / "app/main.py").read_text(encoding="utf-8")
+    sh = (root / "packaging/scripts/vpn-restore-internet.sh").read_text(encoding="utf-8")
+    assert 'id="btn-restore-internet"' in html
+    assert "Восстановить штатный интернет" in html
+    assert "async function restoreInternet(" in script
+    assert 'btn-restore-internet").addEventListener' in script
+    assert '"/api/vpn/restore-internet"' in script
+    assert '"/api/vpn/restore-internet"' in main
+    assert "vpn-restore-internet.sh" in main
+    assert "install -m 0755" in (root / "packaging/install.sh").read_text(encoding="utf-8")
+    for needle in ("systemctl stop vpn-core.timer", "systemctl stop retry-relay.service",
+                   "systemctl stop vless-client.service amneziawg.service",
+                   "nft delete table inet retry_relay", "nft delete table inet vpn_hold",
+                   "ip route flush table 100", "# >>> vpn-core dns >>>",
+                   "restore-state.json"):
+        assert needle in sh, needle
