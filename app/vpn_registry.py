@@ -361,10 +361,15 @@ def remove_source(sid: str, now: float | None = None) -> dict:
             if sid not in refs:
                 continue
             refs.pop(sid, None)
-            if src.get("kind") == "manual_link":
+            if src.get("kind") in ("manual_link", "awg_config"):
                 if not refs:
                     servers.pop(rec_id, None)
                     removed += 1
+                    if src.get("kind") == "awg_config" and src.get("config_file"):
+                        try:
+                            (_vpn_dir() / src["config_file"]).unlink(missing_ok=True)
+                        except OSError:
+                            pass
             elif not refs:
                 rec["state"] = "missing"
                 rec["missing_since"] = now
@@ -484,6 +489,8 @@ def activate_server(sid_server: str, run_host, already_locked: bool = False) -> 
     rec = servers.get(sid_server)
     if rec is None:
         raise ValueError(f"сервер не найден: {sid_server}")
+    if rec.get("protocol") == "awg":
+        return _activate_awg(sid_server, run_host)
     refs = rec.get("refs") or {}
     sub_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "subscription"), None)
     link_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "manual_link"), None)
@@ -540,7 +547,9 @@ def _public_source(src: dict, servers: dict) -> dict:
     out = {k: src.get(k) for k in ("id", "kind", "label", "created_at", "last_refresh",
                                    "last_error", "auto_refresh_hours")}
     out["server_count"] = sum(1 for rec in servers.values() if src["id"] in (rec.get("refs") or {}))
-    if src.get("kind") == "subscription":
+    if src.get("kind") == "awg_config":
+        out["url_hint"] = "AmneziaWG .conf"
+    elif src.get("kind") == "subscription":
         try:
             parsed = urlparse(str(src.get("url") or ""))
             out["url_hint"] = f"{parsed.scheme}://{parsed.netloc}/…"
@@ -584,10 +593,152 @@ def payload(now: float | None = None, run_prune: bool = False) -> dict:
 
 # --- синхронизация с существующими XRAY-файлами (старая вкладка/swith) --------
 
+def _awg_endpoint(text: str) -> tuple[str, int] | None:
+    m = re.search(r"(?mi)^\s*Endpoint\s*=\s*(\[[^\]]+\]|[^:\s]+):(\d+)", text)
+    if not m:
+        return None
+    return m.group(1).strip("[]"), int(m.group(2))
+
+
+def _awg_runtime_text(text: str) -> str:
+    """Конфиг для /etc/amnezia/amneziawg/awg0.conf: без DNS/Table,
+    с PostUp/PostDown awg-hook (table 100 → awg0, NAT, endpoint → WAN)."""
+    lines: list[str] = []
+    for raw in text.splitlines():
+        low = raw.strip().lower()
+        if low.startswith(("dns", "postup", "postdown", "saveconfig", "table")):
+            continue
+        lines.append(raw.rstrip())
+        if low == "[interface]":
+            lines.append("PostUp = /usr/local/sbin/awg-hook.sh up")
+            lines.append("PostDown = /usr/local/sbin/awg-hook.sh down")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def add_awg_config(config_text: str, label: str = "") -> str:
+    """Импортировать AmneziaWG .conf: источник awg_config + сервер protocol=awg."""
+    text = (config_text or "").strip().replace("\r\n", "\n") + "\n"
+    low = text.lower()
+    if "[interface]" not in low or "[peer]" not in low:
+        raise ValueError("не похоже на AmneziaWG .conf: нужны [Interface] и [Peer]")
+    for key in ("privatekey", "address", "endpoint", "publickey"):
+        if key not in low:
+            raise ValueError(f"в AWG-конфиге нет поля {key}")
+    ep = _awg_endpoint(text)
+    if not ep:
+        raise ValueError("не разобран Endpoint = host:port")
+    host, port = ep
+    sid = "awg-" + hashlib.sha1(f"{host}:{port}:{text}".encode("utf-8")).hexdigest()[:12]
+    label = (label or "").strip() or f"AWG {host}:{port}"
+    with _LOCK:
+        servers, sources = _load()
+        rel = f"awg/{sid}.conf"
+        path = _vpn_dir() / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        os.chmod(path, 0o600)
+        sources[sid] = {
+            "id": sid, "kind": "awg_config", "label": label, "config_file": rel,
+            "created_at": _now(), "last_refresh": _now(), "last_error": None,
+            "auto_refresh_hours": 0,
+        }
+        rid = server_id("awg", host, port)
+        rec = servers.get(rid) or _new_server("awg", host, port)
+        rec.update({
+            "protocol": "awg", "host": host, "port": port, "name": label,
+            "transport": "amneziawg", "security": "awg",
+            "last_seen": _now(), "missing_since": None,
+        })
+        rec.setdefault("refs", {})[sid] = {}
+        if rec.get("state") == "missing":
+            rec["state"] = "reserve"
+        servers[rid] = rec
+        _save(servers, sources)
+    return sid
+
+
+def _activate_awg(sid_server: str, run_host) -> dict:
+    """VLESS → AWG: пишем awg0.conf, vless-off.sh (transport=awg + amneziawg),
+    ждём handshake; при неудаче — откат на прежний VLESS."""
+    servers, sources = _load()
+    rec = servers.get(sid_server)
+    if rec is None:
+        raise ValueError(f"сервер не найден: {sid_server}")
+    awg_sid = next((sid for sid in (rec.get("refs") or {})
+                    if sources.get(sid, {}).get("kind") == "awg_config"), None)
+    if not awg_sid:
+        raise ValueError("у сервера нет AWG-источника")
+    try:
+        text = (_vpn_dir() / sources[awg_sid]["config_file"]).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"не читается AWG-конфиг: {exc}") from exc
+    prefix = _prefix()
+    transport_path = prefix / "var/lib/amnezia/premium/transport"
+    try:
+        prev_transport = transport_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        prev_transport = ""
+    prev_active = next((r["id"] for r in servers.values()
+                        if r.get("state") == "active" and r.get("protocol", "vless") == "vless"), None)
+    runtime = prefix / "etc/amnezia/amneziawg/awg0.conf"
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    runtime.write_text(_awg_runtime_text(text), encoding="utf-8")
+    os.chmod(runtime, 0o600)
+    try:
+        if prev_transport == "vless":
+            proc = run_host("bash", ["/usr/local/sbin/vless-off.sh"], timeout=120)
+        else:
+            transport_path.parent.mkdir(parents=True, exist_ok=True)
+            transport_path.write_text("awg\n", encoding="utf-8")
+            proc = run_host("bash", ["-c", "systemctl enable amneziawg >/dev/null 2>&1 || true; "
+                                            "systemctl restart amneziawg"], timeout=120)
+        if proc.returncode != 0:
+            detail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+            raise RuntimeError(detail[-1] if detail else "переключение на AWG не удалось")
+        hs = 0
+        for _ in range(10):
+            probe = run_host("bash", ["-c", "awg show awg0 latest-handshakes 2>/dev/null | "
+                                             "awk '{print $NF}' | sort -n | tail -1"], timeout=10)
+            try:
+                hs = int((probe.stdout or "0").strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                hs = 0
+            if hs > 0:
+                break
+            time.sleep(1)
+        if hs <= 0:
+            raise RuntimeError("AWG не установил handshake за 10 с")
+        mark_active(sid_server)
+        return {"ok": True, "id": sid_server, "active": sid_server,
+                "message": f"AmneziaWG поднят, handshake {hs}"}
+    except Exception:
+        if prev_transport == "vless" and prev_active:
+            try:
+                transport_path.write_text("vless\n", encoding="utf-8")
+                run_host("bash", ["-c", "systemctl stop amneziawg 2>/dev/null; "
+                                         "ip route del default dev awg0 table 100 2>/dev/null; true"],
+                         timeout=30)
+                activate_server(prev_active, run_host)
+            except Exception:  # noqa: BLE001 - откат best-effort
+                pass
+        raise
+
 def sync_active_from_xray(now: float | None = None) -> dict:
     """Отметить active в реестре по файлам active/active-meta.json (после switch)."""
     now = _now(now)
     migrated = migrate_from_xray(now)
+    try:
+        transport = (_prefix() / "var/lib/amnezia/premium/transport").read_text(
+            encoding="utf-8").strip()
+    except OSError:
+        transport = ""
+    if transport == "awg":
+        # активен AmneziaWG: active/active-meta от старого VLESS не трогаем
+        servers, _ = _load()
+        active = next((r["id"] for r in servers.values()
+                       if r.get("state") == "active" and r.get("protocol") == "awg"), None)
+        return {"active": active, "migrated": bool(migrated.get("migrated")),
+                "now": now, "transport": "awg"}
     servers, sources = _load()
     try:
         active = (_vless_dir() / "active").read_text(encoding="utf-8").strip()
@@ -705,7 +856,8 @@ def ping_servers(run_host, now: float | None = None, timeout: float = 2.0) -> di
     now = _now(now)
     servers, sources = _load()
     targets = [rec for rec in servers.values()
-               if rec.get("enabled", True) and rec.get("state") != "missing"]
+               if rec.get("enabled", True) and rec.get("state") != "missing"
+               and rec.get("protocol", "vless") == "vless"]
     entries = []
     by_index: dict[str, str] = {}
     for i, rec in enumerate(targets):

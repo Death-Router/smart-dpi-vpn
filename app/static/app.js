@@ -4173,7 +4173,9 @@
   let vpnRegistryData = null;
 
   function vpnRegistrySourceBadge(kind) {
-    return kind === "subscription" ? "подписка" : "ссылка";
+    if (kind === "subscription") return "подписка";
+    if (kind === "awg_config") return "AWG";
+    return "ссылка";
   }
 
   function fmtAgo(ts) {
@@ -4272,7 +4274,7 @@
         meta.className = "vpn-ttl";
         const bits = [
           s.host + ":" + s.port,
-          s.transport ? (s.protocol + "/" + s.transport) : (s.protocol || ""),
+          s.protocol === "awg" ? "AmneziaWG" : (s.transport ? (s.protocol + "/" + s.transport) : (s.protocol || "")),
           s.country || "",
         ];
         if (typeof s.ping === "number") bits.push("пинг " + s.ping + " мс");
@@ -4376,6 +4378,35 @@
       showToast(error.message, "err");
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "Определить страны"; }
+    }
+  }
+
+  async function importVpnAwgFile(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    let text = "";
+    try {
+      text = await file.text();
+    } catch (error) {
+      showToast("Не удалось прочитать файл: " + error.message, "err");
+      return;
+    }
+    const label = await promptDialog(
+      "Название AWG-сервера (например, FuryNet · Германия)",
+      { title: "Добавить AmneziaWG", defaultValue: file.name.replace(/\.(conf|txt)$/i, ""), okLabel: "Добавить" }
+    );
+    if (label === null) return;
+    try {
+      const data = await api("/api/vpn/sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "awg_config", config: text, label: label.trim() }),
+      });
+      showToast("AWG-сервер добавлен — нажмите «Подключить»", "ok");
+      renderVpnRegistry(data);
+    } catch (error) {
+      showToast(error.message, "err");
     }
   }
 
@@ -4917,6 +4948,8 @@
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
   $("btn-vpn-add").addEventListener("click", addVpnSource);
+  $("btn-vpn-add-awg").addEventListener("click", () => $("vpn-awg-file").click());
+  $("vpn-awg-file").addEventListener("change", importVpnAwgFile);
   $("btn-vpn-ping").addEventListener("click", pingVpnServers);
   $("btn-vpn-speed").addEventListener("click", measureVpnSpeed);
   $("btn-vpn-geo").addEventListener("click", detectVpnCountries);

@@ -890,6 +890,7 @@ class VpnSourceCreate(BaseModel):
     url: str = ""
     link: str = ""
     address: str = ""
+    config: str = ""
     label: str = ""
     auto_refresh_hours: int = 12
 
@@ -916,9 +917,21 @@ def vpn_servers_get() -> dict:
 def vpn_sources_add(payload: VpnSourceCreate) -> dict:
     address = (payload.address or payload.url or payload.link or "").strip()
     kind = (payload.kind or "auto").strip().lower()
+    raw_config = payload.config or ""
+    if not raw_config and (kind in ("awg", "awg_config") or address.lstrip().lower().startswith("[interface]")):
+        raw_config = address
+        kind = "awg_config"
     try:
         if kind in ("", "auto", "detect"):
-            kind = vpn_registry_store.detect_source(address)
+            if raw_config or address.lstrip().lower().startswith("[interface]"):
+                kind = "awg_config"
+                raw_config = raw_config or address
+            else:
+                kind = vpn_registry_store.detect_source(address)
+        if kind in ("awg", "awg_config"):
+            sid = vpn_registry_store.add_awg_config(raw_config, payload.label)
+            return {"ok": True, "source_id": sid, "source_kind": "awg_config",
+                    **vpn_registry_store.payload(run_prune=True)}
         if kind == "manual_link":
             sid = vpn_registry_store.add_manual_link(payload.link or address, payload.label)
             return {"ok": True, "source_id": sid, "source_kind": "manual_link",

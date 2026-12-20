@@ -271,3 +271,79 @@ def test_activate_reflects_vless_switch_autofallback(tmp_path, monkeypatch):
     servers = {x["id"]: x for x in vr.payload()["servers"]}
     assert servers["vless:203.0.113.11:443"]["state"] == "active"
     assert servers["vless:203.0.113.10:443"]["state"] == "reserve"
+
+
+AWG_SAMPLE = """[Interface]
+PrivateKey = cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MDA=
+Address = 10.9.0.33/32
+DNS = 1.1.1.1
+MTU = 1240
+Jc = 4
+Jmin = 40
+Jmax = 70
+S1 = 15
+S2 = 61
+H1 = 1234567
+H2 = 2345678
+H3 = 3456789
+H4 = 4567890
+
+[Peer]
+PublicKey = cHVibGlja2V5cHVibGlja2V5cHVibGlja2V5MDA=
+Endpoint = 78.137.110.215:21014
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 25
+"""
+
+
+def test_add_awg_config_and_activate(tmp_path, monkeypatch):
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    premium = tmp_path / "var/lib/amnezia/premium"
+    premium.mkdir(parents=True)
+    (premium / "transport").write_text("vless\n", encoding="utf-8")
+    sid = vr.add_awg_config(AWG_SAMPLE, "FuryNet AWG · Германия")
+    assert sid.startswith("awg-")
+    data = vr.payload(now=NOW)
+    awg = [x for x in data["servers"] if x["protocol"] == "awg"]
+    assert len(awg) == 1
+    assert awg[0]["id"] == "awg:78.137.110.215:21014"
+    assert awg[0]["state"] == "reserve"
+    assert any(x["kind"] == "awg_config" for x in data["sources"])
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if args and args[0].endswith("vless-off.sh"):
+            (premium / "transport").write_text("awg\n", encoding="utf-8")
+            return completed(stdout="транспорт переключён обратно на AmneziaWG\n")
+        if args and args[0] == "-c" and "awg show" in args[1]:
+            return completed(stdout="1797757000\n")
+        return completed(stdout="ok")
+
+    res = vr.activate_server("awg:78.137.110.215:21014", run_host)
+    assert res["ok"] is True and res["active"] == "awg:78.137.110.215:21014"
+    assert "handshake" in res["message"]
+    runtime = tmp_path / "etc/amnezia/amneziawg/awg0.conf"
+    text = runtime.read_text(encoding="utf-8")
+    assert "PostUp = /usr/local/sbin/awg-hook.sh up" in text
+    assert "PostDown = /usr/local/sbin/awg-hook.sh down" in text
+    assert "DNS =" not in text and "Jc = 4" in text and "Endpoint = 78.137.110.215:21014" in text
+    assert any(a and a[0].endswith("vless-off.sh") for _, a in calls)
+    data = vr.payload(now=NOW + 5)
+    assert data["active"] == "awg:78.137.110.215:21014"
+    # sync_active_from_xray не должен перебивать AWG старым VLESS active
+    synced = vr.sync_active_from_xray(now=NOW + 6)
+    assert synced["transport"] == "awg" and synced["active"] == "awg:78.137.110.215:21014"
+    assert vr.payload(now=NOW + 6)["active"] == "awg:78.137.110.215:21014"
+
+
+def test_awg_config_validation_and_runtime():
+    with pytest.raises(ValueError):
+        vr.add_awg_config("not a config")
+    with pytest.raises(ValueError):
+        vr.add_awg_config("[Interface]\nAddress = 10.0.0.2/32\n[Peer]\nEndpoint = 1.2.3.4:1234\n")
+    rt = vr._awg_runtime_text(AWG_SAMPLE)
+    assert "DNS" not in rt and "Table" not in rt
+    assert "PostUp" in rt and "PostDown" in rt
+    assert vr._awg_endpoint(AWG_SAMPLE) == ("78.137.110.215", 21014)

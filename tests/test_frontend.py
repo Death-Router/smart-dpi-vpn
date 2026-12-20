@@ -323,12 +323,13 @@ def test_vpn_servers_registry_ui():
     script = APP_JS.read_text(encoding="utf-8")
     for element in ('id="level-servers"', 'id="vpn-servers-list"', 'id="vpn-sources-list"',
                     'id="btn-vpn-add"', 'id="btn-vpn-servers-refresh"',
-                    'id="btn-vpn-ping"', 'id="btn-vpn-speed"', 'id="btn-vpn-geo"'):
+                    'id="btn-vpn-ping"', 'id="btn-vpn-speed"', 'id="btn-vpn-geo"',
+                    'id="btn-vpn-add-awg"', 'id="vpn-awg-file"'):
         assert element in html, element
     assert 'id="vpn-sub-url"' not in html and 'id="vpn-link-url"' not in html
     for fn in ("loadVpnRegistry", "renderVpnRegistry", "addVpnSource",
                "refreshVpnSource", "removeVpnSource", "vpnServerAction",
-               "pingVpnServers", "measureVpnSpeed", "detectVpnCountries"):
+               "pingVpnServers", "measureVpnSpeed", "detectVpnCountries", "importVpnAwgFile"):
         assert re.search(rf"(async )?function {fn}\(", script), fn
     assert "promptDialog(" in script and "addVpnSource" in script
     for path in ("/api/vpn/servers", "/api/vpn/sources", "/api/vpn/sources/refresh",

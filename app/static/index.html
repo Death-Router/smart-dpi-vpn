@@ -130,6 +130,7 @@
       <section class="split-view" id="servers-view">
         <div class="sv-panel-head">VPN-серверы <span class="hint" id="vpn-servers-count">—</span>
           <button class="btn small apply" id="btn-vpn-add" style="margin-left:auto">Добавить</button>
+          <button class="btn small" id="btn-vpn-add-awg" title="Импортировать AmneziaWG .conf">Добавить AWG</button>
           <button class="btn small" id="btn-vpn-servers-refresh">Обновить</button>
         </div>
         <div class="view-actions">
@@ -141,6 +142,7 @@
         </div>
         <div id="vpn-sources-list" class="vpn-sources">загрузка…</div>
         <div id="vpn-servers-list" class="vpn-servers-grid">загрузка…</div>
+        <input type="file" id="vpn-awg-file" accept=".conf,.txt" hidden />
       </section>
     </div>
 
