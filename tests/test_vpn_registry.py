@@ -173,7 +173,8 @@ def test_activate_manual_link_marks_active(tmp_path, monkeypatch):
 
     res = vr.activate_server("vless:203.0.113.50:8443", run_host)
     assert res["ok"] is True
-    assert calls[0][0] == "bash" and calls[0][1][1] == "link"
+    sw = [a for t, a in calls if t == "bash" and a and a[0].endswith("vless-switch.sh")]
+    assert sw and sw[0][1] == "link"
     servers = {s["id"]: s for s in vr.payload()["servers"]}
     assert servers["vless:203.0.113.50:8443"]["state"] == "active"
     assert servers["vless:203.0.113.10:443"]["state"] == "reserve"
@@ -347,3 +348,41 @@ def test_awg_config_validation_and_runtime():
     assert "DNS" not in rt and "Table" not in rt
     assert "PostUp" in rt and "PostDown" in rt
     assert vr._awg_endpoint(AWG_SAMPLE) == ("78.137.110.215", 21014)
+
+
+def test_activate_quiesces_relay_and_core_then_resumes(tmp_path, monkeypatch):
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        return completed(stdout="ok")
+
+    res = vr.activate_server("vless:203.0.113.10:443", run_host)
+    assert res["ok"] is True
+    assert "resume" in res
+    cmds = [(t, a) for t, a in calls if t == "bash" and a and a[0] == "-c"]
+    q = next(a[1] for t, a in cmds if "systemctl stop retry-relay.service" in a[1])
+    assert "systemctl stop vpn-core.timer" in q
+    assert "nft delete table inet retry_relay" in q
+    assert "nft delete table inet vpn_hold" in q
+    sw_idx = next(i for i, (t, a) in enumerate(calls)
+                  if t == "bash" and a and a[0].endswith("vless-switch.sh"))
+    resume_idx = next(i for i, (t, a) in enumerate(calls)
+                      if t == "bash" and a and a[0] == "-c"
+                      and "systemctl restart retry-relay.service" in a[1])
+    assert sw_idx < resume_idx, "relay/ядро должны подниматься только после туннеля"
+    resume_cmds = [a[1] for t, a in calls[resume_idx:] if t == "bash" and a and a[0] == "-c"]
+    assert any("retry-relay-nft.sh apply" in c for c in resume_cmds)
+
+
+def test_relay_wrapper_selects_awg_bind_or_socks():
+    root = Path(__file__).resolve().parents[1]
+    sh = (root / "packaging/scripts/retry-relay-run.sh").read_text(encoding="utf-8")
+    unit = (root / "packaging/files/retry-relay.service").read_text(encoding="utf-8")
+    assert "--bind-iface awg0" in sh
+    assert "--socks 127.0.0.1:10809" in sh
+    assert 'TRANSPORT=$(cat /var/lib/amnezia/premium/transport' in sh
+    assert "ExecStart=/usr/local/sbin/retry-relay-run.sh" in unit
+    assert "retry-relay-run.sh" in (root / "packaging/install.sh").read_text(encoding="utf-8")

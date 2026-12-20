@@ -136,6 +136,7 @@ EOF
     install -m 0755 "$DIR/../tools/retry-relay/retry_relay.py" /usr/local/sbin/retry-relay.py
     install -m 0755 "$DIR/scripts/retry-relay-nft.sh" /usr/local/sbin/retry-relay-nft.sh
     install -m 0755 "$DIR/scripts/retry-relay-watchdog.sh" /usr/local/sbin/retry-relay-watchdog.sh
+    install -m 0755 "$DIR/scripts/retry-relay-run.sh" /usr/local/sbin/retry-relay-run.sh
     install -m 0755 "$DIR/../tools/vpn-core/vpn_core.py" /usr/local/sbin/vpn-core.py
     install -m 0755 "$DIR/../tools/vpn-dns-proxy/vpn_dns_proxy.py" /usr/local/sbin/vpn-dns-proxy.py
     install -m 0755 "$DIR/scripts/vpn-policy-ctl.sh" /usr/local/sbin/vpn-policy-ctl.sh
@@ -378,7 +379,7 @@ do_uninstall() {
           /usr/local/sbin/vless-route-up.sh \
           /usr/local/sbin/update-project.sh \
           /usr/local/sbin/retry-relay.py /usr/local/sbin/retry-relay-nft.sh \
-          /usr/local/sbin/retry-relay-watchdog.sh \
+          /usr/local/sbin/retry-relay-watchdog.sh /usr/local/sbin/retry-relay-run.sh \
           /usr/local/sbin/vpn-core.py \
           /usr/local/sbin/vpn-dns-proxy.py /usr/local/sbin/vpn-policy-ctl.sh \
           /usr/local/sbin/vpn-restore-internet.sh \

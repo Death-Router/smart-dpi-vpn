@@ -8,15 +8,7 @@ Wants=network-online.target
 Type=simple
 RuntimeDirectory=retry-relay
 RuntimeDirectoryMode=0755
-ExecStart=/usr/bin/python3 /usr/local/sbin/retry-relay.py \
-    --listen 0.0.0.0:11080 \
-    --socks 127.0.0.1:10809 \
-    --status /run/retry-relay/status.json \
-    --events /run/retry-relay/events.jsonl \
-    --learned /var/lib/amnezia/vpn/relay-learned.jsonl \
-    --vpn-domains /var/lib/amnezia/vpn/domains.txt \
-    --hopeless-file /var/lib/amnezia/vpn/hopeless.txt \
-    --settings-file /var/lib/amnezia/vpn/settings.json
+ExecStart=/usr/local/sbin/retry-relay-run.sh
 Restart=always
 RestartSec=2
 TimeoutStopSec=10

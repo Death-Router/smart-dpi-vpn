@@ -483,14 +483,95 @@ def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
     return stats
 
 
+def _switch_quiesce(run_host) -> None:
+    """Перед сменой транспорта: остановить relay/ядро и снять перехват/hold.
+    Короткое окно прямого доступа без удержания — лучше, чем оставить relay
+    с мёртвым туннелем (именно это ломало LAN при переходе на AWG)."""
+    script = (
+        "systemctl stop retry-relay.service 2>/dev/null || true; "
+        "systemctl stop vpn-core.timer vpn-core.service 2>/dev/null || true; "
+        "nft delete table inet retry_relay 2>/dev/null || true; "
+        "nft delete table inet vpn_hold 2>/dev/null || true; true"
+    )
+    try:
+        run_host("bash", ["-c", script], timeout=60)
+    except Exception:  # noqa: BLE001 - quiesce best-effort
+        pass
+
+
+def _switch_resume(run_host) -> dict:
+    """После успешного переключения: вернуть ядро и relay (обёртка выберет
+    socks для VLESS или bind awg0 для AWG), дождаться relay и вернуть перехват,
+    если он был включён (intercept.enabled)."""
+    result = {"relay": False, "intercept": False}
+    try:
+        run_host("bash", ["-c", "systemctl start vpn-core.timer 2>/dev/null || true; "
+                                  "systemctl restart retry-relay.service 2>/dev/null || true"],
+                 timeout=60)
+        for _ in range(12):
+            probe = run_host("bash", ["-c", "systemctl is-active --quiet retry-relay && "
+                                             "ss -lnt 2>/dev/null | grep -q ':11080 ' && echo up || echo down"],
+                             timeout=10)
+            out = (probe.stdout or "").strip()
+            if "up" in out or ("down" not in out and out and probe.returncode == 0):
+                result["relay"] = True
+                break
+            time.sleep(0.3)
+        if result["relay"]:
+            applied = run_host(
+                "bash",
+                ["-c", "[ -f /var/lib/amnezia/retry-relay/intercept.enabled ] && "
+                       "/usr/local/sbin/retry-relay-nft.sh apply >/dev/null 2>&1 && "
+                       "nft list table inet retry_relay >/dev/null 2>&1 && echo on || echo off"],
+                timeout=20,
+            )
+            result["intercept"] = "on" in (applied.stdout or "")
+    except Exception:  # noqa: BLE001 - resume best-effort, туннель уже поднят
+        pass
+    return result
+
+
 def activate_server(sid_server: str, run_host, already_locked: bool = False) -> dict:
-    """Переключить туннель на сервер реестра (vless-switch sub/link) и отметить active."""
+    """Безопасное переключение: quiesce → туннель+проверка → resume; при сбое
+    откат на прежний active (VLESS или AWG) и resume."""
+    try:
+        sync_active_from_xray()
+    except Exception:  # noqa: BLE001
+        pass
+    servers, _ = _load()
+    rec = servers.get(sid_server)
+    if rec is None:
+        raise ValueError(f"сервер не найден: {sid_server}")
+    prev_id = next((r["id"] for r in servers.values() if r.get("state") == "active"), None)
+    _switch_quiesce(run_host)
+    try:
+        if rec.get("protocol") == "awg":
+            result = _activate_awg(sid_server, run_host)
+        else:
+            result = _activate_vless_raw(sid_server, run_host)
+    except Exception:
+        if prev_id and prev_id != sid_server:
+            try:
+                prev = _load()[0].get(prev_id)
+                if prev:
+                    if prev.get("protocol") == "awg":
+                        _activate_awg(prev_id, run_host)
+                    else:
+                        _activate_vless_raw(prev_id, run_host)
+            except Exception:  # noqa: BLE001 - откат best-effort
+                pass
+        _switch_resume(run_host)
+        raise
+    result["resume"] = _switch_resume(run_host)
+    return result
+
+
+def _activate_vless_raw(sid_server: str, run_host) -> dict:
+    """VLESS-переключение без quiesce/resume (vless-switch sub/link)."""
     servers, sources = _load()
     rec = servers.get(sid_server)
     if rec is None:
         raise ValueError(f"сервер не найден: {sid_server}")
-    if rec.get("protocol") == "awg":
-        return _activate_awg(sid_server, run_host)
     refs = rec.get("refs") or {}
     sub_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "subscription"), None)
     link_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "manual_link"), None)
@@ -510,14 +591,10 @@ def activate_server(sid_server: str, run_host, already_locked: bool = False) -> 
         raise RuntimeError(detail[-1] if detail else "vless-switch не удался")
     message = ((proc.stdout or "").strip().splitlines()[-1]
                if (proc.stdout or "").strip() else "переключено")
-    # vless-switch.sh умеет автоподбор: если выбранный сервер не прошёл
-    # проверку трафика, он переключается на следующий и пишет в active другой
-    # сервер. Поэтому active в реестре берём из фактического состояния хоста,
-    # а не слепо из запрошенного id.
     actual = None
     try:
         actual = sync_active_from_xray().get("active")
-    except Exception:  # noqa: BLE001 - при сбое синка откатываемся к запрошенному
+    except Exception:  # noqa: BLE001
         actual = None
     if not actual:
         mark_active(sid_server)
@@ -659,7 +736,7 @@ def add_awg_config(config_text: str, label: str = "") -> str:
 
 def _activate_awg(sid_server: str, run_host) -> dict:
     """VLESS → AWG: пишем awg0.conf, vless-off.sh (transport=awg + amneziawg),
-    ждём handshake; при неудаче — откат на прежний VLESS."""
+    ждём handshake. Quiesce/resume и откат — в activate_server()."""
     servers, sources = _load()
     rec = servers.get(sid_server)
     if rec is None:
@@ -678,8 +755,6 @@ def _activate_awg(sid_server: str, run_host) -> dict:
         prev_transport = transport_path.read_text(encoding="utf-8").strip()
     except OSError:
         prev_transport = ""
-    prev_active = next((r["id"] for r in servers.values()
-                        if r.get("state") == "active" and r.get("protocol", "vless") == "vless"), None)
     runtime = prefix / "etc/amnezia/amneziawg/awg0.conf"
     runtime.parent.mkdir(parents=True, exist_ok=True)
     runtime.write_text(_awg_runtime_text(text), encoding="utf-8")
@@ -712,15 +787,6 @@ def _activate_awg(sid_server: str, run_host) -> dict:
         return {"ok": True, "id": sid_server, "active": sid_server,
                 "message": f"AmneziaWG поднят, handshake {hs}"}
     except Exception:
-        if prev_transport == "vless" and prev_active:
-            try:
-                transport_path.write_text("vless\n", encoding="utf-8")
-                run_host("bash", ["-c", "systemctl stop amneziawg 2>/dev/null; "
-                                         "ip route del default dev awg0 table 100 2>/dev/null; true"],
-                         timeout=30)
-                activate_server(prev_active, run_host)
-            except Exception:  # noqa: BLE001 - откат best-effort
-                pass
         raise
 
 def sync_active_from_xray(now: float | None = None) -> dict:
@@ -768,6 +834,10 @@ def sync_active_from_xray(now: float | None = None) -> dict:
                 if rec.get("host") == hp[0] and rec.get("port") == hp[1]:
                     target = rec["id"]
                     break
+    if target:
+        # не воскрешаем пропавший сервер по устаревшему active-файлу
+        if (servers.get(target) or {}).get("state") == "missing":
+            target = None
     if target:
         mark_active(target)
     return {"active": target, "migrated": bool(migrated.get("migrated")), "now": now}
