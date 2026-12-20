@@ -739,6 +739,14 @@ def upgrades_apply(payload: UpgradeApplyPayload) -> dict:
 class VpnSettingsUpdate(BaseModel):
     fail_policy: str | None = None
     dns_mode: str | None = None
+    relay_learn_n: int | None = None
+    relay_hopeless_n: int | None = None
+    relay_ok_n: int | None = None
+    relay_direct_retry_interval: float | None = None
+    relay_connect_timeout: float | None = None
+    relay_first_byte_timeout: float | None = None
+    relay_socks_timeout: float | None = None
+    relay_initial_read_timeout: float | None = None
 
 
 @app.get("/api/vpn/settings")

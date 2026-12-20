@@ -1501,6 +1501,9 @@
 
 /* --- VPN-серверы (единый реестр серверов) --- */
 .vpn-server-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.vpn-num-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-top: 8px; }
+.vpn-num-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); }
+.vpn-num-grid input { width: 100%; }
 .vpn-server-toolbar input { flex: 1 1 280px; min-width: 0; }
 .vpn-sources { display: flex; flex-direction: column; gap: 5px; margin: 8px 0 12px; }
 .vpn-servers-grid { display: flex; flex-direction: column; gap: 5px; }

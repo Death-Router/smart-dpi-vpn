@@ -113,6 +113,36 @@
               <label class="check"><input type="radio" name="dns-mode" value="vpn_for_targets" id="set-dns-vpn" /> через туннель для доменов из VPN-списка</label>
             </div>
           </div>
+          <div class="vpn-setting">
+            <div class="vpn-setting-head"><b>Классификация и таймауты retry-перехвата</b><span class="hint">защита от ложных learned/hopeless; меняется со следующего цикла</span></div>
+            <div class="vpn-num-grid">
+              <label>learned: подтверждений tunnel_ok подряд
+                <input type="number" id="set-relay-learn-n" min="1" max="5" step="1" />
+              </label>
+              <label>hopeless: both_fail подряд (туннель жив)
+                <input type="number" id="set-relay-hopeless-n" min="1" max="5" step="1" />
+              </label>
+              <label>возврат из learned: direct_ok подряд
+                <input type="number" id="set-relay-ok-n" min="1" max="10" step="1" />
+              </label>
+              <label>интервал возврата direct, с
+                <input type="number" id="set-relay-direct-retry-interval" min="10" max="600" step="5" />
+              </label>
+              <label>connect, с (direct)
+                <input type="number" id="set-relay-connect-timeout" min="1" max="15" step="0.5" />
+              </label>
+              <label>первые байты, с (direct)
+                <input type="number" id="set-relay-first-byte-timeout" min="1" max="20" step="0.5" />
+              </label>
+              <label>socks / туннель, с
+                <input type="number" id="set-relay-socks-timeout" min="1" max="15" step="0.5" />
+              </label>
+              <label>чтение запроса клиента, с
+                <input type="number" id="set-relay-initial-read-timeout" min="0.5" max="10" step="0.5" />
+              </label>
+            </div>
+            <div class="hint">Любой <b>direct_ok</b> сбрасывает кандидата в learned/hopeless. Таймауты применяются после перезапуска retry-relay (панель делает это при сохранении).</div>
+          </div>
           <div class="view-actions">
             <button class="btn small apply" id="btn-vpn-settings-save">Сохранить и применить</button>
             <span class="hint" id="vpn-settings-result"></span>

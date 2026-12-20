@@ -4591,6 +4591,19 @@
       if ($("set-fail-open")) $("set-fail-open").checked = failOpen;
       if ($("set-dns-direct")) $("set-dns-direct").checked = !dnsVpn;
       if ($("set-dns-vpn")) $("set-dns-vpn").checked = dnsVpn;
+      const numFields = {
+        "set-relay-learn-n": "relay_learn_n",
+        "set-relay-hopeless-n": "relay_hopeless_n",
+        "set-relay-ok-n": "relay_ok_n",
+        "set-relay-direct-retry-interval": "relay_direct_retry_interval",
+        "set-relay-connect-timeout": "relay_connect_timeout",
+        "set-relay-first-byte-timeout": "relay_first_byte_timeout",
+        "set-relay-socks-timeout": "relay_socks_timeout",
+        "set-relay-initial-read-timeout": "relay_initial_read_timeout",
+      };
+      for (const [id, key] of Object.entries(numFields)) {
+        if ($(id)) $(id).value = settings[key] !== undefined && settings[key] !== null ? String(settings[key]) : "";
+      }
       if ($("set-fail-policy-hint")) {
         $("set-fail-policy-hint").textContent = failOpen
           ? "VPN-трафик пускается напрямую, если туннель недоступен"
@@ -4620,6 +4633,29 @@
       fail_policy: failOpen ? "open" : "closed",
       dns_mode: dnsVpn ? "vpn_for_targets" : "direct",
     };
+    const numSpec = [
+      ["set-relay-learn-n", "relay_learn_n", "learned: целое 1..5", 1, 5, true],
+      ["set-relay-hopeless-n", "relay_hopeless_n", "hopeless: целое 1..5", 1, 5, true],
+      ["set-relay-ok-n", "relay_ok_n", "возврат: целое 1..10", 1, 10, true],
+      ["set-relay-direct-retry-interval", "relay_direct_retry_interval", "интервал возврата 10..600 с", 10, 600, false],
+      ["set-relay-connect-timeout", "relay_connect_timeout", "connect 1..15 с", 1, 15, false],
+      ["set-relay-first-byte-timeout", "relay_first_byte_timeout", "первые байты 1..20 с", 1, 20, false],
+      ["set-relay-socks-timeout", "relay_socks_timeout", "socks 1..15 с", 1, 15, false],
+      ["set-relay-initial-read-timeout", "relay_initial_read_timeout", "чтение запроса 0.5..10 с", 0.5, 10, false],
+    ];
+    for (const [id, key, label, lo, hi, isInt] of numSpec) {
+      const el = $(id);
+      const raw = el ? String(el.value || "").trim() : "";
+      const num = Number(raw);
+      if (!raw || !Number.isFinite(num) || num < lo || num > hi || (isInt && !Number.isInteger(num))) {
+        const msg = "Проверьте поле: " + label;
+        setVpnSettingsResult("ошибка: " + msg);
+        showToast(msg, "err");
+        if (el) el.focus();
+        return;
+      }
+      payload[key] = num;
+    }
     btn.disabled = true;
     setVpnSettingsResult("сохраняю и применяю…");
     try {
@@ -4631,7 +4667,12 @@
       const applied = data.applied || {};
       const bad = Object.keys(applied).filter((k) => applied[k] && applied[k].ok === false);
       const msg = "сохранено: fail_policy=" + payload.fail_policy +
-        ", dns_mode=" + payload.dns_mode + (bad.length ? " (не применено: " + bad.join(", ") + ")" : "");
+        ", dns_mode=" + payload.dns_mode +
+        ", learned×" + payload.relay_learn_n + ", hopeless×" + payload.relay_hopeless_n +
+        ", возврат direct×" + payload.relay_ok_n + " каждые " + payload.relay_direct_retry_interval + " с" +
+        ", таймауты " + payload.relay_connect_timeout + "/" + payload.relay_first_byte_timeout + "/" +
+        payload.relay_socks_timeout + "/" + payload.relay_initial_read_timeout + " с" +
+        (bad.length ? " (не применено: " + bad.join(", ") + ")" : "");
       showToast("VPN: настройки применены", bad.length ? "err" : "ok");
       log("VPN: " + msg, bad.length ? "err" : "ok");
       await loadVpnSettings(true);

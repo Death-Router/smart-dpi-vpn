@@ -322,3 +322,22 @@ def test_relay_hopeless_requires_consecutive_both_fail_and_direct_ok_resets(tmp_
     for i in range(4):
         write_events(t, [ev]); core.run(now=NOW + 30 + i, tunnel_healthy=False)
     assert "dead2.example" not in core.state["hopeless"]
+
+
+def test_settings_override_relay_thresholds(tmp_path):
+    core, t = make_core(tmp_path, relay_learn_n=1, relay_hopeless_n=1)
+    (t / "vpn").mkdir(parents=True, exist_ok=True)
+    (t / "vpn" / "settings.json").write_text(json.dumps({
+        "fail_policy": "closed", "dns_mode": "direct",
+        "relay_learn_n": 3, "relay_hopeless_n": 2, "ok_n": 2,
+    }), encoding="utf-8")
+    ev = {"event": "tunnel_ok", "dst": "203.0.113.80:443", "domain": "settings.example"}
+    for i in range(2):
+        write_events(t, [ev]); core.run(now=NOW + i * 5, tunnel_healthy=False)
+        assert "settings.example" not in core.state["learned"]
+    write_events(t, [ev]); core.run(now=NOW + 20, tunnel_healthy=False)
+    assert "settings.example" in core.state["learned"]
+    # ok_n=2 из настроек: два direct_ok возвращают
+    write_events(t, [{"event": "direct_ok", "dst": "203.0.113.80:443", "domain": "settings.example"}] * 2)
+    core.run(now=NOW + 25, tunnel_healthy=False)
+    assert "settings.example" not in core.state["learned"]

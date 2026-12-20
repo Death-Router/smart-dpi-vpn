@@ -747,6 +747,23 @@ class VpnCore:
                 data["fail_policy"] = raw["fail_policy"]
             if raw.get("dns_mode") in ("direct", "vpn_for_targets"):
                 data["dns_mode"] = raw["dns_mode"]
+            # пороги классификации relay из панели (если заданы)
+            for key, kind, lo, hi in (
+                ("relay_learn_n", int, 1, 5),
+                ("relay_hopeless_n", int, 1, 5),
+                ("ok_n", int, 1, 10),
+            ):
+                if key not in raw:
+                    continue
+                try:
+                    num = float(raw[key])
+                except (TypeError, ValueError):
+                    continue
+                if num != num or num < lo or num > hi:
+                    continue
+                if kind is int and abs(num - round(num)) > 1e-9:
+                    continue
+                data[key] = int(round(num)) if kind is int else num
         return data
 
     def _dns_block(self, domains: list[str]) -> str:
@@ -799,6 +816,13 @@ class VpnCore:
             dry_run: bool = False) -> dict:
         now = int(time.time()) if now is None else int(now)
         self.notes = []
+        settings = self.load_settings()
+        for key in ("relay_learn_n", "relay_hopeless_n", "ok_n"):
+            if key in settings:
+                try:
+                    setattr(self.cfg, key, int(settings[key]))
+                except (TypeError, ValueError):
+                    pass
         events = self.read_events()
         need_health = any(e.get("event") == "both_fail" and e.get("domain") for e in events)
         if tunnel_healthy is None:
@@ -807,7 +831,6 @@ class VpnCore:
         self.l4_cycle(now)
         self.purge_and_probe(now)
         domains = self.write_lists(now)
-        settings = self.load_settings()
         self.apply_dns(domains, settings)
         if not dry_run:
             self.sync_nft(now)

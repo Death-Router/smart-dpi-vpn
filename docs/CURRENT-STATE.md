@@ -153,6 +153,7 @@ Amnezia Premium удалена (`/var/lib/amnezia/premium/freeze`, запрос�
 - транспорт-маркер: `/var/lib/amnezia/vpn/transport` (`vless`|`awg`), читается vless-switch/vless-off/retry-relay-run/awg-hook/vpn_registry/xray;
 - `fail_policy`: `closed` (по умолчанию, удержание `vpn_hold`) | `open`;
 - `dns_mode`: `direct` (по умолчанию) | `vpn_for_targets`.
+- **Классификация и таймауты retry-перехвата** (та же вкладка, `settings.json`): `relay_learn_n` (2; 1..5 — `tunnel_ok` подряд до `learned`), `relay_hopeless_n` (3; 1..5 — `both_fail` подряд при живом туннеле), `relay_ok_n` (3; 1..10 — `direct_ok` подряд до возврата), `relay_direct_retry_interval` (60 с; 10..600); таймауты relay: `relay_connect_timeout` 3 с (1..15), `relay_first_byte_timeout` 6 с (1..20), `relay_socks_timeout` 5 с (1..15), `relay_initial_read_timeout` 2 с (0.5..10). Любой `direct_ok` сбрасывает кандидата. Ядро читает пороги из `settings.json` каждый цикл; relay — при старте, поэтому `PUT /api/vpn/settings` перезапускает `retry-relay` (если активен).
 
 **API (основное):**
 - `GET/PUT /api/vpn/settings` — настройки (применяет `vpn-policy-ctl` + прогон ядра);

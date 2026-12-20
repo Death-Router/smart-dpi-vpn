@@ -591,7 +591,7 @@ async def _close(writer) -> None:
 def build_config(args) -> RelayConfig:
     lhost, lport = parse_host_port(args.listen)
     shost, sport = parse_host_port(args.socks)
-    return RelayConfig(
+    cfg = RelayConfig(
         listen_host=lhost,
         listen_port=lport,
         socks_host=shost,
@@ -613,6 +613,29 @@ def build_config(args) -> RelayConfig:
         test_target=args.test_target,
         test_direct_target=args.test_direct_target,
     )
+    # таймауты/интервал возврата из settings.json (панель «Настройки»);
+    # CLI-аргументы остаются как есть, файл лишь уточняет значения.
+    path = args.settings_file
+    if path:
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            for key, attr, lo, hi in (
+                ("relay_connect_timeout", "connect_timeout", 1.0, 15.0),
+                ("relay_first_byte_timeout", "first_byte_timeout", 1.0, 20.0),
+                ("relay_socks_timeout", "socks_timeout", 1.0, 15.0),
+                ("relay_initial_read_timeout", "initial_read_timeout", 0.5, 10.0),
+                ("relay_direct_retry_interval", "direct_retry_interval", 10.0, 600.0),
+            ):
+                try:
+                    num = float(data.get(key))
+                except (TypeError, ValueError):
+                    continue
+                if num == num and lo <= num <= hi:
+                    setattr(cfg, attr, num)
+    return cfg
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

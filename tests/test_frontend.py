@@ -412,3 +412,16 @@ def test_add_modal_contains_awg_option():
     assert 'opts.extraLabel' in script and 'raw && raw.extra' in script
     assert '$("vpn-awg-file").click()' in script
     assert '$("vpn-awg-file").addEventListener("change", importVpnAwgFile)' in script
+
+
+def test_vpn_settings_expose_relay_tuning():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    for ident in ("set-relay-learn-n", "set-relay-hopeless-n", "set-relay-ok-n",
+                  "set-relay-direct-retry-interval", "set-relay-connect-timeout",
+                  "set-relay-first-byte-timeout", "set-relay-socks-timeout",
+                  "set-relay-initial-read-timeout"):
+        assert f'id="{ident}"' in html, ident
+        assert ident in script, ident
+    assert "relay_learn_n" in script and "relay_initial_read_timeout" in script
+    assert "/api/vpn/settings" in script
