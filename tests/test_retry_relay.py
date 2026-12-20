@@ -524,12 +524,14 @@ def test_build_config_reads_timeouts_from_settings(tmp_path):
         "relay_connect_timeout": 2.5, "relay_first_byte_timeout": 7.0,
         "relay_socks_timeout": 4.5, "relay_initial_read_timeout": 1.5,
         "relay_direct_retry_interval": 90.0,
+        "buffer_bytes": 32768, "log_max_bytes": 1048576,
     }), encoding="utf-8")
     args = rr.parse_args(["--settings-file", str(p)])
     cfg = rr.build_config(args)
     assert cfg.connect_timeout == 2.5 and cfg.first_byte_timeout == 7.0
     assert cfg.socks_timeout == 4.5 and cfg.initial_read_timeout == 1.5
     assert cfg.direct_retry_interval == 90.0
+    assert cfg.buffer_bytes == 32768 and cfg.log_max_bytes == 1048576
     # без файла/с мусором — дефолты
     cfg2 = rr.build_config(rr.parse_args(["--settings-file", str(tmp_path / "nope.json")]))
     assert cfg2.connect_timeout == 3.0 and cfg2.first_byte_timeout == 6.0

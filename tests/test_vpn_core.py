@@ -341,3 +341,30 @@ def test_settings_override_relay_thresholds(tmp_path):
     write_events(t, [{"event": "direct_ok", "dst": "203.0.113.80:443", "domain": "settings.example"}] * 2)
     core.run(now=NOW + 25, tunnel_healthy=False)
     assert "settings.example" not in core.state["learned"]
+
+
+def test_extended_core_settings_ttl_limits_l4_skip_suffixes(tmp_path):
+    core, t = make_core(tmp_path, relay_learn_n=1, relay_hopeless_n=1)
+    (t / "vpn").mkdir(parents=True, exist_ok=True)
+    (t / "vpn" / "settings.json").write_text(json.dumps({
+        "fail_policy": "closed", "dns_mode": "direct",
+        "domain_ttl": 3600, "ip_ttl": 120, "hopeless_ttl": 7200, "max_targets": 8,
+        "l4_enabled": False, "l4_cycle_sec": 60, "l4_fail_n": 3,
+        "skip_suffixes": ["ignored.example", "cdn.example"],
+    }), encoding="utf-8")
+    ev = lambda d: {"event": "tunnel_ok", "dst": "203.0.113.90:443", "domain": d}
+    write_events(t, [ev("ignored.example"), ev("ignored.example"),
+                     ev("normal.example"), ev("normal.example")])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "ignored.example" not in core.state["learned"]
+    assert "normal.example" in core.state["learned"]
+    assert core.cfg.domain_ttl == 3600 and core.cfg.max_targets == 8
+    assert core.cfg.l4_enabled is False and core.cfg.l4_cycle_sec == 60
+    assert "ignored.example" in core.cfg.skip_suffixes
+    # ignored домен не попадает и в hopeless
+    write_events(t, [{"event": "both_fail", "dst": "203.0.113.91:443", "domain": "ignored.example"}])
+    core.run(now=NOW + 5, tunnel_healthy=True)
+    assert "ignored.example" not in core.state["hopeless"]
+    # TTL из настроек: через 3601 с normal.example протухает
+    core.run(now=NOW + 3601, tunnel_healthy=False)
+    assert "normal.example" not in core.state["learned"]

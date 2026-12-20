@@ -628,13 +628,15 @@ def build_config(args) -> RelayConfig:
                 ("relay_socks_timeout", "socks_timeout", 1.0, 15.0),
                 ("relay_initial_read_timeout", "initial_read_timeout", 0.5, 10.0),
                 ("relay_direct_retry_interval", "direct_retry_interval", 10.0, 600.0),
+                ("buffer_bytes", "buffer_bytes", 4096.0, 65536.0),
+                ("log_max_bytes", "log_max_bytes", 65536.0, 20971520.0),
             ):
                 try:
                     num = float(data.get(key))
                 except (TypeError, ValueError):
                     continue
                 if num == num and lo <= num <= hi:
-                    setattr(cfg, attr, num)
+                    setattr(cfg, attr, int(round(num)) if attr in ("buffer_bytes", "log_max_bytes") else num)
     return cfg
 
 

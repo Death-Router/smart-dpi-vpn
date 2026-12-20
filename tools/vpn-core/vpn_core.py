@@ -89,6 +89,7 @@ class CoreConfig:
     l4_ok_n: int = 3
     l4_hopeless_n: int = 3
     l4_probe_timeout: int = 8
+    skip_suffixes: tuple[str, ...] = SKIP_SUFFIXES
     dns_query_log: str = "/var/log/dnsmasq-queries.log"
     settings_file: str = ""
     manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
@@ -283,6 +284,13 @@ class VpnCore:
             except ValueError:
                 ip = ""
             if name in ("tunnel_ok", "tunnel_first_ok"):
+                if domain and is_ignored(domain, self.cfg.skip_suffixes):
+                    # домен в списке исключений (CDN/служебные/RU): не учим
+                    pending_learn.pop(domain, None)
+                    pending_hopeless.pop(domain, None)
+                    learned.pop(domain, None)
+                    hopeless.pop(domain, None)
+                    continue
                 if domain and domain not in learned:
                     # учим только после learn_n подтверждённых успехов через
                     # туннель; direct_ok ниже сбрасывает кандидата
@@ -314,7 +322,7 @@ class VpnCore:
                     hopeless.pop(ip, None)
                     pending_hopeless.pop(ip, None)
             elif name == "both_fail":
-                if domain and not is_ignored(domain):
+                if domain and not is_ignored(domain, self.cfg.skip_suffixes):
                     new_fail.append(domain)
             elif name == "direct_ok":
                 # сайт открылся напрямую: сбрасываем кандидатов в learned/hopeless
@@ -508,7 +516,7 @@ class VpnCore:
         for ip, count in list(cand.items()):
             domain = dnsmap.get(ip)
             if domain:
-                if is_ignored(domain) or domain in self.state["hopeless"]:
+                if is_ignored(domain, self.cfg.skip_suffixes) or domain in self.state["hopeless"]:
                     cand.pop(ip, None)
                     continue
                 if domain in self.state["learned"]:
@@ -764,6 +772,45 @@ class VpnCore:
                 if kind is int and abs(num - round(num)) > 1e-9:
                     continue
                 data[key] = int(round(num)) if kind is int else num
+            for key, _kind, lo, hi in (
+                ("domain_ttl", int, 600, 604800),
+                ("ip_ttl", int, 300, 86400),
+                ("hopeless_ttl", int, 600, 604800),
+                ("max_targets", int, 5, 500),
+                ("l4_cycle_sec", int, 10, 300),
+                ("l4_fail_n", int, 1, 10),
+                ("l4_bare_fail_n", int, 1, 20),
+                ("l4_ok_n", int, 1, 10),
+                ("l4_hopeless_n", int, 1, 10),
+                ("l4_probe_timeout", int, 1, 30),
+                ("probe_batch", int, 1, 50),
+                ("probe_timeout", int, 1, 30),
+            ):
+                if key not in raw:
+                    continue
+                try:
+                    num = float(raw[key])
+                except (TypeError, ValueError):
+                    continue
+                if num != num or num < lo or num > hi or abs(num - round(num)) > 1e-9:
+                    continue
+                data[key] = int(round(num))
+            for key in ("l4_enabled", "probe_returns"):
+                if key in raw:
+                    val = raw[key]
+                    if isinstance(val, bool):
+                        data[key] = val
+                    elif isinstance(val, str) and val.strip().lower() in ("1", "true", "yes", "on", "0", "false", "no", "off"):
+                        data[key] = val.strip().lower() in ("1", "true", "yes", "on")
+            if isinstance(raw.get("health_url"), str) and raw["health_url"].startswith(("http://", "https://")):
+                data["health_url"] = raw["health_url"].strip()
+            if isinstance(raw.get("skip_suffixes"), list):
+                doms = []
+                for item in raw["skip_suffixes"]:
+                    dom = str(item or "").strip().lower().lstrip(".")
+                    if dom and len(dom) <= 200 and all(c.isalnum() or c in ".-_" for c in dom):
+                        doms.append(dom)
+                data["skip_suffixes"] = doms[:200]
         return data
 
     def _dns_block(self, domains: list[str]) -> str:
@@ -817,12 +864,22 @@ class VpnCore:
         now = int(time.time()) if now is None else int(now)
         self.notes = []
         settings = self.load_settings()
-        for key in ("relay_learn_n", "relay_hopeless_n", "ok_n"):
+        for key in ("relay_learn_n", "relay_hopeless_n", "ok_n",
+                    "domain_ttl", "ip_ttl", "hopeless_ttl", "max_targets",
+                    "l4_cycle_sec", "l4_fail_n", "l4_bare_fail_n", "l4_ok_n",
+                    "l4_hopeless_n", "l4_probe_timeout", "probe_batch", "probe_timeout"):
             if key in settings:
                 try:
                     setattr(self.cfg, key, int(settings[key]))
                 except (TypeError, ValueError):
                     pass
+        for key in ("l4_enabled", "probe_returns"):
+            if key in settings:
+                setattr(self.cfg, key, bool(settings[key]))
+        if "health_url" in settings:
+            self.cfg.health_url = str(settings["health_url"])
+        if "skip_suffixes" in settings:
+            self.cfg.skip_suffixes = tuple(settings["skip_suffixes"])
         events = self.read_events()
         need_health = any(e.get("event") == "both_fail" and e.get("domain") for e in events)
         if tunnel_healthy is None:

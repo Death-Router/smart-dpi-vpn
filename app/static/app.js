@@ -4574,6 +4574,51 @@
     }
   }
 
+  const VPN_SETTINGS_NUM = [
+    ["set-relay-learn-n", "relay_learn_n", "learned: целое 1..5", 1, 5, true],
+    ["set-relay-hopeless-n", "relay_hopeless_n", "hopeless: целое 1..5", 1, 5, true],
+    ["set-relay-ok-n", "relay_ok_n", "возврат: целое 1..10", 1, 10, true],
+    ["set-relay-direct-retry-interval", "relay_direct_retry_interval", "интервал возврата 10..600 с", 10, 600, false],
+    ["set-relay-connect-timeout", "relay_connect_timeout", "connect 1..15 с", 1, 15, false],
+    ["set-relay-first-byte-timeout", "relay_first_byte_timeout", "первые байты 1..20 с", 1, 20, false],
+    ["set-relay-socks-timeout", "relay_socks_timeout", "socks 1..15 с", 1, 15, false],
+    ["set-relay-initial-read-timeout", "relay_initial_read_timeout", "чтение запроса 0.5..10 с", 0.5, 10, false],
+    ["set-domain-ttl", "domain_ttl", "domain TTL 600..604800 с", 600, 604800, true],
+    ["set-ip-ttl", "ip_ttl", "IP TTL 300..86400 с", 300, 86400, true],
+    ["set-hopeless-ttl", "hopeless_ttl", "hopeless TTL 600..604800 с", 600, 604800, true],
+    ["set-max-targets", "max_targets", "лимит целей 5..500", 5, 500, true],
+    ["set-l4-cycle-sec", "l4_cycle_sec", "L4 цикл 10..300 с", 10, 300, true],
+    ["set-l4-fail-n", "l4_fail_n", "L4 fail_n 1..10", 1, 10, true],
+    ["set-l4-bare-fail-n", "l4_bare_fail_n", "L4 bare_fail_n 1..20", 1, 20, true],
+    ["set-l4-ok-n", "l4_ok_n", "L4 ok_n 1..10", 1, 10, true],
+    ["set-l4-hopeless-n", "l4_hopeless_n", "L4 hopeless_n 1..10", 1, 10, true],
+    ["set-l4-probe-timeout", "l4_probe_timeout", "L4 таймаут 1..30 с", 1, 30, true],
+    ["set-missing-retention-days", "missing_retention_days", "missing 1..90 дн", 1, 90, true],
+    ["set-default-auto-refresh-hours", "default_auto_refresh_hours", "автообновление 1..48 ч", 1, 48, true],
+    ["set-ping-timeout", "ping_timeout", "таймаут пинга 0.5..10 с", 0.5, 10, false],
+    ["set-ping-interval-min", "ping_interval_min", "интервал пингов 1..60 мин", 1, 60, true],
+    ["set-failover-after", "failover_after", "failover_after 1..10", 1, 10, true],
+    ["set-failover-interval", "failover_interval", "интервал health 15..600 с", 15, 600, false],
+    ["set-min-speed-mbps", "min_speed_mbps", "мин. скорость 0..100", 0, 100, false],
+    ["set-buffer-bytes", "buffer_bytes", "буфер relay 4096..65536", 4096, 65536, true],
+    ["set-log-max-bytes", "log_max_bytes", "лог relay 65536..20971520", 65536, 20971520, true],
+    ["set-xray-ping-interval", "xray_ping_interval", "XRAY пинг 60..3600 с", 60, 3600, false],
+    ["set-xray-ping-timeout", "xray_ping_timeout", "XRAY таймаут 0.5..15 с", 0.5, 15, false],
+    ["set-speed-ttl", "speed_ttl", "TTL скорости 60..604800 с", 60, 604800, true],
+    ["set-failover-tries", "failover_tries", "failover tries 1..10", 1, 10, true],
+    ["set-failover-cooldown", "failover_cooldown", "cooldown 10..3600 с", 10, 3600, false],
+    ["set-probe-batch", "probe_batch", "probe_batch 1..50", 1, 50, true],
+    ["set-probe-timeout", "probe_timeout", "probe_timeout 1..30 с", 1, 30, true],
+  ];
+  const VPN_SETTINGS_BOOL = [
+    ["set-l4-enabled", "l4_enabled"],
+    ["set-probe-returns", "probe_returns"],
+  ];
+  const VPN_SETTINGS_TEXT = [
+    ["set-health-url", "health_url"],
+    ["set-skip-suffixes", "skip_suffixes"],
+  ];
+
   async function loadVpnSettings(keepResult) {
     setVpnSettingsResult("загрузка…");
     try {
@@ -4591,18 +4636,17 @@
       if ($("set-fail-open")) $("set-fail-open").checked = failOpen;
       if ($("set-dns-direct")) $("set-dns-direct").checked = !dnsVpn;
       if ($("set-dns-vpn")) $("set-dns-vpn").checked = dnsVpn;
-      const numFields = {
-        "set-relay-learn-n": "relay_learn_n",
-        "set-relay-hopeless-n": "relay_hopeless_n",
-        "set-relay-ok-n": "relay_ok_n",
-        "set-relay-direct-retry-interval": "relay_direct_retry_interval",
-        "set-relay-connect-timeout": "relay_connect_timeout",
-        "set-relay-first-byte-timeout": "relay_first_byte_timeout",
-        "set-relay-socks-timeout": "relay_socks_timeout",
-        "set-relay-initial-read-timeout": "relay_initial_read_timeout",
-      };
-      for (const [id, key] of Object.entries(numFields)) {
+      for (const [id, key] of VPN_SETTINGS_NUM) {
         if ($(id)) $(id).value = settings[key] !== undefined && settings[key] !== null ? String(settings[key]) : "";
+      }
+      for (const [id, key] of VPN_SETTINGS_BOOL) {
+        if ($(id)) $(id).checked = Boolean(settings[key]);
+      }
+      for (const [id, key] of VPN_SETTINGS_TEXT) {
+        const el = $(id);
+        if (!el) continue;
+        if (Array.isArray(settings[key])) el.value = settings[key].join("\n");
+        else el.value = settings[key] !== undefined && settings[key] !== null ? String(settings[key]) : "";
       }
       if ($("set-fail-policy-hint")) {
         $("set-fail-policy-hint").textContent = failOpen
@@ -4633,17 +4677,7 @@
       fail_policy: failOpen ? "open" : "closed",
       dns_mode: dnsVpn ? "vpn_for_targets" : "direct",
     };
-    const numSpec = [
-      ["set-relay-learn-n", "relay_learn_n", "learned: целое 1..5", 1, 5, true],
-      ["set-relay-hopeless-n", "relay_hopeless_n", "hopeless: целое 1..5", 1, 5, true],
-      ["set-relay-ok-n", "relay_ok_n", "возврат: целое 1..10", 1, 10, true],
-      ["set-relay-direct-retry-interval", "relay_direct_retry_interval", "интервал возврата 10..600 с", 10, 600, false],
-      ["set-relay-connect-timeout", "relay_connect_timeout", "connect 1..15 с", 1, 15, false],
-      ["set-relay-first-byte-timeout", "relay_first_byte_timeout", "первые байты 1..20 с", 1, 20, false],
-      ["set-relay-socks-timeout", "relay_socks_timeout", "socks 1..15 с", 1, 15, false],
-      ["set-relay-initial-read-timeout", "relay_initial_read_timeout", "чтение запроса 0.5..10 с", 0.5, 10, false],
-    ];
-    for (const [id, key, label, lo, hi, isInt] of numSpec) {
+    for (const [id, key, label, lo, hi, isInt] of VPN_SETTINGS_NUM) {
       const el = $(id);
       const raw = el ? String(el.value || "").trim() : "";
       const num = Number(raw);
@@ -4656,6 +4690,32 @@
       }
       payload[key] = num;
     }
+    for (const [id, key] of VPN_SETTINGS_BOOL) {
+      if ($(id)) payload[key] = Boolean($(id).checked);
+    }
+    const urlEl = $("set-health-url");
+    const url = urlEl ? urlEl.value.trim() : "";
+    if (!/^https?:\/\//.test(url) || url.length > 500) {
+      setVpnSettingsResult("ошибка: health URL должен начинаться с http(s)://");
+      showToast("Проверьте health URL", "err");
+      if (urlEl) urlEl.focus();
+      return;
+    }
+    payload.health_url = url;
+    const suffixEl = $("set-skip-suffixes");
+    const suffixes = [];
+    for (const rawLine of String(suffixEl ? suffixEl.value : "").split(/[\n,]+/)) {
+      for (const part of rawLine.trim().split(/\s+/)) {
+        const dom = part.trim().toLowerCase().replace(/^\.+/, "");
+        if (dom && !suffixes.includes(dom)) suffixes.push(dom);
+      }
+    }
+    if (suffixes.length > 200) {
+      setVpnSettingsResult("ошибка: слишком много доменов-исключений (макс. 200)");
+      showToast("Домены-исключения: макс. 200", "err");
+      return;
+    }
+    payload.skip_suffixes = suffixes;
     btn.disabled = true;
     setVpnSettingsResult("сохраняю и применяю…");
     try {
@@ -4669,9 +4729,9 @@
       const msg = "сохранено: fail_policy=" + payload.fail_policy +
         ", dns_mode=" + payload.dns_mode +
         ", learned×" + payload.relay_learn_n + ", hopeless×" + payload.relay_hopeless_n +
-        ", возврат direct×" + payload.relay_ok_n + " каждые " + payload.relay_direct_retry_interval + " с" +
-        ", таймауты " + payload.relay_connect_timeout + "/" + payload.relay_first_byte_timeout + "/" +
-        payload.relay_socks_timeout + "/" + payload.relay_initial_read_timeout + " с" +
+        ", TTL " + payload.domain_ttl + "/" + payload.ip_ttl + "/" + payload.hopeless_ttl + " с" +
+        ", L4 " + (payload.l4_enabled ? "вкл" : "выкл") + ", целей " + payload.max_targets +
+        ", missing " + payload.missing_retention_days + " дн, автообновление " + payload.default_auto_refresh_hours + " ч" +
         (bad.length ? " (не применено: " + bad.join(", ") + ")" : "");
       showToast("VPN: настройки применены", bad.length ? "err" : "ok");
       log("VPN: " + msg, bad.length ? "err" : "ok");

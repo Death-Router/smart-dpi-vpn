@@ -430,3 +430,25 @@ def test_vpn_settings_expose_relay_tuning():
     assert ".vpn-num-grid input" in css and "background: var(--panel-2)" in css
     assert "justify-content: space-between" in css
     assert "min-height: 48px" in css
+
+
+def test_vpn_settings_expose_ttl_l4_failover_and_advanced():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    ids = ["set-domain-ttl", "set-ip-ttl", "set-hopeless-ttl", "set-max-targets",
+           "set-l4-enabled", "set-l4-cycle-sec", "set-l4-fail-n", "set-l4-bare-fail-n",
+           "set-l4-ok-n", "set-l4-hopeless-n", "set-l4-probe-timeout",
+           "set-missing-retention-days", "set-default-auto-refresh-hours",
+           "set-ping-timeout", "set-ping-interval-min", "set-failover-after",
+           "set-failover-interval", "set-min-speed-mbps",
+           "set-buffer-bytes", "set-log-max-bytes", "set-xray-ping-interval",
+           "set-xray-ping-timeout", "set-speed-ttl", "set-failover-tries",
+           "set-failover-cooldown", "set-probe-batch", "set-probe-timeout",
+           "set-probe-returns", "set-health-url", "set-skip-suffixes"]
+    for ident in ids:
+        assert f'id="{ident}"' in html, ident
+        assert ident in script, ident
+    assert 'class="vpn-advanced"' in html
+    for key in ("domain_ttl", "l4_enabled", "skip_suffixes", "missing_retention_days",
+                "failover_after", "buffer_bytes", "health_url"):
+        assert key in script, key

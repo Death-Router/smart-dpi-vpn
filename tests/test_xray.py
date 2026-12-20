@@ -720,3 +720,22 @@ def test_switch_to_link_without_saved_url(tmp_path):
     with pytest.raises(XrayError):
         mgr.switch(-1)
     assert control.calls == []
+
+
+def test_xray_tunables_from_settings_file(tmp_path):
+    write_state(tmp_path)
+    sdir = tmp_path / "var/lib/amnezia/vpn"
+    sdir.mkdir(parents=True, exist_ok=True)
+    (sdir / "settings.json").write_text(json.dumps({
+        "failover_after": 4, "failover_interval": 90.0, "failover_tries": 5,
+        "failover_cooldown": 300.0, "min_speed_mbps": 7.5, "speed_ttl": 1800,
+        "xray_ping_interval": 120.0, "xray_ping_timeout": 4.0,
+    }), encoding="utf-8")
+    mgr = make_manager(tmp_path, FakeControl())
+    assert mgr._tune("failover_after", 2) == 4
+    assert mgr._tune("failover_interval", 60.0) == 90.0
+    assert mgr._tune("min_speed_mbps", 1.5) == 7.5
+    assert mgr._tune("speed_ttl", 86400) == 1800
+    assert mgr._tune("xray_ping_timeout", 2.0) == 4.0
+    assert mgr.status()["min_speed_mbit"] == 7.5
+    assert mgr.health()["after"] == 4 and mgr.health()["interval"] == 90.0

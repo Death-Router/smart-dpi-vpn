@@ -55,6 +55,28 @@ def _now(now: float | None = None) -> int:
     return int(time.time() if now is None else now)
 
 
+def _tunable(key: str, default):
+    """Значение из settings.json (панель настроек), иначе default."""
+    try:
+        from app import vpn_settings
+        val = vpn_settings.load_settings().get(key)
+        if val is None:
+            return default
+        if isinstance(default, bool):
+            return bool(val)
+        if isinstance(default, int):
+            return int(val)
+        if isinstance(default, float):
+            return float(val)
+        return val
+    except Exception:  # noqa: BLE001 - настройки не критичны для реестра
+        return default
+
+
+def _retention_days() -> int:
+    return max(1, _tunable("missing_retention_days", MISSING_RETENTION_DAYS))
+
+
 def _read_json(path: Path, default: dict) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -157,7 +179,7 @@ def migrate_from_xray(now: float | None = None) -> dict:
             sources[sid] = {
                 "id": sid, "kind": "subscription", "label": "XRAY подписка",
                 "url": url, "created_at": now, "last_refresh": now,
-                "last_error": None, "auto_refresh_hours": 12,
+                "last_error": None, "auto_refresh_hours": _tunable("default_auto_refresh_hours", 12),
             }
             for entry in entries:
                 if not isinstance(entry, dict):
@@ -300,11 +322,13 @@ def detect_source(address: str) -> str:
     raise ValueError("адрес должен начинаться с https:// (подписка) или vless:// (ручная ссылка)")
 
 
-def add_subscription(url: str, label: str = "", auto_refresh_hours: int = 12) -> str:
+def add_subscription(url: str, label: str = "", auto_refresh_hours: int | None = None) -> str:
     url = (url or "").strip()
     if not _URL_RE.match(url):
         raise ValueError("ожидается http(s):// ссылка на подписку")
     sid = _source_id("subscription", url)
+    if auto_refresh_hours is None:
+        auto_refresh_hours = _tunable("default_auto_refresh_hours", 12)
     with _LOCK:
         servers, sources = _load()
         if sid not in sources:
@@ -407,7 +431,7 @@ def delete_server(sid_server: str) -> dict:
 def prune(now: float | None = None) -> int:
     """Удалить missing-серверы старше 14 дней (избранные — навсегда)."""
     now = _now(now)
-    limit = now - MISSING_RETENTION_DAYS * 86400
+    limit = now - _retention_days() * 86400
     with _LOCK:
         servers, sources = _load()
         drop = [rid for rid, rec in servers.items()
@@ -615,7 +639,7 @@ def _public_server(rec: dict, now: int) -> dict:
                                    "speed", "speed_at")}
     out["source_ids"] = list((rec.get("refs") or {}).keys())
     if rec.get("state") == "missing" and rec.get("missing_since"):
-        out["missing_expires"] = int(rec["missing_since"]) + MISSING_RETENTION_DAYS * 86400
+        out["missing_expires"] = int(rec["missing_since"]) + _retention_days() * 86400
     out["missing_age_sec"] = max(0, now - int(rec["missing_since"])) if rec.get("missing_since") else 0
     return out
 
@@ -663,7 +687,7 @@ def payload(now: float | None = None, run_prune: bool = False) -> dict:
             "missing": sum(1 for r in items if r["state"] == "missing"),
             "favorite": sum(1 for r in items if r.get("favorite")),
         },
-        "missing_retention_days": MISSING_RETENTION_DAYS,
+        "missing_retention_days": _retention_days(),
         "checked_at": now,
     }
 
@@ -908,6 +932,7 @@ def auto_refresh_loop(run_host, stop_event: threading.Event,
                       start_delay: float = 60.0, tick: float = 300.0) -> None:
     if stop_event.wait(start_delay):
         return
+    last_ping = 0.0
     while not stop_event.is_set():
         try:
             for src in due_sources():
@@ -915,19 +940,25 @@ def auto_refresh_loop(run_host, stop_event: threading.Event,
                     refresh_subscription(src["id"], run_host)
                 except Exception:  # noqa: BLE001 - ошибка сохраняется в last_error
                     pass
-            try:
-                ping_servers(run_host)
-            except Exception:  # noqa: BLE001 - пинги не критичны
-                pass
+            ping_iv = max(60, int(_tunable("ping_interval_min", 5)) * 60)
+            now_t = time.time()
+            if now_t - last_ping >= ping_iv:
+                try:
+                    ping_servers(run_host, timeout=float(_tunable("ping_timeout", 2.0)))
+                except Exception:  # noqa: BLE001 - пинги не критичны
+                    pass
+                last_ping = now_t
         except Exception:  # noqa: BLE001
             pass
-        if stop_event.wait(tick):
+        if stop_event.wait(max(15.0, min(tick, ping_iv))):
             return
 
 
-def ping_servers(run_host, now: float | None = None, timeout: float = 2.0) -> dict:
+def ping_servers(run_host, now: float | None = None, timeout: float | None = None) -> dict:
     """TCP-пинг всех серверов реестра через vless-tool (результаты в записи)."""
     now = _now(now)
+    if timeout is None:
+        timeout = float(_tunable("ping_timeout", 2.0))
     servers, sources = _load()
     targets = [rec for rec in servers.values()
                if rec.get("enabled", True) and rec.get("state") != "missing"

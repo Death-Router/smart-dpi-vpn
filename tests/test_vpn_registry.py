@@ -387,3 +387,21 @@ def test_relay_wrapper_selects_awg_bind_or_socks():
     assert 'TRANSPORT=$(cat /var/lib/amnezia/vpn/transport' in sh
     assert "ExecStart=/usr/local/sbin/retry-relay-run.sh" in unit
     assert "retry-relay-run.sh" in (root / "packaging/install.sh").read_text(encoding="utf-8")
+
+
+def test_registry_reads_tunables_from_settings(tmp_path, monkeypatch):
+    from app import vpn_settings as vset
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+    vset.save_settings({"missing_retention_days": 2, "default_auto_refresh_hours": 6,
+                        "ping_timeout": 3.5, "ping_interval_min": 10}, tmp_path / "var/lib/amnezia/vpn/settings.json")
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.payload()["sources"][0]["id"]
+    vr.merge_subscription(sid, [], now=NOW)  # оба сервера пропали
+    data = vr.payload(now=NOW)
+    assert data["missing_retention_days"] == 2
+    assert data["counts"]["missing"] == 2
+    assert vr.prune(now=NOW + 3 * 86400) == 2
+    sid2 = vr.add_subscription("https://new.example/sub")
+    src = next(x for x in vr.payload()["sources"] if x["id"] == sid2)
+    assert src["auto_refresh_hours"] == 6

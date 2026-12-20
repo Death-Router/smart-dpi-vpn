@@ -747,6 +747,36 @@ class VpnSettingsUpdate(BaseModel):
     relay_first_byte_timeout: float | None = None
     relay_socks_timeout: float | None = None
     relay_initial_read_timeout: float | None = None
+    domain_ttl: int | None = None
+    ip_ttl: int | None = None
+    hopeless_ttl: int | None = None
+    max_targets: int | None = None
+    l4_enabled: bool | None = None
+    l4_cycle_sec: int | None = None
+    l4_fail_n: int | None = None
+    l4_bare_fail_n: int | None = None
+    l4_ok_n: int | None = None
+    l4_hopeless_n: int | None = None
+    l4_probe_timeout: int | None = None
+    skip_suffixes: list[str] | None = None
+    missing_retention_days: int | None = None
+    default_auto_refresh_hours: int | None = None
+    ping_timeout: float | None = None
+    ping_interval_min: int | None = None
+    failover_after: int | None = None
+    failover_interval: float | None = None
+    failover_tries: int | None = None
+    failover_cooldown: float | None = None
+    min_speed_mbps: float | None = None
+    xray_ping_interval: float | None = None
+    xray_ping_timeout: float | None = None
+    speed_ttl: int | None = None
+    buffer_bytes: int | None = None
+    log_max_bytes: int | None = None
+    probe_batch: int | None = None
+    probe_timeout: int | None = None
+    probe_returns: bool | None = None
+    health_url: str | None = None
 
 
 @app.get("/api/vpn/settings")
@@ -827,7 +857,7 @@ class VpnSourceCreate(BaseModel):
     address: str = ""
     config: str = ""
     label: str = ""
-    auto_refresh_hours: int = 12
+    auto_refresh_hours: int | None = None
 
 
 class VpnSourceRef(BaseModel):

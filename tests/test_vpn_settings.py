@@ -103,3 +103,47 @@ def test_numeric_settings_validated_and_partial(tmp_path):
                 {"relay_socks_timeout": 100}):
         with pytest.raises(ValueError):
             vs.save_settings(bad, p)
+
+
+def test_extended_settings_defaults_validation(tmp_path):
+    p = tmp_path / "settings.json"
+    d = vs.load_settings(p)
+    assert d["domain_ttl"] == 21600 and d["ip_ttl"] == 3600 and d["hopeless_ttl"] == 86400
+    assert d["max_targets"] == 40 and d["l4_enabled"] is True and d["l4_cycle_sec"] == 30
+    assert d["l4_fail_n"] == 2 and d["l4_bare_fail_n"] == 5 and d["l4_ok_n"] == 3
+    assert d["l4_hopeless_n"] == 3 and d["l4_probe_timeout"] == 8
+    assert "googlevideo.com" in d["skip_suffixes"]
+    assert d["missing_retention_days"] == 14 and d["default_auto_refresh_hours"] == 12
+    assert d["ping_timeout"] == 2.0 and d["ping_interval_min"] == 5
+    assert d["failover_after"] == 2 and d["failover_interval"] == 60.0
+    assert d["failover_tries"] == 3 and d["failover_cooldown"] == 120.0
+    assert d["min_speed_mbps"] == 1.5 and d["xray_ping_interval"] == 300.0
+    assert d["xray_ping_timeout"] == 2.0 and d["speed_ttl"] == 86400
+    assert d["buffer_bytes"] == 16384 and d["log_max_bytes"] == 2097152
+    assert d["probe_batch"] == 5 and d["probe_timeout"] == 6
+    assert d["probe_returns"] is False and d["health_url"] == "https://www.telegram.org/"
+    saved = vs.save_settings({
+        "domain_ttl": 3600, "ip_ttl": 600, "hopeless_ttl": 7200, "max_targets": 80,
+        "l4_enabled": False, "l4_cycle_sec": 60, "l4_fail_n": 3, "l4_bare_fail_n": 7,
+        "l4_ok_n": 4, "l4_hopeless_n": 5, "l4_probe_timeout": 12,
+        "skip_suffixes": ["Ozon.ru", "wildberries.ru", "ozon.ru"],
+        "missing_retention_days": 30, "default_auto_refresh_hours": 6,
+        "ping_timeout": 3.5, "ping_interval_min": 10,
+        "failover_after": 4, "failover_interval": 90, "failover_tries": 5,
+        "failover_cooldown": 300, "min_speed_mbps": 5, "xray_ping_interval": 120,
+        "xray_ping_timeout": 4, "speed_ttl": 3600, "buffer_bytes": 32768,
+        "log_max_bytes": 1048576, "probe_batch": 10, "probe_timeout": 9,
+        "probe_returns": True, "health_url": "https://example.com/",
+    }, p)
+    assert saved["domain_ttl"] == 3600 and saved["l4_enabled"] is False
+    assert saved["l4_cycle_sec"] == 60 and saved["max_targets"] == 80
+    assert saved["skip_suffixes"] == ["ozon.ru", "wildberries.ru"]
+    assert saved["missing_retention_days"] == 30 and saved["default_auto_refresh_hours"] == 6
+    assert saved["buffer_bytes"] == 32768 and saved["probe_returns"] is True
+    assert saved["health_url"] == "https://example.com/"
+    for bad in ({"domain_ttl": 1}, {"ip_ttl": 999999}, {"l4_enabled": "x"},
+                {"health_url": "ftp://x"}, {"skip_suffixes": ["bad dom!"]},
+                {"buffer_bytes": 1}, {"failover_after": 0}, {"missing_retention_days": 999},
+                {"probe_returns": "maybe"}, {"max_targets": 2}):
+        with pytest.raises(ValueError):
+            vs.save_settings(bad, p)

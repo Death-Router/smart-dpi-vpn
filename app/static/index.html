@@ -143,6 +143,120 @@
             </div>
             <div class="hint">Любой <b>direct_ok</b> сбрасывает кандидата в learned/hopeless. Таймауты применяются после перезапуска retry-relay (панель делает это при сохранении).</div>
           </div>
+          <div class="vpn-setting">
+            <div class="vpn-setting-head"><b>Списки и TTL</b><span class="hint">сколько живут learned/hopeless и лимит целей</span></div>
+            <div class="vpn-num-grid">
+              <label title="TTL learned-домена, секунд (600..604800)">domain TTL, с
+                <input type="number" id="set-domain-ttl" min="600" max="604800" step="60" />
+              </label>
+              <label title="TTL learned-IP, секунд (300..86400)">IP TTL, с
+                <input type="number" id="set-ip-ttl" min="300" max="86400" step="60" />
+              </label>
+              <label title="TTL безнадёжных доменов, секунд (600..604800)">hopeless TTL, с
+                <input type="number" id="set-hopeless-ttl" min="600" max="604800" step="60" />
+              </label>
+              <label title="Лимит learned-доменов + learned-IP (5..500); старые вытесняются">лимит целей
+                <input type="number" id="set-max-targets" min="5" max="500" step="1" />
+              </label>
+            </div>
+          </div>
+          <div class="vpn-setting">
+            <div class="vpn-setting-head"><b>L4-детектор (UDP/QUIC 443, pure IP)</b><span class="hint">цикл 30 с; ловит QUIC без ответа и pure-IP</span></div>
+            <div class="vpn-setting-options">
+              <label class="check"><input type="checkbox" id="set-l4-enabled" /> включён (выключить, если QUIC-пробы мешают)</label>
+            </div>
+            <div class="vpn-num-grid">
+              <label title="Период L4-цикла, секунд (10..300)">L4 цикл, с
+                <input type="number" id="set-l4-cycle-sec" min="10" max="300" step="1" />
+              </label>
+              <label title="Циклов до пробы домена (1..10)">L4 fail_n
+                <input type="number" id="set-l4-fail-n" min="1" max="10" step="1" />
+              </label>
+              <label title="Циклов для pure IP до learned_ips (1..20)">L4 bare_fail_n
+                <input type="number" id="set-l4-bare-fail-n" min="1" max="20" step="1" />
+              </label>
+              <label title="Успешных direct-проб подряд для возврата (1..10)">L4 ok_n
+                <input type="number" id="set-l4-ok-n" min="1" max="10" step="1" />
+              </label>
+              <label title="Неудачных VPN-проб подряд для hopeless (1..10)">L4 hopeless_n
+                <input type="number" id="set-l4-hopeless-n" min="1" max="10" step="1" />
+              </label>
+              <label title="Таймаут L4-пробы direct/VPN, секунд (1..30)">L4 таймаут, с
+                <input type="number" id="set-l4-probe-timeout" min="1" max="30" step="1" />
+              </label>
+            </div>
+          </div>
+          <div class="vpn-setting">
+            <div class="vpn-setting-head"><b>Серверы, пинги и VLESS-failover</b><span class="hint">реестр VPN-серверов и автопереключение XRAY</span></div>
+            <div class="vpn-num-grid">
+              <label title="Сколько дней хранить серверы, пропавшие из подписки (1..90); ★ — бессрочно">хранить missing, дн
+                <input type="number" id="set-missing-retention-days" min="1" max="90" step="1" />
+              </label>
+              <label title="Интервал автообновления новых подписок, часов (1..48)">автообновление, ч
+                <input type="number" id="set-default-auto-refresh-hours" min="1" max="48" step="1" />
+              </label>
+              <label title="Таймаут TCP-пинга серверов, секунд (0.5..10)">таймаут пинга, с
+                <input type="number" id="set-ping-timeout" min="0.5" max="10" step="0.5" />
+              </label>
+              <label title="Как часто пинговать серверы реестра, минут (1..60)">интервал пингов, мин
+                <input type="number" id="set-ping-interval-min" min="1" max="60" step="1" />
+              </label>
+              <label title="Сбоев health подряд до переключения VLESS (1..10)">сбоев до переключения
+                <input type="number" id="set-failover-after" min="1" max="10" step="1" />
+              </label>
+              <label title="Интервал health-проверки VLESS, секунд (15..600)">интервал health, с
+                <input type="number" id="set-failover-interval" min="15" max="600" step="5" />
+              </label>
+              <label title="Минимальная скорость сервера для выбора, Мбит/с (0..100)">мин. скорость, Мбит/с
+                <input type="number" id="set-min-speed-mbps" min="0" max="100" step="0.5" />
+              </label>
+            </div>
+          </div>
+          <details class="vpn-advanced">
+            <summary>Продвинутые: буфер/лог relay, XRAY-пинг и скорость, curl-возврат, исключения</summary>
+            <div class="vpn-setting">
+              <div class="vpn-num-grid">
+                <label title="Размер первого буфера relay, байт (4096..65536)">буфер relay, байт
+                  <input type="number" id="set-buffer-bytes" min="4096" max="65536" step="1024" />
+                </label>
+                <label title="Максимальный размер лога relay, байт (65536..20971520)">лог relay, байт
+                  <input type="number" id="set-log-max-bytes" min="65536" max="20971520" step="65536" />
+                </label>
+                <label title="Интервал фонового TCP-пинга XRAY, секунд (60..3600)">XRAY пинг, с
+                  <input type="number" id="set-xray-ping-interval" min="60" max="3600" step="30" />
+                </label>
+                <label title="Таймаут TCP-пинга XRAY, секунд (0.5..15)">XRAY таймаут пинга, с
+                  <input type="number" id="set-xray-ping-timeout" min="0.5" max="15" step="0.5" />
+                </label>
+                <label title="TTL замера скорости сервера, секунд (60..604800)">TTL скорости, с
+                  <input type="number" id="set-speed-ttl" min="60" max="604800" step="60" />
+                </label>
+                <label title="Сколько серверов пробовать при failover (1..10)">failover tries
+                  <input type="number" id="set-failover-tries" min="1" max="10" step="1" />
+                </label>
+                <label title="Пауза после failover, секунд (10..3600)">failover cooldown, с
+                  <input type="number" id="set-failover-cooldown" min="10" max="3600" step="10" />
+                </label>
+                <label title="Сколько доменов проверять curl-возвратом за цикл (1..50)">probe_batch
+                  <input type="number" id="set-probe-batch" min="1" max="50" step="1" />
+                </label>
+                <label title="Таймаут curl-пробы возврата, секунд (1..30)">probe_timeout, с
+                  <input type="number" id="set-probe-timeout" min="1" max="30" step="1" />
+                </label>
+              </div>
+              <div class="vpn-setting-options">
+                <label class="check"><input type="checkbox" id="set-probe-returns" /> curl-возврат learned по расписанию (по умолчанию выкл; возврат идёт по direct_ok relay)</label>
+              </div>
+              <div class="vpn-num-grid" style="grid-template-columns: minmax(0, 420px);">
+                <label title="URL для проверки туннеля/health (http(s)://…)">health URL
+                  <input type="text" id="set-health-url" spellcheck="false" />
+                </label>
+              </div>
+              <label class="vpn-field-wide" title="Домены/суффиксы, которые никогда не учим и не хороним (по одному в строке)">Домены-исключения (никогда не учить)
+                <textarea id="set-skip-suffixes" rows="5" spellcheck="false"></textarea>
+              </label>
+            </div>
+          </details>
           <div class="view-actions">
             <button class="btn small apply" id="btn-vpn-settings-save">Сохранить и применить</button>
             <span class="hint" id="vpn-settings-result"></span>

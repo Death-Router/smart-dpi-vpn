@@ -84,6 +84,24 @@ class XrayManager:
         self._watchdog_started = False
         self._watchdog_stop = threading.Event()
 
+    def _tune(self, key: str, default):
+        """Параметр из settings.json (панель настроек), иначе default."""
+        try:
+            data = json.loads(
+                (self.host_root / "var/lib/amnezia/vpn/settings.json").read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or key not in data:
+                return default
+            val = data[key]
+            if isinstance(default, bool):
+                return bool(val)
+            if isinstance(default, int):
+                return int(round(float(val)))
+            if isinstance(default, float):
+                return float(val)
+            return val
+        except (OSError, ValueError, TypeError):
+            return default
+
     # --- состояние --------------------------------------------------------
 
     def _text(self, path: Path) -> str:
@@ -268,7 +286,7 @@ class XrayManager:
             "pings": pings["results"],
             "pings_at": pings["at"],
             "speeds": speeds,
-            "min_speed_mbit": MIN_SPEED_MBPS,
+            "min_speed_mbit": self._tune("min_speed_mbps", MIN_SPEED_MBPS),
             "probe": None,
             "health": self.health(),
         }
@@ -361,8 +379,8 @@ class XrayManager:
         with self._health_lock:
             data = dict(self._health)
         data["enabled"] = bool(data.get("enabled"))
-        data["interval"] = FAILOVER_INTERVAL
-        data["after"] = FAILOVER_AFTER
+        data["interval"] = self._tune("failover_interval", FAILOVER_INTERVAL)
+        data["after"] = self._tune("failover_after", FAILOVER_AFTER)
         return data
 
     def set_failover_enabled(self, enabled: bool) -> dict:
@@ -422,7 +440,7 @@ class XrayManager:
                 "error": raw[:80] or "нет ответа",
             }
         mbit = round(bps * 8 / 1_000_000, 1)
-        return {"mbit": mbit, "at": started, "ok": mbit >= MIN_SPEED_MBPS}
+        return {"mbit": mbit, "at": started, "ok": mbit >= self._tune("min_speed_mbps", MIN_SPEED_MBPS)}
 
     def bench(self) -> dict:
         """Замерить скорость активного сервера и запомнить результат."""
@@ -443,7 +461,7 @@ class XrayManager:
         at = item.get("at")
         if not isinstance(mbit, (int, float)) or not isinstance(at, int):
             return None
-        if time.time() - at > SPEED_TTL:
+        if time.time() - at > self._tune("speed_ttl", SPEED_TTL):
             return None
         return float(mbit)
 
@@ -467,10 +485,10 @@ class XrayManager:
             probe.get("code"),
             fails,
         )
-        if probe.get("ok") or fails < FAILOVER_AFTER:
+        if probe.get("ok") or fails < self._tune("failover_after", FAILOVER_AFTER):
             return self.health()
         last = self.health().get("last_failover") or {}
-        if last.get("at") and time.time() - int(last["at"]) < FAILOVER_COOLDOWN:
+        if last.get("at") and time.time() - int(last["at"]) < self._tune("failover_cooldown", FAILOVER_COOLDOWN):
             return self.health()
         self.failover(probe)
         return self.health()
@@ -483,7 +501,7 @@ class XrayManager:
             active = self.active_name()
             pings = self.pings()
             if not pings.get("results") or not pings.get("at") or \
-                    time.time() - int(pings["at"]) > PING_INTERVAL:
+                    time.time() - int(pings["at"]) > self._tune("xray_ping_interval", PING_INTERVAL):
                 try:
                     pings = self.refresh_pings()
                 except XrayError:
@@ -509,7 +527,7 @@ class XrayManager:
                 # ping.ok is False — сервер явно недоступен, пропускаем
             candidates.sort(key=lambda item: (item[0], item[1].get("name") or ""))
             tried: list[str] = []
-            for _, server in candidates[:FAILOVER_TRIES]:
+            for _, server in candidates[:self._tune("failover_tries", FAILOVER_TRIES)]:
                 index = int(server.get("index"))
                 try:
                     self.switch(index)
@@ -525,7 +543,7 @@ class XrayManager:
                 if speed.get("mbit") is not None and not speed.get("ok"):
                     tried.append(
                         f"{server.get('name')}: медленно "
-                        f"({speed['mbit']} Мбит/с < {MIN_SPEED_MBPS:g})"
+                        f"({speed['mbit']} Мбит/с < {self._tune('min_speed_mbps', MIN_SPEED_MBPS):g})"
                     )
                     logger.warning("XRAY: %s слишком медленный — пробую следующий",
                                    server.get("name"))
@@ -568,7 +586,7 @@ class XrayManager:
         if self._watchdog_started:
             return
         self._watchdog_started = True
-        period = FAILOVER_INTERVAL if interval is None else interval
+        period = self._tune("failover_interval", FAILOVER_INTERVAL) if interval is None else interval
 
         def loop() -> None:
             if self._watchdog_stop.wait(20):
@@ -704,7 +722,7 @@ class XrayManager:
         with self._ping_lock:
             if self._ping_running:
                 return
-            if self._pings_at and time.time() - self._pings_at < PING_INTERVAL:
+            if self._pings_at and time.time() - self._pings_at < self._tune("xray_ping_interval", PING_INTERVAL):
                 return
             self._ping_running = True
 
@@ -728,7 +746,7 @@ class XrayManager:
                 "python3",
                 [
                     TOOL, "ping", HOST_LIST, "--json",
-                    "--timeout", str(PING_TIMEOUT),
+                    "--timeout", str(self._tune("xray_ping_timeout", PING_TIMEOUT)),
                 ],
                 timeout=120,
             )
@@ -752,7 +770,7 @@ class XrayManager:
         if self._bg_started:
             return
         self._bg_started = True
-        period = PING_INTERVAL if interval is None else interval
+        period = self._tune("xray_ping_interval", PING_INTERVAL) if interval is None else interval
 
         def loop() -> None:
             # пауза после старта панели, чтобы не мешать первым запросам
