@@ -330,6 +330,7 @@ def test_add_awg_config_and_activate(tmp_path, monkeypatch):
     assert "PostUp = /usr/local/sbin/awg-hook.sh up" in text
     assert "PostDown = /usr/local/sbin/awg-hook.sh down" in text
     assert "DNS =" not in text and "Jc = 4" in text and "Endpoint = 78.137.110.215:21014" in text
+    assert "Table = off" in text
     assert any(a and a[0].endswith("vless-off.sh") for _, a in calls)
     data = vr.payload(now=NOW + 5)
     assert data["active"] == "awg:78.137.110.215:21014"
@@ -345,7 +346,7 @@ def test_awg_config_validation_and_runtime():
     with pytest.raises(ValueError):
         vr.add_awg_config("[Interface]\nAddress = 10.0.0.2/32\n[Peer]\nEndpoint = 1.2.3.4:1234\n")
     rt = vr._awg_runtime_text(AWG_SAMPLE)
-    assert "DNS" not in rt and "Table" not in rt
+    assert "DNS" not in rt and "Table = off" in rt
     assert "PostUp" in rt and "PostDown" in rt
     assert vr._awg_endpoint(AWG_SAMPLE) == ("78.137.110.215", 21014)
 

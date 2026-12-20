@@ -678,7 +678,7 @@ def _awg_endpoint(text: str) -> tuple[str, int] | None:
 
 
 def _awg_runtime_text(text: str) -> str:
-    """Конфиг для /etc/amnezia/amneziawg/awg0.conf: без DNS/Table,
+    """Конфиг для /etc/amnezia/amneziawg/awg0.conf: без DNS, Table=off (split),
     с PostUp/PostDown awg-hook (table 100 → awg0, NAT, endpoint → WAN)."""
     lines: list[str] = []
     for raw in text.splitlines():
@@ -687,6 +687,10 @@ def _awg_runtime_text(text: str) -> str:
             continue
         lines.append(raw.rstrip())
         if low == "[interface]":
+            # Table=off: иначе awg-quick ставит policy-rules (table 51820) и
+            # заворачивает в AWG ВЕСЬ трафик. Нам нужен split: только mark 0x100
+            # через table 100 (awg-hook); обычный LAN/WAN — напрямую.
+            lines.append("Table = off")
             lines.append("PostUp = /usr/local/sbin/awg-hook.sh up")
             lines.append("PostDown = /usr/local/sbin/awg-hook.sh down")
     return "\n".join(lines).rstrip() + "\n"
