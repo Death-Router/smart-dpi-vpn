@@ -116,28 +116,28 @@
           <div class="vpn-setting">
             <div class="vpn-setting-head"><b>Классификация и таймауты retry-перехвата</b><span class="hint">защита от ложных learned/hopeless; меняется со следующего цикла</span></div>
             <div class="vpn-num-grid">
-              <label>learned: подтверждений tunnel_ok подряд
+              <label title="Сколько tunnel_ok подряд нужно, чтобы домен попал в learned (1–5)">learned: tunnel_ok подряд
                 <input type="number" id="set-relay-learn-n" min="1" max="5" step="1" />
               </label>
-              <label>hopeless: both_fail подряд (туннель жив)
+              <label title="Сколько both_fail подряд при живом туннеле нужно для hopeless (1–5)">hopeless: both_fail подряд
                 <input type="number" id="set-relay-hopeless-n" min="1" max="5" step="1" />
               </label>
-              <label>возврат из learned: direct_ok подряд
+              <label title="Сколько direct_ok подряд нужно для возврата домена из learned (1–10)">возврат: direct_ok подряд
                 <input type="number" id="set-relay-ok-n" min="1" max="10" step="1" />
               </label>
-              <label>интервал возврата direct, с
+              <label title="Как часто пробовать direct для learned-домена, секунд (10–600)">интервал возврата, с
                 <input type="number" id="set-relay-direct-retry-interval" min="10" max="600" step="5" />
               </label>
-              <label>connect, с (direct)
+              <label title="Таймаут установки direct-соединения, секунд (1–15)">connect (direct), с
                 <input type="number" id="set-relay-connect-timeout" min="1" max="15" step="0.5" />
               </label>
-              <label>первые байты, с (direct)
+              <label title="Ожидание первых байт ответа direct, секунд (1–20)">первые байты, с
                 <input type="number" id="set-relay-first-byte-timeout" min="1" max="20" step="0.5" />
               </label>
-              <label>socks / туннель, с
+              <label title="Таймаут socks/туннельной попытки, секунд (1–15)">socks / туннель, с
                 <input type="number" id="set-relay-socks-timeout" min="1" max="15" step="0.5" />
               </label>
-              <label>чтение запроса клиента, с
+              <label title="Ожидание первого запроса от клиента (TLS/HTTP), секунд (0.5–10)">чтение запроса, с
                 <input type="number" id="set-relay-initial-read-timeout" min="0.5" max="10" step="0.5" />
               </label>
             </div>

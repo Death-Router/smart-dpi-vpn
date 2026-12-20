@@ -425,3 +425,8 @@ def test_vpn_settings_expose_relay_tuning():
         assert ident in script, ident
     assert "relay_learn_n" in script and "relay_initial_read_timeout" in script
     assert "/api/vpn/settings" in script
+    css = (INDEX.parent / "style.css").read_text(encoding="utf-8")
+    assert "grid-template-columns: repeat(4, minmax(0, 132px))" in css
+    assert ".vpn-num-grid input" in css and "background: var(--panel-2)" in css
+    assert "justify-content: space-between" in css
+    assert "min-height: 48px" in css
