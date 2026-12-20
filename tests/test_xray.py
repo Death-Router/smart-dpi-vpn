@@ -76,7 +76,7 @@ def write_state(tmp_path: Path, active: str = "sub/DE#1") -> None:
         ),
         encoding="utf-8",
     )
-    prem = tmp_path / "var/lib/amnezia/premium"
+    prem = tmp_path / "var/lib/amnezia/vpn"
     prem.mkdir(parents=True)
     (prem / "transport").write_text("vless\n", encoding="utf-8")
 

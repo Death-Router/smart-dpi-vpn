@@ -246,7 +246,7 @@ def test_menu_order_zapret2_second_and_vpn_settings_tab():
     first = re.search(r'class="[^"]*toolbar-tab[^"]*"[^>]*data-vpn-level="([^"]+)"', topbar)
     assert first and first.group(1) == "settings"
     assert 'id="btn-lvl-settings"' in topbar and ">Настройки<" in topbar
-    assert 'data-vpn-level="amnezia"' in topbar and "Amnezia Premium" in topbar
+    assert 'data-vpn-level="amnezia"' not in topbar and "Amnezia Premium" not in topbar
     assert 'data-vpn-level="servers"' in topbar
     assert 'id="btn-lvl-servers"' in topbar and ">VPN-серверы<" in topbar
     # Панель настроек и все новые переключатели
@@ -355,7 +355,6 @@ def test_legacy_xray_ui_removed_and_shared_listeners_intact():
                      '$("btn-vpn-ping").addEventListener',
                      '$("vpn-failover").addEventListener',
                      'document.querySelectorAll("[data-vpn-level]").forEach',
-                     'document.querySelectorAll("[data-amnezia-view]").forEach',
                      'origShowTab(name)'):
         assert listener in script, listener
     # версии движков (нужны шапке/обновлениям) остались

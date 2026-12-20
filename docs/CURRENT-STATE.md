@@ -29,8 +29,8 @@ LAN → Классификатор nftables
 2. **VPN-блок** — отдельная подсистема: датчик/списки/ядро (`vpn-core`), ретрай-перехват
    (`retry-relay`), реестр серверов и туннели (VLESS основной; AWG — позже).
 
-Amnezia Premium **заморожен** (`/var/lib/amnezia/premium/freeze`, запросы к API провайдера
-не идут); вкладка Amnezia Premium в панели сохранена, `amneziawg` остановлен. AWG в новый
+Amnezia Premium удалена (`/var/lib/amnezia/premium/freeze`, запросы к API провайдера
+не идут); вкладка Amnezia Premium в панели сохранена, `amneziawg` используется для AWG из реестра; Amnezia Premium удалена (вкладка, код, скрипты; старое состояние — в архиве `/var/backups/amnezia-split/premium.*`). AWG в новый
 реестр серверов пока не перенесён — ждём аккаунт/конфиги.
 
 ## 2. Компоненты и сервисы
@@ -44,7 +44,7 @@ Amnezia Premium **заморожен** (`/var/lib/amnezia/premium/freeze`, за�
 | VPN-ядро | `vpn-core.timer` (10 с, `vpn-core.service` oneshot) | списки, TTL, L4, политика, DNS-режим, endpoint'ы | active |
 | DNS-прокси | `vpn-dns-proxy.service` (127.0.0.1:5354; 5353 занят avahi) | DNS через SOCKS VLESS для `dns_mode=vpn_for_targets` | active |
 | dnsmasq | `dnsmasq.service` | DNS LAN; drop-in `/etc/dnsmasq.d/zz-vpn-core-l4.conf` (журнал запросов) | active |
-| AmneziaWG | `amneziawg.service` | резерв/legacy (Premium заморожен) | inactive |
+| AmneziaWG | `amneziawg.service` | AWG из реестра (`protocol=awg`), TUN awg0 | active (при активном AWG) |
 | TSPU-детектор `vpn-smart` | юниты/скрипт **удалены** | его L4-функции перенесены в `vpn-core` | — |
 | Панель | docker `smart-dpi-vpn` + `lines`, порт 8090 | UI/API | healthy |
 | Обновления | `smart-dpi-project-update` (oneshot) | обновление проекта через панель | по требованию |
@@ -150,6 +150,7 @@ Amnezia Premium **заморожен** (`/var/lib/amnezia/premium/freeze`, за�
 ## 6. Настройки, API, UI
 
 **Настройки** — `/var/lib/amnezia/vpn/settings.json` (Smart VPN → Настройки):
+- транспорт-маркер: `/var/lib/amnezia/vpn/transport` (`vless`|`awg`), читается vless-switch/vless-off/retry-relay-run/awg-hook/vpn_registry/xray;
 - `fail_policy`: `closed` (по умолчанию, удержание `vpn_hold`) | `open`;
 - `dns_mode`: `direct` (по умолчанию) | `vpn_for_targets`.
 
@@ -170,7 +171,7 @@ Amnezia Premium **заморожен** (`/var/lib/amnezia/premium/freeze`, за�
   (таймер, `VLESS` / `AmneziaWG`, learned/ips/hopeless, политика); внизу `DNS`, `Удержание`,
   `WAN`, `Панель`;
 - Вкладки: `Действия → Zapret2 → Smart VPN → Диагностика → Журнал службы`;
-- Smart VPN: `Настройки | VPN-серверы | Amnezia Premium | VPN-цели | Безнадёжные | Журнал`;
+- Smart VPN: `Настройки | VPN-серверы | VPN-цели | Безнадёжные | Журнал`;
 - VPN-серверы: «Добавить» (модалка адреса с автоопределением), «Обновить», «Пинги»,
   «Замерить скорость», «Определить страны», чекбокс автопереключения; источники; серверы
   (★, статус, ping/speed/страна, «Подключить»/«Удалить»);

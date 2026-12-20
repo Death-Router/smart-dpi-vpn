@@ -4,7 +4,7 @@
 #   transport=awg   → retry через интерфейс awg0 (SO_BINDTODEVICE).
 # Вызывается из retry-relay.service; перезапускать relay при смене транспорта.
 set -u
-TRANSPORT=$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)
+TRANSPORT=$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)
 ARGS=(
     --listen 0.0.0.0:11080
     --status /run/retry-relay/status.json

@@ -488,7 +488,7 @@ def test_v2_vpn_core_protocols_lists_policy():
     assert "Нидерланды" in vless["detail"] and "29 мс" in vless["detail"]
     assert "28.3 Мбит/с" in vless["detail"]
     assert awg["active"] is False and awg["role"] == "резерв"
-    assert "Amnezia Premium не используется" in awg["detail"]
+    assert "AmneziaWG" in awg["detail"]
     assert core["active"] == "vless"
     assert core["lists"] == {"learned": 2, "learned_ips": 1, "hopeless": 1}
     assert core["fail_policy"] == "closed" and core["dns_mode"] == "vpn_for_targets"

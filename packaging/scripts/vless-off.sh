@@ -5,14 +5,14 @@
 # LAN<->vless0 в основной FORWARD, пишет transport=awg и поднимает amneziawg.
 set -u
 STATE=${VLESS_STATE:-/var/lib/amnezia/vless}
-PREMIUM_STATE=${PREMIUM_STATE:-/var/lib/amnezia/premium}
+TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
 UNIT=vless-client
 BAK_ROOT=/var/backups/amnezia-split
 
 log() { logger -t vless-switch "$*" 2>/dev/null || true; echo "$*"; }
 [ "$(id -u)" = 0 ] || { echo "ошибка: нужен root" >&2; exit 1; }
 
-transport=$(cat "$PREMIUM_STATE/transport" 2>/dev/null || echo awg)
+transport=$(cat "$TRANSPORT_FILE" 2>/dev/null || echo awg)
 if [ "$transport" != vless ]; then
     echo "VLESS и так не активен (transport=$transport)"
     exit 0
@@ -38,7 +38,7 @@ if [ -x /usr/local/sbin/ensure-main-forward.sh ] && [ -n "$LAN_IF" ]; then
     /usr/local/sbin/ensure-main-forward.sh "$LAN_IF" "$BAK_ROOT" --iface vless0 --remove || true
 fi
 
-echo awg > "$PREMIUM_STATE/transport"
+echo awg > "$TRANSPORT_FILE"
 log "транспорт переключён обратно на AmneziaWG"
 
 # amneziawg поднимет awg-hook, который вернёт маршрут и NAT в table 100

@@ -69,7 +69,6 @@ from app.lists import (
     save_list,
     validate_content,
 )
-from app.premium import PremiumError, PremiumManager
 from app.presets import (
     DATA_ROOT,
     MAX_PRESET_BYTES,
@@ -98,7 +97,6 @@ from app.presets import (
 from app.presets import (
     set_active as set_active_preset,
 )
-from app.servers import ServersError, ServersManager
 from app.services import ServicesError, ServicesMonitor
 from app.split import Settings as SplitSettings
 from app.split import SplitError, SplitMonitor
@@ -117,7 +115,6 @@ from app.update import UpdateError, Updater, check_updates
 from app.upgrades import UpgradeError, UpgradeRunner, check_all
 from app.validator import DryRunError, DryRunValidator
 from app.version import WEB_VERSION, revision
-from app.vless import VlessError, VlessManager
 from app.xray import XrayError, XrayManager
 
 logging.basicConfig(
@@ -162,9 +159,6 @@ config_store = ConfigStore(CONFIG_PATH)
 dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
 awg_updater = AwgUpdater(control)
-premium = PremiumManager(control, HOST_ROOT)
-servers = ServersManager(control, premium, HOST_ROOT)
-vless = VlessManager(control, HOST_ROOT)
 xray = XrayManager(control, HOST_ROOT)
 upgrades = UpgradeRunner(control, updater, awg_updater, xray)
 
@@ -206,23 +200,6 @@ class UpdatePayload(BaseModel):
     tag: str | None = None
     force: bool = False
     confirm: str = ""
-
-
-class ServerPayload(BaseModel):
-    cc: str
-
-
-class FavoritePayload(BaseModel):
-    cc: str
-    favorite: bool = True
-
-
-class PremiumKeyPayload(BaseModel):
-    key: str
-
-
-class VlessCountryPayload(BaseModel):
-    cc: str
 
 
 class UpgradeApplyPayload(BaseModel):
@@ -756,56 +733,6 @@ def upgrades_apply(payload: UpgradeApplyPayload) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.get("/api/servers")
-def servers_list() -> dict:
-    return servers.list_servers()
-
-
-@app.post("/api/servers/connect")
-def servers_connect(payload: ServerPayload) -> dict:
-    try:
-        was_vless = vless.transport() == "vless"
-        # Сначала пытаемся поднять AWG: premium-switch не трогает рабочий
-        # awg0 до успешной проверки. Только после успеха гасим VLESS/XRAY,
-        # иначе неудачное переключение оставило бы роутер без VPN вовсе.
-        result = servers.connect(payload.cc)
-        if was_vless:
-            vless.off()
-        return result
-    except (ServersError, VlessError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/api/servers/favorite")
-def servers_favorite(payload: FavoritePayload) -> dict:
-    try:
-        return servers.set_favorite(payload.cc, payload.favorite)
-    except ServersError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.get("/api/premium/status")
-def premium_status(refresh: bool = False) -> dict:
-    return premium.status(refresh=refresh)
-
-
-@app.post("/api/premium/key")
-def premium_save(payload: PremiumKeyPayload) -> dict:
-    try:
-        account = premium.save_key(payload.key)
-    except PremiumError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"ok": True, "account": account}
-
-
-@app.post("/api/premium/check")
-def premium_check() -> dict:
-    try:
-        return {"ok": True, "account": premium.account(refresh=True)}
-    except PremiumError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-
 # --- VLESS-транспорт (sing-box) -------------------------------------------
 
 
@@ -1037,27 +964,6 @@ def vpn_restore_internet() -> dict:
             status_code=502,
             detail=last or "восстановление штатного интернета не удалось")
     return {"ok": True, "message": last or "Штатный интернет восстановлен"}
-
-
-@app.get("/api/vless/status")
-def vless_status(probe: bool = False) -> dict:
-    return vless.status(probe=probe)
-
-
-@app.post("/api/vless/connect")
-def vless_connect(payload: VlessCountryPayload) -> dict:
-    try:
-        return vless.connect_premium(payload.cc)
-    except VlessError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/api/vless/off")
-def vless_off() -> dict:
-    try:
-        return vless.off()
-    except VlessError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # --- XRAY-подписка (отдельный список серверов, не Amnezia) ----------------

@@ -16,7 +16,7 @@ fi
 if [ -x /usr/local/sbin/ensure-main-forward.sh ]; then
     /usr/local/sbin/ensure-main-forward.sh || true
     # VLESS-транспорт: правила LAN<->vless0 тоже живут только в runtime
-    if [ "$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)" = vless ]; then
+    if [ "$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
         /usr/local/sbin/ensure-main-forward.sh --iface vless0 || true
     fi
 fi

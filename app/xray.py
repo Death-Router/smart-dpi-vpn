@@ -64,7 +64,7 @@ class XrayManager:
         self.control = control
         self.host_root = Path(host_root)
         self.state = self.host_root / "var/lib/amnezia/vless"
-        self.premium_state = self.host_root / "var/lib/amnezia/premium"
+        self.premium_state = self.host_root / "var/lib/amnezia/vpn"
         self.list_path = self.state / "subscription.json"
         self.url_path = self.state / "subscription.url"
         self.tmp_url = self.host_root / "var/lib/zapret2/xray-sub.url.tmp"

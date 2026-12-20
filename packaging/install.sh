@@ -117,9 +117,6 @@ EOF
     install -m 0755 "$F/awg-hook.sh"       /usr/local/sbin/awg-hook.sh
     install -m 0755 "$F/awg-prestart.sh"   /usr/local/sbin/awg-prestart.sh
     install -m 0755 "$F/awg-split-reload.sh" /usr/local/sbin/awg-split-reload.sh
-    install -m 0755 "$DIR/scripts/premium-switch.sh" /usr/local/sbin/premium-switch.sh
-    install -m 0755 "$DIR/scripts/premium-failover.sh" /usr/local/sbin/premium-failover.sh
-    install -m 0755 "$DIR/../tools/premium-fetch/premium_fetch.py" /usr/local/sbin/premium_fetch.py
     install -m 0755 "$DIR/scripts/ensure-main-forward.sh" /usr/local/sbin/ensure-main-forward.sh
     install -m 0755 "$DIR/scripts/reload-nftables.sh" /usr/local/sbin/reload-nftables.sh
     install -m 0755 "$DIR/scripts/zapret2-excludes.sh" /usr/local/sbin/zapret2-excludes.sh
@@ -143,6 +140,13 @@ EOF
     install -m 0755 "$DIR/scripts/vpn-restore-internet.sh" /usr/local/sbin/vpn-restore-internet.sh
     # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
     install -d -m 0755 /var/lib/amnezia/vpn
+    # транспорт-маркер (awg|vless) перенесён из удалённого premium-каталога
+    if [ -f /var/lib/amnezia/premium/transport ] && [ ! -f /var/lib/amnezia/vpn/transport ]; then
+        install -m 0600 /var/lib/amnezia/premium/transport /var/lib/amnezia/vpn/transport
+    fi
+    if backup_premium_state "/var/backups/amnezia-split/premium.$(date +%Y%m%d-%H%M%S)"; then
+        log "Amnezia Premium выведена: старое состояние перенесено в архив"
+    fi
     [ -f /var/lib/amnezia/vpn/settings.json ] || \
         install -m 0644 "$F/vpn-settings.json" /var/lib/amnezia/vpn/settings.json
     install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
@@ -291,7 +295,7 @@ EOF
 
     # Транспорт: awg (по умолчанию) или vless. В VLESS-режиме awg0 не
     # поднимаем — его PostUp перезаписал бы маршрут table 100 на awg0.
-    transport=$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)
+    transport=$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)
     if [ "$transport" = vless ]; then
         systemctl disable amneziawg >/dev/null 2>&1 || true
         systemctl stop amneziawg 2>/dev/null || true
@@ -449,7 +453,7 @@ do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
     systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
-    if [ "$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)" = vless ]; then
+    if [ "$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
         systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
     else
         systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
@@ -462,15 +466,10 @@ do_status() {
     for u in amneziawg vless-client vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer dnsmasq zapret2; do
         printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
     done
-    echo "транспорт: $(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)"
+    echo "транспорт: $(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)"
     if [ -f /var/lib/amnezia/vless/active ]; then
         echo "VLESS: $(cat /var/lib/amnezia/vless/active 2>/dev/null)"
     fi
-    echo "активная страна: $(cat /var/lib/amnezia/premium/active_country 2>/dev/null || echo '—')"
-    if [ -f /var/lib/amnezia/premium/router-slots ]; then
-        echo "слоты: $(grep -c '^SLOT_' /var/lib/amnezia/premium/router-slots 2>/dev/null)"
-    fi
-    echo "избранное: $(tr '\n' ' ' < /var/lib/amnezia/premium/favorites 2>/dev/null || echo '—')"
 }
 do_check() {
     require_root
@@ -478,7 +477,7 @@ do_check() {
     ck() { if eval "$2" >/dev/null 2>&1; then echo -e "\e[1;32mPASS\e[0m $1"; pass=$((pass+1));
            else echo -e "\e[1;31mFAIL\e[0m $1"; fail=$((fail+1)); fi; }
     local transport
-    transport=$(cat /var/lib/amnezia/premium/transport 2>/dev/null || echo awg)
+    transport=$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)
     ck "split.env"               '[ -r /etc/amnezia/split.env ]'
     ck "fwmark-правило"           'ip rule show | grep -q "fwmark 0x100"'
     ck "nft set vpn_learned_ip"   'nft list set inet awg_split vpn_learned_ip'
@@ -491,10 +490,9 @@ do_check() {
     ck "vpn-dns-proxy active"     'systemctl is-active --quiet vpn-dns-proxy'
     ck "retry-relay active"       'systemctl is-active --quiet retry-relay'
     ck "watchdog retry активен"   'systemctl is-active --quiet retry-relay-watchdog.timer'
-    ck "premium: 2 слота"         '[ ! -s /etc/amnezia/premium/activation.key ] || grep -q "^SLOT_B=" /var/lib/amnezia/premium/router-slots'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     if [ "$transport" = vless ]; then
-        ck "транспорт vless"          '[ "$(cat /var/lib/amnezia/premium/transport)" = vless ]'
+        ck "транспорт vless"          '[ "$(cat /var/lib/amnezia/vpn/transport)" = vless ]'
         ck "TUN vless0"               'ip link show vless0'
         ck "vless-client active"      'systemctl is-active --quiet vless-client'
         ck "выход через VLESS (socks)" 'curl -s -o /dev/null -m 8 --socks5-hostname 127.0.0.1:10809 https://www.google.com/generate_204'

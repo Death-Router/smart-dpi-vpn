@@ -750,7 +750,7 @@ def _activate_awg(sid_server: str, run_host) -> dict:
     except OSError as exc:
         raise RuntimeError(f"не читается AWG-конфиг: {exc}") from exc
     prefix = _prefix()
-    transport_path = prefix / "var/lib/amnezia/premium/transport"
+    transport_path = prefix / "var/lib/amnezia/vpn/transport"
     try:
         prev_transport = transport_path.read_text(encoding="utf-8").strip()
     except OSError:
@@ -794,7 +794,7 @@ def sync_active_from_xray(now: float | None = None) -> dict:
     now = _now(now)
     migrated = migrate_from_xray(now)
     try:
-        transport = (_prefix() / "var/lib/amnezia/premium/transport").read_text(
+        transport = (_prefix() / "var/lib/amnezia/vpn/transport").read_text(
             encoding="utf-8").strip()
     except OSError:
         transport = ""

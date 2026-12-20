@@ -29,7 +29,7 @@ _HEALTH_URL = "https://www.telegram.org/"
 
 MAX_HOPELESS_BYTES = 16384
 
-# Полные названия стран по кодам Amnezia Premium
+# Полные названия стран по кодам (для совместимости)
 from app.countries import COUNTRY_NAMES
 
 
@@ -120,9 +120,9 @@ class SplitMonitor:
 
     def _tunnel_info(self) -> dict:
         st = self.settings
-        # Активная страна живёт в состоянии premium-switch (модель как в
+        # Amnezia Premium удалён: активная страна теперь в реестре/xray (не в premium)
         # приложении Amnezia: один активный конфиг, пула серверов нет).
-        active = (self._read_text(st.state_dir / "premium" / "active_country") or "").strip() or None
+        active = None
         endpoint = (self._read_text(st.state_dir / "endpoint") or "").strip() or None
 
         def _name(cc: str) -> str:

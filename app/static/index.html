@@ -88,7 +88,6 @@
     <div class="toolbar split-topbar" id="split-topbar">
       <button class="btn small toolbar-tab" data-vpn-level="settings" id="btn-lvl-settings">Настройки</button>
       <button class="btn small toolbar-tab" data-vpn-level="servers" id="btn-lvl-servers">VPN-серверы</button>
-      <button class="btn small toolbar-tab" data-vpn-level="amnezia" id="btn-lvl-amnezia">Amnezia Premium</button>
       <span class="topbar-sep"></span>
       <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">VPN-цели</button>
       <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
@@ -145,40 +144,6 @@
         <div id="vpn-servers-list" class="vpn-servers-grid">загрузка…</div>
         <input type="file" id="vpn-awg-file" accept=".conf,.txt" hidden />
       </section>
-    </div>
-
-    <div id="level-amnezia">
-    <div class="toolbar split-toolbar">
-      <button class="btn small toolbar-tab active" data-amnezia-view="servers" id="btn-av-servers">Серверы</button>
-      <button class="btn small toolbar-tab" data-amnezia-view="premium" id="btn-av-premium">Ключ подписки</button>
-    </div>
-
-    <section class="split-view" id="split-view">
-      <div class="split-view-panel" id="sv-panel-premium">
-        <div class="sv-panel-head">Amnezia Premium <span class="hint" id="premium-status">—</span></div>
-        <div class="premium-row">
-          <input type="password" id="premium-key" placeholder="vpn://…" autocomplete="off" spellcheck="false" />
-          <button class="btn small apply" id="btn-premium-save">Сохранить и проверить</button>
-          <button class="btn small" id="btn-premium-check">Проверить</button>
-        </div>
-        <div class="hint" id="premium-info"></div>
-        <div class="premium-slots" id="premium-slots" hidden></div>
-        <details class="premium-countries" id="premium-countries" hidden>
-          <summary id="premium-countries-summary">страны подписки</summary>
-          <div class="premium-country-list" id="premium-country-list"></div>
-        </details>
-      </div>
-
-      <div class="split-view-panel active" id="sv-panel-servers">
-        <div class="sv-panel-head">Серверы <span class="hint" id="servers-count"></span></div>
-        <div class="view-actions">
-          <input type="search" id="servers-search" placeholder="поиск страны" autocomplete="off" />
-          <button class="btn small" id="btn-servers-refresh">Обновить</button>
-          <span class="hint" id="servers-info"></span>
-        </div>
-        <div id="servers-list" class="servers-grid">загрузка…</div>
-      </div>
-    </section>
     </div>
 
     <div id="level-common" hidden>

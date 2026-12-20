@@ -4,8 +4,7 @@
 Источники outbound'а:
   * `vless://` ссылка (ручной импорт, работает даже когда gateway провайдера
     отдаёт битые конфиги);
-  * готовый sing-box outbound (JSON) — например, собранный `premium_fetch.py
-    fetch <cc> --proto vless`.
+  * готовый sing-box outbound (JSON) или собранный из подписки.
 
 Конфиг sing-box:
   * TUN `vless0` (198.18.0.1/30) — сюда попадают помеченные nftables пакеты

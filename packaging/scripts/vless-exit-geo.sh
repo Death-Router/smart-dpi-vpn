@@ -10,7 +10,7 @@
 # поэтому запускается только вручную из панели.
 set -u
 STATE=${VLESS_STATE:-/var/lib/amnezia/vless}
-PREMIUM_STATE=${PREMIUM_STATE:-/var/lib/amnezia/premium}
+TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
 TOOL=/usr/local/sbin/vless-tool.py
 SWITCH=/usr/local/sbin/vless-switch.sh
 URLFILE="$STATE/subscription.url"
@@ -25,7 +25,7 @@ die() { echo "ошибка: $*" >&2; log "ошибка: $*"; exit 1; }
 [ -r "$URLFILE" ] || die "нет сохранённой подписки — сохраните URL в панели"
 [ -r "$LIST" ] || die "нет списка серверов подписки"
 
-prev_transport=$(cat "$PREMIUM_STATE/transport" 2>/dev/null || echo awg)
+prev_transport=$(cat "$TRANSPORT_FILE" 2>/dev/null || echo awg)
 prev_active=$(sed -n 's#^sub/##p' "$STATE/active" 2>/dev/null | head -n1 || true)
 prev_is_link=""
 if [ "$prev_transport" = vless ] && [ "$(cat "$STATE/active" 2>/dev/null || true)" = "link" ] \

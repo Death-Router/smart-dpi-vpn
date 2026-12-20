@@ -4011,7 +4011,7 @@
   }
 
   // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
-  let sourcePane = "settings";  // settings | servers | amnezia
+  let sourcePane = "settings";  // settings | servers
   let amneziaView = "servers";  // servers | premium
   let commonView = null;        // null | tspu | hopeless | log
 
@@ -4142,14 +4142,9 @@
     document.querySelectorAll("[data-split-view]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.splitView === commonView);
     });
-    document.querySelectorAll("[data-amnezia-view]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.amneziaView === amneziaView);
-    });
-    const amnezia = $("level-amnezia");
     const common = $("level-common");
     const settings = $("level-settings");
     const servers = $("level-servers");
-    if (amnezia) amnezia.hidden = isCommon || sourcePane !== "amnezia";
     if (common) common.hidden = !isCommon;
     if (settings) settings.hidden = isCommon || sourcePane !== "settings";
     if (servers) servers.hidden = isCommon || sourcePane !== "servers";
@@ -4165,18 +4160,12 @@
     } else if (sourcePane === "settings") {
       loadVpnSettings();
       fitScrollView("settings-view");
-    } else {
-      document.querySelectorAll("#split-view .split-view-panel").forEach((panel) => {
-        panel.classList.toggle("active", panel.id === "sv-panel-" + amneziaView);
-      });
-      loadAmneziaView(amneziaView);
-      fitSplitView();
     }
     updateSplitLogTimer();
   }
 
   function selectSource(name) {
-    sourcePane = name === "settings" ? "settings" : (name === "servers" ? "servers" : "amnezia");
+    sourcePane = name === "servers" ? "servers" : "settings";
     commonView = null;
     showPane();
   }
@@ -4860,7 +4849,7 @@
     if (commonView) selectCommonView(commonView);
     else if (sourcePane === "servers") loadVpnRegistry();
     else if (sourcePane === "settings") loadVpnSettings();
-    else selectAmneziaView(amneziaView);
+    else selectSource("settings");
   }
   $("btn-global-refresh").addEventListener("click", () => {
     const tab = activeTab();
@@ -4967,8 +4956,8 @@
   }
 
   // общие слушатели подвкладок Smart VPN и VPN-серверов
-  $("btn-servers-refresh").addEventListener("click", loadServers);
-  $("servers-search").addEventListener("input", renderServers);
+  $("btn-servers-refresh")?.addEventListener("click", loadServers);
+  $("servers-search")?.addEventListener("input", renderServers);
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
   $("btn-vpn-add").addEventListener("click", addVpnSource);
@@ -5137,7 +5126,7 @@
     }
   }
 
-  $("btn-premium-save").addEventListener("click", async () => {
+  $("btn-premium-save")?.addEventListener("click", async () => {
     const key = $("premium-key").value.trim();
     if (!key) {
       premiumSetInfo("вставьте ключ vpn://");
@@ -5167,7 +5156,7 @@
     }
   });
 
-  $("btn-premium-check").addEventListener("click", async () => {
+  $("btn-premium-check")?.addEventListener("click", async () => {
     $("btn-premium-check").disabled = true;
     premiumSetInfo("запрашиваю gateway…");
     await loadPremium(true);

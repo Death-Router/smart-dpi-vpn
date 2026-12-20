@@ -1,4 +1,4 @@
-"""Русские названия стран Amnezia Premium."""
+"""Русские названия стран (для флагов/гео)."""
 
 from __future__ import annotations
 

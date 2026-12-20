@@ -300,8 +300,8 @@ PersistentKeepalive = 25
 def test_add_awg_config_and_activate(tmp_path, monkeypatch):
     vdir, _ = make_env(tmp_path, monkeypatch)
     vr.migrate_from_xray(now=NOW)
-    premium = tmp_path / "var/lib/amnezia/premium"
-    premium.mkdir(parents=True)
+    premium = tmp_path / "var/lib/amnezia/vpn"
+    premium.mkdir(parents=True, exist_ok=True)
     (premium / "transport").write_text("vless\n", encoding="utf-8")
     sid = vr.add_awg_config(AWG_SAMPLE, "FuryNet AWG · Германия")
     assert sid.startswith("awg-")
@@ -383,6 +383,6 @@ def test_relay_wrapper_selects_awg_bind_or_socks():
     unit = (root / "packaging/files/retry-relay.service").read_text(encoding="utf-8")
     assert "--bind-iface awg0" in sh
     assert "--socks 127.0.0.1:10809" in sh
-    assert 'TRANSPORT=$(cat /var/lib/amnezia/premium/transport' in sh
+    assert 'TRANSPORT=$(cat /var/lib/amnezia/vpn/transport' in sh
     assert "ExecStart=/usr/local/sbin/retry-relay-run.sh" in unit
     assert "retry-relay-run.sh" in (root / "packaging/install.sh").read_text(encoding="utf-8")

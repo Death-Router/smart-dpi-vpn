@@ -3,7 +3,6 @@
 #
 #   vless-switch.sh link <vless://...>            # ручной импорт ссылки
 #   vless-switch.sh file <path>                  # файл: vless://, outbound.json
-#   vless-switch.sh premium <cc> [--slot UUID]   # конфиг страны через gateway
 #   vless-switch.sh sub <url|file> [--index N] [--name TEXT]
 #                                                # подписка xray-list: автоподбор
 #                                                # работающего сервера
@@ -13,14 +12,13 @@
 #   2. поднимает vless-client.service и ПРОВЕРЯЕТ реальный трафик через socks;
 #   3. только при успехе переключает маршрут: останавливает amneziawg,
 #      ставит default dev vless0 в table 100 и правила LAN<->vless0 в FORWARD;
-#   4. пишет состояние (/var/lib/amnezia/premium/transport = vless).
+#   4. пишет состояние (/var/lib/amnezia/vpn/transport = vless).
 #
 # При неудаче проверки прежний транспорт продолжает работать.
 set -u
 STATE=${VLESS_STATE:-/var/lib/amnezia/vless}
-PREMIUM_STATE=${PREMIUM_STATE:-/var/lib/amnezia/premium}
+TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
 TOOL=/usr/local/sbin/vless-tool.py
-FETCH=/usr/local/sbin/premium_fetch.py
 SINGBOX=/opt/sing-box/sing-box
 UNIT=vless-client
 BAK_ROOT=/var/backups/amnezia-split
@@ -33,7 +31,7 @@ fail() { echo "ошибка: $*" >&2; log "ошибка: $*"; exit 1; }
 
 [ "$(id -u)" = 0 ] || fail "нужен root"
 SOURCE=${1:-}
-[ -n "$SOURCE" ] || fail "укажите источник: link|file|premium|sub"
+[ -n "$SOURCE" ] || fail "укажите источник: link|file|sub"
 ARG=${2:-}
 shift 2 2>/dev/null || true
 
@@ -98,22 +96,7 @@ build_config() {
         file)
             [ -r "$ARG" ] || fail "нет файла $ARG"
             python3 "$TOOL" file "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" ;;
-        premium)
-            [ -n "$ARG" ] || fail "укажите страну"
-            if [ -f "$PREMIUM_STATE/freeze" ]; then
-                fail "Premium VLESS заморожен: $(cat "$PREMIUM_STATE/freeze")"
-            fi
-            local slot_args=()
-            if [ -n "$OPT_SLOT" ]; then
-                slot_args=(--slot "$OPT_SLOT")
-            elif [ -r "$PREMIUM_STATE/router-slots" ]; then
-                # shellcheck disable=SC1091
-                . "$PREMIUM_STATE/router-slots" 2>/dev/null || true
-                if [ "${ACTIVE:-A}" = A ] && [ -n "${SLOT_B:-}" ]; then slot_args=(--slot "$SLOT_B")
-                elif [ -n "${SLOT_A:-}" ]; then slot_args=(--slot "$SLOT_A"); fi
-            fi
-            python3 "$FETCH" fetch "$ARG" --proto vless "${slot_args[@]}" --out "$TMP_OB" || return 1
-            python3 "$TOOL" build --outbound-file "$TMP_OB" --config "$TMP_CFG" ;;
+        premium) fail "Amnezia Premium удалён — используйте VPN-серверы" ;;
         sub)
             [ -n "$ARG" ] || fail "нет ссылки/файла подписки"
             resolve_sub_source
@@ -126,7 +109,7 @@ build_config() {
             else
                 return 2  # автоподбор — вызывается отдельно по индексам
             fi ;;
-        *) fail "неизвестный источник: $SOURCE (link|file|premium|sub)" ;;
+        *) fail "неизвестный источник: $SOURCE (link|file|sub)" ;;
     esac
 }
 
@@ -161,15 +144,15 @@ mkdir -p "$BAK"
 for f in outbound.json config.json active active-meta.json; do
     [ -f "$STATE/$f" ] && cp -a "$STATE/$f" "$BAK/" 2>/dev/null
 done
-[ -f "$PREMIUM_STATE/transport" ] && cp -a "$PREMIUM_STATE/transport" "$BAK/" 2>/dev/null
-prev=$(cat "$PREMIUM_STATE/transport" 2>/dev/null || echo awg)
+[ -f "$TRANSPORT_FILE" ] && cp -a "$TRANSPORT_FILE" "$BAK/" 2>/dev/null
+prev=$(cat "$TRANSPORT_FILE" 2>/dev/null || echo awg)
 
 restore_prev() {
     systemctl stop "$UNIT" 2>/dev/null
     for f in outbound.json config.json active active-meta.json; do
         [ -f "$BAK/$f" ] && cp -a "$BAK/$f" "$STATE/$f"
     done
-    echo "$prev" > "$PREMIUM_STATE/transport"
+    echo "$prev" > "$TRANSPORT_FILE"
     if [ "$prev" = awg ]; then
         systemctl start amneziawg 2>/dev/null
     else
@@ -219,7 +202,6 @@ else
         fail "VLESS не прошёл проверку трафика"
     }
     case "$SOURCE" in
-        premium) ACTIVE_LABEL="premium/$ARG" ;;
         sub) ACTIVE_LABEL="sub/$(basename "$ARG")" ;;
         *) ACTIVE_LABEL="$SOURCE" ;;
     esac
@@ -242,7 +224,7 @@ if [ -x /usr/local/sbin/ensure-main-forward.sh ]; then
     /usr/local/sbin/ensure-main-forward.sh "$LAN_IF" "$BAK_ROOT" --iface vless0 || true
 fi
 
-echo vless > "$PREMIUM_STATE/transport"
+echo vless > "$TRANSPORT_FILE"
 echo "$ACTIVE_LABEL" > "$STATE/active"
 if [ "$SOURCE" = link ]; then
     # Ручная ссылка: запоминаем её и метаданные, чтобы плитка в панели

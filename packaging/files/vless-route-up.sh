@@ -10,7 +10,7 @@
 #
 # Переменные для тестов: VLESS_TRANSPORT_FILE, VLESS_ENSURE_FORWARD.
 set -u
-TRANSPORT_FILE=${VLESS_TRANSPORT_FILE:-/var/lib/amnezia/premium/transport}
+TRANSPORT_FILE=${VLESS_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
 ENSURE_FORWARD=${VLESS_ENSURE_FORWARD:-/usr/local/sbin/ensure-main-forward.sh}
 
 if [ "$(cat "$TRANSPORT_FILE" 2>/dev/null || echo awg)" != "vless" ]; then
