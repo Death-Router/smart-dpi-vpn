@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 from pathlib import Path
@@ -468,3 +469,29 @@ def test_vless_switch_does_not_interpolate_server_into_shell():
     text = (ROOT / "packaging" / "scripts" / "vless-switch.sh").read_text(encoding="utf-8")
     assert 'bash -c "echo > /dev/tcp/$server' not in text
     assert 'bash -c \'exec 3<>/dev/tcp/"$1"/"$2"\'' in text
+
+
+def test_load_subscription_plain_and_base64_uri_list(tmp_path):
+    link = (f"vless://{UUID}@1.2.3.4:443?type=tcp&security=reality"
+            "&sni=www.microsoft.com&fp=firefox&pbk=Ab+Cd/Ef=gh&sid=12ab"
+            "&flow=xtls-rprx-vision#%F0%9F%87%A9%F0%9F%87%AA%20FuryNet")
+    other = "hysteria2://pw@5.6.7.8:443?sni=example.com#HY2"
+    path = tmp_path / "sub.txt"
+    path.write_text(link + "\n" + other + "\n", encoding="utf-8")
+    entries = tool.load_subscription(str(path))
+    assert len(entries) == 2
+    first = entries[0]
+    assert first["supported"] is True
+    assert first["name"] == "🇩🇪 FuryNet"
+    assert first["server"] == "1.2.3.4" and first["port"] == 443
+    assert first["transport"] == "tcp" and first["security"] == "reality"
+    assert first["outbound"]["flow"] == "xtls-rprx-vision"
+    assert first["outbound"]["tls"]["reality"]["short_id"] == "12ab"
+    assert entries[1]["supported"] is False
+    assert "hysteria2" in entries[1]["error"]
+    # base64-вариант той же подписки
+    b64 = tmp_path / "sub.b64"
+    b64.write_text(base64.b64encode((link + "\n").encode()).decode(), encoding="utf-8")
+    entries = tool.load_subscription(str(b64))
+    assert len(entries) == 1 and entries[0]["supported"] is True
+    assert entries[0]["server"] == "1.2.3.4"

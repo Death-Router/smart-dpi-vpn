@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import json
 import os
@@ -254,13 +255,66 @@ def xray_outbound_to_singbox(config: dict) -> dict:
     return outbound
 
 
+def _uri_list_entries(text: str) -> list[dict] | None:
+    """Стандартная подписка: строки vless://… (plain или base64)."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not any("://" in line for line in lines):
+        return None
+    entries: list[dict] = []
+    for index, line in enumerate(lines):
+        name = ""
+        if "://" in line and "#" in line:
+            name = unquote(line.split("#", 1)[1]).strip()
+        name = name or f"server-{index}"
+        if not line.lower().startswith("vless://"):
+            entries.append({"index": index, "name": name, "supported": False,
+                            "error": f"протокол не поддерживается: {line.split('://', 1)[0]}"})
+            continue
+        try:
+            outbound = parse_vless_link(line)
+        except ToolError as exc:
+            entries.append({"index": index, "name": name, "supported": False,
+                            "error": str(exc)})
+            continue
+        transport = (outbound.get("transport") or {}).get("type") or "tcp"
+        tls = outbound.get("tls") or {}
+        security = "none"
+        if tls.get("enabled"):
+            security = "reality" if tls.get("reality") else "tls"
+        entries.append({
+            "index": index,
+            "name": name,
+            "supported": True,
+            "server": outbound["server"],
+            "port": outbound["server_port"],
+            "transport": transport,
+            "security": security,
+            "outbound": outbound,
+        })
+    return entries
+
+
 def load_subscription(source: str) -> list[dict]:
-    """Подписка xray-list: строки JSON-массива конфигов → описания серверов."""
+    """Подписка: JSON-массив Xray-конфигов или plain/base64 список vless://."""
     text = _read_text(source)
     try:
         data = json.loads(text)
     except ValueError as exc:
-        raise ToolError(f"подписка не JSON: {exc}") from exc
+        body = text
+        if "://" not in body:
+            try:
+                decoded = base64.b64decode(body + "=" * (-len(body) % 4)).decode(
+                    "utf-8", errors="replace")
+                if "://" in decoded:
+                    body = decoded
+            except (ValueError, TypeError):
+                pass
+        entries = _uri_list_entries(body)
+        if entries is None:
+            raise ToolError(f"подписка не JSON: {exc}") from exc
+        if not entries:
+            raise ToolError("подписка пуста или не список конфигов") from exc
+        return entries
     if isinstance(data, dict):
         data = [data]
     if not isinstance(data, list) or not data:
