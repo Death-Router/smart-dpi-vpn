@@ -502,3 +502,16 @@ def test_fail_policy_open_falls_back_to_direct(tmp_path):
         await http_srv.wait_closed()
 
     asyncio.run(scenario())
+
+
+def test_default_timeouts_are_increased():
+    cfg = rr.RelayConfig()
+    assert cfg.connect_timeout == 3.0
+    assert cfg.first_byte_timeout == 6.0
+    assert cfg.initial_read_timeout == 2.0
+    assert cfg.socks_timeout == 5.0
+    args = rr.parse_args([])
+    assert args.connect_timeout == 3.0
+    assert args.first_byte_timeout == 6.0
+    assert args.initial_read_timeout == 2.0
+    assert args.socks_timeout == 5.0

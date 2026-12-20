@@ -76,6 +76,11 @@ class CoreConfig:
     socks: str = "127.0.0.1:10809"
     health_url: str = "https://www.telegram.org/"
     probe_returns: bool = False  # возврат — по direct_ok от relay; curl-пробы опционально
+    # Пороги классификации relay: не учим/не хороним по одному событию.
+    # learned — после N подтверждённых tunnel_ok подряд (direct_ok сбрасывает);
+    # hopeless — после N both_fail подряд при живом туннеле (direct_ok сбрасывает).
+    relay_learn_n: int = 2
+    relay_hopeless_n: int = 3
     # L4-детектор (перенесён из vpn-smart): UDP/QUIC 443, pure IP, возврат/hopeless
     l4_enabled: bool = True
     l4_cycle_sec: int = 30
@@ -127,6 +132,8 @@ class CoreConfig:
             probe_interval=_env_int("VPN_CORE_PROBE_INTERVAL", 30),
             probe_batch=_env_int("VPN_CORE_PROBE_BATCH", 5),
             probe_returns=_env_bool("VPN_CORE_PROBE_RETURNS", False),
+            relay_learn_n=_env_int("VPN_CORE_RELAY_LEARN_N", 2),
+            relay_hopeless_n=_env_int("VPN_CORE_RELAY_HOPELESS_N", 3),
             l4_enabled=_env_bool("VPN_CORE_L4_ENABLED", True),
             l4_cycle_sec=_env_int("VPN_CORE_L4_CYCLE", 30),
             l4_fail_n=_env_int("VPN_CORE_L4_FAIL_N", 2),
@@ -203,6 +210,7 @@ class VpnCore:
             "version": 1, "events_offset": 0, "learned": {}, "learned_ips": {},
             "hopeless": {}, "endpoints_added": [], "last_run": 0,
             "l4": {"cand": {}, "last_cycle": 0},
+            "pending_learn": {}, "pending_hopeless": {},
         }
         try:
             data = json.loads(Path(self.cfg.state_file).read_text(encoding="utf-8"))
@@ -210,7 +218,7 @@ class VpnCore:
                 defaults.update(data)
         except (OSError, ValueError):
             pass
-        for key in ("learned", "learned_ips", "hopeless"):
+        for key in ("learned", "learned_ips", "hopeless", "pending_learn", "pending_hopeless"):
             if not isinstance(defaults.get(key), dict):
                 defaults[key] = {}
         if not isinstance(defaults.get("l4"), dict):
@@ -255,6 +263,15 @@ class VpnCore:
         learned = self.state["learned"]
         learned_ips = self.state["learned_ips"]
         hopeless = self.state["hopeless"]
+        pending_learn = self.state.setdefault("pending_learn", {})
+        pending_hopeless = self.state.setdefault("pending_hopeless", {})
+        # старые «кандидаты» не копим
+        for store in (pending_learn, pending_hopeless):
+            for key in list(store):
+                if now - int((store.get(key) or {}).get("ts", 0)) > 3600:
+                    store.pop(key, None)
+        learn_n = max(1, int(self.cfg.relay_learn_n or 1))
+        hopeless_n = max(1, int(self.cfg.relay_hopeless_n or 1))
         new_fail: list[str] = []
         for ev in events:
             name = ev.get("event")
@@ -266,18 +283,47 @@ class VpnCore:
             except ValueError:
                 ip = ""
             if name in ("tunnel_ok", "tunnel_first_ok"):
-                if domain:
-                    entry = learned.setdefault(domain, {"ts": now, "oks": 0, "last_probe": now})
+                if domain and domain not in learned:
+                    # учим только после learn_n подтверждённых успехов через
+                    # туннель; direct_ok ниже сбрасывает кандидата
+                    pend = pending_learn.get(domain) or {"n": 0, "ts": now}
+                    pend["n"] = int(pend.get("n", 0)) + 1
+                    pend["ts"] = now
+                    pending_learn[domain] = pend
+                    if pend["n"] >= learn_n:
+                        learned[domain] = {"ts": now, "oks": 0, "last_probe": now}
+                        pending_learn.pop(domain, None)
+                elif domain:
+                    entry = learned[domain]
                     entry["ts"] = now
-                    hopeless.pop(domain, None)
+                elif ip and ip not in learned_ips:
+                    pend = pending_learn.get(ip) or {"n": 0, "ts": now}
+                    pend["n"] = int(pend.get("n", 0)) + 1
+                    pend["ts"] = now
+                    pending_learn[ip] = pend
+                    if pend["n"] >= learn_n:
+                        learned_ips[ip] = {"ts": now, "oks": 0}
+                        pending_learn.pop(ip, None)
                 elif ip:
-                    entry = learned_ips.setdefault(ip, {"ts": now, "oks": 0})
+                    entry = learned_ips[ip]
                     entry["ts"] = now
+                if domain:
+                    hopeless.pop(domain, None)
+                    pending_hopeless.pop(domain, None)
+                elif ip:
                     hopeless.pop(ip, None)
+                    pending_hopeless.pop(ip, None)
             elif name == "both_fail":
                 if domain and not is_ignored(domain):
                     new_fail.append(domain)
             elif name == "direct_ok":
+                # сайт открылся напрямую: сбрасываем кандидатов в learned/hopeless
+                if domain:
+                    pending_learn.pop(domain, None)
+                    pending_hopeless.pop(domain, None)
+                if ip:
+                    pending_learn.pop(ip, None)
+                    pending_hopeless.pop(ip, None)
                 if domain and domain in learned:
                     learned[domain]["oks"] = int(learned[domain].get("oks", 0)) + 1
                     if learned[domain]["oks"] >= self.cfg.ok_n:
@@ -286,9 +332,23 @@ class VpnCore:
                     learned_ips[ip]["oks"] = int(learned_ips[ip].get("oks", 0)) + 1
                     if learned_ips[ip]["oks"] >= self.cfg.ok_n:
                         learned_ips.pop(ip, None)
+            elif name == "fallback_direct_ok":
+                if domain:
+                    pending_learn.pop(domain, None)
+                    pending_hopeless.pop(domain, None)
+                if ip:
+                    pending_learn.pop(ip, None)
+                    pending_hopeless.pop(ip, None)
         if new_fail and tunnel_healthy:
             for domain in new_fail:
-                hopeless[domain] = now + self.cfg.hopeless_ttl
+                pend = pending_hopeless.get(domain) or {"n": 0, "ts": now}
+                pend["n"] = int(pend.get("n", 0)) + 1
+                pend["ts"] = now
+                pending_hopeless[domain] = pend
+                pending_learn.pop(domain, None)
+                if pend["n"] >= hopeless_n:
+                    hopeless[domain] = now + self.cfg.hopeless_ttl
+                    pending_hopeless.pop(domain, None)
         elif new_fail:
             self.notes.append(f"both_fail без пометки hopeless (туннель нездоров): {len(new_fail)}")
 

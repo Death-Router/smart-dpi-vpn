@@ -41,11 +41,11 @@ class RelayConfig:
     socks_host: str = "127.0.0.1"
     socks_port: int = 10809
     tunnel_bind_iface: str = ""
-    connect_timeout: float = 2.0
-    first_byte_timeout: float = 4.0
+    connect_timeout: float = 3.0
+    first_byte_timeout: float = 6.0
     direct_retry_interval: float = 60.0
-    initial_read_timeout: float = 1.5
-    socks_timeout: float = 4.0
+    initial_read_timeout: float = 2.0
+    socks_timeout: float = 5.0
     buffer_bytes: int = 16384
     log_max_bytes: int = 2 * 1024 * 1024
     vpn_domains_file: str = ""
@@ -620,12 +620,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--listen", default="127.0.0.1:11080")
     p.add_argument("--socks", default="127.0.0.1:10809", help="socks5 активного VLESS")
     p.add_argument("--bind-iface", default="", help="bind к интерфейсу (AWG) вместо socks")
-    p.add_argument("--connect-timeout", type=float, default=2.0)
-    p.add_argument("--first-byte-timeout", type=float, default=4.0)
+    p.add_argument("--connect-timeout", type=float, default=3.0)
+    p.add_argument("--first-byte-timeout", type=float, default=6.0)
     p.add_argument("--direct-retry-interval", type=float, default=60.0,
                    help="как часто для learned-домена пробовать direct (возврат)")
-    p.add_argument("--initial-read-timeout", type=float, default=1.5)
-    p.add_argument("--socks-timeout", type=float, default=4.0)
+    p.add_argument("--initial-read-timeout", type=float, default=2.0)
+    p.add_argument("--socks-timeout", type=float, default=5.0)
     p.add_argument("--buffer", type=int, default=16384)
     p.add_argument("--log-max-bytes", type=int, default=2 * 1024 * 1024)
     p.add_argument("--vpn-domains", default="")

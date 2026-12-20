@@ -198,8 +198,9 @@ Amnezia Premium удалена (`/var/lib/amnezia/premium/freeze`, запрос�
 | Параметр | Значение |
 |---|---|
 | retry-relay: слушает / порты | `0.0.0.0:11080`; LAN TCP 80,443 |
-| relay: connect / первые байты / socks / чтение | 2 с / 4 с / 4 с / 1.5 с; буфер 16 КБ |
+| relay: connect / первые байты / socks / чтение | 3 с / 6 с / 5 с / 2 с; буфер 16 КБ |
 | relay: возврат direct (learned) | раз в 60 с; 3× `direct_ok` |
+| relay-классификация | `learned` — 2× `tunnel_ok` подряд; `hopeless` — 3× `both_fail` подряд при живом туннеле; любой `direct_ok` сбрасывает кандидата (env `VPN_CORE_RELAY_LEARN_N`, `VPN_CORE_RELAY_HOPELESS_N`) |
 | watchdog перехвата | каждые 10 с; возврат после 2 здоровых проверок; OnBootSec 20 с |
 | vpn-core timer | каждые 10 с; OnBootSec 25 с |
 | L4-цикл | 30 с; домен 2 цикла, pure IP 5, возврат 3, hopeless 3 |

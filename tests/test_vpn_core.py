@@ -27,6 +27,8 @@ def make_core(tmp_path: Path, **kw):
         policy_ctl="",
         probe_interval=30,
         probe_batch=5,
+        relay_learn_n=1,
+        relay_hopeless_n=1,
     )
     for k, v in kw.items():
         setattr(cfg, k, v)
@@ -273,3 +275,50 @@ def test_l4_both_fail_marks_hopeless(tmp_path):
     core.run(now=NOW + 10, tunnel_healthy=False)
     assert "deadquic.example" in core.state["hopeless"]
     assert "deadquic.example" not in core.state["learned"]
+
+
+def test_relay_learn_requires_confirmations_and_direct_ok_resets(tmp_path):
+    core, t = make_core(tmp_path, relay_learn_n=2, relay_hopeless_n=3)
+    ev = {"event": "tunnel_ok", "dst": "203.0.113.60:443", "domain": "twice.example"}
+    write_events(t, [{"event": "direct_fail", "dst": "203.0.113.60:443", "domain": "twice.example"}, ev])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "twice.example" not in core.state["learned"], "одного tunnel_ok недостаточно"
+    write_events(t, [ev])
+    core.run(now=NOW + 5, tunnel_healthy=False)
+    assert "twice.example" in core.state["learned"]
+    assert read_domains(t) == ["twice.example"]
+    # прямой успех сбрасывает кандидата: 1 tunnel_ok → direct_ok → снова 1 tunnel_ok = не учим
+    ev2 = {"event": "tunnel_ok", "dst": "203.0.113.61:443", "domain": "reset.example"}
+    write_events(t, [ev2])
+    core.run(now=NOW + 10, tunnel_healthy=False)
+    assert "reset.example" not in core.state["learned"]
+    write_events(t, [{"event": "direct_ok", "dst": "203.0.113.61:443", "domain": "reset.example"}])
+    core.run(now=NOW + 11, tunnel_healthy=False)
+    write_events(t, [ev2])
+    core.run(now=NOW + 12, tunnel_healthy=False)
+    assert "reset.example" not in core.state["learned"]
+    write_events(t, [ev2])
+    core.run(now=NOW + 13, tunnel_healthy=False)
+    assert "reset.example" in core.state["learned"]
+
+
+def test_relay_hopeless_requires_consecutive_both_fail_and_direct_ok_resets(tmp_path):
+    core, t = make_core(tmp_path, relay_learn_n=2, relay_hopeless_n=3)
+    bf = {"event": "both_fail", "dst": "203.0.113.70:443", "domain": "bad.example"}
+    ok = {"event": "direct_ok", "dst": "203.0.113.70:443", "domain": "bad.example"}
+    write_events(t, [bf]); core.run(now=NOW, tunnel_healthy=True)
+    write_events(t, [bf]); core.run(now=NOW + 5, tunnel_healthy=True)
+    assert "bad.example" not in core.state["hopeless"], "2 both_fail недостаточно"
+    write_events(t, [ok]); core.run(now=NOW + 10, tunnel_healthy=True)
+    write_events(t, [bf]); core.run(now=NOW + 15, tunnel_healthy=True)
+    assert "bad.example" not in core.state["hopeless"], "direct_ok должен сбросить счётчик"
+    write_events(t, [bf]); core.run(now=NOW + 20, tunnel_healthy=True)
+    assert "bad.example" not in core.state["hopeless"]
+    write_events(t, [bf]); core.run(now=NOW + 25, tunnel_healthy=True)
+    assert "bad.example" in core.state["hopeless"]
+    assert (t / "vpn" / "hopeless.txt").read_text(encoding="utf-8").splitlines() == ["bad.example"]
+    # при неподтверждённом туннеле both_fail не копит hopeless
+    ev = {"event": "both_fail", "dst": "203.0.113.71:443", "domain": "dead2.example"}
+    for i in range(4):
+        write_events(t, [ev]); core.run(now=NOW + 30 + i, tunnel_healthy=False)
+    assert "dead2.example" not in core.state["hopeless"]
