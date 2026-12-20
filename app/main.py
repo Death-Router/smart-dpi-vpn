@@ -906,7 +906,9 @@ class VpnServerAction(BaseModel):
 
 @app.get("/api/vpn/servers")
 def vpn_servers_get() -> dict:
-    vpn_registry_store.migrate_from_xray()
+    # сверяем active с фактическим active/active-meta (автоподбор vless-switch,
+    # failover watchdog'а и т.п.), затем отдаём реестр
+    vpn_registry_store.sync_active_from_xray()
     return vpn_registry_store.payload(run_prune=True)
 
 

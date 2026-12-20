@@ -130,7 +130,7 @@ def test_manual_links_accumulate_and_do_not_overwrite(tmp_path, monkeypatch):
 
 
 def test_refresh_subscription_uses_host_tool_and_autoactivates(tmp_path, monkeypatch):
-    make_env(tmp_path, monkeypatch)
+    vdir, _ = make_env(tmp_path, monkeypatch)
     vr.migrate_from_xray(now=NOW)
     sid = vr.payload()["sources"][0]["id"]
     new_entries = json.dumps([
@@ -143,6 +143,10 @@ def test_refresh_subscription_uses_host_tool_and_autoactivates(tmp_path, monkeyp
         calls.append((tool, list(args)))
         if tool == "python3":
             return completed(stdout=new_entries)
+        # vless-switch после автопереключения пишет фактический active
+        (vdir / "active").write_text("sub/NEW#1\n", encoding="utf-8")
+        (vdir / "active-meta.json").write_text(json.dumps(
+            {"name": "NEW#1", "server": "203.0.113.70", "port": 443}), encoding="utf-8")
         return completed(stdout="переключено")
 
     stats = vr.refresh_subscription(sid, run_host, now=NOW + 10)
@@ -157,12 +161,14 @@ def test_refresh_subscription_uses_host_tool_and_autoactivates(tmp_path, monkeyp
 
 
 def test_activate_manual_link_marks_active(tmp_path, monkeypatch):
-    make_env_with_link(tmp_path, monkeypatch)
+    vdir, _ = make_env_with_link(tmp_path, monkeypatch)
     vr.migrate_from_xray(now=NOW)
     calls = []
 
     def run_host(tool, args, timeout=None):
         calls.append((tool, list(args)))
+        # vless-switch переключает транспорт на ручную ссылку → active=link
+        (vdir / "active").write_text("link\n", encoding="utf-8")
         return completed(stdout="ok")
 
     res = vr.activate_server("vless:203.0.113.50:8443", run_host)
@@ -243,3 +249,25 @@ def test_detect_source_by_address():
         vr.detect_source("203.0.113.1:443")
     with pytest.raises(ValueError):
         vr.detect_source("ftp://bad")
+
+
+def test_activate_reflects_vless_switch_autofallback(tmp_path, monkeypatch):
+    """vless-switch автоподбором ушёл на другой сервер — реестр должен
+    показывать фактически активный, а не запрошенный id."""
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+
+    def run_host(tool, args, timeout=None):
+        (vdir / "active").write_text("sub/NL#2\n", encoding="utf-8")
+        (vdir / "active-meta.json").write_text(json.dumps(
+            {"name": "NL#2", "server": "203.0.113.11", "port": 443}), encoding="utf-8")
+        return completed(stdout="транспорт переключён на VLESS (sub/NL#2), проверка: HTTP 204\n")
+
+    res = vr.activate_server("vless:203.0.113.10:443", run_host)
+    assert res["ok"] is True
+    assert res["requested"] == "vless:203.0.113.10:443"
+    assert res["active"] == "vless:203.0.113.11:443"
+    assert res["fallback"] is True
+    servers = {x["id"]: x for x in vr.payload()["servers"]}
+    assert servers["vless:203.0.113.11:443"]["state"] == "active"
+    assert servers["vless:203.0.113.10:443"]["state"] == "reserve"

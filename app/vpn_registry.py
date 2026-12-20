@@ -501,9 +501,26 @@ def activate_server(sid_server: str, run_host, already_locked: bool = False) -> 
     if proc.returncode != 0:
         detail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
         raise RuntimeError(detail[-1] if detail else "vless-switch не удался")
-    mark_active(sid_server)
-    return {"ok": True, "id": sid_server, "message": (proc.stdout or "").strip().splitlines()[-1]
-            if (proc.stdout or "").strip() else "переключено"}
+    message = ((proc.stdout or "").strip().splitlines()[-1]
+               if (proc.stdout or "").strip() else "переключено")
+    # vless-switch.sh умеет автоподбор: если выбранный сервер не прошёл
+    # проверку трафика, он переключается на следующий и пишет в active другой
+    # сервер. Поэтому active в реестре берём из фактического состояния хоста,
+    # а не слепо из запрошенного id.
+    actual = None
+    try:
+        actual = sync_active_from_xray().get("active")
+    except Exception:  # noqa: BLE001 - при сбое синка откатываемся к запрошенному
+        actual = None
+    if not actual:
+        mark_active(sid_server)
+        actual = sid_server
+    result = {"ok": True, "id": sid_server, "active": actual, "message": message}
+    if actual != sid_server:
+        result["requested"] = sid_server
+        result["fallback"] = True
+        result["message"] = f"автоподбор: переключено на {actual} ({message})"
+    return result
 
 
 def _public_server(rec: dict, now: int) -> dict:
