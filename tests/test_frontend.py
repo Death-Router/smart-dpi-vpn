@@ -382,3 +382,20 @@ def test_restore_internet_button_and_script():
                    "ip route flush table 100", "# >>> vpn-core dns >>>",
                    "restore-state.json"):
         assert needle in sh, needle
+
+
+def test_premium_js_and_api_removed():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    for legacy in ("Amnezia Premium", "premium-key", "level-amnezia", "btn-premium-save",
+                   "selectAmneziaView", "loadPremium(", "loadServers(", "data-amnezia-view",
+                   "/api/premium/", "/api/servers"):
+        assert legacy not in html, legacy
+        assert legacy not in script, legacy
+    # общие слушатели Smart VPN/VPN-серверов и обёртка showTab на месте
+    for live in ('$("btn-vpn-settings-save").addEventListener',
+                 '$("btn-vpn-add-awg").addEventListener',
+                 '$("btn-vpn-ping").addEventListener',
+                 'document.querySelectorAll("[data-vpn-level]").forEach',
+                 'origShowTab(name)', 'async function restoreInternet('):
+        assert live in script, live

@@ -4010,10 +4010,9 @@
 
   }
 
-  // Верхний уровень Smart VPN: источник (Amnezia/XRAY) + разделы ТСПУ/безнадёжные
+  // Верхний уровень Smart VPN: Настройки / VPN-серверы + общие разделы (VPN-цели/безнадёжные/журнал)
   let sourcePane = "settings";  // settings | servers
-  let amneziaView = "servers";  // servers | premium
-  let commonView = null;        // null | tspu | hopeless | log
+    let commonView = null;        // null | tspu | hopeless | log
 
   function setSplitStatus(text) {
     const el = $("split-status");
@@ -4123,11 +4122,6 @@
     else fitSplitView();
   }
 
-  function loadAmneziaView(name) {
-    if (name === "servers") loadServers();
-    if (name === "premium") loadPremium();
-  }
-
   function loadCommonView(name) {
     if (name === "tspu") loadVpnLists();
     if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }
@@ -4167,13 +4161,6 @@
   function selectSource(name) {
     sourcePane = name === "servers" ? "servers" : "settings";
     commonView = null;
-    showPane();
-  }
-
-  function selectAmneziaView(name) {
-    amneziaView = name === "premium" ? "premium" : "servers";
-    commonView = null;
-    sourcePane = "amnezia";
     showPane();
   }
 
@@ -4864,100 +4851,7 @@
   $("btn-vpn-hopeless-refresh").addEventListener("click", loadVpnLists);
   $("btn-vpn-hopeless-clear").addEventListener("click", clearVpnHopeless);
   $("btn-vpn-manual-save").addEventListener("click", saveVpnManual);
-  // --- Серверы Amnezia Premium -------------------------------------------
-
-  let serversData = null;
-  let serversBusy = false;
-
-  function serversInfo(text) {
-    const el = $("servers-info");
-    if (el) el.textContent = text || "";
-  }
-
-  function renderServers() {
-    const box = $("servers-list");
-    if (!box) return;
-    box.replaceChildren();
-    const data = serversData || { servers: [] };
-    const query = ($("servers-search").value || "").trim().toLowerCase();
-    const all = data.servers || [];
-    const items = query
-      ? all.filter((item) => (item.name || "").toLowerCase().includes(query) ||
-          (item.code || "").includes(query))
-      : all;
-    $("servers-count").textContent = all.length ? "(" + items.length + " из " + all.length + ")" : "";
-    if (!items.length) {
-      const empty = document.createElement("div");
-      empty.className = "log-empty";
-      empty.textContent = data.error ? "список недоступен" : "ничего не найдено";
-      box.append(empty);
-      return;
-    }
-    for (const server of items) {
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "server-tile" + (server.active ? " active" : "") +
-        (server.status === "fail" ? " down" : "");
-      const dot = document.createElement("span");
-      dot.className = "server-dot";
-      const name = document.createElement("span");
-      name.className = "server-name";
-      name.textContent = server.name || server.code;
-      const code = document.createElement("span");
-      code.className = "server-code mono";
-      code.textContent = server.code;
-      const star = document.createElement("span");
-      star.className = "server-star" + (server.favorite ? " on" : "");
-      star.textContent = server.favorite ? "★" : "☆";
-      star.title = "в избранное";
-      star.addEventListener("click", (event) => {
-        event.stopPropagation();
-        toggleFavorite(server.code, !server.favorite);
-      });
-      row.append(dot, name, code, star);
-      row.addEventListener("click", () => connectServer(server));
-      box.append(row);
-    }
-  }
-
-  async function loadServers() {
-    serversInfo("обновляю…");
-    try {
-      serversData = await api("/api/servers");
-      renderServers();
-      serversInfo(serversData.error ? "ошибка: " + serversData.error
-        : "обновлено " + new Date().toLocaleTimeString("ru-RU"));
-    } catch (error) {
-      serversInfo("ошибка: " + error.message);
-    }
-  }
-
-  async function connectServer(server) {
-    if (serversBusy) return;
-    serversBusy = true;
-    serversInfo("переключаю на " + server.name + "… проверка до ~40 с");
-    try {
-      const data = await api("/api/servers/connect", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cc: server.code }),
-      });
-      showToast("VPN: " + data.message, "ok");
-      log("VPN: " + data.message, "ok");
-      await loadServers();
-      await loadSplit();
-    } catch (error) {
-      serversInfo("ошибка: " + error.message);
-      showToast(error.message, "err");
-      await loadServers();
-    } finally {
-      serversBusy = false;
-    }
-  }
-
   // общие слушатели подвкладок Smart VPN и VPN-серверов
-  $("btn-servers-refresh")?.addEventListener("click", loadServers);
-  $("servers-search")?.addEventListener("input", renderServers);
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
   $("btn-vpn-add").addEventListener("click", addVpnSource);
@@ -4969,9 +4863,6 @@
   $("vpn-failover").addEventListener("change", toggleVpnFailover);
   document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
     btn.addEventListener("click", () => selectSource(btn.dataset.vpnLevel));
-  });
-  document.querySelectorAll("[data-amnezia-view]").forEach((btn) => {
-    btn.addEventListener("click", () => selectAmneziaView(btn.dataset.amneziaView));
   });
   $("split-log-auto").addEventListener("change", updateSplitLogTimer);
   splitLoaded = false;
@@ -5027,144 +4918,7 @@
     }
   }
 
-// --- Amnezia Premium: ключ и слоты -------------------------------------
-
-  let premiumLoaded = false;
-
-  function premiumSetInfo(text) {
-    $("premium-info").textContent = text || "";
-  }
-
-  function premiumStatusText(data) {
-    if (!data.configured) return "ключ не задан";
-    const account = data.account;
-    const bits = ["ключ сохранён"];
-    if (account) {
-      bits.push((account.devices ?? "?") + "/" + (account.max_devices ?? "?") + " слотов");
-      const countries = (account.countries || []).length;
-      if (countries) bits.push(countries + " стран");
-      if (account.subscription_end) {
-        bits.push("до " + account.subscription_end.slice(0, 10));
-      }
-    }
-    return bits.join(" · ");
-  }
-
-  function renderPremiumCountries(account) {
-    const box = $("premium-countries");
-    const list = $("premium-country-list");
-    const countries = (account && account.countries) || [];
-    list.replaceChildren();
-    if (!countries.length) {
-      box.hidden = true;
-      return;
-    }
-    const inSlots = new Set(((account && account.slots) || []).map((slot) => slot.country));
-    for (const country of countries) {
-      const chip = document.createElement("span");
-      chip.className = "premium-country" + (inSlots.has(country.code) ? " slot" : "");
-      chip.textContent = country.name || country.code || "?";
-      chip.title = (country.code || "") +
-        (country.protocols && country.protocols.length ? " · " + country.protocols.join("/") : "");
-      list.append(chip);
-    }
-    $("premium-countries-summary").textContent = "страны подписки: " + countries.length;
-    box.hidden = false;
-  }
-
-  function renderPremium(account) {
-    const box = $("premium-slots");
-    box.replaceChildren();
-    const slots = (account && account.slots) || [];
-    if (!slots.length) {
-      box.hidden = true;
-      return;
-    }
-    const table = document.createElement("table");
-    const head = document.createElement("tr");
-    for (const title of ["страна", "тип", "выдан", "uuid"]) {
-      const th = document.createElement("th");
-      th.textContent = title;
-      head.append(th);
-    }
-    table.append(head);
-    for (const slot of slots) {
-      const tr = document.createElement("tr");
-      const values = [
-        slot.country || "—",
-        slot.type === "country_config" ? "native" : "gateway",
-        (slot.last_downloaded || "").slice(0, 10),
-        (slot.uuid || "").slice(0, 8),
-      ];
-      for (const value of values) {
-        const td = document.createElement("td");
-        td.textContent = value;
-        tr.append(td);
-      }
-      table.append(tr);
-    }
-    box.append(table);
-    box.hidden = false;
-  }
-
-  async function loadPremium(refresh = false) {
-    try {
-      const data = await api("/api/premium/status" + (refresh ? "?refresh=true" : ""));
-      $("premium-status").textContent = premiumStatusText(data);
-      renderPremium(data.account);
-      renderPremiumCountries(data.account);
-      if (data.error) {
-        premiumSetInfo("ошибка: " + data.error);
-      } else if (!data.configured) {
-        premiumSetInfo("вставьте ключ vpn:// из backup AmneziaVPN");
-      } else {
-        premiumSetInfo("");
-      }
-    } catch (error) {
-      $("premium-status").textContent = "недоступно";
-      premiumSetInfo("ошибка: " + error.message);
-    }
-  }
-
-  $("btn-premium-save")?.addEventListener("click", async () => {
-    const key = $("premium-key").value.trim();
-    if (!key) {
-      premiumSetInfo("вставьте ключ vpn://");
-      return;
-    }
-    $("btn-premium-save").disabled = true;
-    premiumSetInfo("проверяю ключ через gateway…");
-    try {
-      const data = await api("/api/premium/key", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key }),
-      });
-      $("premium-key").value = "";
-      $("premium-status").textContent = premiumStatusText({
-        configured: true,
-        account: data.account,
-      });
-      renderPremium(data.account);
-      renderPremiumCountries(data.account);
-      premiumSetInfo("ключ сохранён и проверен");
-      log("Amnezia Premium: ключ сохранён", "ok");
-    } catch (error) {
-      premiumSetInfo("ошибка: " + error.message);
-    } finally {
-      $("btn-premium-save").disabled = false;
-    }
-  });
-
-  $("btn-premium-check")?.addEventListener("click", async () => {
-    $("btn-premium-check").disabled = true;
-    premiumSetInfo("запрашиваю gateway…");
-    await loadPremium(true);
-    premiumSetInfo("проверено");
-    $("btn-premium-check").disabled = false;
-  });
-
-  // --- единый центр обновлений: проект, zapret2, AWG, VLESS --------------
+// --- единый центр обновлений: проект, zapret2, AWG, VLESS --------------
   let upgradesData = null;
   let upgradesTimer = null;
   let upgradesBusy = false;
