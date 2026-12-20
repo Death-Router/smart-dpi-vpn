@@ -94,6 +94,18 @@
       $("dialog-input-wrap").classList.remove("hidden");
       $("dialog-ok").textContent = opts.okLabel || "ОК";
       $("dialog-ok").className = "btn apply";
+      const extra = $("dialog-extra");
+      if (opts.extraLabel) {
+        extra.textContent = opts.extraLabel;
+        extra.classList.remove("hidden");
+        extra.onclick = () => {
+          closeDialog();
+          resolve({ extra: true });
+        };
+      } else {
+        extra.classList.add("hidden");
+        extra.onclick = null;
+      }
       openDialog(
         () => {
           const value = input.value;
@@ -4412,10 +4424,15 @@
 
   async function addVpnSource() {
     const raw = await promptDialog(
-      "Вставьте адрес: https://… — подписка XRAY (добавится к существующим), vless://… — ручная ссылка. Тип определится автоматически.",
-      { title: "Добавить источник", placeholder: "https://… или vless://…", okLabel: "Добавить" }
+      "Вставьте адрес: https://… — подписка XRAY (добавится к существующим), vless://… — ручная ссылка. Тип определится автоматически. Или нажмите «Добавить AWG» и выберите файл .conf.",
+      { title: "Добавить источник", placeholder: "https://… или vless://…", okLabel: "Добавить",
+        extraLabel: "Добавить AWG" }
     );
     if (raw === null) return;
+    if (raw && raw.extra) {
+      $("vpn-awg-file").click();
+      return;
+    }
     const address = raw.trim();
     if (!address) {
       showToast("Пустой адрес", "err");
@@ -4855,7 +4872,6 @@
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
   $("btn-vpn-add").addEventListener("click", addVpnSource);
-  $("btn-vpn-add-awg").addEventListener("click", () => $("vpn-awg-file").click());
   $("vpn-awg-file").addEventListener("change", importVpnAwgFile);
   $("btn-vpn-ping").addEventListener("click", pingVpnServers);
   $("btn-vpn-speed").addEventListener("click", measureVpnSpeed);

@@ -324,7 +324,7 @@ def test_vpn_servers_registry_ui():
     for element in ('id="level-servers"', 'id="vpn-servers-list"', 'id="vpn-sources-list"',
                     'id="btn-vpn-add"', 'id="btn-vpn-servers-refresh"',
                     'id="btn-vpn-ping"', 'id="btn-vpn-speed"', 'id="btn-vpn-geo"',
-                    'id="btn-vpn-add-awg"', 'id="vpn-awg-file"'):
+                    'id="dialog-extra"', 'id="vpn-awg-file"'):
         assert element in html, element
     assert 'id="vpn-sub-url"' not in html and 'id="vpn-link-url"' not in html
     for fn in ("loadVpnRegistry", "renderVpnRegistry", "addVpnSource",
@@ -394,8 +394,21 @@ def test_premium_js_and_api_removed():
         assert legacy not in script, legacy
     # общие слушатели Smart VPN/VPN-серверов и обёртка showTab на месте
     for live in ('$("btn-vpn-settings-save").addEventListener',
-                 '$("btn-vpn-add-awg").addEventListener',
+                 '$("vpn-awg-file").addEventListener',
                  '$("btn-vpn-ping").addEventListener',
                  'document.querySelectorAll("[data-vpn-level]").forEach',
                  'origShowTab(name)', 'async function restoreInternet('):
         assert live in script, live
+
+
+def test_add_modal_contains_awg_option():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    # отдельной кнопки в шапке больше нет; AWG добавляется из модалки «Добавить»
+    assert 'id="btn-vpn-add-awg"' not in html
+    assert 'id="dialog-extra"' in html
+    assert html.index('id="dialog-extra"') < html.index('id="dialog-ok"')
+    assert 'extraLabel: "Добавить AWG"' in script
+    assert 'opts.extraLabel' in script and 'raw && raw.extra' in script
+    assert '$("vpn-awg-file").click()' in script
+    assert '$("vpn-awg-file").addEventListener("change", importVpnAwgFile)' in script
