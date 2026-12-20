@@ -260,6 +260,9 @@ EOF
           /etc/systemd/system/premium-refresh.service /etc/systemd/system/premium-refresh.timer \
           /usr/local/sbin/awg-select.sh /usr/local/sbin/probe-servers.sh \
           /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh
+    # Amnezia Premium удалена: убираем старые скрипты (состояние — в архиве выше)
+    rm -f /usr/local/sbin/premium-switch.sh /usr/local/sbin/premium-failover.sh \
+          /usr/local/sbin/premium_fetch.py
     rm -f /var/lib/amnezia/ok-* /var/lib/amnezia/fail-*
     systemctl daemon-reload
     log "systemd"
