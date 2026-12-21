@@ -46,6 +46,9 @@ class RelayConfig:
     direct_retry_interval: float = 60.0
     initial_read_timeout: float = 2.0
     socks_timeout: float = 5.0
+    # сколько ждать вторую половину соединения после EOF с одной стороны;
+    # без этого половинно-открытые сессии копили сокеты до EMFILE
+    half_close_timeout: float = 30.0
     buffer_bytes: int = 16384
     log_max_bytes: int = 2 * 1024 * 1024
     vpn_domains_file: str = ""
@@ -359,7 +362,7 @@ class Relay:
             await asyncio.wait_for(loop.sock_connect(sock, (host, port)),
                                    timeout=self.cfg.socks_timeout)
             return await asyncio.open_connection(sock=sock)
-        except Exception:
+        except BaseException:
             sock.close()
             raise
 
@@ -395,7 +398,7 @@ class Relay:
             else:
                 raise OSError("socks5: bad atyp")
             return reader, writer
-        except Exception:
+        except BaseException:
             await _close(writer)
             raise
 
@@ -450,6 +453,9 @@ class Relay:
                                            timeout=self.cfg.first_byte_timeout)
             if not first:
                 raise ConnectionError("EOF before first byte")
+        except asyncio.CancelledError:
+            await _close(uwriter)
+            raise
         except Exception as exc:  # noqa: BLE001
             LOG.info("%s no response dst=%s: %s", kind, dst, exc)
             await _close(uwriter)
@@ -458,13 +464,35 @@ class Relay:
 
     async def _relay_session(self, creader, cwriter, res) -> None:
         ureader, uwriter, first = res
+        tasks: list[asyncio.Task] = []
         try:
             cwriter.write(first)
             await cwriter.drain()
-            t1 = asyncio.create_task(_pipe(creader, uwriter))
-            t2 = asyncio.create_task(_pipe(ureader, cwriter))
-            await asyncio.gather(t1, t2, return_exceptions=True)
+            tasks = [
+                asyncio.create_task(_pipe(creader, uwriter)),
+                asyncio.create_task(_pipe(ureader, cwriter)),
+            ]
+            # Одна сторона закрылась (EOF) — даём второй дослать ответ, но
+            # не ждём вечно: клиенты и серверы не всегда закрывают соединение
+            # после FIN, и такие половинно-открытые сессии копили сокеты
+            # (на бою retry-relay упирался в EMFILE «Too many open files»).
+            _, pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            if pending:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*pending, return_exceptions=True),
+                        timeout=self.cfg.half_close_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    pass
         finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
             await _close(uwriter)
             await _close(cwriter)
 
@@ -602,6 +630,7 @@ def build_config(args) -> RelayConfig:
         direct_retry_interval=args.direct_retry_interval,
         initial_read_timeout=args.initial_read_timeout,
         socks_timeout=args.socks_timeout,
+        half_close_timeout=args.half_close_timeout,
         buffer_bytes=args.buffer,
         log_max_bytes=args.log_max_bytes,
         vpn_domains_file=args.vpn_domains,
@@ -651,6 +680,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="как часто для learned-домена пробовать direct (возврат)")
     p.add_argument("--initial-read-timeout", type=float, default=2.0)
     p.add_argument("--socks-timeout", type=float, default=5.0)
+    p.add_argument("--half-close-timeout", type=float, default=30.0,
+                   help="ждать вторую половину TCP-сессии после EOF (сек)")
     p.add_argument("--buffer", type=int, default=16384)
     p.add_argument("--log-max-bytes", type=int, default=2 * 1024 * 1024)
     p.add_argument("--vpn-domains", default="")

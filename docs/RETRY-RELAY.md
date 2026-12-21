@@ -45,10 +45,11 @@ LAN TCP 80/443 → nft redirect :11080 → retry-relay
 | VLESS-апстрим | socks5 `127.0.0.1:10809` (sing-box) |
 | AWG-апстрим | `--bind-iface awg0` (вместо socks) |
 | порты перехвата (nft) | TCP 80, 443 |
-| connect timeout direct | 2.0 с |
-| первые байты ответа | 4.0 с |
-| чтение ClientHello/заголовков | 1.5 с |
-| socks timeout | 4.0 с |
+| connect timeout direct | 3.0 с |
+| первые байты ответа | 6.0 с |
+| чтение ClientHello/заголовков | 2.0 с |
+| socks timeout | 5.0 с |
+| half-close таймаут | 30.0 с (`--half-close-timeout`): после EOF с одной стороны ждём вторую половину, потом закрываем — иначе половинно-открытые сессии копят сокеты и упираются в `EMFILE` |
 | буфер | 16384 байт |
 | VPN-домены | `/var/lib/amnezia/vpn/domains.txt` (по строке; `example.com` = сам домен и поддомены) |
 | hopeless-домены | `/var/lib/amnezia/vpn/hopeless.txt` — relay сразу закрывает соединение (`hopeless_skip`) |

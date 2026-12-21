@@ -535,3 +535,100 @@ def test_build_config_reads_timeouts_from_settings(tmp_path):
     # без файла/с мусором — дефолты
     cfg2 = rr.build_config(rr.parse_args(["--settings-file", str(tmp_path / "nope.json")]))
     assert cfg2.connect_timeout == 3.0 and cfg2.first_byte_timeout == 6.0
+
+
+def test_half_closed_connection_is_released(tmp_path):
+    """Клиент закрыл соединение, сервер держит — relay обязан отпустить сокет."""
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        got_eof = asyncio.Event()
+
+        async def sticky(reader, writer):
+            try:
+                await reader.read(4096)
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+                await writer.drain()
+                while True:
+                    data = await reader.read(4096)
+                    if not data:
+                        got_eof.set()
+                        break
+                # сервер получил FIN, но соединение не закрывает
+                await asyncio.sleep(30)
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                writer.close()
+
+        srv = await asyncio.start_server(sticky, "127.0.0.1", 0)
+        port = srv.sockets[0].getsockname()[1]
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.10:80",
+            test_direct_target=f"127.0.0.1:{port}",
+            socks_port=closed_port(),
+            half_close_timeout=0.2,
+        )
+        relay = rr.Relay(cfg)
+        lport = await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", lport)
+        writer.write(b"GET / HTTP/1.1\r\nHost: sticky.example\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(4096), timeout=3)
+        assert data.startswith(b"HTTP/1.1 200 OK")
+        writer.close()
+        await writer.wait_closed()
+        await asyncio.wait_for(got_eof.wait(), timeout=3)
+        leaked = True
+        deadline = loop.time() + 3
+        while loop.time() < deadline:
+            handlers = [
+                task for task in asyncio.all_tasks()
+                if task.get_coro().__qualname__.endswith("_handle")
+            ]
+            if not handlers:
+                leaked = False
+                break
+            await asyncio.sleep(0.05)
+        assert not leaked, "relay держит половинно-закрытую сессию"
+        await relay.stop()
+        srv.close()
+
+    asyncio.run(scenario())
+
+
+def test_socks_timeout_releases_socket(tmp_path):
+    """Отмена socks-попытки по таймауту должна закрывать сокет (а не течь fd)."""
+    async def scenario():
+        closed = asyncio.Event()
+
+        async def silent(reader, writer):
+            try:
+                while await reader.read(4096):
+                    pass
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                closed.set()
+                writer.close()
+
+        srv = await asyncio.start_server(silent, "127.0.0.1", 0)
+        sport = srv.sockets[0].getsockname()[1]
+        cfg = make_cfg(
+            tmp_path,
+            socks_port=sport,
+            socks_timeout=5.0,
+        )
+        relay = rr.Relay(cfg)
+        # имитируем отмену socks-попытки (как при внешнем wait_for/таймауте)
+        task = asyncio.create_task(relay._open_tunnel("slow.example", 443))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        await asyncio.wait_for(closed.wait(), timeout=1)
+        srv.close()
+
+    asyncio.run(scenario())
