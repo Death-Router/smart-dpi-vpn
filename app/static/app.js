@@ -4961,6 +4961,33 @@
     }
   }
 
+  async function clearVpnTargets() {
+    const ok = await confirmDialog("Очистить все автоматические VPN-цели (learned-домены и learned-IP)?\n\nRelay снова будет проверять их напрямую и учить заново при необходимости. Ручные списки не затрагиваются.", {
+      title: "Очистка VPN-целей",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      let data = await api("/api/vpn/lists/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ list: "learned" }),
+      });
+      data = await api("/api/vpn/lists/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ list: "learned_ips" }),
+      });
+      if (data.lists) renderVpnLists(data.lists);
+      showToast("VPN-цели очищены", "ok");
+      log("VPN-цели: очищены learned и learned_ips", "ok");
+      loadSplit();
+      loadServices();
+    } catch (error) {
+      showToast(error.message, "err");
+    }
+  }
+
   async function saveVpnManual() {
     const btn = $("btn-vpn-manual-save");
     btn.disabled = true;
@@ -5036,6 +5063,7 @@
   });
   $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
   $("btn-vpn-targets-refresh").addEventListener("click", loadVpnLists);
+  $("btn-vpn-targets-clear").addEventListener("click", clearVpnTargets);
   $("btn-vpn-hopeless-refresh").addEventListener("click", loadVpnLists);
   $("btn-vpn-hopeless-clear").addEventListener("click", clearVpnHopeless);
   $("btn-vpn-manual-save").addEventListener("click", saveVpnManual);

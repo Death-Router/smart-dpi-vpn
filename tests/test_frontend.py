@@ -317,9 +317,11 @@ def test_vpn_targets_and_hopeless_tabs_use_core_lists():
         'id="vpn-hopeless-list"', 'id="vpn-hopeless-count"',
         'id="vpn-manual-domains"', 'id="vpn-manual-ips"',
         'id="btn-vpn-manual-save"', 'id="btn-vpn-hopeless-clear"',
+        'id="btn-vpn-targets-clear"',
     ):
         assert element in html, element
     for fn in ("loadVpnLists", "removeVpnListEntry", "clearVpnHopeless",
+               "clearVpnTargets",
                "saveVpnManual", "renderVpnLists", "fmtVpnTtl"):
         assert re.search(rf"function {fn}\(", script), fn
     for path in ("/api/vpn/lists", "/api/vpn/lists/remove",
@@ -328,6 +330,16 @@ def test_vpn_targets_and_hopeless_tabs_use_core_lists():
     assert "renderSplit(data)" in script
     assert 'if (name === "tspu") loadVpnLists();' in script
     assert 'if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }' in script
+
+
+def test_vpn_targets_clear_button_clears_both_auto_lists():
+    script = APP_JS.read_text(encoding="utf-8")
+    start = script.index("async function clearVpnTargets")
+    block = script[start:start + 1400]
+    assert 'list: "learned"' in block
+    assert 'list: "learned_ips"' in block
+    assert 'btn-vpn-targets-clear' in script
+    assert 'addEventListener("click", clearVpnTargets)' in script
 
 
 def test_vpn_servers_registry_ui():
