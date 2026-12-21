@@ -10,6 +10,7 @@ import secrets
 import shutil
 import threading
 import time
+from datetime import datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -144,6 +145,24 @@ CHECK_CACHE_TTL = max(0.0, float(os.getenv("UPGRADES_CHECK_TTL", "600")))
 CHECK_CACHE_MIN_INTERVAL = max(0.0, float(os.getenv("UPGRADES_CHECK_MIN_INTERVAL", "30")))
 _check_cache_lock = threading.Lock()
 _check_cache: dict = {"at": 0.0, "data": None}
+
+
+def _upgrades_cache_is_stale() -> bool:
+    """Кэш проверки снят до последнего завершённого обновления → он устарел.
+
+    После AWG/zapret2/VLESS/project обновления версии изменились, поэтому
+    старый cached-ответ (в пределах 30-секундного throttle) показывать нельзя:
+    иначе окно обновлений остаётся со старыми версиями до ручной «Проверить».
+    """
+    try:
+        state = upgrades.status()
+        finished = state.get("finished_at")
+        if not finished:
+            return False
+        finished_epoch = datetime.fromisoformat(str(finished)).timestamp()
+        return float(_check_cache.get("at") or 0.0) < finished_epoch
+    except Exception:  # noqa: BLE001 - сбой разбора не должен ломать проверку
+        return False
 
 try:
     AUTH = load_auth_settings(os.environ, default_data_root=DATA_ROOT)
@@ -667,6 +686,8 @@ def upgrades_check(refresh: bool = False) -> dict:
     with _check_cache_lock:
         cached = _check_cache.get("data")
         age = time.time() - float(_check_cache.get("at") or 0.0)
+        if cached is not None and _upgrades_cache_is_stale():
+            cached = None
         if cached is not None:
             if not refresh and age < CHECK_CACHE_TTL:
                 return {

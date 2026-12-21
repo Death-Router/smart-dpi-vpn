@@ -230,3 +230,35 @@ def test_fresh_check_logs_start_and_result(client, monkeypatch, tmp_path):
     assert second.status_code == 200 and second.json().get("cached") is True
     status2 = client.get("/api/upgrades/status", headers=auth_header()).json()
     assert len(status2.get("log") or []) == before
+
+
+def test_refresh_after_finished_update_bypasses_stale_cache(client, monkeypatch):
+    """После завершённого обновления старый cached-ответ не показываем."""
+    from datetime import datetime, timezone
+
+    calls = []
+
+    def fake_check(control, xray):
+        calls.append(1)
+        return {"items": [{"id": "awg", "update_available": True}],
+                "checked_at": "2026-12-21T14:03:00+00:00"}
+
+    monkeypatch.setattr(main, "check_all", fake_check)
+    first = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    assert first.status_code == 200 and not first.json().get("cached")
+    cache_at = main._check_cache["at"]
+    # обновление завершилось ПОЗЖЕ снятия кэша → кэш устарел, refresh идёт в GitHub
+    finished_after = datetime.fromtimestamp(cache_at + 10, tz=timezone.utc).isoformat()
+    monkeypatch.setattr(main.upgrades, "status", lambda: {"finished_at": finished_after})
+    second = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    data = second.json()
+    assert not data.get("cached") and not data.get("throttled")
+    assert len(calls) == 2
+    cache_at = main._check_cache["at"]
+    # если finished_at старше кэша — обычный throttle в пределах 30 с сохраняется
+    finished_before = datetime.fromtimestamp(cache_at - 10, tz=timezone.utc).isoformat()
+    monkeypatch.setattr(main.upgrades, "status", lambda: {"finished_at": finished_before})
+    third = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
+    data3 = third.json()
+    assert data3.get("cached") is True and data3.get("throttled") is True
+    assert len(calls) == 2

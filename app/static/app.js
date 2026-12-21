@@ -5140,6 +5140,8 @@
   let upgradesBusy = false;
   let upgradesChecking = false;
   let upgradesReloadTimer = null;
+  let upgradesQueuedCheck = false;
+  let upgradesRetryTimer = null;
   // Отметка последнего обработанного завершения: версии в шапке обновляем
   // один раз на каждое завершённое обновление, без перезагрузки страницы.
   let upgradesFinishedSeen = null;
@@ -5296,9 +5298,33 @@
     updateUpgradesApply();
   }
 
+  function clearUpgradesRetry() {
+    if (upgradesRetryTimer) {
+      clearTimeout(upgradesRetryTimer);
+      upgradesRetryTimer = null;
+    }
+  }
+
+  function scheduleUpgradesRetry() {
+    clearUpgradesRetry();
+    const delay = Number((upgradesData && upgradesData.throttled && upgradesData.retry_after_sec) || 0);
+    if (!delay || !upgradesData) return;
+    upgradesRetryTimer = setTimeout(() => {
+      upgradesRetryTimer = null;
+      checkUpgrades(true);
+    }, (delay + 1) * 1000);
+  }
+
   async function checkUpgrades(force = false) {
-    if (upgradesChecking || upgradesBusy) return;
+    if (upgradesBusy) return;
+    if (upgradesChecking) {
+      // Проверка уже идёт (открыли окно и сразу запустили обновление):
+      // не теряем запрос на свежие данные после завершения.
+      if (force) upgradesQueuedCheck = true;
+      return;
+    }
     upgradesChecking = true;
+    clearUpgradesRetry();
     setUpgradesCheckBusy(true);
     upgradesInfo(force ? "проверяю GitHub (свежая проверка)…" : "проверяю GitHub…");
     const logPoller = setInterval(refreshUpgradesLog, 800);
@@ -5314,6 +5340,12 @@
       await refreshUpgradesLog();
       upgradesChecking = false;
       setUpgradesCheckBusy(false);
+      if (upgradesQueuedCheck) {
+        upgradesQueuedCheck = false;
+        checkUpgrades(true);
+      } else {
+        scheduleUpgradesRetry();
+      }
     }
   }
 
@@ -5409,6 +5441,7 @@
     } catch (error) {
       // повторная проверка GitHub не критична
     }
+    scheduleUpgradesRetry();
   }
 
   async function applyUpgrades() {
@@ -5431,6 +5464,8 @@
     );
     if (!ok) return;
     upgradesBusy = true;
+    clearUpgradesRetry();
+    upgradesQueuedCheck = false;
     updateUpgradesApply();
     upgradesStatusText("запуск обновления…");
     try {
@@ -5452,6 +5487,8 @@
 
   function openUpgrades() {
     $("upgrades-overlay").classList.remove("hidden");
+    clearUpgradesRetry();
+    upgradesQueuedCheck = false;
     upgradesStatusText("");
     renderUpgrades();
     loadUpgradesStatus();
@@ -5462,6 +5499,8 @@
 
   function closeUpgrades() {
     $("upgrades-overlay").classList.add("hidden");
+    clearUpgradesRetry();
+    upgradesQueuedCheck = false;
     stopUpgradesPoll();
   }
 
