@@ -236,6 +236,18 @@ def test_manual_check_forces_refresh():
     assert 'addEventListener("click", () => checkUpgrades(true))' in script
 
 
+def test_confirm_dialog_hides_extra_button():
+    """Пустая кнопка #dialog-extra не должна показываться в confirmDialog."""
+    script = APP_JS.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'id="dialog-extra"' in html
+    start = script.index("function confirmDialog")
+    block = script[start:start + 900]
+    assert 'extra.classList.add("hidden")' in block
+    assert "#dialog-extra.hidden" in css
+
+
 def test_menu_order_zapret2_second_and_vpn_settings_tab():
     html = INDEX.read_text(encoding="utf-8")
     # Главные вкладки: Действия, Zapret2, Smart VPN, ...

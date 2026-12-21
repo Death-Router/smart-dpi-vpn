@@ -1020,6 +1020,7 @@
   }
   .dialog-input-wrap { margin-top: 12px; }
   .dialog-input-wrap.hidden { display: none; }
+  #dialog-extra.hidden { display: none; }
   .dialog-input-wrap input {
     width: 100%;
     background: var(--panel-2);

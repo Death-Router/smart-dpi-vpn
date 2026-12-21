@@ -86,6 +86,21 @@ def test_tunnel_ok_adds_domain_and_direct_ok_returns(tmp_path):
     assert read_domains(t) == []
 
 
+def test_hopeless_drops_domain_from_learned(tmp_path):
+    """both_fail-«hopeless» должен убирать домен из learned (иначе hopeless_skip
+    закрывал бы его, хотя он всё ещё в domains.txt)."""
+    core, t = make_core(tmp_path, relay_learn_n=1, relay_hopeless_n=1)
+    write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.80:443", "domain": "flap.example"}])
+    core.run(now=NOW, tunnel_healthy=True)
+    assert "flap.example" in core.state["learned"]
+    write_events(t, [{"event": "both_fail", "dst": "203.0.113.80:443", "domain": "flap.example"}])
+    core.run(now=NOW + 1, tunnel_healthy=True)
+    assert "flap.example" in core.state["hopeless"]
+    assert "flap.example" not in core.state["learned"]
+    assert "flap.example" not in read_domains(t)
+    assert "flap.example" in (t / "vpn" / "hopeless.txt").read_text(encoding="utf-8").splitlines()
+
+
 def test_both_fail_hopeless_only_when_tunnel_healthy(tmp_path):
     core, t = make_core(tmp_path)
     write_events(t, [{"event": "both_fail", "dst": "203.0.113.20:443", "domain": "dead.example"}])

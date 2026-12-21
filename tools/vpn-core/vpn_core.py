@@ -496,6 +496,10 @@ class VpnCore:
                 pending_learn.pop(domain, None)
                 if pend["n"] >= hopeless_n:
                     hopeless[domain] = now + self.cfg.hopeless_ttl
+                    # «безнадёжный» не может одновременно быть VPN-целью:
+                    # иначе relay закрывал бы соединение по hopeless_skip,
+                    # хотя домен всё ещё в domains.txt (tunnel-first)
+                    learned.pop(domain, None)
                     pending_hopeless.pop(domain, None)
         elif new_fail:
             self.notes.append(f"both_fail без пометки hopeless (туннель нездоров): {len(new_fail)}")

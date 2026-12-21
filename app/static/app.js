@@ -69,6 +69,10 @@
       $("dialog-title").textContent = opts.title || "Подтверждение";
       $("dialog-message").textContent = message;
       $("dialog-input-wrap").classList.add("hidden");
+      const extra = $("dialog-extra");
+      extra.classList.add("hidden");
+      extra.textContent = "";
+      extra.onclick = null;
       $("dialog-ok").textContent = opts.okLabel || "Да";
       $("dialog-ok").className = "btn " + (opts.danger ? "stop" : "apply");
       openDialog(
