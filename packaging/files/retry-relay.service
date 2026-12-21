@@ -12,6 +12,8 @@ ExecStart=/usr/local/sbin/retry-relay-run.sh
 Restart=always
 RestartSec=2
 TimeoutStopSec=10
+# запас на много одновременных соединений (systemd по умолчанию даёт soft 1024)
+LimitNOFILE=65536
 NoNewPrivileges=yes
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
