@@ -1,6 +1,10 @@
 """Единый источник версии панели.
 
-WEB_VERSION растёт при изменении кода панели (app/static, API).
+WEB_VERSION — SemVer MAJOR.MINOR.PATCH; правила и оценка — docs/VERSIONING.md:
+  PATCH  — правки UI, исправления багов, мелкие правки кода;
+  MINOR  — новый функционал в существующих модулях (API/ядро/протоколы);
+  MAJOR  — добавление/удаление модулей проекта, кардинальные изменения.
+Версия поднимается в том же коммите, что и изменение.
 APP_REVISION — короткий git-хэш, зашивается при сборке образа
 (`--build-arg APP_REVISION=...`); на чистой сборке без git — "unknown".
 """
@@ -9,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-WEB_VERSION = "1.1.0"
+WEB_VERSION = "5.7.0"
 
 
 def revision() -> str:
@@ -19,7 +23,6 @@ def revision() -> str:
     # Обновление из GitHub-архива пишет в APP_REVISION полный sha; в шапке
     # и отчётах достаточно короткого хэша (git-стиль, 7 символов).
     return value[:7]
-
 
 
 

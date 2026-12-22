@@ -130,6 +130,11 @@ sudo packaging/install.sh uninstall [--keep-dns]
 `journalctl -t smart-vpn -f` — детектор/ротация,
 `journalctl -u zapret2 -f` — дурин.
 
+## Версионирование
+
+Версия панели — `WEB_VERSION` в `app/version.py` (SemVer: MAJOR.MINOR.PATCH).
+Правила повышения и оценка текущей версии — [docs/VERSIONING.md](docs/VERSIONING.md).
+
 ## Структура
 
 ```
