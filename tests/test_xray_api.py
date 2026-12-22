@@ -1,5 +1,4 @@
-"""API панели: XRAY-подписка (отдельная от Amnezia)."""
-
+"""API панели: XRAY-совместимое состояние (health/versions); legacy-маршруты удалены."""
 from __future__ import annotations
 
 import base64
@@ -21,20 +20,6 @@ def auth_header() -> dict:
     return {"Authorization": f"Basic {token}"}
 
 
-def test_status_requires_auth(client):
-    assert client.get("/api/xray/status").status_code == 401
-
-
-def test_status_empty_by_default(client):
-    response = client.get("/api/xray/status", headers=auth_header())
-    assert response.status_code == 200
-    body = response.json()
-    assert body["configured"] is False
-    assert body["servers"] == []
-    assert body["pings"] == {}
-    assert body["pings_at"] == 0
-
-
 def test_status_page_has_xray_indicator(client):
     response = client.get("/api/services", headers=auth_header())
     assert response.status_code == 200
@@ -43,40 +28,23 @@ def test_status_page_has_xray_indicator(client):
     assert indicators["tunnel"]["detail"] == "нет соединения"
 
 
-def test_subscription_rejects_bad_url(client):
-    response = client.post(
-        "/api/xray/subscription",
-        json={"url": "file:///etc/passwd"},
-        headers=auth_header(),
-    )
-    assert response.status_code == 400
-
-
-def test_switch_rejects_bad_index(client):
-    response = client.post(
-        "/api/xray/switch", json={"index": -5}, headers=auth_header()
-    )
-    assert response.status_code == 400
-
-
-def test_refresh_requires_saved_url(client):
-    response = client.post("/api/xray/refresh", headers=auth_header())
-    assert response.status_code == 400
-
-
-def test_import_rejects_bad_link(client):
-    response = client.post(
-        "/api/xray/import",
-        json={"link": "https://example.com"},
-        headers=auth_header(),
-    )
-    assert response.status_code == 400
-
-
-def test_geo_requires_subscription(client):
-    response = client.post("/api/xray/geo", headers=auth_header())
-    assert response.status_code == 400
-    assert "подписк" in response.json()["detail"]
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/xray/status"),
+        ("post", "/api/xray/subscription"),
+        ("post", "/api/xray/refresh"),
+        ("post", "/api/xray/switch"),
+        ("post", "/api/xray/import"),
+        ("post", "/api/xray/off"),
+        ("post", "/api/xray/speed"),
+        ("post", "/api/xray/geo"),
+    ],
+)
+def test_legacy_xray_routes_removed(client, method, path):
+    """Управление серверами/подписками переехало в /api/vpn/*; старые маршруты — 404."""
+    response = getattr(client, method)(path, headers=auth_header())
+    assert response.status_code == 404
 
 
 def test_versions_requires_auth(client):
@@ -113,70 +81,3 @@ def test_health_get_and_toggle(client, monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["enabled"] is False
-
-
-def test_endpoints_delegate_to_manager(client, monkeypatch):
-    class FakeManager:
-        def save_subscription(self, url):
-            return {"configured": True, "url": url}
-
-        def refresh(self):
-            return {"configured": True, "servers": [{"index": 0, "name": "DE"}]}
-
-        def switch(self, index):
-            return {"ok": True, "index": index, "message": "переключено"}
-
-        def bench(self):
-            return {"name": "DE", "mbit": 10.0, "at": 0, "ok": True}
-
-        def import_link(self, link):
-            return {"ok": True, "message": "по ссылке"}
-
-        def off(self):
-            return {"ok": True, "message": "awg"}
-
-        def detect_countries(self):
-            return {"ok": True, "message": "страны определены", "servers": []}
-
-    monkeypatch.setattr(main, "xray", FakeManager())
-    response = client.post(
-        "/api/xray/subscription",
-        json={"url": "https://example.com/list.json"},
-        headers=auth_header(),
-    )
-    assert response.status_code == 200
-    assert response.json()["configured"] is True
-
-    response = client.post("/api/xray/refresh", headers=auth_header())
-    assert response.status_code == 200
-    assert response.json()["servers"][0]["name"] == "DE"
-
-    response = client.post(
-        "/api/xray/switch", json={"index": 3}, headers=auth_header()
-    )
-    assert response.status_code == 200
-    assert response.json()["index"] == 3
-
-    response = client.post(
-        "/api/xray/import",
-        json={"link": "vless://uuid@1.2.3.4:443?security=tls"},
-        headers=auth_header(),
-    )
-    assert response.status_code == 200
-
-    response = client.post("/api/xray/off", headers=auth_header())
-    assert response.status_code == 200
-
-    response = client.post("/api/xray/geo", headers=auth_header())
-    assert response.status_code == 200
-    assert response.json()["ok"] is True
-
-
-def test_speed_requires_auth(client):
-    assert client.post("/api/xray/speed").status_code == 401
-
-
-def test_speed_without_active_server(client):
-    response = client.post("/api/xray/speed", headers=auth_header())
-    assert response.status_code == 400
-

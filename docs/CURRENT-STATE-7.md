@@ -1,0 +1,87 @@
+# Текущее состояние проекта — smart-dpi-vpn 7.x
+
+**Снимок:** 22.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
+(на момент — 7.1.0) · формат версий — [VERSIONING.md](VERSIONING.md).
+
+Это актуальная карта проекта после серии изменений от 20–22.12.2026.
+Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
+исторический — [CURRENT-STATE.md](CURRENT-STATE.md); ещё более старые описания —
+[DEVELOPMENT-SUMMARY.md](DEVELOPMENT-SUMMARY.md).
+
+## Архитектура (кратко)
+
+- **zapret2** — первый контур DPI-обхода (NFQUEUE), без VPN.
+- **retry-relay** (0.0.0.0:11080) + watchdog — прозрачный retry LAN TCP 80/443:
+  direct/zapret не ответил → тот же сеанс через туннель (socks VLESS/Hysteria2
+  или интерфейс AWG). Полузакрытые сессии имеют `half-close` таймаут;
+  `LimitNOFILE=65536`.
+- **vpn-core** (`vpn-core.timer`, 10 с) — learned / learned_ips / hopeless,
+  TTL и лимиты, L4-детектор UDP/QUIC, endpoint'ы туннеля, policy/hold, DNS-режим.
+  Состояние `state.json` меняют ядро и панель; оба берут общий **flock**
+  `state.json.lock`, ядро перечитывает state под замком перед циклом.
+- **VPN-реестр** (`app/vpn_registry.py`, `servers.json` / `sources.json`) —
+  подписки, ручные VLESS-ссылки, AmneziaWG `.conf`, Clash/Mihomo YAML
+  (VLESS + Hysteria2), загрузка YAML-файла; плитки, фильтры и поиск; избранное;
+  статусы active/reserve/missing; скрытое состояние missing — 14 дней (★ — бессрочно).
+- **Транспорт** — один активный: `transport=vless` (sing-box 1.14.10, TUN
+  `vless0`, VLESS/REALITY, WS, **Hysteria2**) или `transport=awg` (`amneziawg`,
+  TUN `awg0`). Переключение — через реестр серверов: «Подключить» / «Отключить».
+- **Панель** — FastAPI: `app/main.py` — только bootstrap (настройки,
+  зависимости, middleware, `include_router`); HTTP-эндпоинты — в
+  `app/routers/*.py` по доменам: `system`, `split`, `updates`, `awg`,
+  `vpn_settings`, `vpn_lists`, `vpn_servers`, `xray`, `config`, `presets`,
+  `lists`, `backups`. Фронтенд — `app/static/js/*.js` (12 доменных модулей +
+  `wire.js` с обработчиками/стартом).
+- **Amnezia Premium** удалена; legacy XRAY UI удалён. От `/api/xray/*` оставлены
+  только `GET /api/xray/health`, `POST /api/xray/health` (флажок failover) и
+  `GET /api/xray/versions`. Управление серверами/подписками —
+  `/api/vpn/servers*`, `/api/vpn/sources*` и `/api/vpn/settings`.
+
+## Что изменилось после 1.1.0 (основное)
+
+- Единый реестр серверов: подписки https/file, ручные ссылки, AWG, YAML-формы
+  (VLESS/REALITY/WS + Hysteria2), уникальные id (uid при коллизии host:port),
+  страны по-русски, пинг, скорость, автопереключение; «Отключить» снимает VPN и
+  возвращает штатный интернет (`deactivate`).
+- Настройки VPN-блока (fail_policy, dns_mode, TTL/лимиты, L4, skip_suffixes,
+  пинги, failover, health_url) в UI и JSON; GeoIP-исключения (RU/BY/KZ и др.).
+- `retry-relay`: half-close timeout, `LimitNOFILE=65536`;
+  `vpn-core`: `both_fail`-hopeless убирает домен из learned.
+- Списки: ручной/авто-возврат, очистка; `vpn_lists`/`vpn-core` под общим flock.
+- Загрузка YAML-подписки файлом через «Добавить AWG/YAML»; при недоступности
+  подписки напрямую — скачивание через socks активного VLESS.
+- Версионирование по SemVer: [VERSIONING.md](VERSIONING.md), скрипт
+  `scripts/bump_version.py`.
+- CI: `ruff check app tests`, `pytest -q`, регрессионный тест конвертера пресетов.
+  На 22.12.2026 CI зелёный.
+
+## Состояние на роутере (пример на 22.12.2026)
+
+- Активен транспорт **vless**; выбран сервер `🇵🇱 Hysteria 2 | Польша`
+  (`eu34.cdn77.icu:8444`, Hysteria2/QUIC) — проверялся реальный HTTP-ответ.
+- `vless-client`, `retry-relay`, `vpn-core.timer`, `vpn-dns-proxy`,
+  `retry-relay-watchdog.timer` — active; `amneziawg` выключен (не выбран).
+- Проверка списков/серверов: `/api/vpn/lists`, `/api/vpn/servers`; состояние
+  learned/hopeless/счётчики — динамические, смотрите в панели.
+
+## Где что лежит (актуальные пути)
+
+| Что | Где |
+|---|---|
+| Настройки VPN-блока | `/var/lib/amnezia/vpn/settings.json` |
+| Состояние ядра + lock | `/var/lib/amnezia/vpn/state.json`, `state.json.lock` |
+| Реестр и источники | `/var/lib/amnezia/vpn/servers.json`, `sources.json` |
+| Загруженные YAML | `/var/lib/amnezia/vpn/subscriptions/*.yaml` (0600) |
+| Списки для relay | `domains.txt`, `hopeless.txt`, `manual-*.txt` |
+| Ядро | `tools/vpn-core/vpn_core.py` |
+| Relay | `tools/retry-relay/retry_relay.py`, `packaging/files/retry-relay.service` |
+| DNS-прокси | `tools/vpn-dns-proxy/vpn_dns_proxy.py` (127.0.0.1:5354) |
+| Роутерные скрипты | `packaging/scripts/*.sh`, `packaging/install.sh` |
+
+## Ссылки
+
+- Установка — [INSTALL.md](INSTALL.md)
+- VPN-ядро — [VPN-CORE.md](VPN-CORE.md)
+- retry-relay — [RETRY-RELAY.md](RETRY-RELAY.md)
+- Архитектура VPN-блока — [VPN-BLOCK-ARCHITECTURE.md](VPN-BLOCK-ARCHITECTURE.md)
+- История версий и правила — [VERSIONING.md](VERSIONING.md)

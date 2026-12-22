@@ -45,4 +45,9 @@ def test_all_domains_have_routers_and_app_includes_them():
                  "/api/xray/health", "/api/upgrades/check", "/api/split/status",
                  "/api/awg/versions", "/api/strategies"):
         assert path in paths, path
-    assert len(paths) == 81
+    # 81 - 8 удалённых legacy /api/xray/* маршрутов (см. test_xray_api)
+    assert len(paths) == 73
+    for removed in ("/api/xray/status", "/api/xray/subscription", "/api/xray/refresh",
+                    "/api/xray/switch", "/api/xray/import", "/api/xray/off",
+                    "/api/xray/speed", "/api/xray/geo"):
+        assert removed not in paths, removed

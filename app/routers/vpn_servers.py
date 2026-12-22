@@ -7,10 +7,17 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app import main as m
-from app.routers.xray import _registry_sync
 from app.xray import XrayError
 
 router = APIRouter()
+
+
+def _registry_sync(label: str, fn) -> None:
+    """Синхронизация реестра после geo-детекта XRAY: ошибки не должны ломать API."""
+    try:
+        fn()
+    except Exception as exc:  # noqa: BLE001 - реестр не должен ломать XRAY API
+        m.logger.warning("VPN registry sync (%s): %s", label, exc)
 
 
 class VpnSourceCreate(BaseModel):

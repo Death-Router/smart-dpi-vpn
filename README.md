@@ -3,26 +3,24 @@
 Единая панель управления роутером Ubuntu: zapret2 (обход DPI) + Smart VPN v2
 (прозрачный retry, VPN-ядро и реестр серверов).
 
-> **Актуальное состояние (19.12.2026, v1.1.0; снимок `c0dac87`):**
-> см. **[docs/CURRENT-STATE.md](docs/CURRENT-STATE.md)** — карта того, что реально
-> работает на роутере: сервисы, списки, nft, API, настройки, лимиты, живой снимок.
+> **Актуальное состояние (22.12.2026, v7.1.0):** см.
+> **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)** — актуальная карта:
+> сервисы, списки, реестр серверов, API, настройки.
 >
 > Кратко: **zapret2** — первый контур; **retry-relay + watchdog** прозрачно
 > повторяют LAN TCP 80/443 через туннель, если direct/zapret не дал ответа;
 > **vpn-core** ведёт learned/hopeless-списки, L4-детектор UDP/QUIC, fail-closed
 > удержание и DNS-режим; **реестр VPN-серверов** (`servers.json`/`sources.json`)
-> управляет подписками и ручными ссылками (старые серверы сохраняются 14 дней,
-> ★ — бессрочно; автообновление 12 ч; пинги/скорость/страны; автопереключение).
-> **Amnezia Premium удалена** (вкладка, код, скрипты; состояние в архиве), старый TSPU-детектор `vpn-smart` (`dst_vpn`)
-> выведен, его L4-функции перенесены в `vpn-core`; **AWG** в новый реестр пока
-> не перенесён. Разделы ниже про Amnezia Premium/старый TSPU-детектор —
-> исторические (см. также [docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md),
-> §10 — срез на 1.0.29).
+> управляет подписками, ручными ссылками, AWG и Clash/Mihomo YAML (VLESS,
+> Hysteria2): плитки, фильтры/поиск, пинги/скорость/страны, автопереключение.
+> **Amnezia Premium удалена**; legacy XRAY UI удалён, от `/api/xray/*` остались
+> только health и versions. HTTP-роутеры — `app/routers/*`, фронтенд —
+> `app/static/js/*`.
 >
-> **«Живой снимок» в CURRENT-STATE снят с одного из роутеров** — разработка идёт
-> на нескольких машинах, поэтому на других установках ревизия, серверы, списки и
-> счётчики могут отличаться. Архитектура и поведение — общие для проекта.
-
+> Документы [`docs/CURRENT-STATE.md`](docs/CURRENT-STATE.md) и
+> [`docs/DEVELOPMENT-SUMMARY.md`](docs/DEVELOPMENT-SUMMARY.md) — исторические
+> снимки (v1.1.0 и ранее). Версия и правила — [docs/VERSIONING.md](docs/VERSIONING.md).
+>
 Идея: **в VPN уходит только то, что не открывается напрямую** (дурение
 бессильно или ответа нет), всё остальное — напрямую с реальным IP.
 
@@ -34,36 +32,24 @@
   hostlist/ipset, бэкапы и восстановление.
 
 ### Smart VPN
-- Amnezia Premium: ключ подписки вводится в панели, серверы — вкладка
-  «Серверы» (65 стран из подписки), выбор страны переключает туннель;
-- два слота installation_uuid: новый конфиг проверяется на временном
-  интерфейсе и только потом ставится, мёртвая страна не рвёт туннель;
-- избранные страны задают порядок failover: рестарт → перевыпуск текущей
-  страны → избранные → история → последний рабочий конфиг;
-- **TSPU-детектор**: conntrack ловит запросы без ответа, проверяет домен
-  по двум путям (напрямую и через VPN) и уводит в туннель только то,
-  что реально не работает; возврат — когда снова открывается напрямую;
-- CDN/служебные домены (googlevideo, akamai, yandex-сервисы) не
-  проверяются вовсе;
-- «безнадёжные» — недоступные с обоих путей, 24 часа тишины;
-- Telegram — всегда через VPN (статические подсети DC);
-- **VLESS-транспорт** (sing-box, VLESS+REALITY или TLS): переключатель
-  AmneziaWG/VLESS в панели (Smart VPN → Серверы). Конфиг берётся из подписки
-  (`premium`) или вставляется вручную ссылкой `vless://…` — это рабочий путь,
-  когда gateway провайдера отдаёт битые конфиги. Перед переключением панель
-  проверяет реальный трафик; маркировка `dst_vpn`/`tg_always` та же, что у
-  AmneziaWG, но пакеты уходят в TUN `vless0` вместо `awg0`;
-- **выбор XRAY-сервера по скорости**: панель замеряет реальную скорость через
-  туннель (кнопка «Замерить скорость» и автоматически при переключении),
-  автопереключение берёт сначала серверы с лучшим известным замером, затем —
-  с меньшим пингом, и отбраковывает серверы медленнее `XRAY_MIN_SPEED_MBPS`
-  (по умолчанию 1,5 Мбит/с);
-- **авто-fallback AWG↔VLESS**: если Amnezia не поднимается (handshake нет),
-  детектор переключает транспорт на VLESS по сохранённой xray-подписке;
-  пока работает VLESS, раз в `VPN_SMART_AWG_RETURN_INTERVAL` (10 мин) он
-  проверяет текущий `awg0.conf` на временном интерфейсе и возвращается на
-  Amnezia, когда она снова доступна. Отключается `VPN_SMART_FALLBACK=0`;
-- DNS-over-TLS для всей LAN (`dnsmasq → resolved → TLS:853`).
+- **реестр серверов** (`servers.json` / `sources.json`): подписки https/file,
+  ручные `vless://`-ссылки, AmneziaWG `.conf`, Clash/Mihomo YAML (VLESS/WS,
+  Hysteria2); «Добавить AWG/YAML» загружает файл с компьютера; пропавшие из
+  подписки серверы хранятся 14 дней (★ — бессрочно);
+- плитки серверов: страна по-русски, подписка, пинг, ★, «Подключить» ↔
+  «Отключить», удалить; фильтр по подпискам и поиск по значениям плиток;
+- активный транспорт один: `vless` (sing-box, TUN `vless0`: VLESS+REALITY,
+  WS, Hysteria2) или `awg` (TUN `awg0`); переключение проверяет реальный
+  трафик, «Восстановить штатный интернет» аварийно возвращает direct;
+- **retry-relay**: LAN TCP 80/443 → direct через zapret2, при отсутствии
+  ответа — тот же сеанс через туннель (socks/интерфейс); half-close timeout;
+- **vpn-core** (таймер 10 с): learned (TTL 6 ч) / learned_ips (1 ч) /
+  hopeless (24 ч), L4-детектор UDP/QUIC, лимиты и skip_suffixes,
+  GeoIP-исключения (RU/BY/KZ), fail_policy closed/open и удержание, DNS-режим;
+- настройки VPN-блока, таймаутов, L4, пингов и failover — в панели и
+  `settings.json`; пинги/скорость/страны; автопереключение VLESS;
+- DNS: dnsmasq → systemd-resolved → DoT либо (для целей VPN) socks-прокси
+  `vpn-dns-proxy` на 127.0.0.1:5354.
 
 ### Общее
 - одна авторизация, один интерфейс, единая диагностика (PASS/FAIL);
@@ -78,13 +64,13 @@
 
 ## Установка на роутер
 
-Текущее состояние — **[docs/CURRENT-STATE.md](docs/CURRENT-STATE.md)**.
+Текущее состояние — **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)**.
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
 Презентация проекта со схемами — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
-Краткая выжимка по архитектуре и урокам — **[docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md)**.
+Историческая выжимка по архитектуре и урокам — **[docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md)**.
 Архитектура VPN-блока — **[docs/VPN-BLOCK-ARCHITECTURE.md](docs/VPN-BLOCK-ARCHITECTURE.md)**,
 **[docs/RETRY-RELAY.md](docs/RETRY-RELAY.md)**, **[docs/VPN-CORE.md](docs/VPN-CORE.md)**.
-План совместной работы AmneziaWG и XRAY (отложен до починки канала) —
+Исторический план совместной работы AmneziaWG и XRAY —
 **[docs/DUAL-TRANSPORT-PLAN.md](docs/DUAL-TRANSPORT-PLAN.md)**.
 Короткий путь на чистой машине:
 
@@ -113,22 +99,18 @@ sudo packaging/install.sh check             # PASS/FAIL
 Бинарники AmneziaWG (`awg`, `awg-quick`, `amneziawg-go`) — в
 `packaging/bin/` для установки без интернета.
 
-Ключ Amnezia Premium вводится в панели и хранится только на роутере
-(`/etc/amnezia/premium/activation.key`, 600). Активный `awg0.conf`
-собирается `premium-switch.sh`; в git секретов нет.
+Секреты хранятся только на роутере (`/var/lib/amnezia/vpn/*.json`, YAML-подписки — 0600);
+в git секретов нет.
 
 ## Управление
 
 ```bash
 sudo packaging/install.sh stop|start|status
 sudo packaging/install.sh uninstall [--keep-dns]
-/usr/local/sbin/premium-switch.sh <cc>     # переключить страну
-/usr/local/sbin/premium-failover.sh        # восстановить туннель
 ```
 
-Журналы:
-`journalctl -t smart-vpn -f` — детектор/ротация,
-`journalctl -u zapret2 -f` — дурин.
+Журналы: `journalctl -u retry-relay -f`, `journalctl -u vpn-core -f`,
+`journalctl -u zapret2 -f`.
 
 ## Версионирование
 

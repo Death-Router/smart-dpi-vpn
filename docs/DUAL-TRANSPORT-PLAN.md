@@ -1,5 +1,10 @@
 # План: одновременная работа AmneziaWG и XRAY (VLESS)
 
+> **Исторический план (не актуален).** Пути `app/main.py`/`app/static/app.js`,
+> упоминания Amnezia Premium ниже устарели: сейчас HTTP-роутер XRAY —
+> `app/routers/xray.py`, фронтенд — `app/static/js/*.js`, актуальное состояние —
+> [CURRENT-STATE-7.md](CURRENT-STATE-7.md).
+
 **Статус:** отложено до восстановления канала Amnezia Premium (AWG-серверы не
 отвечают, с 2026-12-13). Документ фиксирует архитектуру и порядок работ,
 чтобы не проектировать заново.
@@ -202,7 +207,7 @@ packaging/scripts/vless-off.sh              # только xray
 packaging/scripts/ensure-main-forward.sh    # уже поддерживает --iface
 packaging/install.sh                        # install/check/uninstall/status
 app/transport.py (новый) + app/main.py      # общий статус/переключение
-app/static/{index.html,app.js,style.css}    # карточки транспортов
+app/static/{index.html,style.css}, app/static/js/*.js  # карточки транспортов
 tests/…                                     # shell + pytest
 ```
 
