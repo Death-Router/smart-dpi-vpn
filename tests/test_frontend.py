@@ -390,7 +390,9 @@ def test_restore_internet_button_and_script():
     root = _P(__file__).resolve().parents[1]
     html = INDEX.read_text(encoding="utf-8")
     script = APP_JS.read_text(encoding="utf-8")
-    main = (root / "app/main.py").read_text(encoding="utf-8")
+    main = "\n".join(
+        p.read_text(encoding="utf-8") for p in (root / "app").rglob("*.py")
+    )
     sh = (root / "packaging/scripts/vpn-restore-internet.sh").read_text(encoding="utf-8")
     assert 'id="btn-restore-internet"' in html
     assert "Восстановить штатный интернет" in html
@@ -450,7 +452,9 @@ def test_yaml_file_upload_from_add_dialog():
     assert 'kind: "yaml_config"' in block
     assert "filename: file.name" in block
     assert "Не понял файл" in block
-    main_py = (INDEX.parents[1] / "main.py").read_text(encoding="utf-8")
+    main_py = "\n".join(
+        p.read_text(encoding="utf-8") for p in INDEX.parents[1].glob("**/*.py")
+    )
     assert "yaml_config" in main_py and "add_uploaded_subscription" in main_py
 
 

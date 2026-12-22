@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main, presets
+from app.routers import presets as presets_router
 from app.update import UpdateError
 
 
@@ -164,7 +165,7 @@ def test_check_stream_endpoint_streams_progress(client, monkeypatch):
             "errors": 0,
         }
 
-    monkeypatch.setattr(main, "check_remote_presets", fake)
+    monkeypatch.setattr(presets_router, "check_remote_presets", fake)
     response = client.post(
         "/api/presets/check/stream",
         json={"source": "zapretgui"},
@@ -204,7 +205,7 @@ def test_sync_stream_endpoint_streams_progress(client, monkeypatch):
             "assets_copied": 0,
         }
 
-    monkeypatch.setattr(main, "sync_remote_presets", fake)
+    monkeypatch.setattr(presets_router, "sync_remote_presets", fake)
     response = client.post(
         "/api/presets/sync/stream",
         json={"source": "zapretgui", "overwrite": False},
@@ -270,7 +271,7 @@ def test_import_stream_endpoint_streams_progress(client, monkeypatch):
             "assets_copied": 0,
         }
 
-    monkeypatch.setattr(main, "import_zip", fake)
+    monkeypatch.setattr(presets_router, "import_zip", fake)
     response = client.post(
         "/api/presets/import/stream",
         files={"file": ("x.zip", b"PK\x03\x04", "application/zip")},

@@ -8,6 +8,7 @@
 import inspect
 
 from app import main
+from app.routers import presets as presets_router
 
 
 class RecordingValidator:
@@ -28,7 +29,7 @@ def test_preview_does_not_execute_preset_lua(monkeypatch):
     validator = RecordingValidator()
     monkeypatch.setattr(main, "dry_run", validator)
     monkeypatch.setattr(
-        main,
+        presets_router,
         "read_preset",
         lambda name, set_id=None: {
             "content": "--lua-init=@lua/test.lua\n--filter-tcp=443\n",
@@ -36,7 +37,7 @@ def test_preview_does_not_execute_preset_lua(monkeypatch):
         },
     )
     monkeypatch.setattr(
-        main,
+        presets_router,
         "convert_preset",
         lambda data, filename: {
             "filename": "test.txt",

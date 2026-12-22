@@ -8,6 +8,7 @@ select = ["E9", "F", "B", "I"]
 # FastAPI объявляет File()/Form() в значениях по умолчанию — это штатный приём.
 [tool.ruff.lint.per-file-ignores]
 "app/main.py" = ["B008"]
+"app/routers/presets.py" = ["B008"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

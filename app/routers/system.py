@@ -1,0 +1,125 @@
+"""Системный HTTP-роутер: главная, статус, сервисы, логи, версия, пароль."""
+from __future__ import annotations
+
+import secrets
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from app import main as m
+from app.auth import AuthSettings, PasswordValidationError, save_persisted_password
+from app.control import ALLOWED_ACTIONS, ControlError
+from app.presets import DATA_ROOT
+from app.services import ServicesError
+from app.version import WEB_VERSION, revision
+
+router = APIRouter()
+
+
+class PasswordChangePayload(BaseModel):
+    current_password: str
+    new_password: str
+
+@router.get("/", include_in_schema=False)
+def index() -> Response:
+    try:
+        html = m.INDEX_FILE.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    html = html.replace("{{APP_VERSION}}", m.app.version)
+    return Response(
+        html,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@router.get("/api/health")
+def health() -> dict:
+    return {"status": "ok", "service": m.settings.service, "mode": m.control.mode}
+
+
+@router.get("/api/status")
+def status() -> dict:
+    try:
+        return m.control.status()
+    except ControlError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/api/service/{action}")
+def service_action(action: str) -> dict:
+    if action not in ALLOWED_ACTIONS:
+        raise HTTPException(
+            status_code=400, detail=f"Недопустимое действие: {action}"
+        )
+    try:
+        return m.control.action(action)
+    except ControlError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/api/logs")
+def logs(lines: int = 200) -> dict:
+    try:
+        return m.control.logs(lines)
+    except ControlError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/api/version")
+def version_info() -> dict:
+    payload: dict = {
+        "updater_available": True,
+        "web_version": WEB_VERSION,
+        "web_revision": revision(),
+        "user": m.AUTH.user,
+        "auth_enabled": m.AUTH.enabled,
+    }
+    try:
+        payload.update(m.control.version())
+    except ControlError as exc:
+        payload.update({"version": None, "raw": None, "error": str(exc)})
+    return payload
+
+
+@router.get("/api/services")
+def services_status() -> dict:
+    return m.services.status()
+
+
+@router.post("/api/services/{unit}/{action}")
+def services_action(unit: str, action: str) -> dict:
+    try:
+        return m.services.action(unit, action)
+    except ServicesError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+@router.post("/api/auth/password")
+def auth_change_password(payload: PasswordChangePayload) -> dict:
+    with m._auth_lock:
+        if not m.AUTH.enabled:
+            raise HTTPException(status_code=400, detail="Авторизация отключена")
+        if not secrets.compare_digest(
+            payload.current_password.encode("utf-8"),
+            m.AUTH.password.encode("utf-8"),
+        ):
+            raise HTTPException(status_code=400, detail="Неверный текущий пароль")
+        try:
+            save_persisted_password(
+                DATA_ROOT,
+                m.AUTH.user,
+                payload.new_password,
+                host_env_path=m.HOST_ROOT / "opt" / "zapret2-web" / ".env",
+            )
+        except PasswordValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Не удалось сохранить пароль: {exc}"
+            ) from exc
+        m.AUTH = AuthSettings(user=m.AUTH.user, password=payload.new_password)
+        user = m.AUTH.user
+    m.logger.info("Пароль пользователя %s изменён через веб-интерфейс", user)
+    return {"ok": True, "user": user}

@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app.routers import updates as updates_router
 
 
 @pytest.fixture()
@@ -38,7 +39,7 @@ def test_check_requires_auth(client):
 
 def test_check_delegates(client, monkeypatch):
     monkeypatch.setattr(
-        main,
+        updates_router,
         "check_all",
         lambda control, xray: {"items": [{"id": "project"}], "checked_at": "2026-01-01"},
     )
@@ -138,9 +139,9 @@ def test_check_is_cached_and_refresh_forces(client, monkeypatch):
         return {"items": [{"id": "project", "error": None}],
                 "checked_at": f"t{len(calls)}"}
 
-    monkeypatch.setattr(main, "check_all", fake)
-    monkeypatch.setattr(main, "CHECK_CACHE_TTL", 600.0)
-    monkeypatch.setattr(main, "CHECK_CACHE_MIN_INTERVAL", 0.0)
+    monkeypatch.setattr(updates_router, "check_all", fake)
+    monkeypatch.setattr(updates_router, "CHECK_CACHE_TTL", 600.0)
+    monkeypatch.setattr(updates_router, "CHECK_CACHE_MIN_INTERVAL", 0.0)
     r1 = client.get("/api/upgrades/check", headers=auth_header())
     assert r1.json()["checked_at"] == "t1"
     r2 = client.get("/api/upgrades/check", headers=auth_header())
@@ -159,8 +160,8 @@ def test_check_errors_are_not_cached(client, monkeypatch):
         calls.append(1)
         return {"items": [{"id": "project", "error": "лимит"}]}
 
-    monkeypatch.setattr(main, "check_all", fake)
-    monkeypatch.setattr(main, "CHECK_CACHE_TTL", 600.0)
+    monkeypatch.setattr(updates_router, "check_all", fake)
+    monkeypatch.setattr(updates_router, "CHECK_CACHE_TTL", 600.0)
     client.get("/api/upgrades/check", headers=auth_header())
     client.get("/api/upgrades/check", headers=auth_header())
     assert len(calls) == 2
@@ -174,7 +175,7 @@ def test_check_cache_reports_age_and_throttle(client, monkeypatch):
         return {"items": [{"id": "project", "update_available": False}],
                 "checked_at": "2026-01-01T12:00:00+00:00"}
 
-    monkeypatch.setattr(main, "check_all", fake_check)
+    monkeypatch.setattr(updates_router, "check_all", fake_check)
     first = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
     assert first.status_code == 200
     assert not first.json().get("cached")
@@ -200,7 +201,7 @@ def test_fresh_check_logs_start_and_result(client, monkeypatch, tmp_path):
 
     monkeypatch.setattr(up, "STATE_PATH", tmp_path / "upgrades.json")
     monkeypatch.setattr(
-        main,
+        updates_router,
         "check_all",
         lambda control, xray: {
             "items": [
@@ -243,7 +244,7 @@ def test_refresh_after_finished_update_bypasses_stale_cache(client, monkeypatch)
         return {"items": [{"id": "awg", "update_available": True}],
                 "checked_at": "2026-12-21T14:03:00+00:00"}
 
-    monkeypatch.setattr(main, "check_all", fake_check)
+    monkeypatch.setattr(updates_router, "check_all", fake_check)
     first = client.get("/api/upgrades/check?refresh=1", headers=auth_header())
     assert first.status_code == 200 and not first.json().get("cached")
     cache_at = main._check_cache["at"]

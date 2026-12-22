@@ -140,7 +140,8 @@ sudo packaging/install.sh uninstall [--keep-dns]
 ```
 app/                FastAPI + статика панели (zapret2 + Smart VPN)
   split.py          монитор/управление Smart VPN
-  main.py           HTTP-маршруты
+  main.py           bootstrap: настройки, зависимости, middleware, include_router
+  routers/          HTTP-роутеры по доменам (system, split, vpn_*, config, presets, lists, backups, updates, awg, xray)
   static/           интерфейс (вкладки «Действия», «Smart VPN», «Zapret2», «Журнал службы»)
 packaging/          роутерная часть (install.sh, vpn-smart.sh, nft-шаблон, юниты)
   scripts/          установка зависимостей, zapret2, docker, панели
