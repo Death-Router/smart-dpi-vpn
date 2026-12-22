@@ -4513,6 +4513,39 @@
       showToast("Не удалось прочитать файл: " + error.message, "err");
       return;
     }
+    const isAwg = /^\s*\[Interface\]/im.test(text);
+    const isYaml = /^proxies\s*:/m.test(text);
+    if (!isAwg && !isYaml) {
+      showToast("Не понял файл: ожидается AmneziaWG .conf ([Interface]) или Clash/Mihomo YAML (proxies:)", "err");
+      return;
+    }
+    if (isYaml && !isAwg) {
+      const stem = file.name.replace(/\.(ya?ml|txt)$/i, "");
+      const label = await promptDialog(
+        "Название подписки (например, Geodema Network)",
+        { title: "Добавить YAML-подписку", defaultValue: stem, okLabel: "Добавить" }
+      );
+      if (label === null) return;
+      try {
+        const data = await api("/api/vpn/sources", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "yaml_config", config: text, filename: file.name, label: label.trim() }),
+        });
+        if (data.refresh && data.refresh.error) {
+          showToast("YAML-подписка добавлена, но не обновилась: " + data.refresh.error, "err");
+        } else {
+          const added = data.refresh && typeof data.refresh.added === "number" ? " · серверов: " + data.refresh.added : "";
+          showToast("YAML-подписка добавлена" + added, "ok");
+        }
+        renderVpnRegistry(data);
+        loadSplit();
+        loadServices();
+      } catch (error) {
+        showToast(error.message, "err");
+      }
+      return;
+    }
     const label = await promptDialog(
       "Название AWG-сервера (например, FuryNet · Германия)",
       { title: "Добавить AmneziaWG", defaultValue: file.name.replace(/\.(conf|txt)$/i, ""), okLabel: "Добавить" }
@@ -4533,9 +4566,9 @@
 
   async function addVpnSource() {
     const raw = await promptDialog(
-      "Вставьте адрес: https://… — подписка XRAY (добавится к существующим), vless://… — ручная ссылка. Тип определится автоматически. Или нажмите «Добавить AWG» и выберите файл .conf.",
-      { title: "Добавить источник", placeholder: "https://… или vless://…", okLabel: "Добавить",
-        extraLabel: "Добавить AWG" }
+      "Вставьте адрес: https://… — подписка (Xray-список, base64-ссылки или Clash/Mihomo YAML; VLESS и Hysteria2), vless://… — ручная ссылка, file:///… — файл на роутере. Тип определится автоматически. Или нажмите «Добавить AWG/YAML» и выберите файл .conf или .yaml/.yml.",
+      { title: "Добавить источник", placeholder: "https://…, vless://… или file://…", okLabel: "Добавить",
+        extraLabel: "Добавить AWG/YAML" }
     );
     if (raw === null) return;
     if (raw && raw.extra) {

@@ -363,6 +363,31 @@ def add_subscription(url: str, label: str = "", auto_refresh_hours: int | None =
     return sid
 
 
+def add_uploaded_subscription(filename: str, content: str, label: str = "") -> str:
+    """Сохранить загруженный Clash/Mihomo YAML на роутере и добавить file:// источник.
+
+    Файл кладём в /var/lib/amnezia/vpn/subscriptions/<sha12>.yaml (0600), URL
+    источника — file:///… с путём, видимым хосту (vless-tool читает его сам)."""
+    content = content or ""
+    if not re.search(r"(?m)^proxies\s*:", content):
+        raise ValueError("это не Clash/Mihomo YAML: нет списка proxies")
+    digest = hashlib.sha1(content.encode("utf-8")).hexdigest()[:12]
+    directory = _vpn_dir() / "subscriptions"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{digest}.yaml"
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(content, encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise RuntimeError(f"не удалось сохранить YAML: {exc}") from exc
+    rel = path.relative_to(_prefix()).as_posix()
+    url = "file:///" + rel.lstrip("/")
+    stem = os.path.splitext(os.path.basename(filename or ""))[0].strip()
+    return add_subscription(url, label.strip() or stem or "YAML подписка")
+
+
 def add_manual_link(link: str, name: str = "") -> str:
     link = (link or "").strip()
     if not _VLESS_RE.match(link):

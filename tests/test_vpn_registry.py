@@ -1,6 +1,7 @@
 """Тесты единого реестра VPN-серверов (app/vpn_registry.py)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -486,3 +487,42 @@ def test_file_url_subscription_accepted(tmp_path, monkeypatch):
     sid = vr.add_subscription("file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml", "Geodema Network")
     src = next(s for s in vr.payload()["sources"] if s["id"] == sid)
     assert src["url_hint"].startswith("локальный файл:")
+
+
+def test_add_uploaded_subscription_saves_yaml_and_file_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    content = (
+        "proxies:\n  - name: test\n    type: hysteria2\n    server: 203.0.113.9\n"
+        "    port: 8444\n    password: pw\n    sni: example.com\n    alpn: [h3]\n"
+    )
+    sid = vr.add_uploaded_subscription("Мой список.yaml", content, "Моя подписка")
+    _, sources = vr._load()
+    src = sources[sid]
+    digest = hashlib.sha1(content.encode("utf-8")).hexdigest()[:12]
+    assert src["kind"] == "subscription" and src["label"] == "Моя подписка"
+    assert src["url"] == f"file:///var/lib/amnezia/vpn/subscriptions/{digest}.yaml"
+    up_dir = tmp_path / "var/lib/amnezia/vpn/subscriptions"
+    files = list(up_dir.glob("*.yaml"))
+    assert len(files) == 1 and files[0].read_text(encoding="utf-8") == content
+    hint = next(s for s in vr.payload()["sources"] if s["id"] == sid)["url_hint"]
+    assert hint.startswith("локальный файл: ")
+    # повторная загрузка того же содержимого — тот же источник
+    assert vr.add_uploaded_subscription("other.yaml", content, "Другое имя") == sid
+    with pytest.raises(ValueError):
+        vr.add_uploaded_subscription("x.yaml", "[Interface]\nAddress = 1.2.3.4/32\n")
+
+
+def test_yaml_upload_endpoint_creates_subscription(tmp_path, monkeypatch):
+    from app import main
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    monkeypatch.setattr(main.vpn_registry_store, "refresh_subscription",
+                        lambda sid, run_host: {"added": 1, "updated": 0, "seen": 1, "active": None})
+    content = ("proxies:\n  - name: HY2 test\n    type: hysteria2\n"
+               "    server: 203.0.113.9\n    port: 8444\n    password: pw\n")
+    payload = main.VpnSourceCreate(kind="yaml_config", config=content,
+                                   filename="upload.yaml", label="Upload test")
+    res = main.vpn_sources_add(payload)
+    assert res["ok"] is True and res["source_kind"] == "subscription"
+    assert res["refresh"]["added"] == 1
+    src = next(s for s in res["sources"] if s["id"] == res["source_id"])
+    assert src["label"] == "Upload test" and src["url_hint"].startswith("локальный файл:")

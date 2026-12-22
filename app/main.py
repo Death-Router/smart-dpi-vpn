@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import queue
+import re
 import secrets
 import shutil
 import threading
@@ -897,6 +898,7 @@ class VpnSourceCreate(BaseModel):
     link: str = ""
     address: str = ""
     config: str = ""
+    filename: str = ""
     label: str = ""
     auto_refresh_hours: int | None = None
 
@@ -930,19 +932,23 @@ def vpn_sources_add(payload: VpnSourceCreate) -> dict:
     try:
         if kind in ("", "auto", "detect"):
             if raw_config or address.lstrip().lower().startswith("[interface]"):
-                kind = "awg_config"
                 raw_config = raw_config or address
+                kind = ("yaml_config" if re.search(r"(?m)^\s*proxies\s*:", raw_config)
+                        else "awg_config")
             else:
                 kind = vpn_registry_store.detect_source(address)
         if kind in ("awg", "awg_config"):
             sid = vpn_registry_store.add_awg_config(raw_config, payload.label)
             return {"ok": True, "source_id": sid, "source_kind": "awg_config",
                     **vpn_registry_store.payload(run_prune=True)}
-        if kind == "manual_link":
+        if kind in ("yaml", "yaml_config", "clash", "clash_yaml"):
+            sid = vpn_registry_store.add_uploaded_subscription(
+                payload.filename or "", raw_config, payload.label)
+        elif kind == "manual_link":
             sid = vpn_registry_store.add_manual_link(payload.link or address, payload.label)
             return {"ok": True, "source_id": sid, "source_kind": "manual_link",
                     **vpn_registry_store.payload(run_prune=True)}
-        if kind == "subscription":
+        elif kind == "subscription":
             sid = vpn_registry_store.add_subscription(
                 payload.url or address, payload.label, payload.auto_refresh_hours)
         else:

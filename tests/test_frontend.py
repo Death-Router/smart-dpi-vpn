@@ -432,10 +432,26 @@ def test_add_modal_contains_awg_option():
     assert 'id="btn-vpn-add-awg"' not in html
     assert 'id="dialog-extra"' in html
     assert html.index('id="dialog-extra"') < html.index('id="dialog-ok"')
-    assert 'extraLabel: "Добавить AWG"' in script
+    assert 'extraLabel: "Добавить AWG/YAML"' in script
     assert 'opts.extraLabel' in script and 'raw && raw.extra' in script
     assert '$("vpn-awg-file").click()' in script
     assert '$("vpn-awg-file").addEventListener("change", importVpnAwgFile)' in script
+
+
+def test_yaml_file_upload_from_add_dialog():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    assert 'accept=".conf,.txt,.yaml,.yml"' in html
+    start = script.index("async function importVpnAwgFile")
+    block = script[start:start + 5200]
+    # тип определяется по содержимому файла, а не по расширению
+    assert r"/^\s*\[Interface\]/im.test(text)" in block
+    assert r"/^proxies\s*:/m.test(text)" in block
+    assert 'kind: "yaml_config"' in block
+    assert "filename: file.name" in block
+    assert "Не понял файл" in block
+    main_py = (INDEX.parents[1] / "main.py").read_text(encoding="utf-8")
+    assert "yaml_config" in main_py and "add_uploaded_subscription" in main_py
 
 
 def test_vpn_settings_expose_relay_tuning():
