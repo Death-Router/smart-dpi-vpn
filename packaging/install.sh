@@ -161,9 +161,16 @@ EOF
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
     if [ "$(uname -m)" = "x86_64" ]; then
-        install -m 0755 "$B/awg" /usr/bin/awg 2>/dev/null || true
-        install -m 0755 "$B/awg-quick" /usr/bin/awg-quick 2>/dev/null || true
-        install -m 0755 "$B/amneziawg-go" /usr/bin/amneziawg-go 2>/dev/null || true
+        # Не перезаписываем уже установленные бинарники: их могли обновить
+        # через панель («Обновления» → AmneziaWG) до версии новее бандла.
+        # Явная установка/обновление — `install.sh amneziawg` или панель.
+        if [ -x /usr/bin/awg ] && [ -x /usr/bin/awg-quick ] && [ -x /usr/bin/amneziawg-go ]; then
+            log "AWG уже установлен — оставляю текущие бинарники (обновление: панель или install.sh amneziawg)"
+        else
+            install -m 0755 "$B/awg" /usr/bin/awg 2>/dev/null || true
+            install -m 0755 "$B/awg-quick" /usr/bin/awg-quick 2>/dev/null || true
+            install -m 0755 "$B/amneziawg-go" /usr/bin/amneziawg-go 2>/dev/null || true
+        fi
     else
         warn "архитектура $(uname -m): бандл только для x86_64"
     fi

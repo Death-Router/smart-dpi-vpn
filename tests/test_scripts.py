@@ -110,3 +110,10 @@ def test_install_panel_preserves_existing_bind_and_port(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["10.72.20.100", "8090"]
+
+
+def test_install_does_not_overwrite_existing_awg_binaries():
+    """install.sh install не откатывает AWG, обновлённый через панель."""
+    text = (Path(__file__).resolve().parents[1] / "packaging" / "install.sh").read_text(encoding="utf-8")
+    assert "AWG уже установлен" in text
+    assert 'if [ -x /usr/bin/awg ] && [ -x /usr/bin/awg-quick ] && [ -x /usr/bin/amneziawg-go ]; then' in text
