@@ -623,3 +623,17 @@ def test_vpn_server_text_filter_in_divider():
     assert css.count("grid-template-columns: repeat(auto-fill, minmax(270px, 1fr))") >= 2
     assert ".vpn-divider input.filtering" in css
     assert 'classList.toggle("filtering"' in script
+
+
+def test_vpn_list_delete_button_follows_item_text():
+    """Кнопка «убрать» у learned/hopeless должна стоять сразу после TTL, а не у правого края."""
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    match = re.search(r"\.split-item\s+\.btn\.small\s*\{([^}]*)\}", css)
+    assert match, "нет правила .split-item .btn.small"
+    assert "margin-left: auto" not in match.group(1)
+
+    script = js_text()
+    block = script[script.index("function vpnListItem("):]
+    block = block[:block.index("function emptyNote(")]
+    assert "row.append(badge, name, extra);" in block
+    assert "row.append(btn);" in block

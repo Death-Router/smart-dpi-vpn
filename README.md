@@ -3,7 +3,7 @@
 Единая панель управления роутером Ubuntu: zapret2 (обход DPI) + Smart VPN v2
 (прозрачный retry, VPN-ядро и реестр серверов).
 
-> **Актуальное состояние (22.12.2026, v7.1.0):** см.
+> **Актуальное состояние (22.12.2026, v7.1.2):** см.
 > **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)** — актуальная карта:
 > сервисы, списки, реестр серверов, API, настройки.
 >
@@ -116,6 +116,8 @@ sudo packaging/install.sh uninstall [--keep-dns]
 
 Версия панели — `WEB_VERSION` в `app/version.py` (SemVer: MAJOR.MINOR.PATCH).
 Правила повышения и оценка текущей версии — [docs/VERSIONING.md](docs/VERSIONING.md).
+Что сознательно отложено «на потом» (типизация, развитие фронтенд-тестов и т.п.) —
+[docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Структура
 

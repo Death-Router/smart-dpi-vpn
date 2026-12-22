@@ -1,7 +1,7 @@
 # Текущее состояние проекта — smart-dpi-vpn 7.x
 
 **Снимок:** 22.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 7.1.1) · формат версий — [VERSIONING.md](VERSIONING.md).
+(на момент — 7.1.2) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений от 20–22.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
@@ -85,3 +85,4 @@
 - retry-relay — [RETRY-RELAY.md](RETRY-RELAY.md)
 - Архитектура VPN-блока — [VPN-BLOCK-ARCHITECTURE.md](VPN-BLOCK-ARCHITECTURE.md)
 - История версий и правила — [VERSIONING.md](VERSIONING.md)
+- Отложенные хвосты (типизация, развитие фронтенд-тестов и др.) — [BACKLOG.md](BACKLOG.md)
