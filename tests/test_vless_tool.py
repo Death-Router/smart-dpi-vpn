@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -495,3 +496,36 @@ def test_load_subscription_plain_and_base64_uri_list(tmp_path):
     entries = tool.load_subscription(str(b64))
     assert len(entries) == 1 and entries[0]["supported"] is True
     assert entries[0]["server"] == "1.2.3.4"
+
+
+def test_read_text_falls_back_to_socks(monkeypatch):
+    """Подписка, недоступная напрямую (TLS-блокировка), качается через socks5 VLESS."""
+    seen = {}
+
+    def fail_urlopen(*args, **kwargs):
+        raise tool.urllib.error.URLError("handshake timed out")
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, b"dmxlc3M6Ly8=", b"")
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fail_urlopen)
+    monkeypatch.setattr(tool.shutil, "which", lambda name: "curl")
+    monkeypatch.setattr(tool.subprocess, "run", fake_run)
+    assert tool._read_text("https://furynet.example/api/sub/x") == "dmxlc3M6Ly8="
+    assert "--socks5-hostname" in seen["cmd"]
+    assert tool.VLESS_SOCKS in seen["cmd"]
+
+
+def test_read_text_raises_when_direct_and_socks_fail(monkeypatch):
+    def fail_urlopen(*args, **kwargs):
+        raise tool.urllib.error.URLError("handshake timed out")
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 7, b"", b"curl: (7) Failed to connect")
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fail_urlopen)
+    monkeypatch.setattr(tool.shutil, "which", lambda name: "curl")
+    monkeypatch.setattr(tool.subprocess, "run", fake_run)
+    with pytest.raises(tool.ToolError, match="не удалось скачать подписку"):
+        tool._read_text("https://furynet.example/api/sub/x")

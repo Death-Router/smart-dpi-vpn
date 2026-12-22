@@ -22,7 +22,9 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -37,6 +39,7 @@ TUN_ADDR = "198.18.0.1/30"
 SOCKS_PORT = 10809
 MAX_SUB_BYTES = 4 * 1024 * 1024
 SUB_TIMEOUT = 20
+VLESS_SOCKS = os.getenv("VLESS_SOCKS", "127.0.0.1:10809")
 GEO_TIMEOUT = 6
 GEO_URLS = (
     "https://ipwho.is/{ip}",
@@ -143,6 +146,24 @@ def parse_vless_link(link: str) -> dict:
     return outbound
 
 
+def _fetch_via_socks(url: str) -> bytes | None:
+    """Запасной путь для подписок, недоступных напрямую: скачать через socks5 VLESS."""
+    curl = shutil.which("curl")
+    if not curl:
+        return None
+    try:
+        proc = subprocess.run(
+            [curl, "-sS", "-f", "--max-time", str(SUB_TIMEOUT),
+             "--socks5-hostname", VLESS_SOCKS, "-A", "vless-tool/1", url],
+            capture_output=True, timeout=SUB_TIMEOUT + 10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    return proc.stdout
+
+
 def _read_text(source: str) -> str:
     """Прочитать локальный файл или скачать http(s) URL."""
     if not source.startswith(("http://", "https://")):
@@ -160,7 +181,11 @@ def _read_text(source: str) -> str:
             with urllib.request.urlopen(req, timeout=SUB_TIMEOUT) as resp:
                 data = resp.read(MAX_SUB_BYTES + 1)
         except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise ToolError(f"не удалось скачать подписку: {exc}") from exc
+            # часть подписок напрямую недоступна (TLS-блокировка) — пробуем
+            # через SOCKS5 активного VLESS
+            data = _fetch_via_socks(source)
+            if not data:
+                raise ToolError(f"не удалось скачать подписку: {exc}") from exc
         if len(data) > MAX_SUB_BYTES:
             raise ToolError("подписка слишком большая")
         return data.decode("utf-8", errors="replace").strip()
