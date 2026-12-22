@@ -1602,3 +1602,7 @@
 .vpn-source-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vpn-source-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vpn-source-error { font-size: 11px; color: var(--red); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpn-divider { display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; color: var(--muted); font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; }
+.vpn-divider::before, .vpn-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.vpn-source-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text); cursor: pointer; }
+.vpn-source-filter input { accent-color: var(--blue); }

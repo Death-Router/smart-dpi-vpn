@@ -4187,6 +4187,7 @@
 
   // --- VPN-серверы: единый реестр (подписки + ручные ссылки) ---------------
   let vpnRegistryData = null;
+  const vpnHiddenSources = new Set();
 
   function vpnRegistrySourceBadge(kind) {
     if (kind === "subscription") return "подписка";
@@ -4220,6 +4221,10 @@
 
   function renderVpnRegistry(data) {
     vpnRegistryData = data;
+    const knownSourceIds = new Set((data.sources || []).map((x) => x.id));
+    for (const id of [...vpnHiddenSources]) {
+      if (!knownSourceIds.has(id)) vpnHiddenSources.delete(id);
+    }
     const counts = data.counts || {};
     const active = (data.servers || []).find((s) => s.id === data.active);
     if ($("vpn-servers-count")) {
@@ -4261,7 +4266,19 @@
         ];
         meta.textContent = bits.filter(Boolean).join(" · ");
         meta.title = meta.textContent;
-        tile.append(head, meta);
+        const filterLabel = document.createElement("label");
+        filterLabel.className = "check vpn-source-filter";
+        filterLabel.title = "показывать серверы этой подписки";
+        const filterBox = document.createElement("input");
+        filterBox.type = "checkbox";
+        filterBox.checked = !vpnHiddenSources.has(src.id);
+        filterBox.addEventListener("change", () => {
+          if (filterBox.checked) vpnHiddenSources.delete(src.id);
+          else vpnHiddenSources.add(src.id);
+          renderVpnRegistry(vpnRegistryData);
+        });
+        filterLabel.append(filterBox, document.createTextNode(" показывать серверы"));
+        tile.append(head, meta, filterLabel);
         if (src.last_error) {
           const err = document.createElement("div");
           err.className = "vpn-source-error";
@@ -4292,9 +4309,19 @@
     const box = $("vpn-servers-list");
     if (box) {
       box.replaceChildren();
-      const list = data.servers || [];
+      const allServers = data.servers || [];
+      const list = allServers.filter((s) => {
+        const ids = s.source_ids || [];
+        if (!ids.length) return true;
+        return ids.some((id) => !vpnHiddenSources.has(id));
+      });
+      if ($("vpn-servers-count") && list.length !== allServers.length) {
+        $("vpn-servers-count").textContent += " · показано " + list.length;
+      }
       if (!list.length) {
-        box.append(emptyNote("серверов нет — добавьте подписку или ручную ссылку"));
+        box.append(emptyNote(allServers.length
+          ? "все серверы скрыты фильтрами подписок — включите флажок у подписки"
+          : "серверов нет — добавьте подписку или ручную ссылку"));
       }
       for (const s of list) {
         const state = s.state || "reserve";

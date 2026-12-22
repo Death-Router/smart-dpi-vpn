@@ -518,3 +518,15 @@ def test_vpn_servers_and_sources_use_tiles():
         assert rule in css, rule
     assert "country_ru" in script and "s.flag" in script
     assert "grid-template-columns: repeat(auto-fill" in css
+
+
+def test_vpn_sources_separated_and_filter_servers():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    assert 'class="vpn-divider"' in html and ".vpn-divider" in css
+    assert "const vpnHiddenSources = new Set();" in script
+    assert "vpn-source-filter" in script and ".vpn-source-filter" in css
+    assert "filterBox.checked = !vpnHiddenSources.has(src.id)" in script
+    assert "все серверы скрыты фильтрами подписок" in script
+    assert "renderVpnRegistry(vpnRegistryData);" in script
