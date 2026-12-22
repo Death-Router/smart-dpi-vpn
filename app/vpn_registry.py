@@ -30,7 +30,7 @@ _LOCK = threading.Lock()
 _AUTO_STOP: threading.Event | None = None
 _AUTO_THREAD: threading.Thread | None = None
 _VLESS_RE = re.compile(r"^vless://[^\s]+@[^\s]+:\d+", re.I)
-_URL_RE = re.compile(r"^https?://\S+$", re.I)
+_URL_RE = re.compile(r"^(?:https?|file)://\S+$", re.I)
 
 
 def _prefix() -> Path:
@@ -110,6 +110,20 @@ def _save(servers: dict, sources: dict) -> None:
 
 def server_id(protocol: str, host: str, port: int) -> str:
     return f"{protocol}:{host}:{port}"
+
+
+def _entry_server_id(entry: dict, host: str, port: int) -> str:
+    """id сервера из записи подписки: protocol:host:port + uid, если он есть.
+
+    В Clash-подписках бывает несколько конфигов на одном host:port (разные
+    uuid/SNI/страна) — uid (хеш имени от vless-tool) не даёт им схлопнуться.
+    Записи старых подписок без uid сохраняют прежний id."""
+    protocol = str(entry.get("protocol") or "vless").lower()
+    if protocol not in ("vless", "hysteria2"):
+        protocol = "vless"
+    base = server_id(protocol, host, port)
+    uid = re.sub(r"[^a-z0-9]", "", str(entry.get("uid") or "").lower())[:16]
+    return f"{base}#{uid}" if uid else base
 
 
 def _source_id(kind: str, value: str) -> str:
@@ -266,14 +280,20 @@ def merge_subscription(sid: str, entries: list[dict], now: float | None = None) 
                 port = 0
             if not host or not port:
                 continue
-            rec = servers.get(server_id("vless", host, port))
+            protocol = str(entry.get("protocol") or "vless").lower()
+            if protocol not in ("vless", "hysteria2"):
+                protocol = "vless"
+            rid = _entry_server_id(entry, host, port)
+            rec = servers.get(rid)
             if rec is None:
-                rec = _new_server("vless", host, port)
+                rec = _new_server(protocol, host, port)
+                rec["id"] = rid
                 rec["first_seen"] = now
-                servers[rec["id"]] = rec
+                servers[rid] = rec
                 added += 1
             else:
                 updated += 1
+            rec["protocol"] = protocol
             rec["name"] = str(entry.get("name") or rec.get("name") or rec["id"])
             rec["transport"] = str(entry.get("transport") or rec.get("transport") or "")
             rec["security"] = str(entry.get("security") or rec.get("security") or "")
@@ -314,12 +334,12 @@ def update_source_error(sid: str, error: str, now: float | None = None) -> None:
 
 
 def detect_source(address: str) -> str:
-    """Определить тип адреса: vless:// → manual_link, http(s):// → subscription."""
+    """Определить тип адреса: vless:// → manual_link, http(s)://|file:// → subscription."""
     value = (address or "").strip()
     low = value.lower()
     if low.startswith("vless://"):
         return "manual_link"
-    if low.startswith(("http://", "https://")):
+    if low.startswith(("http://", "https://", "file://")):
         return "subscription"
     raise ValueError("адрес должен начинаться с https:// (подписка) или vless:// (ручная ссылка)")
 
@@ -677,7 +697,7 @@ def _public_server(rec: dict, now: int) -> dict:
 def _country_ru(rec: dict) -> tuple[str, str]:
     """Русское название страны и эмодзи-флаг (код → ru_name; иначе флаг из имени)."""
     code = str(rec.get("country_code") or "").strip().lower()
-    name = str(rec.get("name") or "")
+    name = str(rec.get("name") or "").strip()
     if not code and len(name) >= 2 and all(
         0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in name[:2]
     ):
@@ -694,8 +714,12 @@ def _public_source(src: dict, servers: dict) -> dict:
     if src.get("kind") == "awg_config":
         out["url_hint"] = "AmneziaWG .conf"
     elif src.get("kind") == "subscription":
+        raw_url = str(src.get("url") or "")
+        if raw_url.lower().startswith("file://"):
+            out["url_hint"] = "локальный файл: " + raw_url.rsplit("/", 1)[-1]
+            return out
         try:
-            parsed = urlparse(str(src.get("url") or ""))
+            parsed = urlparse(raw_url)
             out["url_hint"] = f"{parsed.scheme}://{parsed.netloc}/…"
         except ValueError:
             out["url_hint"] = "—"

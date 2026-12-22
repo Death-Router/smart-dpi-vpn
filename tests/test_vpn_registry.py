@@ -446,3 +446,43 @@ def test_deactivate_vpn_runs_restore_and_clears_active(tmp_path, monkeypatch):
     # sync по active-файлу не должен «воскрешать» активный сервер
     vr.sync_active_from_xray(now=NOW + 1)
     assert vr.payload(now=NOW + 1)["counts"]["active"] == 0
+
+
+def test_merge_subscription_uid_unique_and_hysteria2(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    assert vr.payload()["active"] == "vless:203.0.113.10:443"
+    sid = vr.add_subscription("https://geodema.example/sub.yaml", "Geodema Network")
+    entries = [
+        {"index": 0, "name": " 🇩🇪 ⚡ Германия", "supported": True, "protocol": "vless",
+         "uid": "aaaa111111", "server": "203.0.113.10", "port": 443,
+         "transport": "tcp", "security": "reality"},
+        {"index": 1, "name": "🇩🇪 ⚡ Германия WS", "supported": True, "protocol": "vless",
+         "uid": "bbbb222222", "server": "203.0.113.10", "port": 443,
+         "transport": "ws", "security": "tls"},
+        {"index": 2, "name": "🇦🇹 Hysteria 2 | Австрия", "supported": True,
+         "protocol": "hysteria2", "uid": "cccc333333", "server": "203.0.113.11",
+         "port": 8444, "transport": "quic", "security": "tls"},
+        {"index": 3, "name": "Hy2-RU", "supported": True, "protocol": "hysteria2",
+         "uid": "dddd444444", "server": "203.0.113.11", "port": 8444,
+         "transport": "quic", "security": "tls"},
+    ]
+    stats = vr.merge_subscription(sid, entries, now=NOW + 10)
+    assert stats["added"] == 4 and stats["seen"] == 4
+    data = vr.payload(now=NOW + 10)
+    fresh = [s for s in data["servers"] if sid in s["source_ids"]]
+    assert len(fresh) == 4 and len({s["id"] for s in fresh}) == 4
+    assert all("#" in s["id"] for s in fresh)
+    hy = [s for s in fresh if s["protocol"] == "hysteria2"]
+    assert len(hy) == 2 and len({s["id"] for s in hy}) == 2
+    # старый id без uid не изменился, активный сервер не потерян
+    assert data["active"] == "vless:203.0.113.10:443"
+    assert any(s["country_ru"] == "Германия" for s in fresh)  # пробел перед флагом не мешает
+
+
+def test_file_url_subscription_accepted(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    assert vr.detect_source("file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml") == "subscription"
+    sid = vr.add_subscription("file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml", "Geodema Network")
+    src = next(s for s in vr.payload()["sources"] if s["id"] == sid)
+    assert src["url_hint"].startswith("локальный файл:")

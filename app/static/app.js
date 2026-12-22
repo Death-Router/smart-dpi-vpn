@@ -4365,7 +4365,9 @@
         const meta = document.createElement("div");
         meta.className = "vpn-tile-meta";
         const bits = [
-          s.protocol === "awg" ? "AmneziaWG" : (s.transport ? (s.protocol + "/" + s.transport) : (s.protocol || "")),
+          s.protocol === "awg" ? "AmneziaWG"
+            : (s.protocol === "hysteria2" ? "Hysteria2/QUIC"
+              : (s.transport ? (s.protocol + "/" + s.transport) : (s.protocol || ""))),
           s.host + ":" + s.port,
         ];
         if (typeof s.speed === "number") bits.push(s.speed.toFixed(1) + " Мбит/с");

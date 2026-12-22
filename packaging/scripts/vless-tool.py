@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import base64
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -166,6 +167,8 @@ def _fetch_via_socks(url: str) -> bytes | None:
 
 def _read_text(source: str) -> str:
     """Прочитать локальный файл или скачать http(s) URL."""
+    if source.startswith("file://"):
+        source = urllib.request.url2pathname(urlparse(source).path)
     if not source.startswith(("http://", "https://")):
         try:
             text = open(source, encoding="utf-8").read().strip()
@@ -318,12 +321,163 @@ def _uri_list_entries(text: str) -> list[dict] | None:
     return entries
 
 
+def _clash_vless_outbound(proxy: dict) -> dict:
+    """Clash/Mihomo VLESS-прокси → sing-box vless outbound."""
+    host = str(proxy.get("server") or "").strip()
+    try:
+        port = int(proxy.get("port") or 443)
+    except (TypeError, ValueError) as exc:
+        raise ToolError(f"некорректный порт: {proxy.get('port')!r}") from exc
+    uuid = str(proxy.get("uuid") or "").strip()
+    if not uuid or not host:
+        raise ToolError("в Clash-прокси нет uuid или адреса сервера")
+    check_server(host, port)
+    outbound = {"type": "vless", "tag": "proxy", "server": host,
+                "server_port": port, "uuid": uuid}
+    flow = str(proxy.get("flow") or "").strip()
+    if flow:
+        outbound["flow"] = flow
+    if proxy.get("tls"):
+        sni = str(proxy.get("servername") or proxy.get("sni") or "").strip()
+        tls: dict = {"enabled": True, "server_name": sni or host}
+        fingerprint = str(proxy.get("client-fingerprint") or "").strip()
+        if fingerprint:
+            tls["utls"] = {"enabled": True, "fingerprint": fingerprint}
+        alpn = proxy.get("alpn")
+        if isinstance(alpn, str):
+            alpn = [alpn]
+        if alpn:
+            tls["alpn"] = [str(item) for item in alpn if str(item).strip()]
+        reality = proxy.get("reality-opts")
+        if isinstance(reality, dict) and reality:
+            public_key = str(reality.get("public-key") or reality.get("publicKey") or "")
+            if not public_key:
+                raise ToolError("REALITY-конфиг без public-key")
+            tls["reality"] = {
+                "enabled": True,
+                "public_key": public_key,
+                "short_id": str(reality.get("short-id") or reality.get("shortId") or ""),
+            }
+        if proxy.get("skip-cert-verify"):
+            tls["insecure"] = True
+        outbound["tls"] = tls
+    network = str(proxy.get("network") or "tcp").lower()
+    if network in ("tcp", "raw"):
+        pass
+    elif network == "ws":
+        ws = proxy.get("ws-opts") or {}
+        transport: dict = {"type": "ws", "path": str(ws.get("path") or "/")}
+        headers = ws.get("headers") or {}
+        if isinstance(headers, dict) and headers:
+            transport["headers"] = {str(key): str(value) for key, value in headers.items()}
+        outbound["transport"] = transport
+    elif network == "grpc":
+        grpc = proxy.get("grpc-opts") or {}
+        outbound["transport"] = {
+            "type": "grpc",
+            "service_name": str(grpc.get("grpc-service-name") or ""),
+        }
+    else:
+        raise UnsupportedTransport(f"транспорт {network} не поддерживается sing-box")
+    return outbound
+
+
+def _clash_hysteria2_outbound(proxy: dict) -> dict:
+    """Clash/Mihomo Hysteria2 → sing-box hysteria2 outbound (QUIC/UDP)."""
+    host = str(proxy.get("server") or "").strip()
+    try:
+        port = int(proxy.get("port") or 443)
+    except (TypeError, ValueError) as exc:
+        raise ToolError(f"некорректный порт: {proxy.get('port')!r}") from exc
+    password = str(proxy.get("password") or "")
+    if not password or not host:
+        raise ToolError("в Hysteria2-прокси нет password или адреса сервера")
+    check_server(host, port)
+    outbound: dict = {"type": "hysteria2", "tag": "proxy", "server": host,
+                      "server_port": port, "password": password}
+    tls: dict = {"enabled": True}
+    sni = str(proxy.get("sni") or proxy.get("servername") or "").strip()
+    if sni:
+        tls["server_name"] = sni
+    alpn = proxy.get("alpn")
+    if isinstance(alpn, str):
+        alpn = [alpn]
+    if alpn:
+        tls["alpn"] = [str(item) for item in alpn if str(item).strip()]
+    if proxy.get("skip-cert-verify"):
+        tls["insecure"] = True
+    # client-fingerprint (uTLS) к QUIC/Hysteria2 не применим
+    outbound["tls"] = tls
+    obfs = proxy.get("obfs")
+    if obfs:
+        outbound["obfs"] = {"type": str(obfs), "password": str(proxy.get("obfs-password") or "")}
+    return outbound
+
+
+def _clash_entries(text: str) -> list[dict] | None:
+    """Clash/Mihomo YAML (proxies:) → записи реестра (vless + hysteria2)."""
+    if not re.search(r"(?m)^proxies\s*:", text):
+        return None
+    try:
+        import yaml
+    except ImportError as exc:
+        raise ToolError("для Clash-подписки нужен PyYAML") from exc
+    try:
+        data = yaml.safe_load(text)
+    except Exception as exc:  # noqa: BLE001 - ошибку YAML показываем текстом
+        raise ToolError(f"Clash-YAML не разобрался: {exc}") from exc
+    proxies = data.get("proxies") if isinstance(data, dict) else None
+    if not isinstance(proxies, list):
+        return None
+    entries: list[dict] = []
+    for index, proxy in enumerate(proxies):
+        if not isinstance(proxy, dict):
+            continue
+        name = str(proxy.get("name") or f"proxy-{index}").strip()
+        kind = str(proxy.get("type") or "").lower()
+        try:
+            if kind == "vless":
+                outbound = _clash_vless_outbound(proxy)
+                transport = (outbound.get("transport") or {}).get("type") or "tcp"
+                tls = outbound.get("tls") or {}
+                security = "reality" if (tls.get("reality") or {}).get("enabled") else (
+                    "tls" if tls.get("enabled") else "none")
+            elif kind == "hysteria2":
+                outbound = _clash_hysteria2_outbound(proxy)
+                transport = "quic"
+                security = "tls"
+            else:
+                raise ToolError(f"тип {kind or '?'} не поддерживается")
+        except ToolError as exc:
+            entries.append({"index": index, "name": name, "supported": False,
+                            "error": str(exc)})
+            continue
+        entries.append({
+            "index": index,
+            "name": name,
+            "supported": True,
+            "protocol": outbound["type"],
+            "uid": hashlib.sha1(name.encode("utf-8")).hexdigest()[:10],
+            "server": outbound["server"],
+            "port": outbound["server_port"],
+            "transport": transport,
+            "security": security,
+            "outbound": outbound,
+        })
+    return entries
+
+
 def load_subscription(source: str) -> list[dict]:
-    """Подписка: JSON-массив Xray-конфигов или plain/base64 список vless://."""
+    """Подписка: Xray-JSON, plain/base64 список vless:// или Clash/Mihomo YAML."""
     text = _read_text(source)
     try:
         data = json.loads(text)
     except ValueError as exc:
+        clash = _clash_entries(text)
+        if clash is not None:
+            if not clash:
+                raise ToolError("подписка пуста или не список конфигов") from exc
+            return clash
         body = text
         if "://" not in body:
             try:
@@ -452,9 +606,9 @@ def load_outbound(source: str) -> dict:
 
 
 def build_config(outbound: dict) -> dict:
-    """sing-box конфиг: TUN + socks + vless-outbound."""
-    if outbound.get("type") != "vless":
-        raise ToolError("outbound должен быть type=vless")
+    """sing-box конфиг: TUN + socks + outbound (vless или hysteria2)."""
+    if outbound.get("type") not in ("vless", "hysteria2"):
+        raise ToolError("outbound должен быть type=vless или hysteria2")
     return {
         "log": {"level": "warn", "timestamp": True},
         "inbounds": [

@@ -72,7 +72,7 @@ SUB_SRC=""
 resolve_sub_source() {
     SUB_SRC="$ARG"
     case "$SUB_SRC" in
-        http://*|https://*) ;;
+        http://*|https://*|file://*) ;;
         *)
             # панель передаёт путь к файлу с URL подписки (чтобы не светить
             # токен в аргументах процесса)

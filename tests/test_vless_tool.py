@@ -529,3 +529,106 @@ def test_read_text_raises_when_direct_and_socks_fail(monkeypatch):
     monkeypatch.setattr(tool.subprocess, "run", fake_run)
     with pytest.raises(tool.ToolError, match="не удалось скачать подписку"):
         tool._read_text("https://furynet.example/api/sub/x")
+
+
+CLASH_YAML = """
+proxies:
+  - name: " 🇩🇪 ⚡ Германия"
+    type: vless
+    server: 203.0.113.10
+    port: 443
+    network: tcp
+    tls: true
+    servername: www.microsoft.com
+    uuid: 11111111-2222-3333-4444-555555555555
+    flow: xtls-rprx-vision
+    client-fingerprint: firefox
+    reality-opts:
+      public-key: Ab+Cd/Ef=gh
+      short-id: 12ab
+  - name: "🇩🇪 ⚡ Германия WS"
+    type: vless
+    server: 203.0.113.10
+    port: 443
+    network: ws
+    tls: true
+    servername: ws-de.example.com
+    uuid: 11111111-2222-3333-4444-555555555555
+    client-fingerprint: chrome
+    alpn: [http/1.1]
+    ws-opts:
+      path: /api/v3/realtime/subscribe
+      headers:
+        Host: ws-de.example.com
+  - name: "🇦🇹 Hysteria 2 | Австрия"
+    type: hysteria2
+    server: 203.0.113.11
+    port: 8444
+    udp: true
+    password: secret-password
+    sni: www.amd.com
+    skip-cert-verify: true
+    client-fingerprint: firefox
+    alpn: [h3]
+  - name: "Hy2-RU"
+    type: hysteria2
+    server: 203.0.113.11
+    port: 8444
+    password: secret-password-2
+    sni: eu64.example.com
+    alpn: [h3]
+  - name: "ss"
+    type: ss
+    server: 203.0.113.12
+    port: 8388
+    cipher: aes-128-gcm
+    password: x
+"""
+
+
+def test_load_clash_yaml_vless_and_hysteria2(tmp_path):
+    path = tmp_path / "clash.yaml"
+    path.write_text(CLASH_YAML, encoding="utf-8")
+    entries = tool.load_subscription(str(path))
+    assert len(entries) == 5
+    assert [e["supported"] for e in entries] == [True, True, True, True, False]
+    first = entries[0]
+    assert first["name"] == "🇩🇪 ⚡ Германия"  # пробел по краям убран
+    assert first["protocol"] == "vless" and first["transport"] == "tcp"
+    assert first["security"] == "reality"
+    out = first["outbound"]
+    assert out["type"] == "vless"
+    assert out["flow"] == "xtls-rprx-vision"
+    assert out["tls"]["reality"]["public_key"] == "Ab+Cd/Ef=gh"
+    assert out["tls"]["utls"]["fingerprint"] == "firefox"
+    ws = entries[1]["outbound"]
+    assert ws["transport"]["type"] == "ws"
+    assert ws["transport"]["path"] == "/api/v3/realtime/subscribe"
+    assert ws["transport"]["headers"] == {"Host": "ws-de.example.com"}
+    assert ws["tls"]["alpn"] == ["http/1.1"]
+    hy = entries[2]
+    assert hy["protocol"] == "hysteria2" and hy["transport"] == "quic" and hy["security"] == "tls"
+    hy_out = hy["outbound"]
+    assert hy_out["type"] == "hysteria2" and hy_out["server_port"] == 8444
+    assert hy_out["password"] == "secret-password"
+    assert hy_out["tls"]["server_name"] == "www.amd.com"
+    assert hy_out["tls"]["insecure"] is True
+    assert hy_out["tls"]["alpn"] == ["h3"]
+    assert "utls" not in hy_out["tls"]
+    # два разных Hysteria2 на одном host:port получают разные uid
+    assert entries[2]["server"] == entries[3]["server"] == "203.0.113.11"
+    assert entries[2]["port"] == entries[3]["port"] == 8444
+    assert entries[2]["uid"] != entries[3]["uid"]
+    assert len({e["uid"] for e in entries[:4]}) == 4
+    assert "не поддерживается" in entries[4]["error"]
+    # build_config принимает не только vless
+    cfg = tool.build_config(hy_out)
+    assert cfg["outbounds"] == [hy_out]
+    assert [i["type"] for i in cfg["inbounds"]] == ["tun", "socks"]
+
+
+def test_load_subscription_from_file_url(tmp_path):
+    path = tmp_path / "clash.yaml"
+    path.write_text(CLASH_YAML, encoding="utf-8")
+    entries = tool.load_subscription(path.as_uri())
+    assert len(entries) == 5 and entries[2]["protocol"] == "hysteria2"
