@@ -297,7 +297,10 @@ def test_compose_scripts_and_frontend_high_priority_guards():
     assert 'Assert-Name $WebUser "WEB_USER"' in build_ps1
     assert 'Assert-Name $SshUser "SSH_USER"' in build_ps1
 
-    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    app_js = "\n\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (ROOT / "app" / "static" / "js").glob("*.js")
+    )
     assert "clearAuthOverride()" in app_js
     assert 'log("Список " + savedName' in app_js
     assert 'log("Список " + listEditName' not in app_js

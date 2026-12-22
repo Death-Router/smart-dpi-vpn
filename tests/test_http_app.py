@@ -54,14 +54,14 @@ def test_static_assets_are_served(client):
     css = client.get("/static/style.css", headers=headers)
     assert css.status_code == 200
     assert "css" in css.headers["content-type"]
-    js = client.get("/static/app.js", headers=headers)
+    js = client.get("/static/js/core.js", headers=headers)
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
     icon = client.get("/static/favicon.svg", headers=headers)
     assert icon.status_code == 200
     assert "svg" in icon.headers["content-type"]
     # без авторизации статика тоже закрыта
-    assert client.get("/static/app.js").status_code == 401
+    assert client.get("/static/js/core.js").status_code == 401
 
 
 def test_security_headers_are_set_on_401(client):

@@ -8,21 +8,35 @@ from tree_sitter import Language, Parser
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "app" / "static"
 INDEX = STATIC / "index.html"
-APP_JS = STATIC / "app.js"
+JS_DIR = STATIC / "js"
+JS_FILES = (
+    "core.js", "config.js", "strategies.js", "presets.js", "lists.js",
+    "backups.js", "system.js", "vpn-core.js", "vpn-servers.js",
+    "vpn-settings.js", "vpn-targets.js", "upgrades.js", "wire.js",
+)
 STYLE_CSS = STATIC / "style.css"
 INNER_HTML_RE = re.compile(r"innerHTML\s*\+?=\s*([^;]+);")
 PARSER = Parser(Language(tree_sitter_javascript.language()))
 
 
+def js_text() -> str:
+    return "\n\n".join(
+        (JS_DIR / name).read_text(encoding="utf-8") for name in JS_FILES
+    )
+
+
 def test_static_files_are_separate():
-    assert APP_JS.is_file(), "JS должен лежать в отдельном файле"
+    assert JS_DIR.is_dir(), "JS-модули должны лежать в app/static/js"
+    for name in JS_FILES:
+        assert (JS_DIR / name).is_file(), name
     assert STYLE_CSS.is_file(), "CSS должен лежать в отдельном файле"
 
 
 def test_index_references_external_assets():
     html = INDEX.read_text(encoding="utf-8")
     assert '<link rel="stylesheet" href="/static/style.css?v={{APP_VERSION}}" />' in html
-    assert '<script src="/static/app.js?v={{APP_VERSION}}"></script>' in html
+    for name in JS_FILES:
+        assert f'<script src="/static/js/{name}?v={{{{APP_VERSION}}}}"></script>' in html
     assert "<style>" not in html
     # внутри <script> не должно быть тела (только src)
     for script in re.findall(r"<script[^>]*>(.*?)</script>", html, re.S):
@@ -34,14 +48,16 @@ def test_index_version_placeholder_is_replaced():
 
     html = main.index().body.decode("utf-8")
     assert "{{APP_VERSION}}" not in html
-    assert f"/static/app.js?v={main.app.version}" in html
+    assert f"/static/js/core.js?v={main.app.version}" in html
+    assert f"/static/js/wire.js?v={main.app.version}" in html
     assert f"/static/style.css?v={main.app.version}" in html
 
 
 def test_app_js_is_valid_javascript():
-    script = APP_JS.read_text(encoding="utf-8")
-    tree = PARSER.parse(script.encode("utf-8"))
-    assert not tree.root_node.has_error, "синтаксическая ошибка в app.js"
+    for name in JS_FILES:
+        script = (JS_DIR / name).read_text(encoding="utf-8")
+        tree = PARSER.parse(script.encode("utf-8"))
+        assert not tree.root_node.has_error, f"синтаксическая ошибка в js/{name}"
 
 
 def test_parser_detects_syntax_errors():
@@ -50,7 +66,7 @@ def test_parser_detects_syntax_errors():
 
 def test_innerhtml_is_only_assigned_constants():
     """innerHTML с данными пользователя — XSS. Разрешены только литералы без подстановок."""
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assignments = [value.strip() for value in INNER_HTML_RE.findall(script)]
     assert assignments
     for value in assignments:
@@ -62,17 +78,17 @@ def test_innerhtml_is_only_assigned_constants():
 )
 def test_update_flow_functions_exist(name):
     """Обновления всех компонентов — через единую модалку (upgrades)."""
-    assert re.search(rf"async function {name}\(", APP_JS.read_text(encoding="utf-8"))
+    assert re.search(rf"async function {name}\(", js_text())
 
 
 @pytest.mark.parametrize("fn", ["showToast", "confirmDialog", "promptDialog"])
 def test_dialog_helpers_exist(fn):
-    assert re.search(rf"function {fn}\(", APP_JS.read_text(encoding="utf-8"))
+    assert re.search(rf"function {fn}\(", js_text())
 
 
 def test_no_native_dialogs_in_frontend():
     """confirm/prompt/alert блокируют страницу и выпадают из дизайна."""
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     for name in ("confirm", "prompt", "alert"):
         assert not re.search(rf"(?<![A-Za-z0-9_]){name}\s*\(", script), name
 
@@ -91,7 +107,7 @@ def test_tabs_are_disambiguated():
 
 def test_password_change_ui_present():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert 'id="password-overlay"' in html
     assert 'id="btn-open-password"' in html
     assert 'minlength="5"' in html
@@ -102,7 +118,7 @@ def test_password_change_ui_present():
 
 def test_single_network_update_button_opens_modal():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert ">⟳ Обновление пресетов<" in html
     assert "Обновление пресетов из сети" not in html
     assert 'id="btn-net-update"' in html
@@ -121,7 +137,7 @@ def test_single_network_update_button_opens_modal():
 
 def test_network_modal_has_zip_github_and_log():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     for element in (
         'id="net-zip-import"',
         'id="net-zip-file"',
@@ -149,7 +165,7 @@ def test_network_modal_has_zip_github_and_log():
 
 def test_overwrite_hint_explains_import_mode():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert 'id="net-overwrite-hint"' in html
     assert "function updateNetOverwriteHint(" in script
     assert "внутри каждого набора" in script
@@ -158,7 +174,7 @@ def test_overwrite_hint_explains_import_mode():
 
 def test_preset_tabs_split_sets():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert 'id="preset-tabs"' in html
     assert "function renderPresetTabs(" in script
     assert "presetSetFilter" in script
@@ -171,7 +187,7 @@ def test_preset_tabs_split_sets():
 
 def test_overwrite_option_is_shared_for_zip_and_github():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert html.count('id="net-overwrite"') == 1
     position = html.index('id="net-overwrite"')
     assert position < html.index("Импорт из ZIP")
@@ -211,7 +227,7 @@ def test_favicon_exists_and_is_linked():
 
 def test_upgrade_finish_refreshes_versions():
     """После обновления компонентов версии в шапке обновляются без F5."""
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert "function refreshAfterUpgrade()" in script
     assert "upgradesFinishedSeen" in script
     assert "Promise.allSettled([loadVersion(), loadAwgVersions(), loadXrayVersions()])" in script
@@ -220,7 +236,7 @@ def test_upgrade_finish_refreshes_versions():
 
 def test_panel_reload_waits_for_new_panel():
     """Ждём сброса project_update новой панелью, а не перезагружаем старую."""
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     body = script.split("function waitPanelReload() {", 1)[1].split("\n  }\n", 1)[0]
     assert "/api/upgrades/status" in body
     assert "/api/health" not in body
@@ -230,7 +246,7 @@ def test_panel_reload_waits_for_new_panel():
 
 def test_manual_check_forces_refresh():
     """Кнопка «Проверить» обновляет данные, авто-открытие берёт кэш."""
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert "async function checkUpgrades(force = false)" in script
     assert '"?refresh=1"' in script
     assert 'addEventListener("click", () => checkUpgrades(true))' in script
@@ -238,7 +254,7 @@ def test_manual_check_forces_refresh():
 
 def test_confirm_dialog_hides_extra_button():
     """Пустая кнопка #dialog-extra не должна показываться в confirmDialog."""
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     css = STYLE_CSS.read_text(encoding="utf-8")
     html = INDEX.read_text(encoding="utf-8")
     assert 'id="dialog-extra"' in html
@@ -273,7 +289,7 @@ def test_menu_order_zapret2_second_and_vpn_settings_tab():
 
 
 def test_vpn_settings_js_wired_to_api():
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert re.search(r"async function loadVpnSettings\(", script)
     assert re.search(r"async function saveVpnSettings\(", script)
     assert 'api("/api/vpn/settings"' in script
@@ -284,7 +300,7 @@ def test_vpn_settings_js_wired_to_api():
 
 def test_upgrades_log_human_datetime_and_refresh_on_open():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert 'id="upgrades-check-hint"' in html
     assert "function formatUpgradeLogLine(" in script
     assert "function formatUpgradeLog(" in script
@@ -309,7 +325,7 @@ def test_upgrades_log_human_datetime_and_refresh_on_open():
 
 def test_vpn_targets_and_hopeless_tabs_use_core_lists():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     # Вкладка «ТСПУ» переименована в «VPN-цели»; старый детектор — отдельной секцией
     assert 'id="btn-sv-tspu">VPN-цели</button>' in html
     for element in (
@@ -333,7 +349,7 @@ def test_vpn_targets_and_hopeless_tabs_use_core_lists():
 
 
 def test_vpn_targets_clear_button_clears_both_auto_lists():
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     start = script.index("async function clearVpnTargets")
     block = script[start:start + 1400]
     assert 'list: "learned"' in block
@@ -344,7 +360,7 @@ def test_vpn_targets_clear_button_clears_both_auto_lists():
 
 def test_vpn_servers_registry_ui():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     for element in ('id="level-servers"', 'id="vpn-servers-list"', 'id="vpn-sources-list"',
                     'id="btn-vpn-add"', 'id="btn-vpn-servers-refresh"',
                     'id="btn-vpn-ping"', 'id="btn-vpn-speed"', 'id="btn-vpn-geo"',
@@ -365,7 +381,7 @@ def test_vpn_servers_registry_ui():
 
 def test_legacy_xray_ui_removed_and_shared_listeners_intact():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     # старой XRAY-панели больше нет
     for legacy in ('id="level-xray"', 'data-vpn-level="xray"', 'id="btn-xray-save"',
                    'id="xray-failover"', 'id="xray-servers"', 'id="xray-sub-url"'):
@@ -389,7 +405,7 @@ def test_restore_internet_button_and_script():
     from pathlib import Path as _P
     root = _P(__file__).resolve().parents[1]
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     main = "\n".join(
         p.read_text(encoding="utf-8") for p in (root / "app").rglob("*.py")
     )
@@ -412,7 +428,7 @@ def test_restore_internet_button_and_script():
 
 def test_premium_js_and_api_removed():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     for legacy in ("Amnezia Premium", "premium-key", "level-amnezia", "btn-premium-save",
                    "selectAmneziaView", "loadPremium(", "loadServers(", "data-amnezia-view",
                    "/api/premium/", "/api/servers"):
@@ -429,7 +445,7 @@ def test_premium_js_and_api_removed():
 
 def test_add_modal_contains_awg_option():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     # отдельной кнопки в шапке больше нет; AWG добавляется из модалки «Добавить»
     assert 'id="btn-vpn-add-awg"' not in html
     assert 'id="dialog-extra"' in html
@@ -442,7 +458,7 @@ def test_add_modal_contains_awg_option():
 
 def test_yaml_file_upload_from_add_dialog():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert 'accept=".conf,.txt,.yaml,.yml"' in html
     start = script.index("async function importVpnAwgFile")
     block = script[start:start + 5200]
@@ -460,7 +476,7 @@ def test_yaml_file_upload_from_add_dialog():
 
 def test_vpn_settings_expose_relay_tuning():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     for ident in ("set-relay-learn-n", "set-relay-hopeless-n", "set-relay-ok-n",
                   "set-relay-direct-retry-interval", "set-relay-connect-timeout",
                   "set-relay-first-byte-timeout", "set-relay-socks-timeout",
@@ -478,7 +494,7 @@ def test_vpn_settings_expose_relay_tuning():
 
 def test_vpn_settings_expose_ttl_l4_failover_and_advanced():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     ids = ["set-domain-ttl", "set-ip-ttl", "set-hopeless-ttl", "set-max-targets",
            "set-l4-enabled", "set-l4-cycle-sec", "set-l4-fail-n", "set-l4-bare-fail-n",
            "set-l4-ok-n", "set-l4-hopeless-n", "set-l4-probe-timeout",
@@ -500,7 +516,7 @@ def test_vpn_settings_expose_ttl_l4_failover_and_advanced():
 
 def test_vpn_settings_expose_geoip_controls():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     for ident in ("set-skip-countries", "set-geoip-update-days", "btn-geoip-refresh", "geoip-status"):
         assert f'id="{ident}"' in html, ident
         assert ident in script, ident
@@ -510,7 +526,7 @@ def test_vpn_settings_expose_geoip_controls():
 
 def test_upgrade_check_queues_and_retries_after_throttle():
     """После AWG-обновления окно не зависает на старом throttle-кэше."""
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     assert "upgradesQueuedCheck" in script and "upgradesRetryTimer" in script
     assert "function clearUpgradesRetry()" in script
     assert "function scheduleUpgradesRetry()" in script
@@ -523,7 +539,7 @@ def test_upgrade_check_queues_and_retries_after_throttle():
 
 
 def test_vpn_servers_and_sources_use_tiles():
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     css = STYLE_CSS.read_text(encoding="utf-8")
     assert '"vpn-tile state-"' in script
     assert "vpn-tile-country" in script and "vpn-tile-ping" in script
@@ -542,7 +558,7 @@ def test_vpn_servers_and_sources_use_tiles():
 
 def test_vpn_sources_separated_and_filter_servers():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     css = STYLE_CSS.read_text(encoding="utf-8")
     assert 'class="vpn-divider"' in html and ".vpn-divider" in css
     assert "const vpnHiddenSources = new Set();" in script
@@ -554,7 +570,7 @@ def test_vpn_sources_separated_and_filter_servers():
 
 def test_vpn_server_text_filter_in_divider():
     html = INDEX.read_text(encoding="utf-8")
-    script = APP_JS.read_text(encoding="utf-8")
+    script = js_text()
     css = STYLE_CSS.read_text(encoding="utf-8")
     assert 'id="vpn-server-search"' in html
     divider = html[html.index('class="vpn-divider"'):html.index('id="vpn-servers-list"')]

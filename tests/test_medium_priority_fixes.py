@@ -278,7 +278,10 @@ def test_csrf_body_limit_and_auth_rate_limit_and_active_preset_clear(
 
 
 def test_medium_frontend_script_and_ci_checks():
-    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    app_js = "\n\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (ROOT / "app" / "static" / "js").glob("*.js")
+    )
     # Обновление zapret2 переехало в общую модалку «Обновления компонентов»:
     # вместо старого waitForUpdate/resumeUpdateIfNeeded состояние
     # восстанавливается по /api/upgrades/status при загрузке страницы.

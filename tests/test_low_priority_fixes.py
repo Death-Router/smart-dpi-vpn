@@ -198,7 +198,10 @@ def test_docs_and_openapi_are_disabled():
 
 def test_frontend_low_priority_guards():
     root = Path(__file__).resolve().parents[1]
-    app_js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    app_js = "\n\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (root / "app" / "static" / "js").glob("*.js")
+    )
     assert "logsPending" in app_js
     assert "backup-section-title" in app_js
     assert "canChangePassword" in app_js
