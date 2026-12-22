@@ -13,7 +13,6 @@ from app.xray import (
     EXIT_GEO,
     HOST_LIST,
     HOST_URL,
-    OFF,
     SINGBOX,
     SWITCH,
     TOOL,
@@ -81,25 +80,6 @@ def write_state(tmp_path: Path, active: str = "sub/DE#1") -> None:
     (prem / "transport").write_text("vless\n", encoding="utf-8")
 
 
-def test_status_empty(tmp_path):
-    mgr = make_manager(tmp_path, FakeControl())
-    status = mgr.status()
-    assert status["configured"] is False
-    assert status["servers"] == []
-    assert status["transport"] == "awg"
-
-
-def test_status_reads_list_and_active(tmp_path):
-    write_state(tmp_path)
-    mgr = make_manager(tmp_path, FakeControl())
-    status = mgr.status()
-    assert status["configured"] is True
-    assert status["transport"] == "vless"
-    assert status["active_name"] == "DE#1"
-    assert len(status["servers"]) == 2
-    assert mgr.active() == "sub/DE#1"
-
-
 def test_servers_get_country_name_and_flag(tmp_path):
     write_state(tmp_path)
     path = tmp_path / "var/lib/amnezia/vless/subscription.json"
@@ -149,57 +129,6 @@ def test_active_name_none_for_premium(tmp_path):
     assert mgr.active_name() is None
 
 
-@pytest.mark.parametrize(
-    "url",
-    ["", "ftp://x", "file:///etc/passwd", "https://", "not-a-url"],
-)
-def test_save_subscription_rejects_bad_url(tmp_path, url):
-    control = FakeControl()
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(XrayError):
-        mgr.save_subscription(url)
-    assert control.calls == []
-
-
-def test_save_subscription_runs_tool_and_cleans_temp(tmp_path):
-    control = FakeControl(result=(0, "подписка: серверов 2, поддерживаемых 1\n", ""))
-    mgr = make_manager(tmp_path, control)
-    status = mgr.save_subscription("https://example.com/list.json")
-    assert status["configured"] is False  # файлы пишет host-инструмент, не мок
-    tool, args = control.calls[0]
-    assert tool == "python3"
-    assert args[0] == TOOL
-    assert args[1] == "sub"
-    assert args[2].endswith("xray-sub.url.tmp")  # URL передан файлом, не argv
-    assert HOST_LIST in args and HOST_URL in args
-    assert not mgr.tmp_url.exists(), "временный файл с URL должен удаляться"
-
-
-def test_save_subscription_surfaces_tool_error(tmp_path):
-    control = FakeControl(result=(2, "", "не удалось скачать подписку\n"))
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(XrayError, match="не удалось скачать"):
-        mgr.save_subscription("https://example.com/list.json")
-
-
-def test_refresh_requires_saved_url(tmp_path):
-    control = FakeControl()
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(XrayError, match="URL"):
-        mgr.refresh()
-    assert control.calls == []
-
-
-def test_refresh_uses_saved_url_file(tmp_path):
-    write_state(tmp_path)
-    control = FakeControl(result=(0, "ok\n", ""))
-    mgr = make_manager(tmp_path, control)
-    mgr.refresh()
-    tool, args = control.calls[0]
-    assert tool == "python3"
-    assert HOST_URL in args
-
-
 def test_switch_validates_index(tmp_path):
     write_state(tmp_path)
     control = FakeControl()
@@ -217,26 +146,6 @@ def test_switch_runs_script_with_saved_url(tmp_path):
     result = mgr.switch(0)
     assert result["ok"] is True
     assert control.calls == [("bash", [SWITCH, "sub", HOST_URL, "--index", "0"])]
-
-
-def test_import_link_validates_and_runs(tmp_path):
-    control = FakeControl()
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(XrayError):
-        mgr.import_link("https://example.com")
-    assert control.calls == []
-    mgr.import_link("vless://uuid@1.2.3.4:443?security=tls")
-    assert control.calls == [
-        ("bash", [SWITCH, "link", "vless://uuid@1.2.3.4:443?security=tls"])
-    ]
-
-
-def test_off_runs_script(tmp_path):
-    control = FakeControl(result=(1, "", "ошибка amneziawg\n"))
-    mgr = make_manager(tmp_path, control)
-    with pytest.raises(XrayError, match="amneziawg"):
-        mgr.off()
-    assert control.calls == [("bash", [OFF])]
 
 
 def test_detect_countries_requires_subscription(tmp_path):
@@ -312,17 +221,6 @@ def test_refresh_pings_error_from_host(tmp_path):
     mgr = make_manager(tmp_path, control)
     with pytest.raises(XrayError, match="не читается"):
         mgr.refresh_pings()
-
-
-def test_status_includes_pings(tmp_path):
-    write_state(tmp_path)
-    payload = {"at": 1700000000, "results": {"0": {"ok": True, "ms": 7}}}
-    control = FakeControl(result=(0, json.dumps(payload), ""))
-    mgr = make_manager(tmp_path, control)
-    mgr.refresh_pings()
-    status = mgr.status()
-    assert status["pings_at"] == 1700000000
-    assert status["pings"]["0"]["ms"] == 7
 
 
 def test_indicator_uses_cached_probe(tmp_path):
@@ -656,16 +554,14 @@ def test_link_tile_appears_in_servers(tmp_path):
     assert links[0]["supported"] is True
 
 
-def test_link_active_name_and_status(tmp_path):
+def test_link_active_name_and_servers(tmp_path):
     write_state(tmp_path, active="link")
     write_link_state(tmp_path)
     mgr = make_manager(tmp_path, FakeControl())
     assert mgr.active_name() == "Мой сервер"
-    status = mgr.status()
-    assert status["active_name"] == "Мой сервер"
     assert any(
         item.get("link") and item["name"] == "Мой сервер"
-        for item in status["servers"]
+        for item in mgr.servers()
     )
 
 
@@ -737,5 +633,4 @@ def test_xray_tunables_from_settings_file(tmp_path):
     assert mgr._tune("min_speed_mbps", 1.5) == 7.5
     assert mgr._tune("speed_ttl", 86400) == 1800
     assert mgr._tune("xray_ping_timeout", 2.0) == 4.0
-    assert mgr.status()["min_speed_mbit"] == 7.5
     assert mgr.health()["after"] == 4 and mgr.health()["interval"] == 90.0

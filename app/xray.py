@@ -232,15 +232,6 @@ class XrayManager:
     def configured(self) -> bool:
         return self.list_path.is_file() and self.url_path.is_file()
 
-    def _unit_state(self) -> str:
-        try:
-            proc = self.control.run_host(
-                "systemctl", ["is-active", "vless-client"], timeout=10
-            )
-        except Exception:  # noqa: BLE001 - mock/без nsenter
-            return "unknown"
-        return (proc.stdout or "").strip() or "unknown"
-
     def probe(self, force: bool = False) -> dict:
         now = time.monotonic()
         with self._lock:
@@ -263,36 +254,6 @@ class XrayManager:
             self._probe_cache = result
             self._probe_at = time.monotonic()
         return result
-
-    def status(self, probe: bool = False) -> dict:
-        transport = self.transport()
-        unit = self._unit_state() if transport == "vless" or probe else "unknown"
-        self._kick_pings()
-        pings = self.pings()
-        speeds = self.speeds()
-        servers = []
-        for server in self.servers():
-            item = dict(server)
-            speed = self._fresh_speed(item.get("name"), speeds)
-            item["speed_mbit"] = speed
-            servers.append(item)
-        payload = {
-            "configured": self.configured(),
-            "transport": transport,
-            "unit": unit,
-            "active": self.active(),
-            "active_name": self.active_name(),
-            "servers": servers,
-            "pings": pings["results"],
-            "pings_at": pings["at"],
-            "speeds": speeds,
-            "min_speed_mbit": self._tune("min_speed_mbps", MIN_SPEED_MBPS),
-            "probe": None,
-            "health": self.health(),
-        }
-        if probe or (transport == "vless" and self.active_name()):
-            payload["probe"] = self.probe(force=probe)
-        return payload
 
     def cached_probe(self) -> dict | None:
         """Последний известный результат проверки трафика (без новых запросов)."""
@@ -644,53 +605,6 @@ class XrayManager:
         last = out.splitlines()[-1] if out else "готово"
         return {"ok": True, "active": self.active(), "message": last}
 
-    def _refresh_list(self, source: str) -> None:
-        """Скачать подписку и сохранить список серверов + URL (600)."""
-        self.state.mkdir(parents=True, exist_ok=True)
-        try:
-            proc = self.control.run_host(
-                "python3",
-                [
-                    TOOL, "sub", source,
-                    "--save-list", HOST_LIST,
-                    "--save-url", HOST_URL,
-                ],
-                timeout=120,
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise XrayError(f"не удалось прочитать подписку: {exc}") from exc
-        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-        if proc.returncode != 0:
-            detail = out.splitlines()[-1] if out else ""
-            raise XrayError(detail or "подписка не прочитана")
-
-    def save_subscription(self, url: str) -> dict:
-        raw = (url or "").strip()
-        if not raw:
-            raise XrayError("URL подписки не задан")
-        if len(raw) > _MAX_URL:
-            raise XrayError("URL подписки слишком длинный")
-        if not _SUB_RE.match(raw):
-            raise XrayError("ожидается http(s):// ссылка на подписку")
-        self.tmp_url.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(self.tmp_url, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(raw + "\n")
-            os.chmod(self.tmp_url, 0o600)
-            self._refresh_list(HOST_TMP_URL)
-        finally:
-            try:
-                self.tmp_url.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return self.status()
-
-    def refresh(self) -> dict:
-        if not self.url_path.is_file():
-            raise XrayError("URL подписки не сохранён")
-        self._refresh_list(HOST_URL)
-        return self.status()
-
     def switch(self, index: int) -> dict:
         if not isinstance(index, int) or index < -1 or index > _MAX_INDEX:
             raise XrayError("некорректный номер сервера")
@@ -714,28 +628,6 @@ class XrayManager:
     def pings(self) -> dict:
         with self._lock:
             return {"at": self._pings_at, "results": dict(self._pings)}
-
-    def _kick_pings(self) -> None:
-        """Разовый фоновый пинг, если кэш устарел (не блокирует API)."""
-        if not self.list_path.is_file():
-            return
-        with self._ping_lock:
-            if self._ping_running:
-                return
-            if self._pings_at and time.time() - self._pings_at < self._tune("xray_ping_interval", PING_INTERVAL):
-                return
-            self._ping_running = True
-
-        def run() -> None:
-            try:
-                self.refresh_pings()
-            except Exception:  # noqa: BLE001
-                pass
-            finally:
-                with self._ping_lock:
-                    self._ping_running = False
-
-        threading.Thread(target=run, name="xray-ping-now", daemon=True).start()
 
     def refresh_pings(self) -> dict:
         """TCP-пинг серверов подписки силами хоста (сеть роутера)."""
@@ -789,15 +681,6 @@ class XrayManager:
 
     def stop_background_refresh(self) -> None:
         self._bg_stop.set()
-
-    def import_link(self, link: str) -> dict:
-        raw = (link or "").strip()
-        if not raw.startswith("vless://") or len(raw) > 8192:
-            raise XrayError("ожидается ссылка вида vless://uuid@host:port?...")
-        return self._run([SWITCH, "link", raw], timeout=300)
-
-    def off(self) -> dict:
-        return self._run([OFF], timeout=180)
 
     def detect_countries(self) -> dict:
         """Определить страны выхода переключением по всем серверам (вручную)."""

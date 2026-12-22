@@ -15,3 +15,5 @@ packaging/servers/disabled/
 
 # Выгрузки Amnezia
 *.backup
+
+.coverage

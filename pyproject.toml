@@ -16,3 +16,11 @@ addopts = "-p no:cacheprovider"
 filterwarnings = [
     "ignore:Using `httpx` with `starlette.testclient`",
 ]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/__init__.py"]
+
+[tool.coverage.report]
+fail_under = 70
+skip_covered = true

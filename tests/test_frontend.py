@@ -30,6 +30,35 @@ def test_static_files_are_separate():
     for name in JS_FILES:
         assert (JS_DIR / name).is_file(), name
     assert STYLE_CSS.is_file(), "CSS должен лежать в отдельном файле"
+    assert {p.name for p in JS_DIR.glob("*.js")} == set(JS_FILES)
+
+
+def test_js_modules_do_not_redeclare_top_level_names():
+    """Classic-скрипты делят глобальный lexical scope — повторный top-level let/const/function
+    дал бы SyntaxError в браузере."""
+    seen: dict[str, str] = {}
+    duplicates: list[str] = []
+    for filename in JS_FILES:
+        src = (JS_DIR / filename).read_bytes()
+        root = PARSER.parse(src).root_node
+        for node in root.named_children:
+            names: list[str] = []
+            if node.type == "function_declaration":
+                name = node.child_by_field_name("name")
+                if name is not None:
+                    names.append(src[name.start_byte:name.end_byte].decode())
+            elif node.type in ("lexical_declaration", "variable_declaration"):
+                for child in node.named_children:
+                    if child.type != "variable_declarator":
+                        continue
+                    name = child.child_by_field_name("name")
+                    if name is not None and name.type == "identifier":
+                        names.append(src[name.start_byte:name.end_byte].decode())
+            for name in names:
+                if name in seen and seen[name] != filename:
+                    duplicates.append(f"{name} ({seen[name]} и {filename})")
+                seen[name] = filename
+    assert duplicates == [], duplicates
 
 
 def test_index_references_external_assets():

@@ -24,8 +24,7 @@ jobs:
         run: ruff check app tests
 
       - name: Tests
-        run: pytest -q
+        run: pytest -q --cov=app --cov-report=term-missing
 
       - name: Preset converter regression tests
         run: bash scripts/test-preset-converter.sh
-
