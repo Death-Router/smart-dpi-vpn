@@ -22,7 +22,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
+from app import vpn_lists as vpn_lists_store  # noqa: F401 - контекст для app.routers
 from app import vpn_registry as vpn_registry_store
+from app import vpn_settings as vpn_settings_store  # noqa: F401 - контекст для app.routers
 from app.auth import (
     AuthConfigError,
     is_authorized,
