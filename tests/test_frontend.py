@@ -539,6 +539,8 @@ def test_vpn_server_text_filter_in_divider():
     assert 'id="vpn-server-search"' in html
     divider = html[html.index('class="vpn-divider"'):html.index('id="vpn-servers-list"')]
     assert "vpn-server-search" in divider
+    # поле слева, подпись «Серверы» после него
+    assert divider.index("vpn-server-search") < divider.index("<span>Серверы</span>")
     assert "function vpnServerSearchText(" in script
     start = script.index("function vpnServerSearchText(")
     block = script[start:start + 1200]
@@ -546,5 +548,9 @@ def test_vpn_server_text_filter_in_divider():
     for literal in ('"Подписка', '"Пинг', '" мс"'):
         assert literal not in block, literal
     assert "tokens.every((token) => hay.includes(token))" in script
-    assert 'vpnServerSearch = $("vpn-server-search").value' in script
+    assert "vpnServerSearch = input.value" in script
+    assert 'const input = $("vpn-server-search");' in script
     assert '.vpn-divider input' in css
+    assert "flex: 0 0 190px" in css
+    assert ".vpn-divider input.filtering" in css
+    assert 'classList.toggle("filtering"' in script

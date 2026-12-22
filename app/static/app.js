@@ -5188,7 +5188,9 @@
   $("btn-geoip-refresh")?.addEventListener("click", refreshGeoip);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
   $("vpn-server-search")?.addEventListener("input", () => {
-    vpnServerSearch = $("vpn-server-search").value;
+    const input = $("vpn-server-search");
+    vpnServerSearch = input.value;
+    input.classList.toggle("filtering", Boolean(vpnServerSearch.trim()));
     if (vpnRegistryData) renderVpnRegistry(vpnRegistryData);
   });
   $("btn-vpn-add").addEventListener("click", addVpnSource);
