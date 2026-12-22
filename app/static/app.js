@@ -4188,6 +4188,7 @@
   // --- VPN-серверы: единый реестр (подписки + ручные ссылки) ---------------
   let vpnRegistryData = null;
   const vpnHiddenSources = new Set();
+  let vpnServerSearch = "";
 
   function vpnRegistrySourceBadge(kind) {
     if (kind === "subscription") return "подписка";
@@ -4217,6 +4218,20 @@
   function vpnServerSource(srcIds, sources) {
     const src = (sources || []).find((x) => (srcIds || []).includes(x.id));
     return vpnSourceCaption(src);
+  }
+
+  function vpnServerSearchText(s, sources) {
+    // Только значения плитки: без постоянных подписей «Подписка», «Пинг» и т.п.
+    const stateText = s.state === "active" ? "активен"
+      : (s.state === "missing" ? "нет в подписке" : "резерв");
+    return [
+      s.name, s.country_ru, s.country, s.country_code, s.flag,
+      vpnServerSource(s.source_ids, sources),
+      s.host, s.port, s.protocol, s.transport, s.security,
+      typeof s.ping === "number" ? s.ping : (s.ping_at ? "нет ответа" : ""),
+      typeof s.speed === "number" ? s.speed.toFixed(1) : "",
+      stateText,
+    ].filter((x) => x !== undefined && x !== null && x !== "").join(" ").toLowerCase();
   }
 
   function renderVpnRegistry(data) {
@@ -4310,17 +4325,22 @@
     if (box) {
       box.replaceChildren();
       const allServers = data.servers || [];
+      const query = vpnServerSearch.trim().toLowerCase();
+      const tokens = query ? query.split(/\s+/) : [];
       const list = allServers.filter((s) => {
         const ids = s.source_ids || [];
-        if (!ids.length) return true;
-        return ids.some((id) => !vpnHiddenSources.has(id));
+        if (ids.length && !ids.some((id) => !vpnHiddenSources.has(id))) return false;
+        if (!tokens.length) return true;
+        const hay = vpnServerSearchText(s, data.sources);
+        return tokens.every((token) => hay.includes(token));
       });
       if ($("vpn-servers-count") && list.length !== allServers.length) {
         $("vpn-servers-count").textContent += " · показано " + list.length;
       }
       if (!list.length) {
         box.append(emptyNote(allServers.length
-          ? "все серверы скрыты фильтрами подписок — включите флажок у подписки"
+          ? (query ? "ничего не найдено по фильтру «" + vpnServerSearch.trim() + "» — измените запрос"
+            : "все серверы скрыты фильтрами подписок — включите флажок у подписки")
           : "серверов нет — добавьте подписку или ручную ссылку"));
       }
       for (const s of list) {
@@ -5167,6 +5187,10 @@
   $("btn-vpn-settings-save").addEventListener("click", saveVpnSettings);
   $("btn-geoip-refresh")?.addEventListener("click", refreshGeoip);
   $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
+  $("vpn-server-search")?.addEventListener("input", () => {
+    vpnServerSearch = $("vpn-server-search").value;
+    if (vpnRegistryData) renderVpnRegistry(vpnRegistryData);
+  });
   $("btn-vpn-add").addEventListener("click", addVpnSource);
   $("vpn-awg-file").addEventListener("change", importVpnAwgFile);
   $("btn-vpn-ping").addEventListener("click", pingVpnServers);

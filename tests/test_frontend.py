@@ -530,3 +530,21 @@ def test_vpn_sources_separated_and_filter_servers():
     assert "filterBox.checked = !vpnHiddenSources.has(src.id)" in script
     assert "все серверы скрыты фильтрами подписок" in script
     assert "renderVpnRegistry(vpnRegistryData);" in script
+
+
+def test_vpn_server_text_filter_in_divider():
+    html = INDEX.read_text(encoding="utf-8")
+    script = APP_JS.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    assert 'id="vpn-server-search"' in html
+    divider = html[html.index('class="vpn-divider"'):html.index('id="vpn-servers-list"')]
+    assert "vpn-server-search" in divider
+    assert "function vpnServerSearchText(" in script
+    start = script.index("function vpnServerSearchText(")
+    block = script[start:start + 1200]
+    # постоянные подписи плитки в поиск не входят
+    for literal in ('"Подписка', '"Пинг', '" мс"'):
+        assert literal not in block, literal
+    assert "tokens.every((token) => hay.includes(token))" in script
+    assert 'vpnServerSearch = $("vpn-server-search").value' in script
+    assert '.vpn-divider input' in css
