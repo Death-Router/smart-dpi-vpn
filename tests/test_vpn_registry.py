@@ -405,3 +405,44 @@ def test_registry_reads_tunables_from_settings(tmp_path, monkeypatch):
     sid2 = vr.add_subscription("https://new.example/sub")
     src = next(x for x in vr.payload()["sources"] if x["id"] == sid2)
     assert src["auto_refresh_hours"] == 6
+
+
+def test_public_server_country_ru_and_flag_from_code_and_name(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    servers = {s["id"]: s for s in vr.payload(now=NOW)["servers"]}
+    de = servers["vless:203.0.113.10:443"]
+    assert de["country_ru"] == "Германия"
+    assert de["flag"] == "🇩🇪"
+    # сервер без country_code, но с флагом в имени (подписка FuryNet)
+    sid = next(s["id"] for s in vr.payload()["sources"] if s["kind"] == "subscription")
+    vr.merge_subscription(sid, [{
+        "index": 9, "name": "🇦🇹 Австрия · FuryNet", "supported": True,
+        "server": "178.208.70.83", "port": 2096, "transport": "tcp",
+        "security": "reality",
+    }], now=NOW + 10)
+    servers = {s["id"]: s for s in vr.payload(now=NOW + 10)["servers"]}
+    at = servers["vless:178.208.70.83:2096"]
+    assert at["country_ru"] == "Австрия" and at["flag"] == "🇦🇹"
+
+
+def test_deactivate_vpn_runs_restore_and_clears_active(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    assert vr.payload()["counts"]["active"] == 1
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        return completed(stdout="Штатный интернет восстановлен\n")
+
+    res = vr.deactivate_vpn(run_host)
+    assert res["ok"] is True
+    assert calls == [("bash", ["/usr/local/sbin/vpn-restore-internet.sh"])]
+    data = vr.payload()
+    assert data["counts"]["active"] == 0 and data["active"] is None
+    vdir = tmp_path / "var/lib/amnezia/vless"
+    assert (vdir / "active").read_text(encoding="utf-8").strip() == "off"
+    # sync по active-файлу не должен «воскрешать» активный сервер
+    vr.sync_active_from_xray(now=NOW + 1)
+    assert vr.payload(now=NOW + 1)["counts"]["active"] == 0

@@ -4204,6 +4204,20 @@
     return Math.round(sec / 86400) + " дн назад";
   }
 
+  function vpnSourceCaption(src) {
+    if (!src) return "—";
+    if (src.kind === "subscription") {
+      const m = String(src.url_hint || "").match(/^https?:\/\/([^/]+)/);
+      if (m) return m[1];
+    }
+    return src.label || src.url_hint || src.id || "—";
+  }
+
+  function vpnServerSource(srcIds, sources) {
+    const src = (sources || []).find((x) => (srcIds || []).includes(x.id));
+    return vpnSourceCaption(src);
+  }
+
   function renderVpnRegistry(data) {
     vpnRegistryData = data;
     const counts = data.counts || {};
@@ -4227,40 +4241,52 @@
         sources.append(emptyNote("источников нет — добавьте подписку или ссылку"));
       }
       for (const src of list) {
-        const row = document.createElement("div");
-        row.className = "split-item vpn-source-row";
+        const tile = document.createElement("div");
+        tile.className = "vpn-source-tile kind-" + (src.kind || "other");
+        const head = document.createElement("div");
+        head.className = "vpn-source-head";
         const badge = document.createElement("span");
         badge.className = "badge " + (src.kind === "subscription" ? "active" : "inactive");
         badge.textContent = vpnRegistrySourceBadge(src.kind);
         const name = document.createElement("span");
-        name.className = "svc-name";
-        name.textContent = src.label || src.url_hint || src.id;
-        const meta = document.createElement("span");
-        meta.className = "vpn-ttl";
+        name.className = "svc-name vpn-source-name";
+        name.textContent = vpnSourceCaption(src);
+        head.append(badge, name);
+        const meta = document.createElement("div");
+        meta.className = "vpn-source-meta";
         const bits = [
           src.url_hint || "",
           "серверов: " + (src.server_count || 0),
           "обновлён: " + fmtAgo(src.last_refresh),
         ];
-        if (src.last_error) bits.push("ошибка: " + src.last_error);
         meta.textContent = bits.filter(Boolean).join(" · ");
         meta.title = meta.textContent;
-        row.append(badge, name, meta);
+        tile.append(head, meta);
+        if (src.last_error) {
+          const err = document.createElement("div");
+          err.className = "vpn-source-error";
+          err.textContent = "ошибка: " + src.last_error;
+          err.title = src.last_error;
+          tile.append(err);
+        }
+        const acts = document.createElement("div");
+        acts.className = "vpn-tile-actions";
         if (src.kind === "subscription") {
           const refresh = document.createElement("button");
           refresh.className = "btn small";
           refresh.textContent = "⟳ Обновить";
           refresh.title = "обновить подписку (старые пропавшие серверы сохранятся 14 дней)";
           refresh.addEventListener("click", () => refreshVpnSource(src.id));
-          row.append(refresh);
+          acts.append(refresh);
         }
         const del = document.createElement("button");
         del.className = "btn small stop";
         del.textContent = "Удалить";
         del.title = "удалить источник";
         del.addEventListener("click", () => removeVpnSource(src.id, src));
-        row.append(del);
-        sources.append(row);
+        acts.append(del);
+        tile.append(acts);
+        sources.append(tile);
       }
     }
     const box = $("vpn-servers-list");
@@ -4271,52 +4297,82 @@
         box.append(emptyNote("серверов нет — добавьте подписку или ручную ссылку"));
       }
       for (const s of list) {
-        const row = document.createElement("div");
-        row.className = "split-item vpn-server-row" + (s.state === "active" ? " active" : "");
-        const badge = document.createElement("span");
-        badge.className = "badge " + (s.state === "active" ? "active"
-          : (s.state === "missing" ? "failed" : "inactive"));
-        badge.textContent = s.state === "active" ? "активен"
-          : (s.state === "missing" ? "нет в подписке" : "резерв");
+        const state = s.state || "reserve";
+        const tile = document.createElement("div");
+        tile.className = "vpn-tile state-" + state + (s.favorite ? " fav" : "");
+        tile.title = (s.name || "") + " — " + (s.host || "") + ":" + (s.port || "");
+
+        const head = document.createElement("div");
+        head.className = "vpn-tile-head";
+        const country = document.createElement("span");
+        country.className = "vpn-tile-country";
+        const geo = s.country_ru || s.country || "";
+        country.textContent = ((s.flag ? s.flag + " " : "") + (geo || "страна не определена")).trim();
         const star = document.createElement("button");
         star.className = "star-btn" + (s.favorite ? " on" : "");
         star.textContent = s.favorite ? "★" : "☆";
-        star.title = s.favorite ? "снять из избранного" : "в избранное (не удалять при пропаже)";
+        star.title = s.favorite ? "снять из избранного" : "добавить в избранное (не удалять при пропаже)";
         star.addEventListener("click", () => vpnServerAction(s.id, "favorite", !s.favorite));
-        const name = document.createElement("b");
-        name.className = "svc-name";
+        head.append(country, star);
+
+        const name = document.createElement("div");
+        name.className = "vpn-tile-name";
         name.textContent = s.name || s.id;
-        const meta = document.createElement("span");
-        meta.className = "vpn-ttl";
+        const sub = document.createElement("div");
+        sub.className = "vpn-tile-sub";
+        sub.textContent = "Подписка: " + vpnServerSource(s.source_ids, data.sources);
+
+        const stats = document.createElement("div");
+        stats.className = "vpn-tile-stats";
+        const ping = document.createElement("span");
+        ping.className = "vpn-tile-ping";
+        ping.textContent = "Пинг: " + (typeof s.ping === "number" ? s.ping + " мс"
+          : (s.ping === null && s.ping_at ? "нет ответа" : "—"));
+        if (typeof s.ping === "number") ping.classList.add(s.ping <= 120 ? "ok" : "warn");
+        const badge = document.createElement("span");
+        badge.className = "vpn-tile-state state-" + state;
+        badge.textContent = state === "active" ? "активен"
+          : (state === "missing" ? "нет в подписке" : "резерв");
+        stats.append(ping, badge);
+
+        const meta = document.createElement("div");
+        meta.className = "vpn-tile-meta";
         const bits = [
-          s.host + ":" + s.port,
           s.protocol === "awg" ? "AmneziaWG" : (s.transport ? (s.protocol + "/" + s.transport) : (s.protocol || "")),
-          s.country || "",
+          s.host + ":" + s.port,
         ];
-        if (typeof s.ping === "number") bits.push("пинг " + s.ping + " мс");
-        else if (s.ping === null && s.ping_at) bits.push("пинг нет");
         if (typeof s.speed === "number") bits.push(s.speed.toFixed(1) + " Мбит/с");
-        if (s.state === "missing" && s.missing_expires) {
+        if (state === "missing" && s.missing_expires) {
           const days = Math.max(0, Math.ceil((s.missing_expires - Date.now() / 1000) / 86400));
           bits.push("удалится через ~" + days + " дн.");
         }
         meta.textContent = bits.filter(Boolean).join(" · ");
-        row.append(star, badge, name, meta);
-        if (s.state === "reserve") {
+
+        const acts = document.createElement("div");
+        acts.className = "vpn-tile-actions";
+        if (state === "active") {
+          const off = document.createElement("button");
+          off.className = "btn small stop";
+          off.textContent = "Отключить";
+          off.title = "выключить VPN-туннель и вернуть штатный интернет";
+          off.addEventListener("click", () => vpnServerAction(s.id, "deactivate"));
+          acts.append(off);
+        } else if (state === "reserve") {
           const go = document.createElement("button");
           go.className = "btn small apply";
           go.textContent = "Подключить";
           go.addEventListener("click", () => vpnServerAction(s.id, "activate"));
-          row.append(go);
+          acts.append(go);
         }
-        if (s.state !== "active") {
+        if (state !== "active") {
           const del = document.createElement("button");
           del.className = "btn small";
           del.textContent = "Удалить";
           del.addEventListener("click", () => vpnServerAction(s.id, "delete"));
-          row.append(del);
+          acts.append(del);
         }
-        box.append(row);
+        tile.append(head, name, sub, stats, meta, acts);
+        box.append(tile);
       }
     }
   }
@@ -4523,6 +4579,13 @@
       if (!ok) return;
       showToast("Переключаю туннель…", "ok");
     }
+    if (action === "deactivate") {
+      const ok = await confirmDialog("Отключить VPN-туннель «" + (srv ? (srv.name || srv.id) : id) + "»?\n\nVPN-туннель, relay и VPN-ядро будут остановлены, перехват и удержание сняты — интернет пойдёт напрямую. Настройки, списки и серверы сохранятся.", {
+        title: "Отключение VPN",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     try {
       const payload = { id, action };
       if (action === "favorite") payload.favorite = Boolean(favorite);
@@ -4535,6 +4598,10 @@
       if (action === "activate") {
         showToast("Туннель переключён", "ok");
         loadSplit();
+      } else if (action === "deactivate") {
+        showToast("VPN-туннель отключён — штатный интернет", "ok");
+        loadSplit();
+        loadVpnLists();
       } else if (action === "favorite") {
         showToast(favorite ? "Добавлен в избранное" : "Убран из избранного", "ok");
       } else {

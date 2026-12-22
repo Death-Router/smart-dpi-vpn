@@ -23,6 +23,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+from app.countries import flag, ru_name
+
 MISSING_RETENTION_DAYS = 14
 _LOCK = threading.Lock()
 _AUTO_STOP: threading.Event | None = None
@@ -590,6 +592,31 @@ def activate_server(sid_server: str, run_host, already_locked: bool = False) -> 
     return result
 
 
+def deactivate_vpn(run_host) -> dict:
+    """Выключить VPN-туннель и вернуть штатный интернет; active снять.
+
+    Использует штатный vpn-restore-internet.sh (стоп vpn-core/relay/туннеля,
+    снятие перехвата и hold, очистка table 100), затем переводит active →
+    reserve в реестре и помечает vless/active как «off» — иначе
+    sync_active_from_xray() по старому active-файлу снова сделал бы сервер
+    активным."""
+    proc = run_host("bash", ["/usr/local/sbin/vpn-restore-internet.sh"], timeout=90)
+    if proc.returncode != 0:
+        detail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+        raise RuntimeError(detail[-1] if detail else "не удалось выключить VPN")
+    with _LOCK:
+        servers, sources = _load()
+        for rec in servers.values():
+            if rec.get("state") == "active":
+                rec["state"] = "reserve"
+        _save(servers, sources)
+    try:
+        (_vless_dir() / "active").write_text("off\n", encoding="utf-8")
+    except OSError:
+        pass
+    return {"ok": True, "deactivated": True}
+
+
 def _activate_vless_raw(sid_server: str, run_host) -> dict:
     """VLESS-переключение без quiesce/resume (vless-switch sub/link)."""
     servers, sources = _load()
@@ -641,7 +668,23 @@ def _public_server(rec: dict, now: int) -> dict:
     if rec.get("state") == "missing" and rec.get("missing_since"):
         out["missing_expires"] = int(rec["missing_since"]) + _retention_days() * 86400
     out["missing_age_sec"] = max(0, now - int(rec["missing_since"])) if rec.get("missing_since") else 0
+    country_ru, country_flag = _country_ru(rec)
+    out["country_ru"] = country_ru
+    out["flag"] = country_flag
     return out
+
+
+def _country_ru(rec: dict) -> tuple[str, str]:
+    """Русское название страны и эмодзи-флаг (код → ru_name; иначе флаг из имени)."""
+    code = str(rec.get("country_code") or "").strip().lower()
+    name = str(rec.get("name") or "")
+    if not code and len(name) >= 2 and all(
+        0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in name[:2]
+    ):
+        code = "".join(chr(ord(ch) - 0x1F1E6 + ord("a")) for ch in name[:2])
+    if code:
+        return ru_name(code, str(rec.get("country") or "")), flag(code)
+    return str(rec.get("country") or ""), ""
 
 
 def _public_source(src: dict, servers: dict) -> dict:

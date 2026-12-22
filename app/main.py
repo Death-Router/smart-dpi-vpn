@@ -988,6 +988,8 @@ def vpn_servers_action(payload: VpnServerAction) -> dict:
             result = vpn_registry_store.activate_server(payload.id, control.run_host)
         elif payload.action == "delete":
             result = vpn_registry_store.delete_server(payload.id)
+        elif payload.action == "deactivate":
+            result = vpn_registry_store.deactivate_vpn(control.run_host)
         else:
             raise ValueError(f"неизвестное действие: {payload.action!r}")
     except ValueError as exc:

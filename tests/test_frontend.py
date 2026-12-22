@@ -500,3 +500,21 @@ def test_upgrade_check_queues_and_retries_after_throttle():
     assert "upgradesQueuedCheck = true" in body
     assert "scheduleUpgradesRetry()" in body
     assert "upgradesRetryTimer = setTimeout" in script
+
+
+def test_vpn_servers_and_sources_use_tiles():
+    script = APP_JS.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    assert '"vpn-tile state-"' in script
+    assert "vpn-tile-country" in script and "vpn-tile-ping" in script
+    assert '"Подписка: "' in script
+    assert '"Подключить"' in script and '"Отключить"' in script
+    assert 'vpnServerAction(s.id, "deactivate")' in script
+    assert 'vpnServerAction(s.id, "favorite"' in script
+    assert 'vpnServerAction(s.id, "delete")' in script
+    assert "vpn-source-tile" in script
+    for rule in (".vpn-tile.state-active", ".vpn-tile.state-missing",
+                 ".vpn-tile.state-reserve", ".vpn-source-tile"):
+        assert rule in css, rule
+    assert "country_ru" in script and "s.flag" in script
+    assert "grid-template-columns: repeat(auto-fill" in css
