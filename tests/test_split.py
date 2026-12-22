@@ -80,8 +80,10 @@ def env(tmp_path):
 def test_status_tunnel(env):
     data = env["monitor"].status()
     assert data["tunnel"]["up"] is True
-    assert data["tunnel"]["active"] == "gl"
-    assert data["tunnel"]["active_name"] == "Гренландия"
+    # Amnezia Premium удалён: старое premium/active_country (gl из фикстуры)
+    # больше не читается, страна живёт в реестре/xray — здесь legacy-поля None.
+    assert data["tunnel"]["active"] is None
+    assert data["tunnel"]["active_name"] is None
     assert "pool" not in data["tunnel"]
     assert data["tunnel"]["handshake_age"] >= 0
 
