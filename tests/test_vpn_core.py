@@ -396,6 +396,7 @@ def test_geoip_exclusions_in_core(tmp_path):
     assert core.geo_excluded("203.0.113.10") is True
     assert core.geo_excluded("198.51.100.10") is False
     core.state["learned"]["old.example"] = {"ts": NOW, "oks": 0, "last_probe": NOW}
+    core.save_state()
     write_events(t, [
         {"event": "tunnel_ok", "dst": "203.0.113.10:443", "domain": "ru.example"},
         {"event": "tunnel_ok", "dst": "203.0.113.11:443", "domain": "old.example"},
@@ -410,5 +411,21 @@ def test_geoip_exclusions_in_core(tmp_path):
     core.run(now=NOW + 10, tunnel_healthy=False)
     assert "foreign.example" in core.state["learned"]  # не-RU учится как раньше
     core.state["learned_ips"]["203.0.113.30"] = {"ts": NOW + 10, "oks": 0}
+    core.save_state()
     core.run(now=NOW + 15, tunnel_healthy=False)
     assert "203.0.113.30" not in core.state["learned_ips"]  # RU learned-IP вычищен
+
+
+def test_run_reloads_state_changed_by_panel(tmp_path):
+    """Правка state.json другим процессом (панель) не затирается циклом ядра."""
+    core, t = make_core(tmp_path)
+    write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.50:443", "domain": "keep.example"}])
+    core.run(now=NOW, tunnel_healthy=False)
+    state_path = t / "vpn" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert "keep.example" in state["learned"]
+    state["learned"].pop("keep.example")  # как будто панель удалила запись
+    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    core.run(now=NOW + 1, tunnel_healthy=False)
+    assert "keep.example" not in core.state["learned"]
+    assert read_domains(t) == []

@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
+
+try:  # POSIX flock (Linux CI); на Windows dev-тестах его нет
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -109,3 +116,29 @@ def test_apply_core_best_effort_on_error():
 
     res = vl.apply_core(run_host)
     assert res["ok"] is False and "mock" in res["detail"]
+
+
+@pytest.mark.skipif(fcntl is None, reason="flock только POSIX")
+def test_remove_waits_for_external_state_lock(tmp_path, monkeypatch):
+    """Панель не должна затирать state, пока его держит другой процесс (vpn-core)."""
+    vpn = make_env(tmp_path, monkeypatch)
+    lock = vpn / "state.json.lock"
+    holder_code = (
+        "import fcntl, sys, time\n"
+        "handle = open(sys.argv[1], 'a+')\n"
+        "fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n"
+        "print('locked', flush=True)\n"
+        "time.sleep(1.5)\n"
+    )
+    holder = subprocess.Popen([sys.executable, "-c", holder_code, str(lock)],
+                              stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        started = time.monotonic()
+        res = vl.remove_entry("learned", "a.example")
+        elapsed = time.monotonic() - started
+        assert res["removed"] is True
+        assert elapsed >= 1.0  # ждали освобождения flock
+    finally:
+        holder.communicate(timeout=10)
+    assert vl.load_lists(now=NOW)["counts"]["learned"] == 1

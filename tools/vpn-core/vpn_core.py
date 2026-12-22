@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ipaddress
 import json
 import logging
@@ -202,6 +203,40 @@ def atomic_write(path: str, text: str) -> bool:
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, p)
     return True
+
+
+@contextlib.contextmanager
+def state_lock(state_file: str, timeout: float = 60.0):
+    """Межпроцессный замок state.json (state.json.lock, POSIX flock).
+
+    Панель (app/vpn_lists.py) берёт тот же замок, поэтому её удаление/очистка
+    списков не теряются, если в этот момент идёт цикл vpn-core.
+    На Windows (локальные dev-тесты) fcntl нет — остаётся threading-замок.
+    """
+    path = Path(str(state_file) + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as handle:
+        try:
+            import fcntl
+        except ImportError:  # pragma: no cover - Windows dev
+            fcntl = None
+        if fcntl is not None:
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            f"state.json занят другим процессом (> {timeout:g} с)"
+                        ) from None
+                    time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class VpnCore:
@@ -1031,6 +1066,16 @@ class VpnCore:
 
     def run(self, now: int | None = None, tunnel_healthy: bool | None = None,
             dry_run: bool = False) -> dict:
+        """Цикл ядра под общим файловым замком состояния.
+
+        state перечитывается с диска под замком: пока шёл прошлый цикл или
+        пока панель удаляла/очищала записи, state.json мог измениться."""
+        with state_lock(self.cfg.state_file):
+            self.state = self._load_state()
+            return self._run_cycle(now, tunnel_healthy, dry_run)
+
+    def _run_cycle(self, now: int | None = None, tunnel_healthy: bool | None = None,
+                   dry_run: bool = False) -> dict:
         now = int(time.time()) if now is None else int(now)
         self.notes = []
         settings = self.load_settings()

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import os
@@ -85,6 +86,37 @@ def _write_state(data: dict) -> None:
     _write_atomic(_state_path(), json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
 
 
+@contextlib.contextmanager
+def _state_flock(timeout: float = 60.0):
+    """Тот же замок state.json.lock, что берёт vpn-core (см. state_lock там).
+
+    Нужен, чтобы read-modify-write панели не потерялся, пока таймер ядра
+    выполняет свой цикл (и наоборот). На Windows (dev-тесты) — no-op."""
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - Windows dev
+        yield
+        return
+    path = _state_path().with_name(_state_path().name + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as handle:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"state.json занят другим процессом (> {timeout:g} с)"
+                    ) from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def load_lists(now: float | None = None) -> dict:
     now = time.time() if now is None else float(now)
     state = _read_state()
@@ -134,7 +166,7 @@ def remove_entry(list_name: str, value: str) -> dict:
     value = (value or "").strip()
     if not value:
         raise ValueError("пустое значение")
-    with _LOCK:
+    with _LOCK, _state_flock():
         state = _read_state()
         removed = state[list_name].pop(value, None) is not None
         if removed:
@@ -145,7 +177,7 @@ def remove_entry(list_name: str, value: str) -> dict:
 def clear_list(list_name: str) -> dict:
     if list_name not in LISTS:
         raise ValueError(f"неизвестный список: {list_name!r}")
-    with _LOCK:
+    with _LOCK, _state_flock():
         state = _read_state()
         count = len(state[list_name])
         state[list_name] = {}
@@ -186,7 +218,7 @@ def save_manual(domains_text: str, ips_text: str) -> dict:
             ips.append(value)
     if len(domains) > 200 or len(ips) > 200:
         raise ValueError("слишком много ручных записей (максимум 200 + 200)")
-    with _LOCK:
+    with _LOCK, _state_flock():
         _write_atomic(_manual_domains_path(), "".join(d + "\n" for d in domains))
         _write_atomic(_manual_ips_path(), "".join(i + "\n" for i in ips))
     return {"manual_domains": domains, "manual_ips": ips}
