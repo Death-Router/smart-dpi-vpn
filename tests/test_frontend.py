@@ -551,6 +551,10 @@ def test_vpn_server_text_filter_in_divider():
     assert "vpnServerSearch = input.value" in script
     assert 'const input = $("vpn-server-search");' in script
     assert '.vpn-divider input' in css
-    assert "flex: 0 0 190px" in css
+    # поле занимает первую колонку той же сетки, что и плитки; подпись — по центру линии
+    assert ".vpn-divider-line" in css
+    assert "grid-area: 1 / 1 / 2 / -1" in css
+    assert "grid-area: 1 / 1 / 2 / 2" in css
+    assert css.count("grid-template-columns: repeat(auto-fill, minmax(270px, 1fr))") >= 2
     assert ".vpn-divider input.filtering" in css
     assert 'classList.toggle("filtering"' in script

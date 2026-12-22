@@ -1602,12 +1602,25 @@
 .vpn-source-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vpn-source-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vpn-source-error { font-size: 11px; color: var(--red); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vpn-divider { display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; color: var(--muted); font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; }
-.vpn-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.vpn-divider {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 10px;
+  align-items: center;
+  margin: 14px 0 10px;
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+.vpn-divider-line { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: 10px; pointer-events: none; }
+.vpn-divider-line::before, .vpn-divider-line::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.vpn-divider-line span { white-space: nowrap; }
 .vpn-divider input {
-  flex: 0 0 190px;
-  width: 190px;
+  grid-area: 1 / 1 / 2 / 2;
+  width: 100%;
   min-width: 0;
+  z-index: 1;
   padding: 5px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
