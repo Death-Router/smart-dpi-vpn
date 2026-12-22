@@ -27,11 +27,10 @@ function vpnListItem(value, badgeText, badgeClass, hint, removeList) {
     extra.textContent = hint || "";
     row.append(badge, name, extra);
     if (removeList) {
-      const btn = document.createElement("button");
-      btn.className = "btn small";
-      btn.textContent = "убрать";
-      btn.title = "удалить из списка VPN-ядра";
-      btn.addEventListener("click", () => removeVpnListEntry(removeList, value));
+      const btn = dangerIconButton(
+        "Удалить из списка VPN-ядра",
+        () => removeVpnListEntry(removeList, value)
+      );
       row.append(btn);
     }
     return row;

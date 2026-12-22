@@ -137,7 +137,7 @@ function renderListList() {
       actions.append(
         iconButton("✎", "Редактировать", () => openListEdit(item.name)),
         iconButton("⧉", "Копировать", () => copyList(item.name)),
-        iconButton("✕", "Удалить", () => deleteList(item.name))
+        dangerIconButton("Удалить", () => deleteList(item.name))
       );
 
       row.append(main, actions);

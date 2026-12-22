@@ -125,6 +125,12 @@ function iconButton(label, title, handler, disabled) {
     return button;
   }
 
+function dangerIconButton(title, handler) {
+    const button = iconButton("✕", title, handler);
+    button.classList.add("danger");
+    return button;
+  }
+
 function renderStrategyList() {
     const body = $("strategy-body");
     body.innerHTML = "";
@@ -190,7 +196,7 @@ function renderStrategyList() {
           renderStrategy();
         }),
         iconButton("⧉", "Копировать", () => copyStrategy(index)),
-        iconButton("✕", "Удалить", () => deleteStrategy(index))
+        dangerIconButton("Удалить", () => deleteStrategy(index))
       );
 
       row.append(indexEl, main, actions);

@@ -625,15 +625,30 @@ def test_vpn_server_text_filter_in_divider():
     assert 'classList.toggle("filtering"' in script
 
 
-def test_vpn_list_delete_button_follows_item_text():
-    """Кнопка «убрать» у learned/hopeless должна стоять сразу после TTL, а не у правого края."""
+def test_vpn_list_delete_is_red_icon_after_item_text():
+    """У learned/hopeless — красный значок ✕ сразу после TTL, а не текстовая кнопка у края."""
     css = STYLE_CSS.read_text(encoding="utf-8")
-    match = re.search(r"\.split-item\s+\.btn\.small\s*\{([^}]*)\}", css)
-    assert match, "нет правила .split-item .btn.small"
+    assert ".icon-btn.danger" in css
+    match = re.search(r"\.split-item\s+\.icon-btn\.mini\s*\{([^}]*)\}", css)
+    assert match, "нет правила .split-item .icon-btn.mini"
     assert "margin-left: auto" not in match.group(1)
 
     script = js_text()
     block = script[script.index("function vpnListItem("):]
     block = block[:block.index("function emptyNote(")]
+    assert 'btn.textContent = "убрать"' not in block
+    assert "dangerIconButton(" in block
     assert "row.append(badge, name, extra);" in block
     assert "row.append(btn);" in block
+
+
+def test_all_delete_icons_use_red_danger_style():
+    """Крестики удаления в списках/пресетах/стратегиях — через dangerIconButton (класс danger)."""
+    script = js_text()
+    helper = script[script.index("function dangerIconButton("):]
+    helper = helper[:helper.index("function renderStrategyList(")]
+    assert 'iconButton("✕"' in helper
+    assert 'button.classList.add("danger")' in helper
+    assert 'iconButton("✕", "Удалить"' not in script
+    for name in ("lists.js", "presets.js", "strategies.js", "vpn-targets.js"):
+        assert "dangerIconButton(" in (JS_DIR / name).read_text(encoding="utf-8"), name

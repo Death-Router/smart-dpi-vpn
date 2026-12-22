@@ -172,7 +172,7 @@ function renderPresetList() {
         iconButton("⧉", "Копировать", () =>
           copyPreset(preset.name, setOfPreset(preset))
         ),
-        iconButton("✕", "Удалить", () =>
+        dangerIconButton("Удалить", () =>
           deletePreset(preset.name, setOfPreset(preset))
         )
       );
