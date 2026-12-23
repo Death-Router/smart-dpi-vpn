@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -334,6 +335,36 @@ def update_source_error(sid: str, error: str, now: float | None = None) -> None:
             _save(servers, sources)
 
 
+def _subscription_title(url: str, run_host) -> str:
+    """Название подписки из заголовка Profile-Title (Happ/Remnawave).
+
+    Заголовок приходит и на stub-ответе, поэтому HWID не нужен. Формат:
+    `Profile-Title: Geodema Network` или `base64:R2VvZGVtYSBOZXR3b3Jr`.
+    """
+    if not url.startswith(("http://", "https://")):
+        return ""
+    try:
+        proc = run_host("curl", ["-4", "-sS", "-L", "-D", "-", "-o", "/dev/null",
+                                 "-m", "20", "-A", "vless-tool/1", url], timeout=25)
+    except Exception:  # noqa: BLE001 - название не критично для обновления
+        return ""
+    if getattr(proc, "returncode", 1) != 0:
+        return ""
+    title = ""
+    for line in (proc.stdout or "").splitlines():
+        if line.lower().startswith("profile-title:"):
+            title = line.split(":", 1)[1].strip()
+    if not title:
+        return ""
+    if title.startswith("base64:"):
+        try:
+            title = base64.b64decode(title[7:] + "=" * (-len(title[7:]) % 4)).decode("utf-8", "replace")
+        except (ValueError, TypeError):
+            return ""
+    title = " ".join(title.split())[:80]
+    return title if title and title.lower() not in ("xray подписка", "subscription") else ""
+
+
 def detect_source(address: str) -> str:
     """Определить тип адреса: vless:// → manual_link, http(s)://|file:// → subscription."""
     value = (address or "").strip()
@@ -577,6 +608,17 @@ def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
     stats = merge_subscription(sid, entries, now)
     if hwid_generated:
         stats["hwid_generated"] = True
+    # Автоназвание: если источник остался с дефолтной подписью — берём
+    # Profile-Title из заголовков (Geodema Network, ...), не меняя source id.
+    if str(src.get("label") or "").strip() in ("", "XRAY подписка"):
+        title = _subscription_title(src["url"], run_host)
+        if title:
+            with _LOCK:
+                srv2, src2 = _load()
+                if sid in src2 and str(src2[sid].get("label") or "").strip() in ("", "XRAY подписка"):
+                    src2[sid]["label"] = title
+                    _save(srv2, src2)
+                    stats["label"] = title
     servers, sources = _load()
     active = next((r for r in servers.values() if r.get("state") == "active"), None)
     switched_to = None

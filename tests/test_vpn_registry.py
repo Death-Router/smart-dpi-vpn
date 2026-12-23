@@ -666,3 +666,24 @@ def test_refresh_generates_hwid_for_hwid_gated_subscription(tmp_path, monkeypatc
     hwid = raw["sources"][sid]["hwid"]
     assert len(hwid) == 36 and hwid in calls[1][1]
     assert raw["sources"][sid].get("last_error") is None
+
+
+def test_refresh_autodetects_profile_title(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.add_subscription("https://geodema.example/sub/title", "", 6)
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if tool == "python3":
+            return completed(stdout="[]")
+        if tool == "curl":
+            return completed(stdout="HTTP/1.1 200 OK\r\nProfile-Title: base64:R2VvZGVtYSBOZXR3b3Jr\r\n\r\n")
+        return completed(stdout="")
+
+    vr.refresh_subscription(sid, run_host, now=NOW + 10)
+    data = vr.payload(now=NOW + 10)
+    src = next(x for x in data["sources"] if x["id"] == sid)
+    assert src["label"] == "Geodema Network"
+    assert any(c[0] == "curl" for c in calls)
