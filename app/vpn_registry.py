@@ -20,6 +20,7 @@ import os
 import re
 import threading
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -533,21 +534,49 @@ def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
     src = sources.get(sid)
     if not src or src.get("kind") != "subscription":
         raise ValueError(f"подписка не найдена: {sid}")
-    try:
+    def fetch(use_hwid: str) -> list[dict]:
         cmd = ["/usr/local/sbin/vless-tool.py", "sub", src["url"], "--list"]
-        if src.get("hwid"):
-            cmd += ["--hwid", str(src["hwid"])]
+        if use_hwid:
+            cmd += ["--hwid", use_hwid]
         proc = run_host("python3", cmd, timeout=120)
         if proc.returncode != 0:
             raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
                                or "vless-tool вернул ошибку")
-        entries = json.loads(proc.stdout or "[]")
-        if not isinstance(entries, list):
+        data = json.loads(proc.stdout or "[]")
+        if not isinstance(data, list):
             raise RuntimeError("неожиданный ответ подписки")
+        return data
+
+    hwid = str(src.get("hwid") or "")
+    hwid_generated = False
+    try:
+        entries = fetch(hwid)
     except Exception as exc:  # noqa: BLE001
-        update_source_error(sid, str(exc), now)
-        raise
+        msg = str(exc)
+        # HWID-гейт Remnawave: без x-hwid панель отдаёт заглушку/пустой конфиг.
+        # Один раз генерируем роутеру собственный стабильный HWID и повторяем;
+        # он сохраняется в источнике, следующие refresh используют его же.
+        if not hwid and any(marker in msg for marker in (
+                "HWID", "App not supported", "App%20not%20supported",
+                "заглушк", "подписка пуста или не список конфигов")):
+            hwid = str(uuid.uuid4())
+            hwid_generated = True
+            with _LOCK:
+                srv2, src2 = _load()
+                if sid in src2:
+                    src2[sid]["hwid"] = hwid
+                    _save(srv2, src2)
+            try:
+                entries = fetch(hwid)
+            except Exception as exc2:  # noqa: BLE001
+                update_source_error(sid, str(exc2), now)
+                raise
+        else:
+            update_source_error(sid, msg, now)
+            raise
     stats = merge_subscription(sid, entries, now)
+    if hwid_generated:
+        stats["hwid_generated"] = True
     servers, sources = _load()
     active = next((r for r in servers.values() if r.get("state") == "active"), None)
     switched_to = None

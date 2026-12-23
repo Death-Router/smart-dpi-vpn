@@ -690,3 +690,27 @@ def test_read_text_sends_hwid_headers_with_fallback_ua(monkeypatch):
     entries = tool.load_subscription("https://geodema.example/sub/token", hwid=hwid)
     assert any(e["server"] != "0.0.0.0" for e in entries)
     assert any(ua == "clash-verge/v1.7.0" and h == hwid and os_ == "Linux" for ua, h, os_ in seen)
+
+
+def test_read_text_skips_empty_remnawave_and_reports_hwid_needed(monkeypatch):
+    class Resp:
+        def __init__(self, data):
+            self.data = data
+        def read(self, n=None):
+            return self.data[:n] if n else self.data
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        ua = req.get_header("User-agent") or ""
+        if ua == "Clash/1.18.0":
+            return Resp(b"remnawave:\n  includeHiddenHosts: true\nproxies: []\n")
+        if ua == "clash-verge/v1.7.0":
+            return Resp(b"proxies:\n  - name: App not supported\n    type: vless\n    server: 0.0.0.0\n    port: 1\n")
+        return Resp(_stub_uri_b64())
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(tool.ToolError, match="HWID"):
+        tool.load_subscription("https://geodema.example/sub/token")

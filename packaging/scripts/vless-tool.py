@@ -170,6 +170,13 @@ def _is_stub_subscription(text: str) -> bool:
     return False
 
 
+def _is_empty_clash(text: str) -> bool:
+    """Пустой/служебный Clash-ответ (remnawave-формат с proxies: []) — не подписка."""
+    if text.lstrip().startswith("remnawave:"):
+        return True
+    return bool(re.search(r"(?m)^proxies:\s*\[\]\s*$", text))
+
+
 def _sub_headers(user_agent: str, hwid: str | None = None) -> dict:
     headers = {"User-Agent": user_agent}
     if hwid:
@@ -245,7 +252,7 @@ def _read_text(source: str, hwid: str | None = None) -> str:
                 except ToolError as exc:
                     last_err = exc
                     continue
-                if not _is_stub_subscription(text):
+                if not _is_stub_subscription(text) and not _is_empty_clash(text):
                     return text
             raise last_err or ToolError(
                 "подписка вернула заглушку «App not supported» — проверьте HWID/лимит устройств")
@@ -259,7 +266,7 @@ def _read_text(source: str, hwid: str | None = None) -> str:
                 alt = _fetch_http(source, agent, hwid)
             except ToolError:
                 continue
-            if not _is_stub_subscription(alt):
+            if not _is_stub_subscription(alt) and not _is_empty_clash(alt):
                 return alt
         raise ToolError(
             "подписка вернула заглушку «App not supported»"

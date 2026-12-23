@@ -641,3 +641,28 @@ def test_add_subscription_hwid_persisted_and_passed_to_tool(tmp_path, monkeypatc
     assert "--hwid" in calls[0][1] and hwid in calls[0][1]
     with pytest.raises(ValueError):
         vr.add_subscription("https://geodema.example/sub/2", hwid="short")
+
+
+def test_refresh_generates_hwid_for_hwid_gated_subscription(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.add_subscription("https://geodema.example/sub/auto", "Geodema Auto", 6)
+    calls = []
+    entry = {"index": 0, "name": "DE#1", "supported": True, "server": "203.0.113.10",
+             "port": 443, "transport": "grpc", "security": "reality"}
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if tool == "python3":
+            if "--hwid" in args:
+                return completed(stdout=json.dumps([entry]))
+            return completed(returncode=2, stderr="ошибка: подписка вернула заглушку «App not supported» — возможно, нужен HWID клиента")
+        return completed(stdout="")
+
+    stats = vr.refresh_subscription(sid, run_host, now=NOW + 10)
+    assert stats.get("hwid_generated") is True and stats["seen"] == 1
+    assert "--hwid" not in calls[0][1] and "--hwid" in calls[1][1]
+    raw = json.loads((tmp_path / "var/lib/amnezia/vpn/sources.json").read_text(encoding="utf-8"))
+    hwid = raw["sources"][sid]["hwid"]
+    assert len(hwid) == 36 and hwid in calls[1][1]
+    assert raw["sources"][sid].get("last_error") is None
