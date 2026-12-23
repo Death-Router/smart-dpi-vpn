@@ -26,8 +26,7 @@ from datetime import datetime, timezone
 RESOLVERS = [
     ("Cloudflare", "1.1.1.1"),
     ("Cloudflare-2", "1.0.0.1"),
-    ("Google", "8.8.8.8"),
-    ("Google-2", "8.8.4.4"),
+    ("Google", "8.8.4.4"),
     ("Quad9", "9.9.9.9"),
     ("Quad9-2", "149.112.112.112"),
     ("Yandex DNS", "77.88.8.8"),
@@ -38,7 +37,8 @@ DOMAINS = [
     "www.vtb.ru", "www.sber.ru", "www.gosuslugi.ru", "ya.ru", "www.ozon.ru",
     "example.com", "www.cloudflare.com", "github.com", "www.google.com",
 ]
-TIMEOUT = 2.0
+TIMEOUT = 2.5
+UDP_ATTEMPTS = 2
 RCODES = {0: "ok", 1: "formerr", 2: "servfail", 3: "nxdomain", 4: "notimp", 5: "refused"}
 
 
@@ -79,9 +79,13 @@ def _parse_response(data: bytes) -> tuple[int, list[str]]:
     return rcode, sorted(set(ips))
 
 
-def probe_udp(ip: str, domain: str, timeout: float = TIMEOUT) -> dict:
+def _build_query(domain: str) -> bytes:
     tid = random.randrange(0, 65536)
-    pkt = struct.pack(">HHHHHH", tid, 0x0100, 1, 0, 0, 0) + _qname(domain) + struct.pack(">HH", 1, 1)
+    return struct.pack(">HHHHHH", tid, 0x0100, 1, 0, 0, 0) + _qname(domain) + struct.pack(">HH", 1, 1)
+
+
+def _probe_udp_once(ip: str, domain: str, timeout: float) -> dict:
+    pkt = _build_query(domain)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(timeout)
     started = time.monotonic()
@@ -100,6 +104,56 @@ def probe_udp(ip: str, domain: str, timeout: float = TIMEOUT) -> dict:
         return {"status": "error", "ips": [], "ms": None, "error": str(exc)[:80]}
     finally:
         sock.close()
+
+
+def _probe_tcp(ip: str, domain: str, timeout: float) -> dict:
+    """DNS over TCP/53: резерв при потерях UDP (например, Google под нагрузкой)."""
+    pkt = _build_query(domain)
+    started = time.monotonic()
+    conn = None
+    try:
+        conn = socket.create_connection((ip, 53), timeout=timeout)
+        conn.settimeout(timeout)
+        conn.sendall(struct.pack(">H", len(pkt)) + pkt)
+        hdr = b""
+        while len(hdr) < 2:
+            chunk = conn.recv(2 - len(hdr))
+            if not chunk:
+                raise OSError("tcp closed")
+            hdr += chunk
+        ln = struct.unpack(">H", hdr)[0]
+        data = b""
+        while len(data) < ln:
+            chunk = conn.recv(ln - len(data))
+            if not chunk:
+                raise OSError("tcp closed")
+            data += chunk
+        ms = int(round((time.monotonic() - started) * 1000))
+        rcode, ips = _parse_response(data)
+        status = RCODES.get(rcode, f"rcode{rcode}")
+        if rcode == 0 and not ips:
+            status = "nodata"
+        return {"status": status, "ips": ips, "ms": ms, "via": "tcp"}
+    except (OSError, ValueError) as exc:
+        return {"status": "timeout", "ips": [], "ms": int(round((time.monotonic() - started) * 1000)),
+                "error": str(exc)[:80]}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def probe_udp(ip: str, domain: str, timeout: float = TIMEOUT, attempts: int = UDP_ATTEMPTS) -> dict:
+    """UDP-проба с повтором при таймауте (под нагрузкой пакеты теряются)."""
+    last = {"status": "timeout", "ips": [], "ms": int(timeout * 1000)}
+    for _ in range(max(1, attempts)):
+        last = _probe_udp_once(ip, domain, timeout)
+        if last["status"] != "timeout":
+            return last
+    # UDP не ответил — пробуем TCP/53, чтобы не путать потерю пакетов с отказом.
+    tcp = _probe_tcp(ip, domain, timeout)
+    if tcp["status"] != "timeout":
+        return {**tcp, "udp_timeout": True}
+    return last
 
 
 def probe_dot(ip: str, timeout: float = TIMEOUT) -> dict:
@@ -141,11 +195,11 @@ def analyze(results: dict, dots: dict, upstream: list[str]) -> dict:
             elif len(ok) >= 2:
                 # Успешный ответ, но IP не пересекается ни с кем из большинства:
                 # может быть CDN/гео, поэтому отдельная категория «другой ответ».
-                others: set[str] = set()
+                others_union: set[str] = set()
                 for other_ip, other_ips in ok_by_ip.items():
                     if other_ip != ip:
-                        others |= other_ips
-                if len(ok_by_ip) - 1 >= 2 and others and not (set(res["ips"]) & others):
+                        others_union |= other_ips
+                if len(ok_by_ip) - 1 >= 2 and others_union and not (set(res["ips"]) & others_union):
                     suspicious.append({"resolver": name, "ip": ip, "domain": domain,
                                        "kind": "different", "severity": "diff"})
                     res["flag"] = "different"
@@ -208,7 +262,7 @@ def run_monitor(timeout: float = TIMEOUT) -> dict:
     TIMEOUT = timeout
     results: dict[tuple[str, str], dict] = {}
     dots: dict[str, dict] = {}
-    with ThreadPoolExecutor(max_workers=32) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         futs = {}
         for _, ip in RESOLVERS:
             futs[pool.submit(probe_dot, ip, timeout)] = ("dot", ip)

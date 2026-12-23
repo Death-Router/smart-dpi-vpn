@@ -74,9 +74,9 @@ def test_analyze_marks_different_ip_as_info_not_failure():
 def test_analyze_dot_down_and_no_majority():
     dm = load_module()
     results, dots = _normal_results(dm)
-    dots["8.8.8.8"] = {"ok": False, "ms": None}
+    dots["8.8.4.4"] = {"ok": False, "ms": None}
     out = dm.analyze(results, dots, [])
-    g = next(r for r in out["resolvers"] if r["ip"] == "8.8.8.8")
+    g = next(r for r in out["resolvers"] if r["ip"] == "8.8.4.4")
     assert g["verdict"] == "warn" and g["dot"]["ok"] is False
     # если почти все резолверы не ответили — выборочных отказов нет
     for _, ip in dm.RESOLVERS:
