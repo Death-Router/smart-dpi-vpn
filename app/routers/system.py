@@ -1,7 +1,10 @@
 """Системный HTTP-роутер: главная, статус, сервисы, логи, версия, пароль."""
 from __future__ import annotations
 
+import json
 import secrets
+import threading
+import time
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
@@ -15,6 +18,35 @@ from app.services import ServicesError
 from app.version import WEB_VERSION, revision
 
 router = APIRouter()
+
+# DNS-мониторинг: пробы выполняет host-скрипт /usr/local/sbin/dns-monitor.py
+# (из Docker наружу UDP/53 и TCP/853 недоступны). Результат кэшируется.
+DNS_CACHE_TTL = 300.0
+_dns_cache: dict = {"at": 0.0, "data": None}
+_dns_lock = threading.Lock()
+
+
+def _dns_monitor(force: bool = False) -> dict:
+    with _dns_lock:
+        age = time.time() - float(_dns_cache.get("at") or 0.0)
+        if not force and _dns_cache.get("data") is not None and age < DNS_CACHE_TTL:
+            return {**_dns_cache["data"], "cached": True, "cache_age_sec": int(age)}
+        try:
+            proc = m.control.run_host(
+                "/usr/bin/python3", ["/usr/local/sbin/dns-monitor.py", "--json"], timeout=45
+            )
+        except Exception as exc:  # noqa: BLE001 - показываем причину в UI
+            raise HTTPException(status_code=502, detail=f"dns-monitor: {exc}") from exc
+        if proc.returncode != 0:
+            detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+            raise HTTPException(status_code=502, detail=detail or "dns-monitor вернул ошибку")
+        try:
+            data = json.loads(proc.stdout or "{}")
+        except ValueError as exc:
+            raise HTTPException(status_code=502, detail="dns-monitor: неожиданный ответ") from exc
+        _dns_cache["data"] = data
+        _dns_cache["at"] = time.time()
+        return {**data, "cached": False, "cache_age_sec": 0}
 
 
 class PasswordChangePayload(BaseModel):
@@ -38,6 +70,16 @@ def index() -> Response:
 @router.get("/api/health")
 def health() -> dict:
     return {"status": "ok", "service": m.settings.service, "mode": m.control.mode}
+
+
+@router.get("/api/dns/status")
+def dns_status() -> dict:
+    return _dns_monitor(force=False)
+
+
+@router.post("/api/dns/check")
+def dns_check() -> dict:
+    return _dns_monitor(force=True)
 
 
 @router.get("/api/status")

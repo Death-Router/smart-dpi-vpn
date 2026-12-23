@@ -101,6 +101,136 @@ async function splitCheck() {
     }
   }
 
+// --- DNS-мониторинг (диагностика) ---------------------------------------
+let dnsMonitorBusy = false;
+
+function dnsCell(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+}
+
+function dnsStatusText(status) {
+    const map = {
+      ok: "OK", timeout: "таймаут", servfail: "SERVFAIL", nxdomain: "NXDOMAIN",
+      refused: "REFUSED", nodata: "нет A", error: "ошибка",
+    };
+    return map[status] || String(status || "—");
+}
+
+function renderDnsMonitor(data) {
+    const summary = $("dns-summary");
+    const susp = data.suspicious || [];
+    const fails = susp.filter((s) => s.severity === "fail");
+    const diffs = susp.filter((s) => s.severity === "diff");
+    if (summary) {
+      const when = data.checked_at ? new Date(data.checked_at).toLocaleTimeString("ru-RU") : "—";
+      summary.textContent = "проверено " + when + " · выборочных отказов: " + fails.length +
+        " · других ответов: " + diffs.length + (data.cached ? " (кэш)" : "");
+      summary.style.color = fails.length ? "var(--amber)" : "";
+    }
+    const up = $("dns-upstream");
+    if (up) {
+      up.textContent = "Текущий upstream (systemd-resolved): " +
+        ((data.upstream && data.upstream.length) ? data.upstream.join(", ") : "—") +
+        " · доменов: " + ((data.domains || []).length) + " · таймаут пробы: " + (data.timeout_sec || "—") + " с";
+    }
+
+    const box = $("dns-resolvers");
+    if (box) {
+      box.replaceChildren();
+      const table = dnsCell("table", "dns-table");
+      const thead = document.createElement("thead");
+      const hr = document.createElement("tr");
+      for (const h of ["Резолвер", "IP", "UDP/53", "DoT/853", "Вердикт", "Аномалии"]) {
+        hr.append(dnsCell("th", "", h));
+      }
+      thead.append(hr);
+      table.append(thead);
+      const tbody = document.createElement("tbody");
+      const verdictText = { ok: "норма", warn: "подозрительно", info: "другой IP", down: "недоступен" };
+      for (const r of data.resolvers || []) {
+        const tr = document.createElement("tr");
+        tr.append(dnsCell("td", "", r.name));
+        tr.append(dnsCell("td", "mono", r.ip));
+        tr.append(dnsCell("td", "", r.ok + "/" + r.total + (r.avg_ms != null ? " · ~" + r.avg_ms + " мс" : "")));
+        const dot = r.dot || {};
+        tr.append(dnsCell("td", "", dot.ok ? "✓" + (dot.ms != null ? " " + dot.ms + " мс" : "") : "✗"));
+        const vd = dnsCell("td");
+        vd.append(dnsCell("span", "dns-badge " + (r.verdict || "ok"), verdictText[r.verdict] || r.verdict || "—"));
+        tr.append(vd);
+        const an = dnsCell("td");
+        const items = (r.fails || []).map((x) => [x, "fail"]).concat((r.diffs || []).map((x) => [x, "diff"]));
+        if (!items.length) {
+          an.textContent = "—";
+        } else {
+          for (const [x, kind] of items) {
+            const tag = dnsCell("span", kind === "fail" ? "dns-bad" : "dns-diff",
+              x.domain + ": " + (kind === "fail" ? dnsStatusText(x.kind) : "другой IP"));
+            tag.style.display = "block";
+            an.append(tag);
+          }
+        }
+        tr.append(an);
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      box.append(table);
+    }
+
+    const mbox = $("dns-matrix");
+    if (mbox) {
+      mbox.replaceChildren();
+      const table = dnsCell("table", "dns-table dns-matrix");
+      const thead = document.createElement("thead");
+      const hr = document.createElement("tr");
+      hr.append(dnsCell("th", "", "домен"));
+      for (const r of data.resolvers || []) {
+        const th = dnsCell("th", "", r.name);
+        th.title = r.ip;
+        hr.append(th);
+      }
+      thead.append(hr);
+      table.append(thead);
+      const tbody = document.createElement("tbody");
+      for (const domain of data.domains || []) {
+        const tr = document.createElement("tr");
+        tr.append(dnsCell("td", "mono", domain));
+        for (const r of data.resolvers || []) {
+          const cell = ((data.matrix || {})[r.ip] || {})[domain] || {};
+          const td = dnsCell("td", cell.flag ? (cell.flag === "different" ? "dns-diff" : "dns-bad") : "", dnsStatusText(cell.status));
+          if (cell.ms != null && cell.status === "ok") td.title = cell.ms + " мс";
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      mbox.append(table);
+    }
+}
+
+async function loadDnsMonitor(force = false) {
+    if (dnsMonitorBusy) return;
+    dnsMonitorBusy = true;
+    const box = $("dns-resolvers");
+    if (box) box.textContent = "проверяю резолверы (до ~10 с)…";
+    const summary = $("dns-summary");
+    if (summary) summary.textContent = "проверка…";
+    try {
+      const data = force
+        ? await api("/api/dns/check", { method: "POST" })
+        : await api("/api/dns/status");
+      renderDnsMonitor(data);
+    } catch (error) {
+      if (box) box.textContent = "ошибка DNS-мониторинга: " + error.message;
+      if (summary) summary.textContent = "ошибка";
+      setSplitStatus("DNS-мониторинг: ошибка " + error.message);
+    } finally {
+      dnsMonitorBusy = false;
+    }
+}
+
 async function loadSplitLog() {
     try {
       const tag = "smart";

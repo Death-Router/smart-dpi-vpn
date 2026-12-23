@@ -291,13 +291,15 @@ document.querySelectorAll("[data-split-view]").forEach((btn) => {
 $("btn-global-refresh").addEventListener("click", () => {
     const tab = activeTab();
     if (tab === "split") refreshSplitPane();
-    else if (tab === "diagnostics") splitCheck();
+    else if (tab === "diagnostics") { splitCheck(); loadDnsMonitor(true); }
     else if (tab === "logs") loadLogs();
     else if (tab === "config") loadConfig();
     else if (tab === "control") loadServices();
   });
 
 $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
+
+$("btn-dns-check")?.addEventListener("click", () => loadDnsMonitor(true));
 
 $("btn-vpn-targets-refresh").addEventListener("click", loadVpnLists);
 

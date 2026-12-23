@@ -671,3 +671,18 @@ def test_all_delete_icons_use_red_danger_style():
     assert 'iconButton("✕", "Удалить"' not in script
     for name in ("lists.js", "presets.js", "strategies.js", "vpn-targets.js"):
         assert "dangerIconButton(" in (JS_DIR / name).read_text(encoding="utf-8"), name
+
+
+def test_dns_monitor_ui_and_endpoints_present():
+    html = INDEX.read_text(encoding="utf-8")
+    core_js = (STATIC / "js" / "core.js").read_text(encoding="utf-8")
+    vpn_core_js = (STATIC / "js" / "vpn-core.js").read_text(encoding="utf-8")
+    wire_js = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
+    for ident in ("dns-monitor", "dns-summary", "dns-upstream", "dns-resolvers",
+                  "dns-matrix", "btn-dns-check"):
+        assert f'id="{ident}"' in html, ident
+    assert "async function loadDnsMonitor(force = false)" in vpn_core_js
+    assert "function renderDnsMonitor(data)" in vpn_core_js
+    assert "/api/dns/status" in vpn_core_js and "/api/dns/check" in vpn_core_js
+    assert "loadDnsMonitor()" in core_js and "loadDnsMonitor(true)" in wire_js
+    assert 'btn-dns-check' in wire_js

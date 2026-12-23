@@ -422,7 +422,7 @@ function showTab(name) {
     });
     if (name === "logs") loadLogs();
     if (name === "config" && !configLoaded) loadConfig();
-    if (name === "diagnostics") splitCheck();
+    if (name === "diagnostics") { splitCheck(); loadDnsMonitor(); }
     updateLogTimer();
   }
 

@@ -366,6 +366,20 @@
       <span class="hint" id="split-status-top"></span>
     </div>
     <div id="split-check-result"></div>
+    <div class="dns-monitor" id="dns-monitor">
+      <div class="toolbar" style="margin-top:14px">
+        <b>DNS-мониторинг</b>
+        <span class="hint" id="dns-summary">—</span>
+        <button class="btn small" id="btn-dns-check" style="margin-left:auto">Проверить DNS</button>
+      </div>
+      <div class="hint" id="dns-upstream"></div>
+      <div id="dns-resolvers" class="dns-resolvers">загрузка…</div>
+      <details class="dns-matrix-wrap">
+        <summary>Матрица ответов по доменам</summary>
+        <div id="dns-matrix" class="dns-matrix"></div>
+      </details>
+      <div class="hint">«Выборочный отказ» — резолвер не дал A-запись по домену, который большинство резолверов разрешили (как Quad9 и www.vtb.ru). «Другой IP» может быть CDN/геолокацией, а не блокировкой.</div>
+    </div>
   </section>
 
   <section class="panel" id="panel-logs">
