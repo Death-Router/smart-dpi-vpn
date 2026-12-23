@@ -234,6 +234,21 @@ def _read_text(source: str, hwid: str | None = None) -> str:
             return _read_text(text)
         return text
     if source.startswith(("http://", "https://")):
+        if hwid:
+            # HWID-подписки (Remnawave): разным UA сервер отдаёт разные форматы.
+            # clash-verge/v1.7.0 + x-hwid даёт полный Clash YAML (VLESS+Hysteria2);
+            # дефолтный UA может вернуть урезанный JSON — поэтому он вторым.
+            last_err: ToolError | None = None
+            for agent in ("clash-verge/v1.7.0", SUB_USER_AGENT, "Clash/1.18.0", "Happ/2.0"):
+                try:
+                    text = _fetch_http(source, agent, hwid)
+                except ToolError as exc:
+                    last_err = exc
+                    continue
+                if not _is_stub_subscription(text):
+                    return text
+            raise last_err or ToolError(
+                "подписка вернула заглушку «App not supported» — проверьте HWID/лимит устройств")
         text = _fetch_http(source, SUB_USER_AGENT, hwid)
         if not _is_stub_subscription(text):
             return text
