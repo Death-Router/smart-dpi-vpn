@@ -517,7 +517,10 @@ do_check() {
         ck "FORWARD LAN->awg0"        'nft list chain inet awg_split forward_accept | grep -q awg0'
         ck "NAT в туннель"            'nft list chain inet awg_split postrouting_masq | grep -q masquerade'
         ck "amneziawg enabled"        'systemctl is-enabled --quiet amneziawg'
-        ck "нет прямых потоков Telegram" '[ -z "$(conntrack -L 2>/dev/null | grep -E "dst=(149\.154\.|91\.108\.)" | grep -v "dst=100\.")" ]'
+        # Прямой поток = ответ Telegram на LAN-адрес (без туннеля/SNAT).
+        # Туннельные сессии отвечают на 10.9.0.33, а свой curl --interface awg0
+        # идёт с src=10.9.0.33 — это НЕ прямые потоки.
+        ck "нет прямых потоков Telegram" '[ -z "$(conntrack -L 2>/dev/null | grep -E "src=(149\.154\.|91\.108\.)" | grep -E "dst=192\.168\.10\.")" ]'
     fi
     echo "———"
     echo "PASS=$pass FAIL=$fail"
