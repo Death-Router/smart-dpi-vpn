@@ -3,7 +3,7 @@
 #
 #   vless-switch.sh link <vless://...>            # ручной импорт ссылки
 #   vless-switch.sh file <path>                  # файл: vless://, outbound.json
-#   vless-switch.sh sub <url|file> [--index N] [--name TEXT]
+#   vless-switch.sh sub <url|file> [--index N] [--name TEXT] [--hwid HWID]
 #                                                # подписка xray-list: автоподбор
 #                                                # работающего сервера
 #
@@ -38,11 +38,13 @@ shift 2 2>/dev/null || true
 OPT_SLOT=""
 OPT_INDEX=""
 OPT_NAME=""
+OPT_HWID=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --slot) shift; OPT_SLOT=${1:-} ;;
         --index) shift; OPT_INDEX=${1:-} ;;
         --name) shift; OPT_NAME=${1:-} ;;
+        --hwid) shift; OPT_HWID=${1:-} ;;
         *) fail "неизвестный аргумент: $1" ;;
     esac
     shift
@@ -66,6 +68,8 @@ TMP_CFG="$STATE/config.json.new"
 META="$STATE/active-meta.json"
 CFG="$STATE/config.json"
 OB="$STATE/outbound.json"
+HWID_ARGS=()
+[ -n "$OPT_HWID" ] && HWID_ARGS=(--hwid "$OPT_HWID")
 
 # --- сборка конфига по источнику -----------------------------------------
 SUB_SRC=""
@@ -102,10 +106,10 @@ build_config() {
             resolve_sub_source
             if [ -n "$OPT_INDEX" ]; then
                 python3 "$TOOL" sub "$SUB_SRC" --index "$OPT_INDEX" --outbound "$TMP_OB" \
-                    --config "$TMP_CFG" --meta "$META"
+                    --config "$TMP_CFG" --meta "$META" "${HWID_ARGS[@]}"
             elif [ -n "$OPT_NAME" ]; then
                 python3 "$TOOL" sub "$SUB_SRC" --name "$OPT_NAME" --outbound "$TMP_OB" \
-                    --config "$TMP_CFG" --meta "$META"
+                    --config "$TMP_CFG" --meta "$META" "${HWID_ARGS[@]}"
             else
                 return 2  # автоподбор — вызывается отдельно по индексам
             fi ;;
@@ -165,7 +169,7 @@ ACTIVE_LABEL=""
 if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
     log "подписка: автоподбор сервера"
     resolve_sub_source
-    candidates=$(python3 "$TOOL" sub "$SUB_SRC" --candidates 2>&1) || fail "не прочитал подписку: $candidates"
+    candidates=$(python3 "$TOOL" sub "$SUB_SRC" --candidates "${HWID_ARGS[@]}" 2>&1) || fail "не прочитал подписку: $candidates"
     [ -n "$candidates" ] || fail "в подписке нет поддерживаемых серверов"
     ok=0; tried=0; last_name=""
     while IFS=$'\t' read -r idx name transport server port; do
@@ -184,7 +188,7 @@ if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
         log "пробую sub#$idx: $name ($transport)"
         rm -f "$TMP_OB" "$TMP_CFG" "$META"
         python3 "$TOOL" sub "$SUB_SRC" --index "$idx" --outbound "$TMP_OB" \
-            --config "$TMP_CFG" --meta "$META" >/dev/null 2>&1 \
+            --config "$TMP_CFG" --meta "$META" "${HWID_ARGS[@]}" >/dev/null 2>&1 \
             || { rm -f "$TMP_CFG" "$TMP_OB"; continue; }
         if start_and_probe; then
             ok=1; ACTIVE_LABEL="sub/$name"; last_name="$name"

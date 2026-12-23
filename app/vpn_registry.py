@@ -759,6 +759,8 @@ def _activate_vless_raw(sid_server: str, run_host) -> dict:
         if idx is None:
             raise ValueError("у сервера нет индекса в подписке")
         args = ["/usr/local/sbin/vless-switch.sh", "sub", src["url"], "--index", str(idx)]
+        if src.get("hwid"):
+            args += ["--hwid", str(src["hwid"])]
     elif link_ref:
         args = ["/usr/local/sbin/vless-switch.sh", "link", sources[link_ref]["link"]]
     else:

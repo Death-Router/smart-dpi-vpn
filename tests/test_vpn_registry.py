@@ -276,6 +276,31 @@ def test_activate_reflects_vless_switch_autofallback(tmp_path, monkeypatch):
     assert servers["vless:203.0.113.10:443"]["state"] == "reserve"
 
 
+def test_activate_vless_subscription_passes_hwid(tmp_path, monkeypatch):
+    """Hysteria2/VLESS из HWID-подписки: vless-switch получает --hwid."""
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    hwid = "77c129b8-1234-5678-9abc-def012345678"
+    sid = vr.add_subscription("https://geodema.example/sub/hwid", "Geodema", 6, hwid=hwid)
+    entry = {"index": 109, "name": "Hy2-RU", "supported": True, "protocol": "hysteria2",
+             "server": "203.0.113.77", "port": 8445, "transport": "quic"}
+    vr.merge_subscription(sid, [entry], now=NOW)
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        (vdir / "active").write_text("sub/Hy2-RU\n", encoding="utf-8")
+        (vdir / "active-meta.json").write_text(json.dumps(
+            {"name": "Hy2-RU", "server": "203.0.113.77", "port": 8445}), encoding="utf-8")
+        return completed(stdout="ok")
+
+    res = vr.activate_server("hysteria2:203.0.113.77:8445", run_host)
+    assert res["ok"] is True
+    sw = [a for t, a in calls if t == "bash" and a and a[0].endswith("vless-switch.sh")]
+    assert sw and sw[0][1] == "sub" and sw[0][2] == "https://geodema.example/sub/hwid"
+    assert "--hwid" in sw[0] and hwid in sw[0]
+
+
 AWG_SAMPLE = """[Interface]
 PrivateKey = cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MDA=
 Address = 10.9.0.33/32
