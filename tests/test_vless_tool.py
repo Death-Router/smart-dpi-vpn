@@ -472,6 +472,15 @@ def test_vless_switch_does_not_interpolate_server_into_shell():
     assert 'bash -c \'exec 3<>/dev/tcp/"$1"/"$2"\'' in text
 
 
+def test_vless_switch_syncs_vpn_core_before_starting_new_config():
+    """Новый hostname-endpoint должен попасть в nozapret до первого QUIC-пакета."""
+    text = (ROOT / "packaging" / "scripts" / "vless-switch.sh").read_text(encoding="utf-8")
+    block = text[text.index("start_and_probe() {"):text.index("# --- бэкап")]
+    sync_at = block.index("systemctl start vpn-core.service")
+    start_at = block.index('systemctl start "$UNIT"')
+    assert sync_at < start_at
+
+
 def test_load_subscription_plain_and_base64_uri_list(tmp_path):
     link = (f"vless://{UUID}@1.2.3.4:443?type=tcp&security=reality"
             "&sni=www.microsoft.com&fp=firefox&pbk=Ab+Cd/Ef=gh&sid=12ab"

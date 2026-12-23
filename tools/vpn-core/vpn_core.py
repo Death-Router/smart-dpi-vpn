@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -678,7 +679,7 @@ class VpnCore:
             return
         l4["last_cycle"] = now
         sample = set(self.l4_sample_ips())
-        endpoints = set(self.collect_endpoints())
+        endpoints = set(self.collect_endpoints(now))
         cand: dict[str, int] = {
             ip: int(c) for ip, c in (l4.get("cand") or {}).items() if ip in sample
         }
@@ -828,8 +829,9 @@ class VpnCore:
 
     # --- endpoints ------------------------------------------------------
 
-    def collect_endpoints(self) -> list[str]:
+    def collect_endpoints(self, now: int | None = None) -> list[str]:
         ips: set[str] = set()
+        hosts: set[str] = set()
 
         def add(value) -> None:
             value = str(value or "").strip()
@@ -837,8 +839,12 @@ class VpnCore:
                 return
             try:
                 ips.add(str(ipaddress.ip_address(value)))
+                return
             except ValueError:
                 pass
+            host = value.rstrip(".").lower()
+            if host and " " not in host:
+                hosts.add(host)
 
         vdir = Path(self.cfg.vless_dir)
         for name in ("link-meta.json",):
@@ -868,6 +874,45 @@ class VpnCore:
             add(Path(self.cfg.awg_endpoint_file).read_text(encoding="utf-8").strip().split()[0])
         except (OSError, IndexError):
             pass
+
+        # Hysteria2/VLESS могут иметь в outbound.json не IP, а домен (eu125.cdn77.icu).
+        # Без его A-записей endpoint не попадал в vpn_endpoints/nozapret, и первые
+        # пакеты нового подключения забирал nfqws2 — проверка трафика падала.
+        # Резолвим с кэшем в state, чтобы не дёргать DNS каждые 10 секунд.
+        ts = int(time.time() if now is None else now)
+        cache = self.state.get("endpoint_dns")
+        if not isinstance(cache, dict):
+            cache = {}
+        for host in sorted(hosts):
+            prev = cache.get(host)
+            targets: list[str] = []
+            fresh = isinstance(prev, dict) and int(prev.get("expires") or 0) > ts
+            if fresh:
+                targets = [str(ip) for ip in (prev.get("ips") or [])]
+            else:
+                try:
+                    infos = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+                except OSError:
+                    infos = []
+                for info in infos:
+                    try:
+                        targets.append(str(ipaddress.ip_address(info[4][0])))
+                    except (ValueError, IndexError, TypeError):
+                        continue
+                targets = sorted(set(targets))
+                if not targets and isinstance(prev, dict):
+                    # DNS временно не ответил — не теряем ранее известный адрес.
+                    targets = [str(ip) for ip in (prev.get("ips") or [])]
+                cache[host] = {"ips": targets, "expires": ts + (300 if targets else 30)}
+            for ip in targets:
+                try:
+                    ips.add(str(ipaddress.ip_address(ip)))
+                except ValueError:
+                    pass
+        for host in list(cache):
+            if host not in hosts:
+                cache.pop(host, None)
+        self.state["endpoint_dns"] = cache
         return sorted(ips, key=lambda x: ipaddress.ip_address(x))
 
     # --- nft ------------------------------------------------------------
@@ -902,7 +947,7 @@ class VpnCore:
             if not self._run_nft(["-f", "-"], script):
                 self.notes.append("nft: не удалось обновить vpn_learned_ip")
         # 2) endpoints туннелей: set + nozapret
-        endpoints = self.collect_endpoints()
+        endpoints = self.collect_endpoints(now)
         if self._has_set(cfg.nft_table, "vpn_endpoints"):
             script = "flush set inet %s vpn_endpoints\n" % cfg.nft_table
             if endpoints:

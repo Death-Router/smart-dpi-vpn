@@ -186,6 +186,33 @@ def test_endpoints_collected_to_nft_and_nozapret(tmp_path):
     assert core.state["endpoints_added"] == ["37.235.244.17", "185.86.147.182", "185.230.142.39"]
 
 
+def test_hostname_endpoint_resolved_for_nft_and_cached(tmp_path, monkeypatch):
+    """Hysteria2-домен должен попасть в vpn_endpoints/nozapret как его A-запись."""
+    core, t = make_core(tmp_path)
+    v = t / "vless"
+    v.mkdir(parents=True, exist_ok=True)
+    (v / "outbound.json").write_text(json.dumps({
+        "type": "hysteria2", "server": "eu125.cdn77.icu", "server_port": 8453,
+    }), encoding="utf-8")
+    calls = []
+
+    def fake_getaddrinfo(host, *args, **kwargs):
+        calls.append(host)
+        return [(vc.socket.AF_INET, vc.socket.SOCK_STREAM, 6, "",
+                 ("203.0.113.77", 0))]
+
+    monkeypatch.setattr(vc.socket, "getaddrinfo", fake_getaddrinfo)
+    core.run(now=NOW, tunnel_healthy=False)
+    log = nft_log(core)
+    assert "203.0.113.77" in log
+    assert "add element inet zapret2 nozapret { 203.0.113.77 }" in log
+    assert core.state["endpoints_added"] == ["203.0.113.77"]
+    assert calls == ["eu125.cdn77.icu"]
+    # в пределах TTL повторно DNS не дёргаем
+    core.run(now=NOW + 10, tunnel_healthy=False)
+    assert calls == ["eu125.cdn77.icu"]
+
+
 def test_return_by_direct_probes(tmp_path):
     core, t = make_core(tmp_path)
     core.cfg.probe_returns = True

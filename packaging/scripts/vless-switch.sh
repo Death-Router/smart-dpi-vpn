@@ -124,6 +124,10 @@ start_and_probe() {
     mv -f "$TMP_CFG" "$CFG" || return 1
     [ -f "$TMP_OB" ] && mv -f "$TMP_OB" "$OB"
     chmod 600 "$CFG" "$OB" 2>/dev/null
+    # Новый endpoint мог быть доменом (Hysteria2): сразу обновляем
+    # vpn_endpoints/nozapret через vpn-core, не дожидаясь таймера 10с.
+    # Иначе nfqws2 успевает обработать первые пакеты QUIC-рукопожатия.
+    systemctl start vpn-core.service >/dev/null 2>&1 || true
     systemctl stop "$UNIT" 2>/dev/null
     systemctl start "$UNIT" || return 1
     local i code=000
