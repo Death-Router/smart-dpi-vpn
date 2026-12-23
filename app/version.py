@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-WEB_VERSION = "7.1.4"
+WEB_VERSION = "7.2.0"
 
 
 def revision() -> str:

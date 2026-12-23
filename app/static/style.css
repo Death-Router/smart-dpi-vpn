@@ -1586,6 +1586,23 @@
 .vpn-tile.fav { box-shadow: inset 0 0 0 1px rgba(240,192,64,.45); }
 .vpn-tile-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .vpn-tile-country { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vpn-tile-geo-btn {
+  appearance: none;
+  align-self: flex-start;
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 2px 7px;
+  text-align: left;
+}
+.vpn-tile-geo-btn:hover:not(:disabled) { color: var(--text); border-color: var(--blue); background: rgba(88,166,255,.08); }
+.vpn-tile-geo-btn:disabled { cursor: progress; opacity: .6; }
 .vpn-tile-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vpn-tile-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vpn-tile-stats { display: flex; align-items: center; gap: 8px; }

@@ -168,10 +168,18 @@ function renderVpnRegistry(data) {
 
         const head = document.createElement("div");
         head.className = "vpn-tile-head";
-        const country = document.createElement("span");
-        country.className = "vpn-tile-country";
         const geo = s.country_ru || s.country || "";
-        country.textContent = ((s.flag ? s.flag + " " : "") + (geo || "страна не определена")).trim();
+        const country = document.createElement(geo ? "span" : "button");
+        country.className = "vpn-tile-country" + (geo ? "" : " vpn-tile-geo-btn");
+        if (geo) {
+          country.textContent = ((s.flag ? s.flag + " " : "") + geo).trim();
+        } else {
+          country.type = "button";
+          country.textContent = "страна не определена";
+          country.title = "Определить страну для этого сервера";
+          country.setAttribute("aria-label", "Определить страну для этого сервера");
+          country.addEventListener("click", () => detectVpnServerCountry(s.id, country));
+        }
         const star = document.createElement("button");
         star.className = "star-btn" + (s.favorite ? " on" : "");
         star.textContent = s.favorite ? "★" : "☆";
@@ -316,6 +324,24 @@ async function detectVpnCountries() {
       showToast(error.message, "err");
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "Определить страны"; }
+    }
+  }
+
+async function detectVpnServerCountry(id, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = "определяю…"; }
+    try {
+      const data = await api("/api/vpn/servers/geo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      renderVpnRegistry(data);
+      const info = data.detected || {};
+      const label = info.country_ru || info.country || info.country_code || "";
+      showToast(label ? "Страна: " + label : "Страна определена", "ok");
+    } catch (error) {
+      if (btn) { btn.disabled = false; btn.textContent = "страна не определена"; }
+      showToast(error.message, "err");
     }
   }
 

@@ -1085,6 +1085,52 @@ def ping_servers(run_host, now: float | None = None, timeout: float | None = Non
     return {"pinged": updated, "at": at}
 
 
+def detect_server_country(sid_server: str, run_host) -> dict:
+    """Определить страну одного сервера по GeoIP его host (vless-tool geo-ip).
+
+    Туннель не переключается, другие записи реестра не меняются: обновляются
+    только country/country_code выбранного сервера.
+    """
+    servers, _ = _load()
+    rec = servers.get(sid_server)
+    if rec is None:
+        raise ValueError(f"сервер не найден: {sid_server}")
+    host = str(rec.get("host") or "").strip()
+    if not host:
+        raise ValueError("у сервера не указан адрес")
+    try:
+        proc = run_host("python3", ["/usr/local/sbin/vless-tool.py", "geo-ip", host], timeout=30)
+    except Exception as exc:  # noqa: BLE001 - ошибка сети/доступа к хосту
+        raise RuntimeError(f"не удалось выполнить GeoIP: {exc}") from exc
+    if proc.returncode != 0:
+        detail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
+        raise RuntimeError(detail[-1] if detail else "не удалось определить страну")
+    try:
+        info = json.loads(proc.stdout or "")
+    except ValueError as exc:
+        raise RuntimeError("GeoIP вернул неожиданный ответ") from exc
+    code = str((info or {}).get("country_code") or "").strip().lower() if isinstance(info, dict) else ""
+    if len(code) != 2 or not code.isalpha():
+        raise RuntimeError("GeoIP не вернул код страны")
+    country = str(info.get("country") or "").strip()
+    with _LOCK:
+        servers, sources = _load()
+        rec = servers.get(sid_server)
+        if rec is None:
+            raise ValueError(f"сервер не найден: {sid_server}")
+        rec["country_code"] = code
+        rec["country"] = country
+        _save(servers, sources)
+        country_ru, country_flag = _country_ru(rec)
+        return {
+            "id": sid_server,
+            "country_code": code,
+            "country": country,
+            "country_ru": country_ru,
+            "flag": country_flag,
+        }
+
+
 def set_active_speed(result: dict, now: float | None = None) -> dict | None:
     """Сохранить скорость замера (xray.bench) на активном сервере реестра."""
     now = _now(now)

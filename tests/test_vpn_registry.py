@@ -1,6 +1,7 @@
 """Тесты единого реестра VPN-серверов (app/vpn_registry.py)."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import sys
@@ -526,3 +527,95 @@ def test_yaml_upload_endpoint_creates_subscription(tmp_path, monkeypatch):
     assert res["refresh"]["added"] == 1
     src = next(s for s in res["sources"] if s["id"] == res["source_id"])
     assert src["label"] == "Upload test" and src["url_hint"].startswith("локальный файл:")
+
+
+def _unknown_country_servers(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    sid = vr.payload()["sources"][0]["id"]
+    vr.merge_subscription(sid, [
+        {"index": 3, "name": "Unknown 1", "supported": True,
+         "server": "203.0.113.99", "port": 443},
+        {"index": 4, "name": "Unknown 2", "supported": True,
+         "server": "203.0.113.98", "port": 443},
+    ], now=NOW + 100)
+    return "vless:203.0.113.99:443", "vless:203.0.113.98:443"
+
+
+def test_detect_server_country_updates_only_selected_record(tmp_path, monkeypatch):
+    target, other = _unknown_country_servers(tmp_path, monkeypatch)
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args), timeout))
+        assert args == ["/usr/local/sbin/vless-tool.py", "geo-ip", "203.0.113.99"]
+        return completed(stdout=json.dumps(
+            {"ip": "203.0.113.99", "country_code": "RO", "country": "Romania"}))
+
+    res = vr.detect_server_country(target, run_host)
+    assert res == {
+        "id": target,
+        "country_code": "ro",
+        "country": "Romania",
+        "country_ru": "Румыния",
+        "flag": "🇷🇴",
+    }
+    assert len(calls) == 1 and calls[0][0] == "python3" and calls[0][2] == 30
+    servers = {s["id"]: s for s in vr.payload()["servers"]}
+    assert servers[target]["country_code"] == "ro"
+    assert servers[target]["country_ru"] == "Румыния"
+    assert servers[target]["flag"] == "🇷🇴"
+    # соседний сервер не тронут
+    assert servers[other]["country_code"] == ""
+    assert servers[other]["country_ru"] == ""
+
+
+def test_detect_server_country_failure_keeps_record(tmp_path, monkeypatch):
+    target, _ = _unknown_country_servers(tmp_path, monkeypatch)
+    before = {s["id"]: s for s in vr.payload()["servers"]}[target]
+
+    def run_host(tool, args, timeout=None):
+        return completed(returncode=1, stderr="не удалось определить страну\\n")
+
+    with pytest.raises(RuntimeError, match="не удалось определить страну"):
+        vr.detect_server_country(target, run_host)
+    after = {s["id"]: s for s in vr.payload()["servers"]}[target]
+    assert after["country_code"] == before["country_code"] == ""
+    assert after["country"] == before["country"] == ""
+    with pytest.raises(ValueError, match="сервер не найден"):
+        vr.detect_server_country("vless:192.0.2.1:1", run_host)
+
+
+def test_vpn_servers_geo_route_supports_single_id_and_no_body(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    seen = []
+
+    def fake_detect(sid, run_host):
+        seen.append(sid)
+        return {"id": sid, "country_code": "ru", "country": "Russian Federation",
+                "country_ru": "Россия", "flag": "🇷🇺"}
+
+    monkeypatch.setattr(main.vpn_registry_store, "detect_server_country", fake_detect)
+    monkeypatch.setattr(main.xray, "detect_countries", lambda: {"ok": True, "servers": []})
+    monkeypatch.setattr(main.vpn_registry_store, "sync_current_subscription",
+                        lambda: {"ok": True})
+    token = base64.b64encode(b"admin:test-password-123").decode()
+    headers = {"Authorization": f"Basic {token}"}
+
+    with TestClient(main.app) as client:
+        response = client.post("/api/vpn/servers/geo", json={"id": "awg:203.0.113.99:21014"},
+                               headers=headers)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is True
+        assert body["detected"]["country_ru"] == "Россия"
+        assert seen == ["awg:203.0.113.99:21014"]
+
+        # Старый вызов без тела (общая кнопка «Определить страны») продолжает работать.
+        plain = client.post("/api/vpn/servers/geo", headers=headers)
+        assert plain.status_code == 200
+        assert plain.json()["detected"] == {"ok": True, "servers": []}

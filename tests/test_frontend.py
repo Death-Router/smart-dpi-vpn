@@ -398,7 +398,8 @@ def test_vpn_servers_registry_ui():
     assert 'id="vpn-sub-url"' not in html and 'id="vpn-link-url"' not in html
     for fn in ("loadVpnRegistry", "renderVpnRegistry", "addVpnSource",
                "refreshVpnSource", "removeVpnSource", "vpnServerAction",
-               "pingVpnServers", "measureVpnSpeed", "detectVpnCountries", "importVpnAwgFile"):
+               "pingVpnServers", "measureVpnSpeed", "detectVpnCountries",
+               "detectVpnServerCountry", "importVpnAwgFile"):
         assert re.search(rf"(async )?function {fn}\(", script), fn
     assert "promptDialog(" in script and "addVpnSource" in script
     for path in ("/api/vpn/servers", "/api/vpn/sources", "/api/vpn/sources/refresh",
@@ -583,6 +584,24 @@ def test_vpn_servers_and_sources_use_tiles():
         assert rule in css, rule
     assert "country_ru" in script and "s.flag" in script
     assert "grid-template-columns: repeat(auto-fill" in css
+
+
+def test_vpn_tile_unknown_country_is_button_for_this_server_only():
+    script = js_text()
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    assert "vpn-tile-geo-btn" in script
+    assert ".vpn-tile-geo-btn" in css
+    start = script.index("const geo = s.country_ru")
+    block = script[start:start + 1000]
+    assert 'document.createElement(geo ? "span" : "button")' in block
+    assert 'country.addEventListener("click", () => detectVpnServerCountry(s.id, country))' in block
+
+    fn = script[script.index("async function detectVpnServerCountry("):]
+    fn = fn[:fn.index("async function importVpnAwgFile(")]
+    assert 'api("/api/vpn/servers/geo"' in fn
+    assert 'headers: { "Content-Type": "application/json" }' in fn
+    assert "body: JSON.stringify({ id })" in fn
+    assert "renderVpnRegistry(data);" in fn
 
 
 def test_vpn_sources_separated_and_filter_servers():

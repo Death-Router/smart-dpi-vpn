@@ -41,6 +41,10 @@ class VpnServerAction(BaseModel):
     favorite: bool | None = None
 
 
+class VpnServerGeo(BaseModel):
+    id: str
+
+
 @router.get("/api/vpn/servers")
 def vpn_servers_get() -> dict:
     # сверяем active с фактическим active/active-meta (автоподбор vless-switch,
@@ -153,7 +157,15 @@ def vpn_servers_speed() -> dict:
 
 
 @router.post("/api/vpn/servers/geo")
-def vpn_servers_geo() -> dict:
+def vpn_servers_geo(payload: VpnServerGeo | None = None) -> dict:
+    if payload is not None:
+        try:
+            result = m.vpn_registry_store.detect_server_country(payload.id, m.control.run_host)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - ошибка GeoIP/хоста
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True, "detected": result, **m.vpn_registry_store.payload()}
     try:
         result = m.xray.detect_countries()
     except XrayError as exc:
