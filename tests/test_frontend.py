@@ -686,3 +686,11 @@ def test_dns_monitor_ui_and_endpoints_present():
     assert "/api/dns/status" in vpn_core_js and "/api/dns/check" in vpn_core_js
     assert "loadDnsMonitor()" in core_js and "loadDnsMonitor(true)" in wire_js
     assert 'btn-dns-check' in wire_js
+
+
+def test_vpn_source_caption_prefers_human_label_for_subscriptions():
+    js = (STATIC / "js" / "vpn-servers.js").read_text(encoding="utf-8")
+    fn = js.split("function vpnSourceCaption(src) {", 1)[1].split("\\n  }", 1)[0]
+    assert 'src.label' in fn
+    assert 'xray подписка' in fn.lower()
+    assert 'url_hint' in fn

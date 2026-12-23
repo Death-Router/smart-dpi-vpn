@@ -25,11 +25,15 @@ function fmtAgo(ts) {
 
 function vpnSourceCaption(src) {
     if (!src) return "—";
+    const label = String(src.label || "").trim();
+    // Человеческое название из Profile-Title (Geodema Network, FuryNet…)
+    // важнее хоста; дефолтную «XRAY подписка» заменяем доменом.
+    if (label && label.toLowerCase() !== "xray подписка") return label;
     if (src.kind === "subscription") {
       const m = String(src.url_hint || "").match(/^https?:\/\/([^/]+)/);
       if (m) return m[1];
     }
-    return src.label || src.url_hint || src.id || "—";
+    return label || src.url_hint || src.id || "—";
   }
 
 function vpnServerSource(srcIds, sources) {
