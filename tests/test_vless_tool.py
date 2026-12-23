@@ -632,3 +632,61 @@ def test_load_subscription_from_file_url(tmp_path):
     path.write_text(CLASH_YAML, encoding="utf-8")
     entries = tool.load_subscription(path.as_uri())
     assert len(entries) == 5 and entries[2]["protocol"] == "hysteria2"
+
+
+def _stub_uri_b64() -> bytes:
+    uri = ("vless://00000000-0000-0000-0000-000000000000@0.0.0.0:1"
+           "?encryption=none&type=tcp&security=none#App%20not%20supported")
+    return base64.b64encode(uri.encode())
+
+
+def test_read_text_falls_back_to_clash_ua_on_app_not_supported(monkeypatch):
+    seen = []
+
+    class Resp:
+        def __init__(self, data):
+            self.data = data
+        def read(self, n=None):
+            return self.data[:n] if n else self.data
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        ua = req.get_header("User-agent") or ""
+        seen.append(ua)
+        data = CLASH_YAML.encode() if ua == "clash-verge/v1.7.0" else _stub_uri_b64()
+        return Resp(data)
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fake_urlopen)
+    entries = tool.load_subscription("https://geodema.example/sub/token")
+    assert seen[0] == "vless-tool/1" and "clash-verge/v1.7.0" in seen
+    assert any(e["name"] != "App not supported" for e in entries)
+    assert any(e["server"] != "0.0.0.0" for e in entries)
+
+
+def test_read_text_sends_hwid_headers_with_fallback_ua(monkeypatch):
+    hwid = "77c129b8-1234-5678-9abc-def012345678"
+    seen = []
+
+    class Resp:
+        def __init__(self, data):
+            self.data = data
+        def read(self, n=None):
+            return self.data[:n] if n else self.data
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        ua = req.get_header("User-agent") or ""
+        seen.append((ua, req.get_header("X-hwid"), req.get_header("X-device-os")))
+        ok = ua == "clash-verge/v1.7.0" and req.get_header("X-hwid") == hwid
+        return Resp(CLASH_YAML.encode() if ok else _stub_uri_b64())
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fake_urlopen)
+    entries = tool.load_subscription("https://geodema.example/sub/token", hwid=hwid)
+    assert any(e["server"] != "0.0.0.0" for e in entries)
+    assert any(ua == "clash-verge/v1.7.0" and h == hwid and os_ == "Linux" for ua, h, os_ in seen)

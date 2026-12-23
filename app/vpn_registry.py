@@ -344,10 +344,14 @@ def detect_source(address: str) -> str:
     raise ValueError("адрес должен начинаться с https:// (подписка) или vless:// (ручная ссылка)")
 
 
-def add_subscription(url: str, label: str = "", auto_refresh_hours: int | None = None) -> str:
+def add_subscription(url: str, label: str = "", auto_refresh_hours: int | None = None,
+                     hwid: str = "") -> str:
     url = (url or "").strip()
     if not _URL_RE.match(url):
         raise ValueError("ожидается http(s):// ссылка на подписку")
+    hwid = (hwid or "").strip()
+    if hwid and not re.fullmatch(r"[A-Za-z0-9_=-]{10,64}", hwid):
+        raise ValueError("HWID: 10–64 латинских букв/цифр/-/= (например UUID устройства)")
     sid = _source_id("subscription", url)
     if auto_refresh_hours is None:
         auto_refresh_hours = _tunable("default_auto_refresh_hours", 12)
@@ -359,6 +363,11 @@ def add_subscription(url: str, label: str = "", auto_refresh_hours: int | None =
                 "url": url, "created_at": _now(), "last_refresh": 0,
                 "last_error": None, "auto_refresh_hours": max(1, int(auto_refresh_hours or 12)),
             }
+            if hwid:
+                sources[sid]["hwid"] = hwid
+            _save(servers, sources)
+        elif hwid:
+            sources[sid]["hwid"] = hwid
             _save(servers, sources)
     return sid
 
@@ -525,8 +534,10 @@ def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
     if not src or src.get("kind") != "subscription":
         raise ValueError(f"подписка не найдена: {sid}")
     try:
-        proc = run_host("python3", ["/usr/local/sbin/vless-tool.py", "sub", src["url"], "--list"],
-                        timeout=120)
+        cmd = ["/usr/local/sbin/vless-tool.py", "sub", src["url"], "--list"]
+        if src.get("hwid"):
+            cmd += ["--hwid", str(src["hwid"])]
+        proc = run_host("python3", cmd, timeout=120)
         if proc.returncode != 0:
             raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
                                or "vless-tool вернул ошибку")

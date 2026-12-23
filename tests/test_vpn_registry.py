@@ -619,3 +619,25 @@ def test_vpn_servers_geo_route_supports_single_id_and_no_body(tmp_path, monkeypa
         plain = client.post("/api/vpn/servers/geo", headers=headers)
         assert plain.status_code == 200
         assert plain.json()["detected"] == {"ok": True, "servers": []}
+
+
+def test_add_subscription_hwid_persisted_and_passed_to_tool(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    hwid = "77c129b8-1234-5678-9abc-def012345678"
+    sid = vr.add_subscription("https://geodema.example/sub/token", "Geodema", 6, hwid=hwid)
+    raw = json.loads((tmp_path / "var/lib/amnezia/vpn/sources.json").read_text(encoding="utf-8"))
+    assert raw["sources"][sid]["hwid"] == hwid
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if tool == "python3":
+            return completed(stdout="[]")
+        return completed(stdout="")
+
+    vr.refresh_subscription(sid, run_host, now=NOW + 10)
+    assert calls[0][0] == "python3"
+    assert "--hwid" in calls[0][1] and hwid in calls[0][1]
+    with pytest.raises(ValueError):
+        vr.add_subscription("https://geodema.example/sub/2", hwid="short")

@@ -147,15 +147,54 @@ def parse_vless_link(link: str) -> dict:
     return outbound
 
 
-def _fetch_via_socks(url: str) -> bytes | None:
+SUB_USER_AGENT = "vless-tool/1"
+# Мультиклиентские подписки (Remnawave и т.п.) отдают разный формат по UA;
+# при заглушке «App not supported» пробуем совместимые клиентские UA.
+SUB_FALLBACK_AGENTS = ("clash-verge/v1.7.0", "Clash/1.18.0", "Happ/2.0")
+ROUTER_HWID_DEVICE = {"X-Device-Os": "Linux", "X-Ver-Os": "6.8",
+                      "X-Device-Model": "SmartDPI-Router"}
+
+
+def _is_stub_subscription(text: str) -> bool:
+    """Заглушка Remnawave/Happ: «App not supported» + 0.0.0.0:1 (в т.ч. base64)."""
+    cands = [text]
+    if "://" not in text and len(text) < 4096:
+        try:
+            cands.append(base64.b64decode(text + "=" * (-len(text) % 4)).decode("utf-8", "replace"))
+        except (ValueError, TypeError):
+            pass
+    for t in cands:
+        low = t.lower()
+        if "0.0.0.0" in t and ("app not supported" in low or "app%20not%20supported" in low):
+            return True
+    return False
+
+
+def _sub_headers(user_agent: str, hwid: str | None = None) -> dict:
+    headers = {"User-Agent": user_agent}
+    if hwid:
+        headers["X-Hwid"] = hwid
+        headers["x-hwid"] = hwid
+        headers.update(ROUTER_HWID_DEVICE)
+    return headers
+
+
+def _fetch_via_socks(url: str, user_agent: str = SUB_USER_AGENT,
+                     hwid: str | None = None) -> bytes | None:
     """Запасной путь для подписок, недоступных напрямую: скачать через socks5 VLESS."""
     curl = shutil.which("curl")
     if not curl:
         return None
+    cmd = [curl, "-sS", "-f", "--max-time", str(SUB_TIMEOUT),
+           "--socks5-hostname", VLESS_SOCKS, "-A", user_agent]
+    if hwid:
+        cmd += ["-H", f"X-Hwid: {hwid}", "-H", f"x-hwid: {hwid}"]
+        for key, value in ROUTER_HWID_DEVICE.items():
+            cmd += ["-H", f"{key}: {value}"]
+    cmd.append(url)
     try:
         proc = subprocess.run(
-            [curl, "-sS", "-f", "--max-time", str(SUB_TIMEOUT),
-             "--socks5-hostname", VLESS_SOCKS, "-A", "vless-tool/1", url],
+            cmd,
             capture_output=True, timeout=SUB_TIMEOUT + 10,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -165,7 +204,23 @@ def _fetch_via_socks(url: str) -> bytes | None:
     return proc.stdout
 
 
-def _read_text(source: str) -> str:
+def _fetch_http(url: str, user_agent: str, hwid: str | None = None) -> str:
+    req = urllib.request.Request(url, headers=_sub_headers(user_agent, hwid))
+    try:
+        with urllib.request.urlopen(req, timeout=SUB_TIMEOUT) as resp:
+            data = resp.read(MAX_SUB_BYTES + 1)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        # часть подписок напрямую недоступна (TLS-блокировка) — пробуем
+        # через SOCKS5 активного VLESS
+        data = _fetch_via_socks(url, user_agent, hwid)
+        if not data:
+            raise ToolError(f"не удалось скачать подписку: {exc}") from exc
+    if len(data) > MAX_SUB_BYTES:
+        raise ToolError("подписка слишком большая")
+    return data.decode("utf-8", errors="replace").strip()
+
+
+def _read_text(source: str, hwid: str | None = None) -> str:
     """Прочитать локальный файл или скачать http(s) URL."""
     if source.startswith("file://"):
         source = urllib.request.url2pathname(urlparse(source).path)
@@ -179,19 +234,22 @@ def _read_text(source: str) -> str:
             return _read_text(text)
         return text
     if source.startswith(("http://", "https://")):
-        req = urllib.request.Request(source, headers={"User-Agent": "vless-tool/1"})
-        try:
-            with urllib.request.urlopen(req, timeout=SUB_TIMEOUT) as resp:
-                data = resp.read(MAX_SUB_BYTES + 1)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            # часть подписок напрямую недоступна (TLS-блокировка) — пробуем
-            # через SOCKS5 активного VLESS
-            data = _fetch_via_socks(source)
-            if not data:
-                raise ToolError(f"не удалось скачать подписку: {exc}") from exc
-        if len(data) > MAX_SUB_BYTES:
-            raise ToolError("подписка слишком большая")
-        return data.decode("utf-8", errors="replace").strip()
+        text = _fetch_http(source, SUB_USER_AGENT, hwid)
+        if not _is_stub_subscription(text):
+            return text
+        # сервер вернул заглушку «App not supported»: пробуем клиентские UA
+        # (при HWID-привязке они же нужны вместе с x-hwid)
+        for agent in SUB_FALLBACK_AGENTS:
+            try:
+                alt = _fetch_http(source, agent, hwid)
+            except ToolError:
+                continue
+            if not _is_stub_subscription(alt):
+                return alt
+        raise ToolError(
+            "подписка вернула заглушку «App not supported»"
+            + (" — проверьте HWID/лимит устройств" if hwid else " — возможно, нужен HWID клиента")
+        )
 
 
 def xray_outbound_to_singbox(config: dict) -> dict:
@@ -467,9 +525,9 @@ def _clash_entries(text: str) -> list[dict] | None:
     return entries
 
 
-def load_subscription(source: str) -> list[dict]:
+def load_subscription(source: str, hwid: str | None = None) -> list[dict]:
     """Подписка: Xray-JSON, plain/base64 список vless:// или Clash/Mihomo YAML."""
-    text = _read_text(source)
+    text = _read_text(source, hwid=hwid)
     try:
         data = json.loads(text)
     except ValueError as exc:
@@ -704,7 +762,7 @@ def cmd_build(args) -> int:
 
 
 def cmd_sub(args) -> int:
-    entries = load_subscription(args.source)
+    entries = load_subscription(args.source, hwid=getattr(args, "hwid", None))
     if args.save_list or args.save_url:
         if args.save_list:
             _write(
@@ -920,6 +978,7 @@ def main() -> int:
     p.add_argument("--meta", help="куда записать сведения о выбранном сервере")
     p.add_argument("--save-list", help="сохранить список серверов (JSON, без секретов)")
     p.add_argument("--save-url", help="сохранить URL подписки (600)")
+    p.add_argument("--hwid", default="", help="HWID устройства для подписок с привязкой (Remnawave)")
     p.set_defaults(func=cmd_sub)
 
     p = sub.add_parser("geo-ip", help="GeoIP одного адреса (страна выхода)")

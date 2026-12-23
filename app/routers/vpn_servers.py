@@ -29,6 +29,7 @@ class VpnSourceCreate(BaseModel):
     filename: str = ""
     label: str = ""
     auto_refresh_hours: int | None = None
+    hwid: str = ""
 
 
 class VpnSourceRef(BaseModel):
@@ -82,7 +83,8 @@ def vpn_sources_add(payload: VpnSourceCreate) -> dict:
                     **m.vpn_registry_store.payload(run_prune=True)}
         elif kind == "subscription":
             sid = m.vpn_registry_store.add_subscription(
-                payload.url or address, payload.label, payload.auto_refresh_hours)
+                payload.url or address, payload.label, payload.auto_refresh_hours,
+                hwid=payload.hwid)
         else:
             raise ValueError(f"неизвестный тип источника: {kind!r}")
     except ValueError as exc:
