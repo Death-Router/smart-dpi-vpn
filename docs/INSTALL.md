@@ -136,104 +136,71 @@ sudo packaging/scripts/install-panel.sh
 - соберёт образ из текущих исходников и запустит контейнер;
 - дождётся статуса `healthy` и напечатает URL, логин и пароль.
 
-Опции: `--bind IP`, `--port 8090`, `--user admin`, `--password ...`,
-`--image-tar файл` (готовый образ вместо сборки), `--source DIR`,
-`--dir /opt/smart-dpi-vpn`, `--yes`.
+Опции: `--bind IP`, `--port 8090`, `--user admin`, `--password ...`
+(12–128 символов), `--tls-cert FILE --tls-key FILE` (HTTPS), `--image-tar файл`
+(готовый образ вместо сборки), `--source DIR`, `--dir /opt/smart-dpi-vpn`,
+`--yes`.
 
 Если Docker ставился впервые — панель будет доступна на
 `http://<LAN-IP>:8090`.
 
-## 6. Серверы Amnezia Premium
+### HTTPS панели
 
-Модель как в приложении: один активный конфиг, страну выбирают в панели.
-Пула серверов, ночных замеров и метрик качества больше нет.
+По умолчанию панель слушает HTTP только на LAN-адресе; пароль Basic Auth
+передаётся в открытом виде, поэтому для ненадёжной сети включите TLS.
+Скрипт установки копирует сертификат и ключ в `/opt/smart-dpi-vpn/certs/`
+и прописывает `WEB_TLS_CERT=/certs/server.crt`, `WEB_TLS_KEY=/certs/server.key`
+в `.env` (тот же каталог монтируется в контейнер как `/certs:ro`):
 
-> **Порядок важен.** Этот раздел настраивает уже установленную систему:
-> `premium-switch.sh`, `premium-failover.sh`, `premium_fetch.py` и
-> `/etc/amnezia/split.env` ставит [§7](#7-установка-роутерной-части), а
-> панель — §5. На новой машине сначала выполните §7, затем действия ниже;
-> иначе `check` даст FAIL, а `premium-switch.sh` не найдётся.
+```bash
+sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -subj "/CN=smart-dpi-vpn" \
+  -keyout /etc/smart-dpi-vpn.key -out /etc/smart-dpi-vpn.crt
+sudo packaging/scripts/install-panel.sh --tls-cert /etc/smart-dpi-vpn.crt \
+  --tls-key /etc/smart-dpi-vpn.key
+```
+
+После этого панель доступна по `https://<LAN-IP>:8090`, а Docker
+healthcheck сам переключается на HTTPS. Альтернатива — reverse-proxy (nginx/Caddy)
+с TLS перед HTTP-портом панели. Сертификаты без приватного ключа/пары не
+принимаются: `WEB_TLS_CERT` и `WEB_TLS_KEY` задаются только вместе.
+
+## 6. Серверы VPN (реестр подписок и ссылок)
+
+Amnezia Premium удалена; серверы ведутся в едином реестре панели
+(`/var/lib/amnezia/vpn/servers.json` и `sources.json`).
+
+> **Порядок важен.** Роутерную часть (`/etc/amnezia/split.env`, сервисы)
+> ставит [§7](#7-установка-роутерной-части), панель — §5. На новой машине
+> сначала выполните §7, затем §5 и действия ниже.
 
 ### Как это работает
 
-- ключ активации (`vpn://`) вставляется в панели: **Smart VPN → Amnezia Premium**;
-- вкладка **Серверы** — 65 стран из подписки; клик по стране переключает сервер;
-- у роутера два слота `installation_uuid` (активный и запасной) в
-  `/var/lib/amnezia/premium/router-slots`;
-- `premium-switch.sh` выдаёт конфиг в запасной слот, проверяет handshake на
-  временном `awgtest` и только потом ставит его в `awg0.conf` и перезапускает
-  `amneziawg`. Мёртвая страна не трогает текущий туннель и краснеет в списке;
-- звёздочка в списке — избранное; порядок избранных задаёт failover;
-- `premium-failover.sh` при повторном «туннель down»: рестарт → перевыпуск
-  текущей страны → избранные → история успешных → `last-good.conf`.
-
-### Ограничения провайдера и файл `freeze`
-
-Интеграция обращается к закрытому gateway API Amnezia Premium через
-сторонний клиент (`premium_fetch.py`). Провайдер считает такие запросы
-нарушением и при повышенной нагрузке (частые `fetch` конфигов, проверки
-доступности стран, автоматические перевыпуски при failover) ограничивает
-аккаунт — пересмотр и компенсации не предусмотрены.
-
-Стоп-кран: если существует `/var/lib/amnezia/premium/freeze`, **все**
-пути к API отключаются локально:
-`premium-switch.sh`, `premium-failover.sh`, `vless-switch.sh premium`,
-а также панель (`/api/premium/*`, `/api/servers` — список стран, `/api/vless/connect`)
-возвращают ошибку «запросы к API отключены (freeze)» и не делают ни одного
-запроса. Снять ограничение можно только удалением файла — делать это
-стоит лишь после согласования с провайдером.
+- **Smart VPN → Серверы**: добавьте подписку `https://…` (JSON xray-list или
+  Clash/Mihomo YAML с VLESS/REALITY/WS и Hysteria2), ручную `vless://`-ссылку,
+  AmneziaWG `.conf` или загрузите YAML-файл с компьютера; для HWID-подписок
+  укажите HWID в панели/при добавлении;
+- плитки показывают страну, пинг, ★; «Подключить»/«Отключить» переключают
+  активный транспорт: `vless` (sing-box, TUN `vless0`) или `awg`
+  (TUN `awg0`); «Отключить» возвращает штатный интернет;
+- пропавшие из подписки серверы скрываются 14 дней (★ — бессрочно);
+  при обновлении подписки страны, пинг и избранное сохраняются;
+- если подписка недоступна напрямую, она скачивается через socks активного
+  VLESS; автообновление и автопереключение настраиваются в панели;
+- старые файлы Amnezia Premium (`/var/lib/amnezia/premium`,
+  `/etc/amnezia/premium`) при обновлении переносятся в
+  `/var/backups/amnezia-split/premium.*`.
 
 ### Состояние
 
 ```
-/var/lib/amnezia/premium/router-slots     # SLOT_A, SLOT_B, ACTIVE
-/var/lib/amnezia/premium/active_country   # текущая страна
-/var/lib/amnezia/premium/favorites        # коды стран, по строке
-/var/lib/amnezia/premium/history          # "timestamp cc" успешных переключений
-/var/lib/amnezia/premium/status-<cc>      # "ok|fail <timestamp>" для цвета в UI
-/var/lib/amnezia/premium/last-good.conf   # предыдущий рабочий конфиг
-/etc/amnezia/premium/activation.key       # ключ подписки, 600
+/var/lib/amnezia/vpn/servers.json       # серверы реестра
+/var/lib/amnezia/vpn/sources.json       # подписки/ссылки (секреты, 600)
+/var/lib/amnezia/vpn/settings.json      # настройки VPN-блока
+/var/lib/amnezia/vpn/subscriptions/     # загруженные YAML (600)
+/var/lib/amnezia/vpn/transport          # awg | vless
+/var/lib/amnezia/vless/config.json      # sing-box конфиг (600)
 ```
-
-### Миграция со старого пула
-
-Старые `servers/*.conf` больше не используются. При обновлении они остаются
-на месте, но детектор и панель на них не смотрят. Чтобы убрать:
-
-```bash
-sudo mkdir -p /var/backups/amnezia-split/pool-legacy
-sudo mv /etc/amnezia/amneziawg/servers/*.conf /var/backups/amnezia-split/pool-legacy/
-sudo systemctl disable --now vpn-probe.timer premium-refresh.timer 2>/dev/null
-```
-
-После этого выберите страну в панели — `premium-switch.sh` создаст `awg0.conf`.
-
-### Первый запуск на новой машине
-
-Ключ вводится в панели; для переключения нужны **два** своих
-`installation_uuid` (активный и запасной). `premium_fetch.py account`
-печатает только **уже выданные** слоты — свободных uuid там нет, поэтому
-новые создаются одним из двух способов:
-
-- `uuidgen` (или любой генератор UUID v4) — слоты займутся при первом
-  переключении;
-- `premium_fetch.py fetch <cc> --out /tmp/x.conf` без `--slot` — команда
-  создаст uuid и напечатает его в выводе.
-
-Затем создайте файл:
-
-```bash
-sudo install -d -m 700 /var/lib/amnezia/premium
-sudo tee /var/lib/amnezia/premium/router-slots >/dev/null <<'EOF'
-SLOT_A=<uuid-1>
-SLOT_B=<uuid-2>
-ACTIVE=A
-EOF
-sudo chmod 600 /var/lib/amnezia/premium/router-slots
-```
-
-Не используйте uuid телефона/другого устройства: один конфиг — одна машина.
-После этого выберите страну в панели.
 
 ### Проверка
 
@@ -242,15 +209,15 @@ sudo chmod 600 /var/lib/amnezia/premium/router-slots
 
 ```bash
 sudo packaging/install.sh check      # ожидаем PASS=19 FAIL=0
-cat /var/lib/amnezia/premium/active_country
-journalctl -t premium-switch -n 20
-journalctl -t premium-failover -n 20
+sudo packaging/install.sh status
+journalctl -u retry-relay -n 20
+journalctl -u vpn-core -n 20
 ```
 
 ## 6.5. VLESS-транспорт (альтернатива AmneziaWG)
 
-Когда gateway провайдера отдаёт нерабочие AWG-конфиги (или нужен второй
-транспорт), туннель можно поднять через VLESS (sing-box, VLESS+REALITY/TLS).
+Когда AmneziaWG недоступен или нужен альтернативный транспорт, туннель
+можно поднять через VLESS/REALITY/WS или Hysteria2 (sing-box).
 Маркировка `dst_vpn`/`tg_always` остаётся прежней — меняется только то,
 куда уходят помеченные пакеты: TUN `vless0` вместо `awg0`.
 
@@ -260,31 +227,20 @@ journalctl -t premium-failover -n 20
 sudo packaging/install.sh vless      # скачает sing-box в /opt/sing-box
 ```
 
-2. В панели два независимых источника, верхняя строка
-   **Smart VPN: Amnezia Premium | XRAY**, правее — общие разделы ТСПУ,
-   Безнадёжные и Журнал Smart VPN. Диагностика и кнопка «Обновить» —
-   в главном меню вкладок:
-   - **Amnezia Premium** — страны из подписки Premium (Серверы) и ключ
-     подписки. Выбор страны поднимает AWG-туннель; если сейчас активен
-     VLESS-транспорт (XRAY), панель сама вернёт AmneziaWG.
-   - **XRAY** — отдельный список из подписки: вставить URL
-     подписки в формате xray-list (JSON-массив конфигов), панель сохранит
-     его и покажет все серверы (tcp/grpc/ws; `xhttp` sing-box не
-     поддерживает). Переключение — кликом по серверу; там же кнопка
-     «Обновить список», импорт одной `vless://` ссылки и возврат на
-     AmneziaWG.
-     В плитках серверов показывается TCP-пинг (задержка соединения до
-     `server:port`, не ICMP): панель обновляет его в фоне раз в 5 минут
-     по 2 соединения за раз — без заметной нагрузки на подписку.
-     Кнопка «Определить страны» (ручной запуск, 1–3 мин) по очереди
-     переключается на каждый сервер и определяет **страну выхода** по
-     внешнему IP: у серверов подписки IP-эндпоинт обычно релей в РФ,
-    а название в remark — страна выхода. Результат кэшируется в списке.
-
-     Watchdog VLESS проверяет соединение активного сервера раз в минуту
-     (фактический HTTP-запрос через socks). После двух сбоев подряд панель
-     сама переключается на доступный сервер с наименьшим TCP-пингом
-     (до 3 попыток, пауза не чаще 2 минут; переключатель — в XRAY-вкладке).
+2. В панели раздел **Smart VPN → Серверы**: подписки (`https://`/загруженный
+   `file://` YAML), ручные `vless://`-ссылки, AmneziaWG `.conf`, плитки с
+   фильтром и поиском. Диагностика (ТСПУ, Безнадёжные, Журнал Smart VPN) —
+   в общих разделах. Подключение и переключение — кнопками на плитках:
+   - **Подключить** поднимает выбранный транспорт (VLESS/REALITY/WS/Hysteria2
+     через sing-box либо AmneziaWG) и проверяет реальный трафик; при неудаче
+     прежний транспорт продолжает работать.
+   - В плитках показывается TCP-пинг (`server:port`, не ICMP): панель
+     обновляет его в фоне раз в 5 минут, без заметной нагрузки на подписку.
+   - «Страна не определена» на плитке запускает GeoIP конкретного host и
+     обновляет только эту запись.
+   - Watchdog VLESS проверяет фактический HTTP-запрос через socks и после
+     сбоев подряд переключает на доступный сервер с наименьшим пингом
+     (настраивается в разделе «Настройки VPN»).
 
 Перед переключением скрипт поднимает sing-box и **проверяет реальный трафик**
 через socks `127.0.0.1:10809`; только после успеха останавливает `amneziawg`,
@@ -296,8 +252,7 @@ sudo packaging/install.sh vless      # скачает sing-box в /opt/sing-box
 ```bash
 sudo vless-switch.sh link 'vless://uuid@host:443?...'   # по ссылке
 sudo vless-switch.sh file /path/to/link.txt             # ссылка или outbound.json
-sudo vless-switch.sh premium kz                          # конфиг страны из подписки
-sudo vless-switch.sh sub 'https://…/list.json'           # подписка xray-list
+sudo vless-switch.sh sub 'https://…/list.json'           # подписка xray-list/Clash
 sudo vless-tool.py sub 'https://…/list.json' --list      # что есть в подписке
 sudo vless-off.sh                                        # вернуться на AmneziaWG
 ```
@@ -305,18 +260,17 @@ sudo vless-off.sh                                        # вернуться н
 Состояние:
 
 ```
-/var/lib/amnezia/premium/transport    # awg | vless
-/var/lib/amnezia/vless/active         # premium/<cc> или link
+/var/lib/amnezia/vpn/transport        # awg | vless
+/var/lib/amnezia/vless/active         # id активного сервера/режима
 /var/lib/amnezia/vless/config.json    # sing-box конфиг (600)
 ```
 
 В VLESS-режиме `install.sh check` проверяет TUN `vless0`, юнит
 `vless-client`, маршрут table 100 и реальный выход через socks.
 
-Одновременная работа AmneziaWG и XRAY (две метки/таблицы, фейловер между
+Одновременная работа AmneziaWG и VLESS (две метки/таблицы, фейловер между
 транспортами) — пока не реализована; архитектурный план и порядок работ:
-**[DUAL-TRANSPORT-PLAN.md](DUAL-TRANSPORT-PLAN.md)**. Старт — после
-восстановления канала Amnezia Premium.
+**[DUAL-TRANSPORT-PLAN.md](DUAL-TRANSPORT-PLAN.md)**.
 
 ## 7. Установка роутерной части
 
@@ -339,8 +293,10 @@ sudo packaging/install.sh install
 - поставит `zapret2-excludes.sh` в `ExecStartPost`, потому что в nft-бэкенде
   `IPSET_HOOK` не вызывается, если сет `nozapret` уже существует,
   и наполнит его исключения заново после каждого старта zapret2;
-- подготовит каталог состояния серверов `/var/lib/amnezia/premium`;
-- включит таймеры `vpn-smart.timer` (детектор TSPU, цикл 30 с).
+- подготовит каталоги состояния `/var/lib/amnezia/vpn` и
+  `/var/lib/amnezia/vless`;
+- включит `vpn-core.timer` (цикл 10 с), `retry-relay` и
+  `retry-relay-watchdog.timer`.
 
 Итоговая проверка:
 
@@ -376,11 +332,12 @@ awg show awg0 latest-handshakes
 curl -s -o /dev/null -w '%{http_code}\n' --interface awg0 https://www.telegram.org/
 
 # что сейчас в VPN (TSPU-блоки)
-ls /run/amnezia-smart/routed/
+cat /var/lib/amnezia/vpn/domains.txt
 nft list set inet awg_split dst_vpn
 
-# журнал детектора
-journalctl -t smart-vpn -f
+# журнал relay и ядра
+journalctl -u retry-relay -f
+journalctl -u vpn-core -n 50
 ```
 
 С клиента в LAN: `https://myip.ru` должен показывать **реальный** IP
@@ -406,10 +363,10 @@ sudo packaging/install.sh uninstall            # полное удаление
 sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
 ```
 
-Ключи и конфиги туннеля **и состояние Amnezia Premium** переносятся в
-`/var/backups/amnezia-split/` (не удаляются автоматически): ключ подписки
-`vpn://`, слоты, `last-good.conf`. DNS возвращается к доустановочному
-состоянию по снапшоту.
+Ключи, конфиги туннеля и состояние VLESS/старых Premium-файлов переносятся
+в `/var/backups/amnezia-split/` (`vless.*`, `premium.*`, `amneziawg.keys.*`,
+не удаляются автоматически). Реестр серверов `/var/lib/amnezia/vpn/`
+остаётся на месте. DNS возвращается к доустановочному состоянию по снапшоту.
 
 Панель снимается отдельно — `uninstall` её не трогает:
 
@@ -421,7 +378,7 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 
 | Симптом | Что проверить |
 |---|---|
-| `check` падает на `handshake` | `journalctl -u amneziawg -n 50`; порт/ключи в `servers/<cc>.conf` |
+| `check` падает на `handshake` | `awg show awg0`; `journalctl -u amneziawg -n 50`; активный AWG-конфиг в панели → Серверы |
 | туннель поднят, но сайты не идут | `awg show awg0 transfer`; firewall/NAT: `nft list table inet awg_split` |
 | нет DNS у клиентов | `dig @127.0.0.1 google.com`; `resolvectl status` (+DNSOverTLS) |
 | LAN-клиенты не ходят через VPN, masq-счётчик 0 | правило LAN→awg0 в **основной** FORWARD (`ensure-main-forward.sh`) |
@@ -446,7 +403,9 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | `packaging/scripts/install-zapret2.sh` | zapret2 из GitHub/архива + юнит |
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
-| `packaging/scripts/probe-servers.sh` | ночная проверка: доступность, ping, скорость; автооткат |
-| `packaging/scripts/pool-export.sh` / `pool-import.sh` | перенос пула серверов между машинами |
-| `packaging/files/vpn-probe.timer` | ежедневное окно обслуживания в 02:00 |
-| `packaging/install.sh` | роутерная часть: nft, DNS, туннель, детектор, пул |
+| `packaging/scripts/install-vless.sh` | sing-box в `/opt/sing-box` с проверкой sha256 |
+| `packaging/scripts/awg-update.sh` | обновление amneziawg-tools/go с проверкой sha256 |
+| `packaging/scripts/vless-switch.sh`, `vless-off.sh`, `vless-tool.py` | ручной выбор VLESS/Hysteria2 и возврат на AWG |
+| `packaging/scripts/update-project.sh` | обновление проекта по ветке/коммиту (с retention бэкапов) |
+| `packaging/scripts/vpn-policy-ctl.sh` | fail-closed/open политика и удержание |
+| `packaging/install.sh` | роутерная часть: nft, DNS, туннель, `vpn-core`, `retry-relay` |

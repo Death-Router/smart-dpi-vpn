@@ -45,8 +45,12 @@ Address = 10.0.0.2/32
 PrivateKey = x
 DNS = 1.1.1.1
 Table = auto
+PreUp = touch /tmp/preup-pwned
 PostUp = /usr/local/sbin/awg-hook.sh up
+PreDown = touch /tmp/predown-pwned
 PostDown = /usr/local/sbin/awg-hook.sh down
+postup=touch /tmp/postup2
+  predown = touch /tmp/predown2
 
 [Peer]
 PublicKey = y
@@ -72,8 +76,8 @@ check() {
 # 1. handshake есть — успех; конфиг пробы без побочных эффектов
 FAKE_HS=123 run; check 0 "$?" "handshake есть → exit 0"
 check 1 "$(grep -c 'Table = off' "$FAKE_SNAP")" "в пробном конфиге Table = off"
-check 0 "$(grep -E '^(PostUp|PostDown|DNS|Table) *=' "$FAKE_SNAP" | grep -cv '^Table = off')" \
-    "PostUp/PostDown/DNS/Table вырезаны"
+check 0 "$(grep -Ei '^[[:space:]]*(pre|post)?(up|down|dns|saveconfig|table)[[:space:]]*=' "$FAKE_SNAP" | grep -cv '^Table = off$')" \
+    "все хуки/DNS/Table вырезаны"
 check 1 "$(grep -c 'AllowedIPs = 0.0.0.0/0' "$FAKE_SNAP")" "AllowedIPs сохранены"
 check 1 "$(grep -c 'ip route replace 192.0.2.1/32 dev awgprobe' "$FAKE_LOG")" \
     "трафик в пробу только на 1.1.1.1/32"

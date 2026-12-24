@@ -182,12 +182,25 @@ def read_lines(path: str) -> list[str]:
     return out
 
 
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+)
+
+
+def is_valid_domain(value: str | None) -> bool:
+    return bool(value and _DOMAIN_RE.match(value))
+
+
 def norm_domain(value: str) -> str:
-    return (value or "").strip().strip(".").lower()
+    d = (value or "").strip().strip(".").lower()
+    return d if is_valid_domain(d) else ""
 
 
 def is_ignored(domain: str, suffixes=SKIP_SUFFIXES) -> bool:
     d = norm_domain(domain)
+    if not d:
+        return False
     return any(d == s or d.endswith("." + s) for s in suffixes)
 
 
@@ -431,6 +444,19 @@ class VpnCore:
         hopeless = self.state["hopeless"]
         pending_learn = self.state.setdefault("pending_learn", {})
         pending_hopeless = self.state.setdefault("pending_hopeless", {})
+        # чистим мусорные/невалидные ключи, оставшиеся от старых версий
+        for store in (learned, hopeless):
+            for key in list(store):
+                if not is_valid_domain(key):
+                    store.pop(key, None)
+        for store in (pending_learn, pending_hopeless):
+            for key in list(store):
+                if is_valid_domain(key):
+                    continue
+                try:
+                    ipaddress.ip_address(key)
+                except ValueError:
+                    store.pop(key, None)
         # старые «кандидаты» не копим
         for store in (pending_learn, pending_hopeless):
             for key in list(store):
@@ -448,24 +474,21 @@ class VpnCore:
                 ipaddress.ip_address(ip)
             except ValueError:
                 ip = ""
+            # geo-исключение (по IP dst) и skip_suffixes (по домену) — разные
+            # причины; обе запрещают и learn, и hopeless, но чистят свои записи.
             geo_skip = bool(ip and self.geo_excluded(ip))
+            domain_skip = bool(domain and is_ignored(domain, self.cfg.skip_suffixes))
+            skip = geo_skip or domain_skip
             if name in ("tunnel_ok", "tunnel_first_ok"):
-                if geo_skip:
-                    # RU/BY/KZ/...: авто-learned не учим; уже выученное снимаем
+                if skip:
+                    # исключённые из VPN не учим; уже выученное/похороненное снимаем
                     pending_learn.pop(domain or ip, None)
                     pending_hopeless.pop(domain or ip, None)
                     if domain:
                         learned.pop(domain, None)
                         hopeless.pop(domain, None)
-                    if ip:
+                    if geo_skip and ip:
                         learned_ips.pop(ip, None)
-                    continue
-                if domain and is_ignored(domain, self.cfg.skip_suffixes):
-                    # домен в списке исключений (CDN/служебные/RU): не учим
-                    pending_learn.pop(domain, None)
-                    pending_hopeless.pop(domain, None)
-                    learned.pop(domain, None)
-                    hopeless.pop(domain, None)
                     continue
                 if domain and domain not in learned:
                     # учим только после learn_n подтверждённых успехов через
@@ -498,7 +521,15 @@ class VpnCore:
                     hopeless.pop(ip, None)
                     pending_hopeless.pop(ip, None)
             elif name == "both_fail":
-                if domain and not geo_skip and not is_ignored(domain, self.cfg.skip_suffixes):
+                if not domain:
+                    continue
+                if skip:
+                    # geo/skip-домены не хороним и не копим как кандидатов
+                    pending_learn.pop(domain, None)
+                    pending_hopeless.pop(domain, None)
+                    learned.pop(domain, None)
+                    hopeless.pop(domain, None)
+                else:
                     new_fail.append(domain)
             elif name == "direct_ok":
                 # сайт открылся напрямую: сбрасываем кандидатов в learned/hopeless
@@ -617,7 +648,9 @@ class VpnCore:
         for line in out.splitlines():
             m = re.search(r"(\S+)\s+is\s+(\d+\.\d+\.\d+\.\d+)\s*$", line)
             if m:
-                mapping[m.group(2)] = m.group(1).strip(".").lower()
+                domain = norm_domain(m.group(1))
+                if domain:
+                    mapping[m.group(2)] = domain
         return mapping
 
     def l4_resolve(self, domain: str) -> list[str]:
@@ -965,14 +998,15 @@ class VpnCore:
 
     def write_lists(self, now: int) -> list[str]:
         manual_domains = [norm_domain(x) for x in read_lines(self.cfg.manual_domains_file)]
-        learned_domains = sorted(self.state["learned"])
+        learned_domains = [d for d in self.state["learned"] if is_valid_domain(d)]
         domains = sorted(set(learned_domains) | set(d for d in manual_domains if d))
         text = "".join(d + "\n" for d in domains)
         if atomic_write(self.cfg.domains_file, text):
             self.notes.append(f"domains.txt обновлён ({len(domains)})")
         hopeless = sorted(
-            {d for d, exp in self.state["hopeless"].items() if int(exp) > now}
-            | {d.strip().lower() for d in read_lines(self.cfg.manual_hopeless_file)}
+            {d for d, exp in self.state["hopeless"].items()
+             if is_valid_domain(d) and int(exp) > now}
+            | {d for d in (norm_domain(x) for x in read_lines(self.cfg.manual_hopeless_file)) if d}
         )
         if atomic_write(self.cfg.hopeless_file, "".join(d + "\n" for d in hopeless)):
             self.notes.append(f"hopeless.txt обновлён ({len(hopeless)})")

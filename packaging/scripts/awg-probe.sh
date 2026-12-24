@@ -32,12 +32,22 @@ trap cleanup EXIT
 
 [ -r "$CONF" ] || exit 2
 
-# Без PostUp/PostDown/DNS/SaveConfig/Table и с Table = off: проверяем только
-# handshake, не трогая маршрутизацию, DNS и таблицу 100.
+# Без любых хуков (PreUp/PostUp/PreDown/PostDown)/DNS/SaveConfig/Table и с
+# Table = off: проверяем только handshake, не трогая маршрутизацию, DNS и
+# таблицу 100. Ключи сравниваем без учёта регистра и пробелов вокруг «=».
 awk '
-    /^\[Interface\]/ { print; print "Table = off"; next }
-    /^(PostUp|PostDown|DNS|SaveConfig|Table)[[:space:]]*=/ { next }
-    { print }
+    /^[[:space:]]*\[Interface\][[:space:]]*$/ { print; print "Table = off"; next }
+    {
+        line=$0
+        if (line ~ /^[[:space:]]*[#;]/) { print; next }
+        key=line
+        sub(/=.*/, "", key)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+        key=tolower(key)
+        if (key == "dns" || key == "saveconfig" || key == "table") next
+        if (key ~ /^(pre|post)?(up|down)$/) next
+        print
+    }
 ' "$CONF" > "$TMP" || exit 2
 mkdir -p "$DIR" 2>/dev/null
 install -m 600 "$TMP" "$PROBE_CONF" || exit 2

@@ -138,7 +138,7 @@ function Convert-SecureToPlain([System.Security.SecureString]$Secure) {
 
 function New-RandomPassword {
     $alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-    $bytes = New-Object byte[] 12
+    $bytes = New-Object byte[] 24
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
     $chars = foreach ($byte in $bytes) { $alphabet[$byte % $alphabet.Length] }
@@ -149,8 +149,8 @@ function Assert-Password([string]$Value) {
     if ($Value.Contains("'") -or $Value.Contains("`r") -or $Value.Contains("`n")) {
         Fail "WEB_PASSWORD: без одинарных кавычек и переводов строки"
     }
-    if ($Value.Length -lt 5 -or $Value.Length -gt 12) {
-        Fail "WEB_PASSWORD: от 5 до 12 символов"
+    if ($Value.Length -lt 12 -or $Value.Length -gt 128) {
+        Fail "WEB_PASSWORD: от 12 до 128 символов"
     }
 }
 

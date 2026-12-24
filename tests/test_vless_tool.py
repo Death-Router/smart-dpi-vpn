@@ -636,11 +636,26 @@ def test_load_clash_yaml_vless_and_hysteria2(tmp_path):
     assert [i["type"] for i in cfg["inbounds"]] == ["tun", "socks"]
 
 
-def test_load_subscription_from_file_url(tmp_path):
+def test_load_subscription_from_file_url(tmp_path, monkeypatch):
     path = tmp_path / "clash.yaml"
     path.write_text(CLASH_YAML, encoding="utf-8")
+    monkeypatch.setattr(tool, "SUBSCRIPTIONS_DIR", str(tmp_path))
     entries = tool.load_subscription(path.as_uri())
     assert len(entries) == 5 and entries[2]["protocol"] == "hysteria2"
+
+
+def test_read_text_rejects_file_url_outside_subscriptions(tmp_path, monkeypatch):
+    allowed = tmp_path / "subscriptions"
+    allowed.mkdir()
+    secret = tmp_path / "secret.yaml"
+    secret.write_text(CLASH_YAML, encoding="utf-8")
+    monkeypatch.setattr(tool, "SUBSCRIPTIONS_DIR", str(allowed))
+    with pytest.raises(tool.ToolError):
+        tool._read_text(secret.as_uri())
+    outside_txt = allowed / "note.txt"
+    outside_txt.write_text("hello", encoding="utf-8")
+    with pytest.raises(tool.ToolError):
+        tool._read_text(outside_txt.as_uri())
 
 
 def _stub_uri_b64() -> bytes:

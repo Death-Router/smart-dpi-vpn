@@ -175,9 +175,9 @@ def test_zip_reader_enforces_real_size_even_if_header_forged(monkeypatch):
 
 
 def test_load_auth_settings_uses_default_data_root(tmp_path):
-    save_persisted_password(tmp_path, "admin", "saved-pw")
+    save_persisted_password(tmp_path, "admin", "saved-password-123")
     settings = load_auth_settings({}, default_data_root=tmp_path)
-    assert settings.password == "saved-pw"
+    assert settings.password == "saved-password-123"
 
 
 def test_updater_acquire_releases_lock_on_oserror(tmp_path, monkeypatch):

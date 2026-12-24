@@ -79,6 +79,49 @@ def test_convert_rejects_oversized_upload_before_parsing(client):
     assert "лимит 2000000 байт" in response.json()["detail"]
 
 
+def test_request_guard_blocks_csrf_variants(client):
+    headers = auth_header()
+    for extra in (
+        {"Sec-Fetch-Site": "same-site"},
+        {"Origin": "null"},
+        {"Origin": "ftp://testserver"},
+        {"Origin": "https://evil.example"},
+        {"Referer": "https://evil.example/page"},
+    ):
+        response = client.post(
+            "/api/service/restart",
+            headers={**headers, **extra},
+        )
+        assert response.status_code == 403, extra
+
+
+def test_request_guard_limits_spoofed_multipart_and_chunked(client):
+    headers = auth_header()
+    # multipart разрешён только на маршрутах загрузки файлов
+    spoof = client.put(
+        "/api/config",
+        content=b"{}",
+        headers={**headers, "Content-Type": "multipart/form-data; boundary=x"},
+    )
+    assert spoof.status_code == 415
+    # без Content-Length, но с chunked-кодировкой — 411
+    chunked = client.put(
+        "/api/config",
+        content=b"{}",
+        headers={**headers, "Content-Type": "application/json",
+                 "Transfer-Encoding": "chunked"},
+    )
+    assert chunked.status_code == 411
+    # слишком большой multipart на разрешённом маршруте режется лимитом
+    big = client.post(
+        "/api/presets/convert",
+        content=b"x",
+        headers={**headers, "Content-Type": "multipart/form-data; boundary=x",
+                 "Content-Length": str(main._MAX_UPLOAD_BODY_BYTES + 1)},
+    )
+    assert big.status_code == 413
+
+
 def test_update_requires_explicit_confirmation(client):
     response = client.post("/api/update", json={"confirm": "yes"}, headers=auth_header())
     assert response.status_code == 400
@@ -294,8 +337,8 @@ def test_password_change_validates_and_updates_auth(client):
         )
         assert bad_curr.status_code == 400
 
-        # Слишком короткий (<5) и слишком длинный (>12) -> 400
-        for invalid in ("1234", "1234567890123"):
+        # Слишком короткий (<12) и слишком длинный (>128) -> 400
+        for invalid in ("12345678901", "x" * 129):
             resp = client.post(
                 "/api/auth/password",
                 json={
@@ -306,8 +349,8 @@ def test_password_change_validates_and_updates_auth(client):
             )
             assert resp.status_code == 400
 
-        # Валидный пароль (5..12 любых символов, включая спецсимволы и кириллицу)
-        new_pw = "П@р0ль!#9"
+        # Валидный пароль (12..128 любых символов, включая спецсимволы и кириллицу)
+        new_pw = "П@р0ль!#9-2026!"
         ok = client.post(
             "/api/auth/password",
             json={

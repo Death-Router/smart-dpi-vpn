@@ -50,8 +50,8 @@ async function submitPasswordChange(event) {
       $("pw-current").focus();
       return;
     }
-    if (newPassword.length < 5 || newPassword.length > 12) {
-      setPasswordError("Новый пароль должен быть от 5 до 12 символов");
+    if (newPassword.length < 12 || newPassword.length > 128) {
+      setPasswordError("Новый пароль должен быть от 12 до 128 символов");
       $("pw-new").focus();
       return;
     }

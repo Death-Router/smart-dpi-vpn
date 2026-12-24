@@ -26,6 +26,9 @@ services:
       WEB_PASSWORD: ${WEB_PASSWORD:-}
       WEB_PASSWORD_FILE: ${WEB_PASSWORD_FILE:-}
       WEB_AUTH_DISABLED: ${WEB_AUTH_DISABLED:-}
+      # Опциональный TLS внутри uvicorn (пути к сертификату/ключу в контейнере).
+      WEB_TLS_CERT: ${WEB_TLS_CERT:-}
+      WEB_TLS_KEY: ${WEB_TLS_KEY:-}
       ZAPRET_CONFIG_PATH: ${ZAPRET_CONFIG_PATH:-/host/opt/zapret2/config}
       ZAPRET_BIN: ${ZAPRET_BIN:-/opt/zapret2/nfq2/nfqws2}
       ZAPRET_DATA_ROOT: ${ZAPRET_DATA_ROOT:-/var/lib/zapret2}
@@ -39,6 +42,8 @@ services:
       - /:/host:rslave
       - /var/lib/zapret2:/var/lib/zapret2
       - /etc/localtime:/etc/localtime:ro
+      # Сертификат и ключ для WEB_TLS_CERT=/certs/server.crt, WEB_TLS_KEY=/certs/server.key.
+      - ./certs:/certs:ro
 
     # Пароль панели: install-panel.sh пишет его в ./secrets/web_password и
     # оставляет WEB_PASSWORD_FILE=/run/secrets/web_password. Без этого

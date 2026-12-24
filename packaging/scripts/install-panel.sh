@@ -10,7 +10,9 @@
 #   --bind IP         адрес прослушивания (по умолчанию из прежнего .env, затем LAN-адрес split.env)
 #   --port N          порт (по умолчанию из прежнего .env, затем 8090)
 #   --user NAME       логин (по умолчанию admin)
-#   --password PASS    пароль (по умолчанию генерируется)
+#   --password PASS    пароль от 12 до 128 символов (по умолчанию генерируется)
+#   --tls-cert FILE    сертификат (PEM) для HTTPS; задаётся вместе с --tls-key
+#   --tls-key FILE     приватный ключ (PEM) для HTTPS
 #   --build-network N  сеть docker build (по умолчанию host; "" — без --network)
 #   --yes             без подтверждений
 set -u
@@ -20,6 +22,8 @@ PORT=8090
 PORT_EXPLICIT=0
 WEB_USER=admin
 PASSWORD=""
+TLS_CERT_IN=""
+TLS_KEY_IN=""
 SOURCE=""
 IMAGE_TAR=""
 YES=0
@@ -38,9 +42,11 @@ while [ $# -gt 0 ]; do
         --port) PORT="$2"; PORT_EXPLICIT=1; shift ;;
         --user) WEB_USER="$2"; shift ;;
         --password) PASSWORD="$2"; shift ;;
+        --tls-cert) TLS_CERT_IN="$2"; shift ;;
+        --tls-key) TLS_KEY_IN="$2"; shift ;;
         --build-network) BUILD_NETWORK="$2"; shift ;;
         --yes|-y) YES=1 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "неизвестный аргумент: $1"; exit 1 ;;
     esac
     shift
@@ -149,11 +155,19 @@ PY
 fi
 
 if [ -z "$PASSWORD" ]; then
-    PASSWORD=$(head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 12)
+    PASSWORD=$(head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)
     GENERATED=1
 else
     GENERATED=0
     [ "$REUSED" = 1 ] || EXPLICIT=1
+fi
+
+if [ "$EXPLICIT" = 1 ]; then
+    # Старый пароль из auth.json (REUSED) не ломаем — его можно сменить в панели.
+    if (( ${#PASSWORD} < 12 || ${#PASSWORD} > 128 )); then
+        echo "Пароль должен быть от 12 до 128 символов" >&2
+        exit 1
+    fi
 fi
 
 if [ "$EXPLICIT" = 1 ] && [ -f "$AUTH_JSON" ]; then
@@ -178,6 +192,25 @@ fi
 mkdir -p "$DIR/secrets"
 printf '%s' "$PASSWORD" > "$DIR/secrets/web_password"
 chmod 600 "$DIR/secrets/web_password"
+
+# --- TLS (опционально) ------------------------------------------------------
+TLS_CERT=""
+TLS_KEY=""
+if [ -n "$TLS_CERT_IN" ] || [ -n "$TLS_KEY_IN" ]; then
+    [ -n "$TLS_CERT_IN" ] && [ -n "$TLS_KEY_IN" ] \
+        || { echo "Нужно задать оба: --tls-cert и --tls-key"; exit 1; }
+    [ -r "$TLS_CERT_IN" ] || { echo "нет файла сертификата: $TLS_CERT_IN"; exit 1; }
+    [ -r "$TLS_KEY_IN" ] || { echo "нет файла ключа: $TLS_KEY_IN"; exit 1; }
+    mkdir -p "$DIR/certs"
+    install -m 644 "$TLS_CERT_IN" "$DIR/certs/server.crt" || exit 1
+    install -m 600 "$TLS_KEY_IN" "$DIR/certs/server.key" || exit 1
+    TLS_CERT=/certs/server.crt
+    TLS_KEY=/certs/server.key
+elif [ -r "$DIR/.env" ]; then
+    # При обновлении сохраняем ранее настроенный TLS из .env.
+    TLS_CERT=$(env_value WEB_TLS_CERT "$DIR/.env")
+    TLS_KEY=$(env_value WEB_TLS_KEY "$DIR/.env")
+fi
 
 # --- compose и .env ---------------------------------------------------------
 if [ -n "$SOURCE" ]; then
@@ -220,6 +253,8 @@ WEB_PORT=$PORT
 WEB_USER=$WEB_USER
 WEB_PASSWORD=
 WEB_PASSWORD_FILE=/run/secrets/web_password
+WEB_TLS_CERT=$TLS_CERT
+WEB_TLS_KEY=$TLS_KEY
 CONTROL_MODE=nsenter
 CONTROL_TIMEOUT=20
 ZAPRET_SERVICE=zapret2
@@ -259,9 +294,11 @@ for i in $(seq 1 45); do
 done
 echo
 
+scheme=http
+[ -n "$TLS_CERT" ] && scheme=https
 echo
 echo "Готово."
-echo "  URL:      http://$BIND:$PORT"
+echo "  URL:      $scheme://$BIND:$PORT"
 echo "  логин:    $WEB_USER"
 if [ "$REUSED" = 1 ]; then
     echo "  пароль:   (действующий из auth.json, не менялся)"

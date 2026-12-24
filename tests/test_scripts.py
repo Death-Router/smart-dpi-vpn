@@ -64,7 +64,7 @@ def test_gen_password_runs_cleanly_under_pipefail(name):
         # например, WSL-шим System32\bash.exe сам раскрывает $… в аргументе -c
         pytest.fail(f"bash -c не завершился за 60 с: {exc}")
     assert result.returncode == 0, result.stderr
-    assert len(result.stdout) == 12
+    assert len(result.stdout) == 24
     assert result.stdout.isalnum()
 
 

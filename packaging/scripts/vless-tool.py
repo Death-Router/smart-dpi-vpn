@@ -30,9 +30,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 DEFAULT_STATE = "/var/lib/amnezia/vless"
+SUBSCRIPTIONS_DIR = "/var/lib/amnezia/vpn/subscriptions"
 TUN_IF = "vless0"
 # Не пересекается с docker-пулами (172.17.0.0/16 … 172.31.0.0/16) и LAN/WAN.
 # RFC 2544 (198.18.0.0/15) — стандартный диапазон для туннельных интерфейсов.
@@ -230,7 +232,20 @@ def _fetch_http(url: str, user_agent: str, hwid: str | None = None) -> str:
 def _read_text(source: str, hwid: str | None = None) -> str:
     """Прочитать локальный файл или скачать http(s) URL."""
     if source.startswith("file://"):
-        source = urllib.request.url2pathname(urlparse(source).path)
+        raw_path = urllib.request.url2pathname(urlparse(source).path)
+        try:
+            resolved = Path(raw_path).resolve()
+            base = Path(SUBSCRIPTIONS_DIR).resolve()
+            allowed = resolved.is_relative_to(base)
+        except (OSError, ValueError):
+            allowed = False
+            resolved = Path(raw_path)
+        if not allowed or resolved.suffix.lower() not in (".yaml", ".yml"):
+            raise ToolError(
+                "file:// подписка допустима только из "
+                f"{SUBSCRIPTIONS_DIR}/ (.yaml/.yml)"
+            )
+        source = str(resolved)
     if not source.startswith(("http://", "https://")):
         try:
             text = open(source, encoding="utf-8").read().strip()

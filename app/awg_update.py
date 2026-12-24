@@ -28,7 +28,34 @@ MAX_LOG_LINES = 300
 _MAX_JSON = 1024 * 1024
 
 _TAG_RE = re.compile(r"^v?\d+(?:\.\d+)+$")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _VERSION_RE = re.compile(r"v?(\d+(?:\.\d+)+)")
+
+
+def _validate_tag(value: str | None, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise AwgUpdateError(f"Некорректный тег {label}")
+    value = value.strip()
+    if not value:
+        return None
+    if not _TAG_RE.match(value):
+        raise AwgUpdateError(f"Некорректный тег {label}: {value!r}")
+    return value
+
+
+def _validate_sha256(value: str | None, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise AwgUpdateError(f"Некорректный sha256 {label}")
+    value = value.strip()
+    if not value:
+        return None
+    if not _SHA256_RE.match(value):
+        raise AwgUpdateError(f"Некорректный sha256 {label}: {value!r}")
+    return value.lower()
 
 
 class AwgUpdateError(RuntimeError):
@@ -165,11 +192,18 @@ class AwgUpdater:
         }
 
     def start(self, tools_tag: str | None, go_tag: str | None, tools_sha: str | None) -> dict:
+        tools_tag = _validate_tag(tools_tag, "amneziawg-tools")
+        go_tag = _validate_tag(go_tag, "amneziawg-go")
+        tools_sha = _validate_sha256(tools_sha, "amneziawg-tools")
+        if not tools_tag and not go_tag:
+            raise AwgUpdateError("Нечего обновлять")
+        if tools_sha and not tools_tag:
+            raise AwgUpdateError("--tools-sha задаётся только вместе с --tools-tag")
+        if tools_tag and not tools_sha:
+            raise AwgUpdateError("Для обновления amneziawg-tools нужен sha256 архива")
         with self._lock:
             if self._state.running:
                 raise AwgUpdateError("Обновление уже выполняется")
-            if not tools_tag and not go_tag:
-                raise AwgUpdateError("Нечего обновлять")
             self._state = _State(
                 running=True,
                 started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),

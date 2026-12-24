@@ -13,8 +13,8 @@ from pathlib import Path
 
 from app.fsutil import atomic_write_bytes
 
-MIN_PASSWORD_LEN = 5
-MAX_PASSWORD_LEN = 12
+MIN_PASSWORD_LEN = 12
+MAX_PASSWORD_LEN = 128
 
 
 class AuthConfigError(RuntimeError):

@@ -47,7 +47,7 @@ def test_preset_path_resolves_case_insensitively(tmp_path, monkeypatch):
 
 
 def test_persisted_password_ignored_for_another_user(tmp_path):
-    save_persisted_password(tmp_path, "alice", "alice-pw-1")
+    save_persisted_password(tmp_path, "alice", "alice-pw-1234")
     settings = load_auth_settings(
         {
             "ZAPRET_DATA_ROOT": str(tmp_path),
@@ -60,7 +60,7 @@ def test_persisted_password_ignored_for_another_user(tmp_path):
     same = load_auth_settings(
         {"ZAPRET_DATA_ROOT": str(tmp_path), "WEB_USER": "alice"}
     )
-    assert same.password == "alice-pw-1"
+    assert same.password == "alice-pw-1234"
 
 
 @pytest.mark.parametrize(

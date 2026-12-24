@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import struct
@@ -32,6 +33,17 @@ _HTTP_METHODS = (
     b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ",
     b"CONNECT ", b"TRACE ",
 )
+# Домен из недоверенного SNI/Host: только ASCII-хостнейм (punycode), без
+# пробелов/кавычек/метасимволов. Максимум 253 символа, метка 1..63.
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+)
+_MAX_TRACKED_DOMAINS = 4096
+
+
+def is_valid_domain(value: str | None) -> bool:
+    return bool(value and _DOMAIN_RE.match(value))
 
 
 @dataclass
@@ -51,6 +63,7 @@ class RelayConfig:
     half_close_timeout: float = 30.0
     buffer_bytes: int = 16384
     log_max_bytes: int = 2 * 1024 * 1024
+    max_connections: int = 4096
     vpn_domains_file: str = ""
     hopeless_file: str = ""
     settings_file: str = ""
@@ -110,7 +123,7 @@ def parse_tls_sni(data: bytes) -> str | None:
                     p += 3
                     if ntype == 0 and p + nlen <= list_end:
                         name = hs[p:p + nlen].decode("ascii", "ignore").strip(".").lower()
-                        return name or None
+                        return name if is_valid_domain(name) else None
                     p += nlen
             pos += elen
     except (IndexError, ValueError):
@@ -134,7 +147,8 @@ def parse_http_host(data: bytes) -> str | None:
             host = host.split("]", 1)[0].lstrip("[")
         elif host.count(":") == 1:
             host = host.rsplit(":", 1)[0]
-        return host.lower() or None
+        host = host.lower()
+        return host if is_valid_domain(host) else None
     return None
 
 
@@ -150,7 +164,7 @@ def normalize_domain(value: str) -> str:
     value = (value or "").strip().strip(".").lower()
     if value.startswith("*."):
         value = value[2:]
-    return value
+    return value if is_valid_domain(value) else ""
 
 
 def load_domain_file(path: str) -> list[str]:
@@ -162,7 +176,9 @@ def load_domain_file(path: str) -> list[str]:
     for line in text.splitlines():
         line = line.split("#", 1)[0].strip()
         if line:
-            entries.append(normalize_domain(line))
+            domain = normalize_domain(line)
+            if domain:
+                entries.append(domain)
     return entries
 
 
@@ -231,7 +247,21 @@ class Relay:
         self._hopeless_cache = {"path": "", "mtime": None, "entries": []}
         self._policy_cache = {"mtime": None, "value": "closed"}
         self._last_direct_probe: dict[str, float] = {}
-        self._seen_tunnel_domains: set[str] = set()
+        self._active_conns = 0
+
+    def _prune_direct_probes(self, now_m: float) -> None:
+        probes = self._last_direct_probe
+        if len(probes) <= _MAX_TRACKED_DOMAINS:
+            return
+        # Сначала выбрасываем старые записи, затем при необходимости самые давние.
+        cutoff = now_m - max(60.0, self.cfg.direct_retry_interval * 2.0)
+        for domain, ts in list(probes.items()):
+            if ts < cutoff:
+                probes.pop(domain, None)
+        if len(probes) > _MAX_TRACKED_DOMAINS:
+            keep = sorted(probes.items(), key=lambda kv: kv[1], reverse=True)
+            for domain, _ in keep[_MAX_TRACKED_DOMAINS // 2:]:
+                probes.pop(domain, None)
 
     # --- служебное ------------------------------------------------------
 
@@ -499,6 +529,12 @@ class Relay:
     async def _handle(self, creader, cwriter) -> None:
         peer = cwriter.get_extra_info("peername")
         sock = cwriter.get_extra_info("socket")
+        if self._active_conns >= max(1, self.cfg.max_connections):
+            LOG.warning("connection limit reached (%s), drop peer=%s",
+                        self.cfg.max_connections, peer)
+            await _close(cwriter)
+            return
+        self._active_conns += 1
         try:
             dst = self._original_dst(sock)
             if dst is None:
@@ -522,9 +558,9 @@ class Relay:
                 # Возврат direct ok ×3: раз в direct_retry_interval пробуем
                 # direct и для learned-домена; при неудаче — прозрачный retry.
                 now_m = time.monotonic()
-                if domain not in self._seen_tunnel_domains:
-                    self._seen_tunnel_domains.add(domain)
+                if domain not in self._last_direct_probe:
                     self._last_direct_probe[domain] = now_m
+                self._prune_direct_probes(now_m)
                 last = self._last_direct_probe.get(domain, -1e9)
                 if now_m - last >= self.cfg.direct_retry_interval:
                     self._last_direct_probe[domain] = now_m
@@ -562,6 +598,7 @@ class Relay:
         except Exception as exc:  # noqa: BLE001
             LOG.exception("handle error peer=%s: %s", peer, exc)
         finally:
+            self._active_conns = max(0, self._active_conns - 1)
             await _close(cwriter)
 
     # --- жизненный цикл ---------------------------------------------------

@@ -153,7 +153,7 @@ def auth_change_password(payload: PasswordChangePayload) -> dict:
                 DATA_ROOT,
                 m.AUTH.user,
                 payload.new_password,
-                host_env_path=m.HOST_ROOT / "opt" / "zapret2-web" / ".env",
+                host_env_path=m.HOST_ROOT / "opt" / "smart-dpi-vpn" / ".env",
             )
         except PasswordValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

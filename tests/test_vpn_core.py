@@ -101,6 +101,33 @@ def test_hopeless_drops_domain_from_learned(tmp_path):
     assert "flap.example" in (t / "vpn" / "hopeless.txt").read_text(encoding="utf-8").splitlines()
 
 
+def test_invalid_and_skipped_domains_are_not_learned_or_hopeless(tmp_path):
+    core, t = make_core(tmp_path, relay_learn_n=1, relay_hopeless_n=1,
+                        skip_suffixes=("skip.example",))
+    # старые «грязные» записи из state/ручных списков тоже фильтруются
+    core.state["learned"]["bad domain"] = {"ts": NOW, "oks": 0}
+    core.state["hopeless"]["skip.example"] = NOW + 9999
+    core.save_state()
+    (t / "vpn" / "manual-domains.txt").write_text(
+        "manual.example\nbad domain\n", encoding="utf-8"
+    )
+    write_events(t, [
+        {"event": "both_fail", "dst": "198.51.100.7:443", "domain": "skip.example"},
+        {"event": "both_fail", "dst": "198.51.100.8:443", "domain": "bad domain; id"},
+        {"event": "tunnel_ok", "dst": "198.51.100.9:443", "domain": "good.example"},
+    ])
+    core.run(now=NOW, tunnel_healthy=True)
+    assert "good.example" in core.state["learned"]
+    assert "skip.example" not in core.state["hopeless"]
+    assert "bad domain; id" not in core.state["learned"]
+    assert "bad domain" not in core.state["learned"]
+    domains = read_domains(t)
+    assert "good.example" in domains and "manual.example" in domains
+    assert "bad domain" not in domains
+    hop = (t / "vpn" / "hopeless.txt").read_text(encoding="utf-8").splitlines()
+    assert "skip.example" not in hop and "bad domain; id" not in hop
+
+
 def test_both_fail_hopeless_only_when_tunnel_healthy(tmp_path):
     core, t = make_core(tmp_path)
     write_events(t, [{"event": "both_fail", "dst": "203.0.113.20:443", "domain": "dead.example"}])

@@ -139,8 +139,8 @@ def test_password_change_ui_present():
     script = js_text()
     assert 'id="password-overlay"' in html
     assert 'id="btn-open-password"' in html
-    assert 'minlength="5"' in html
-    assert 'maxlength="12"' in html
+    assert 'minlength="12"' in html
+    assert 'maxlength="128"' in html
     assert "function openPasswordModal(" in script
     assert "async function submitPasswordChange(" in script
 

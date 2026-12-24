@@ -78,7 +78,12 @@ awg0 ──► LAN: в основной FORWARD должны быть явные
 
 ---
 
-## 3. Серверы Amnezia Premium (актуальная модель)
+## 3. Серверы Amnezia Premium (историческое, удалено в 7.x)
+
+> **Устарело:** Amnezia Premium и пул стран удалены; серверы теперь ведутся в
+> едином реестре панели (`servers.json`/`sources.json`, подписки https/file,
+> ручные ссылки, AWG и Clash/Mihomo YAML). Актуальная модель —
+> [CURRENT-STATE-7.md](CURRENT-STATE-7.md) и [INSTALL.md](INSTALL.md) §6.
 
 Модель повторяет приложение Amnezia: один активный конфиг, страна выбирается
 в панели.

@@ -3,7 +3,7 @@
 Единая панель управления роутером Ubuntu: zapret2 (обход DPI) + Smart VPN v2
 (прозрачный retry, VPN-ядро и реестр серверов).
 
-> **Актуальное состояние (23.12.2026, v7.6.3):** см.
+> **Актуальное состояние (24.12.2026, v7.7.0):** см.
 > **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)** — актуальная карта:
 > сервисы, списки, реестр серверов, API, настройки.
 >
@@ -128,7 +128,7 @@ app/                FastAPI + статика панели (zapret2 + Smart VPN)
   routers/          HTTP-роутеры по доменам (system, split, vpn_*, config, presets, lists, backups, updates, awg, xray)
   static/           интерфейс (index.html, style.css)
   static/js/        JS-модули по разделам (core, config, strategies, presets, lists, backups, system, vpn-*, upgrades, wire)
-packaging/          роутерная часть (install.sh, vpn-smart.sh, nft-шаблон, юниты)
+packaging/          роутерная часть (install.sh, vpn-core/retry-relay, nft-шаблон, юниты)
   scripts/          установка зависимостей, zapret2, docker, панели
 docs/INSTALL.md     подробная инструкция установки
 docs/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (публичная выжимка)

@@ -596,18 +596,18 @@
 <div class="overlay hidden" id="password-overlay" role="dialog" aria-modal="true" aria-labelledby="password-title">
   <form class="dialog-card password-form" id="password-form" autocomplete="off" novalidate>
     <h2 class="dialog-title" id="password-title">Смена пароля</h2>
-    <div class="dialog-message">От 5 до 12 любых символов. Логин: <b id="password-user">admin</b></div>
+    <div class="dialog-message">От 12 до 128 любых символов. Логин: <b id="password-user">admin</b></div>
     <label class="pw-field">
       <span>Текущий пароль</span>
       <input type="password" id="pw-current" autocomplete="current-password" />
     </label>
     <label class="pw-field">
-      <span>Новый пароль (5–12 символов)</span>
-      <input type="password" id="pw-new" minlength="5" maxlength="12" autocomplete="new-password" />
+      <span>Новый пароль (12–128 символов)</span>
+      <input type="password" id="pw-new" minlength="12" maxlength="128" autocomplete="new-password" />
     </label>
     <label class="pw-field">
       <span>Повторите новый пароль</span>
-      <input type="password" id="pw-confirm" minlength="5" maxlength="12" autocomplete="new-password" />
+      <input type="password" id="pw-confirm" minlength="12" maxlength="128" autocomplete="new-password" />
     </label>
     <label class="check pw-show">
       <input type="checkbox" id="pw-show" /> показать пароли

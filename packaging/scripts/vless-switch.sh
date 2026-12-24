@@ -146,6 +146,17 @@ start_and_probe() {
 }
 
 # --- бэкап текущего состояния --------------------------------------------
+cleanup_backups() {
+    local keep="${VLESS_BAK_KEEP:-20}" n=0 old
+    case "$keep" in ''|*[!0-9]*) keep=20 ;; esac
+    [ "$keep" -ge 1 ] || keep=1
+    while IFS= read -r old; do
+        [ -n "$old" ] || continue
+        n=$((n + 1))
+        [ "$n" -gt "$keep" ] && rm -rf -- "$old"
+    done < <(ls -1dt "$BAK_ROOT"/vless-* 2>/dev/null || true)
+}
+
 TS=$(date +%Y%m%d-%H%M%S)
 BAK="$BAK_ROOT/vless-$TS"
 mkdir -p "$BAK"
@@ -153,6 +164,7 @@ for f in outbound.json config.json active active-meta.json; do
     [ -f "$STATE/$f" ] && cp -a "$STATE/$f" "$BAK/" 2>/dev/null
 done
 [ -f "$TRANSPORT_FILE" ] && cp -a "$TRANSPORT_FILE" "$BAK/" 2>/dev/null
+cleanup_backups
 prev=$(cat "$TRANSPORT_FILE" 2>/dev/null || echo awg)
 
 restore_prev() {

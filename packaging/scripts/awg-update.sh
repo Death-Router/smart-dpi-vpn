@@ -14,8 +14,11 @@ SCRIPT_TAG=awg-update
 LOG=/var/lib/zapret2/awg-update.log
 BACKUP_ROOT=/var/backups/amnezia-split
 GO_VERSION=1.25.0
+GO_SHA256=2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613
 TOOLS_REPO=amnezia-vpn/amneziawg-tools
 GO_REPO=amnezia-vpn/amneziawg-go
+TAG_RE='^v?[0-9]+(\.[0-9]+)+$'
+SHA256_RE='^[0-9a-fA-F]{64}$'
 NO_RESTART=0
 TOOLS_TAG=""
 GO_TAG=""
@@ -40,6 +43,19 @@ log() { echo "$*" | tee -a "$LOG"; logger -t "$SCRIPT_TAG" "$*" 2>/dev/null || t
 [ "$(id -u)" = 0 ] || { echo "нужен root" >&2; exit 1; }
 [ "$(uname -m)" = "x86_64" ] || { echo "поддерживается только x86_64" >&2; exit 1; }
 [ -n "$TOOLS_TAG" ] || [ -n "$GO_TAG" ] || { echo "нечего обновлять: нужен --tools-tag и/или --go-tag" >&2; exit 2; }
+
+if [ -n "$TOOLS_TAG" ]; then
+    [[ "$TOOLS_TAG" =~ $TAG_RE ]] || { echo "некорректный --tools-tag: $TOOLS_TAG" >&2; exit 2; }
+    [ -n "$TOOLS_SHA" ] || { echo "для --tools-tag нужен --tools-sha (sha256 архива)" >&2; exit 2; }
+fi
+if [ -n "$GO_TAG" ]; then
+    [[ "$GO_TAG" =~ $TAG_RE ]] || { echo "некорректный --go-tag: $GO_TAG" >&2; exit 2; }
+fi
+if [ -n "$TOOLS_SHA" ]; then
+    [ -n "$TOOLS_TAG" ] || { echo "--tools-sha задаётся только вместе с --tools-tag" >&2; exit 2; }
+    [[ "$TOOLS_SHA" =~ $SHA256_RE ]] || { echo "некорректный --tools-sha (нужно 64 hex)" >&2; exit 2; }
+    TOOLS_SHA=$(printf '%s' "$TOOLS_SHA" | tr 'A-F' 'a-f')
+fi
 
 mkdir -p "$(dirname "$LOG")" "$BACKUP_ROOT"
 : > "$LOG"
@@ -71,20 +87,18 @@ install_tools() {
     url="https://github.com/$TOOLS_REPO/releases/download/$TOOLS_TAG/ubuntu-22.04-amneziawg-tools.zip"
     tmp=$(mktemp -d)
     log "tools: скачиваю $TOOLS_TAG"
-    if ! curl -fsSL --retry 2 --max-time 120 "$url" -o "$tmp/tools.zip"; then
+    if ! curl -fsSL --proto '=https' --retry 2 --max-time 120 "$url" -o "$tmp/tools.zip"; then
         log "tools: не удалось скачать $url"
         rm -rf "$tmp"
         return 1
     fi
-    if [ -n "$TOOLS_SHA" ]; then
-        actual=$(sha256sum "$tmp/tools.zip" | awk '{print $1}')
-        if [ "$actual" != "$TOOLS_SHA" ]; then
-            log "tools: sha256 не совпал (ждали $TOOLS_SHA, получили $actual)"
-            rm -rf "$tmp"
-            return 1
-        fi
-        log "tools: sha256 ок"
+    actual=$(sha256sum "$tmp/tools.zip" | awk '{print $1}')
+    if [ "$actual" != "$TOOLS_SHA" ]; then
+        log "tools: sha256 не совпал (ждали $TOOLS_SHA, получили $actual)"
+        rm -rf "$tmp"
+        return 1
     fi
+    log "tools: sha256 ок"
     unzip -q "$tmp/tools.zip" -d "$tmp/x" || { log "tools: не распаковался архив"; rm -rf "$tmp"; return 1; }
     local src qsrc
     src=$(find "$tmp/x" -name awg -type f | head -n1)
@@ -106,12 +120,27 @@ ensure_go() {
         return 0
     fi
     log "go: скачиваю go$GO_VERSION (нужен для сборки amneziawg-go)"
-    rm -rf /usr/local/go
-    if ! curl -fsSL --retry 2 --max-time 300 "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" \
-        | tar -C /usr/local -xz; then
-        log "go: не удалось скачать/распаковать go$GO_VERSION"
+    local tmpdir actual
+    tmpdir=$(mktemp -d) || return 1
+    if ! curl -fsSL --proto '=https' --retry 2 --max-time 300 \
+        "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" -o "$tmpdir/go.tgz"; then
+        log "go: не удалось скачать go$GO_VERSION"
+        rm -rf "$tmpdir"
         return 1
     fi
+    actual=$(sha256sum "$tmpdir/go.tgz" | awk '{print $1}')
+    if [ "$actual" != "$GO_SHA256" ]; then
+        log "go: sha256 не совпал (ждали $GO_SHA256, получили $actual)"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    rm -rf /usr/local/go
+    if ! tar -C /usr/local -xzf "$tmpdir/go.tgz"; then
+        log "go: архив не распаковался"
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    rm -rf "$tmpdir"
     export PATH="/usr/local/go/bin:$PATH"
     log "go: установлен $(go version)"
     return 0
@@ -126,7 +155,7 @@ install_go() {
     local tmp dir
     tmp=$(mktemp -d)
     log "go: скачиваю исходники $GO_TAG"
-    if ! curl -fsSL --retry 2 --max-time 180 \
+    if ! curl -fsSL --proto '=https' --retry 2 --max-time 180 \
         "https://codeload.github.com/$GO_REPO/tar.gz/refs/tags/$GO_TAG" -o "$tmp/src.tgz"; then
         log "go: не удалось скачать исходники"
         rm -rf "$tmp"
@@ -136,6 +165,7 @@ install_go() {
     dir=$(find "$tmp" -maxdepth 1 -type d -name 'amneziawg-go-*' | head -n1)
     [ -n "$dir" ] || { log "go: не найден каталог исходников"; rm -rf "$tmp"; return 1; }
     # Makefile подставляет версию из git describe; без .git делаем это сами.
+    # GO_TAG уже проверен по TAG_RE (только цифры и точки, опционально v).
     printf 'package main\n\nconst Version = "%s"\n' "${GO_TAG#v}" > "$dir/version.go"
     log "go: собираю amneziawg-go@$GO_TAG (может занять пару минут)"
     if ! ( cd "$dir" && go build -o "$tmp/amneziawg-go" . ) >>"$LOG" 2>&1; then

@@ -8,5 +8,7 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/sbin/vpn-core.py
 TimeoutStartSec=60
+Nice=10
+CPUSchedulingPolicy=batch
 NoNewPrivileges=yes
 ProtectHome=yes

@@ -18,12 +18,13 @@ import base64
 import hashlib
 import json
 import os
+import posixpath
 import re
 import threading
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from app.countries import flag, ru_name
 
@@ -33,6 +34,28 @@ _AUTO_STOP: threading.Event | None = None
 _AUTO_THREAD: threading.Thread | None = None
 _VLESS_RE = re.compile(r"^vless://[^\s]+@[^\s]+:\d+", re.I)
 _URL_RE = re.compile(r"^(?:https?|file)://\S+$", re.I)
+# file://-подписки разрешены только для YAML, сохранённых панелью.
+_FILE_SUB_DIR = "/var/lib/amnezia/vpn/subscriptions/"
+
+
+def _validate_subscription_url(url: str) -> str:
+    url = (url or "").strip()
+    if not _URL_RE.match(url):
+        raise ValueError("ожидается http(s):// ссылка на подписку")
+    if url.lower().startswith("file://"):
+        parsed = urlparse(url)
+        if parsed.netloc not in ("", "localhost"):
+            raise ValueError("file:// подписка допустима только для локального файла панели")
+        path = posixpath.normpath(unquote(parsed.path or ""))
+        if not path.startswith(_FILE_SUB_DIR) or path == _FILE_SUB_DIR.rstrip("/"):
+            raise ValueError(
+                "file:// подписка допустима только из /var/lib/amnezia/vpn/subscriptions/"
+            )
+        if any(part in ("..", "") for part in path[len(_FILE_SUB_DIR):].split("/")):
+            raise ValueError("недопустимый путь file:// подписки")
+        if not path.lower().endswith((".yaml", ".yml")):
+            raise ValueError("file:// подписка должна быть .yaml/.yml из каталога subscriptions")
+    return url
 
 
 def _prefix() -> Path:
@@ -378,9 +401,7 @@ def detect_source(address: str) -> str:
 
 def add_subscription(url: str, label: str = "", auto_refresh_hours: int | None = None,
                      hwid: str = "") -> str:
-    url = (url or "").strip()
-    if not _URL_RE.match(url):
-        raise ValueError("ожидается http(s):// ссылка на подписку")
+    url = _validate_subscription_url(url)
     hwid = (hwid or "").strip()
     if hwid and not re.fullmatch(r"[A-Za-z0-9_=-]{10,64}", hwid):
         raise ValueError("HWID: 10–64 латинских букв/цифр/-/= (например UUID устройства)")
@@ -877,14 +898,28 @@ def _awg_endpoint(text: str) -> tuple[str, int] | None:
     return m.group(1).strip("[]"), int(m.group(2))
 
 
+_AWG_HOOK_KEYS = {
+    "preup", "postup", "predown", "postdown", "up", "down",
+}
+_AWG_DROP_KEYS = {"dns", "saveconfig", "table"} | _AWG_HOOK_KEYS
+
+
 def _awg_runtime_text(text: str) -> str:
-    """Конфиг для /etc/amnezia/amneziawg/awg0.conf: без DNS, Table=off (split),
-    с PostUp/PostDown awg-hook (table 100 → awg0, NAT, endpoint → WAN)."""
+    """Конфиг для /etc/amnezia/amneziawg/awg0.conf: без DNS/Table и ЛЮБЫХ
+    пользовательских хуков (PreUp/PostUp/PreDown/PostDown), с нашими
+    PostUp/PostDown awg-hook (table 100 → awg0, NAT, endpoint → WAN).
+
+    awg-quick выполняет хуки от root, поэтому импортированный конфиг не должен
+    протаскивать произвольные команды в runtime-файл.
+    """
     lines: list[str] = []
     for raw in text.splitlines():
-        low = raw.strip().lower()
-        if low.startswith(("dns", "postup", "postdown", "saveconfig", "table")):
-            continue
+        stripped = raw.strip()
+        low = stripped.lower()
+        if stripped and not stripped.startswith(("#", ";")):
+            key = stripped.split("=", 1)[0].strip().lower() if "=" in stripped else ""
+            if key in _AWG_DROP_KEYS:
+                continue
         lines.append(raw.rstrip())
         if low == "[interface]":
             # Table=off: иначе awg-quick ставит policy-rules (table 51820) и

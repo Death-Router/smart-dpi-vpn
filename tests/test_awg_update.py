@@ -112,3 +112,33 @@ def test_start_requires_target(tmp_path):
     updater = awg_update.AwgUpdater(FakeControl(), log_path=tmp_path / "x.log")
     with pytest.raises(awg_update.AwgUpdateError):
         updater.start(None, None, None)
+
+
+@pytest.mark.parametrize(
+    "tools_tag,go_tag,tools_sha",
+    [
+        ("v3.1.20260901; rm -rf /", None, "b" * 64),
+        ("v3.1.20260901", "v3.1.20260902$(id)", None),
+        ("v3.1.20260901", None, "not-a-sha"),
+        ("v3.1.20260901", None, "b" * 63),
+        ("v3.1.20260901", None, None),
+        (None, "v3.1.20260902", "b" * 64),
+    ],
+)
+def test_start_rejects_untrusted_tags_and_sha(tmp_path, tools_tag, go_tag, tools_sha):
+    updater = awg_update.AwgUpdater(FakeControl(), log_path=tmp_path / "x.log")
+    with pytest.raises(awg_update.AwgUpdateError):
+        updater.start(tools_tag, go_tag, tools_sha)
+    assert updater.status()["running"] is False
+
+
+def test_start_normalizes_valid_tag_and_sha(tmp_path):
+    control = FakeControl()
+    updater = awg_update.AwgUpdater(control, log_path=tmp_path / "x.log")
+    result = updater.start(" v3.1.20260901 ", None, "B" * 64)
+    assert result == {"started": True, "tools": "v3.1.20260901", "go": None}
+    deadline = time.time() + 5
+    while time.time() < deadline and updater.status()["running"]:
+        time.sleep(0.05)
+    args = control.calls[-1][1]
+    assert args[args.index("--tools-sha") + 1] == "b" * 64

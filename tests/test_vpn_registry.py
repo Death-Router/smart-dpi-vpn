@@ -378,6 +378,36 @@ def test_awg_config_validation_and_runtime():
     assert vr._awg_endpoint(AWG_SAMPLE) == ("78.137.110.215", 21014)
 
 
+def test_awg_runtime_strips_all_hooks_and_case_variants():
+    hostile = (
+        "[Interface]\n"
+        "PrivateKey = secret\n"
+        "Address = 10.0.0.2/32\n"
+        "DNS = 1.1.1.1\n"
+        "Table = auto\n"
+        "PreUp = touch /tmp/preup-pwned\n"
+        "PostUp = touch /tmp/postup-pwned\n"
+        "PreDown = touch /tmp/predown-pwned\n"
+        "PostDown = touch /tmp/postdown-pwned\n"
+        "preup = touch /tmp/preup2\n"
+        " postdown=touch /tmp/postdown2\n"
+        "SaveConfig = true\n"
+        "\n[Peer]\n"
+        "PublicKey = pub\n"
+        "AllowedIPs = 0.0.0.0/0\n"
+        "Endpoint = 198.51.100.5:51820\n"
+    )
+    rt = vr._awg_runtime_text(hostile)
+    assert "pwned" not in rt and "/tmp/" not in rt
+    assert "DNS" not in rt and "SaveConfig" not in rt
+    assert "Table = off" in rt and "Table = auto" not in rt
+    assert rt.count("PostUp") == 1 and rt.count("PostDown") == 1
+    assert "PostUp = /usr/local/sbin/awg-hook.sh up" in rt
+    assert "PostDown = /usr/local/sbin/awg-hook.sh down" in rt
+    assert "Jc = 4" not in rt and "PrivateKey = secret" in rt
+    assert "Endpoint = 198.51.100.5:51820" in rt
+
+
 def test_activate_quiesces_relay_and_core_then_resumes(tmp_path, monkeypatch):
     vdir, _ = make_env(tmp_path, monkeypatch)
     vr.migrate_from_xray(now=NOW)
@@ -513,6 +543,20 @@ def test_file_url_subscription_accepted(tmp_path, monkeypatch):
     sid = vr.add_subscription("file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml", "Geodema Network")
     src = next(s for s in vr.payload()["sources"] if s["id"] == sid)
     assert src["url_hint"].startswith("локальный файл:")
+
+
+@pytest.mark.parametrize("url", [
+    "file:///etc/passwd",
+    "file:///var/lib/amnezia/vpn/subscriptions/../../secret.yaml",
+    "file:///var/lib/amnezia/vpn/sources.json",
+    "file:///var/lib/amnezia/vpn/subscriptions/note.txt",
+    "file://evil.example/var/lib/amnezia/vpn/subscriptions/x.yaml",
+    "ftp://example.com/sub",
+])
+def test_add_subscription_rejects_untrusted_file_urls(tmp_path, monkeypatch, url):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    with pytest.raises(ValueError):
+        vr.add_subscription(url, "bad")
 
 
 def test_add_uploaded_subscription_saves_yaml_and_file_url(tmp_path, monkeypatch):

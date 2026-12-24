@@ -102,12 +102,12 @@ detect_bind_ip() {
 
 gen_password() {
     local out="" chunk=""
-    while (( ${#out} < 12 )); do
+    while (( ${#out} < 24 )); do
         chunk="$(dd if=/dev/urandom bs=64 count=1 2>/dev/null \
             | LC_ALL=C tr -dc 'A-Za-z0-9' || true)"
         out+="$chunk"
     done
-    printf '%s' "${out:0:12}"
+    printf '%s' "${out:0:24}"
 }
 
 host_path() {
@@ -261,8 +261,8 @@ validate_config() {
     done
 
     [[ -n "${CFG[WEB_PASSWORD]:-}" ]] || die "WEB_PASSWORD не задан"
-    (( ${#CFG[WEB_PASSWORD]} >= 5 && ${#CFG[WEB_PASSWORD]} <= 12 )) \
-        || die "WEB_PASSWORD: от 5 до 12 символов"
+    (( ${#CFG[WEB_PASSWORD]} >= 12 && ${#CFG[WEB_PASSWORD]} <= 128 )) \
+        || die "WEB_PASSWORD: от 12 до 128 символов"
     [[ "${CFG[WEB_USER]:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] \
         || die "WEB_USER: только A-Z a-z 0-9 . _ -"
 

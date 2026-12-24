@@ -107,14 +107,15 @@ def test_invalid_credentials_are_rejected(header):
 @pytest.mark.parametrize(
     "valid",
     [
-        "12345",
         "123456789012",
+        "123456789012345678901234",
         "aB!@#$%^&*()",
-        "пароль1",
-        "a 'b' \"c\"",
+        "пароль123456",
+        "a 'b' \"c\" длинный пароль",
+        "x" * 128,
     ],
 )
-def test_validate_new_password_accepts_5_to_12_any_chars(valid):
+def test_validate_new_password_accepts_12_to_128_any_chars(valid):
     assert validate_new_password(valid) == valid
 
 
@@ -123,7 +124,8 @@ def test_validate_new_password_accepts_5_to_12_any_chars(valid):
     [
         "",
         "1234",
-        "1234567890123",
+        "12345678901",
+        "x" * 129,
         "abc\ndef",
         "abc\rdef",
         "abc\x00def",
@@ -135,11 +137,11 @@ def test_validate_new_password_rejects_out_of_range_or_control_chars(invalid):
 
 
 def test_persisted_password_takes_precedence_over_env(tmp_path):
-    save_persisted_password(tmp_path, "admin", "new!pass#9")
+    save_persisted_password(tmp_path, "admin", "new!pass#9-long")
     settings = load_auth_settings(
         {"ZAPRET_DATA_ROOT": str(tmp_path), "WEB_PASSWORD": "old-env-password"}
     )
-    assert settings.password == "new!pass#9"
+    assert settings.password == "new!pass#9-long"
 
 
 def test_sync_host_env_writes_secret_and_blanks_env(tmp_path):

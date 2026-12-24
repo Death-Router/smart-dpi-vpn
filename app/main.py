@@ -54,6 +54,13 @@ logger = logging.getLogger("zapret2.web")
 
 _READ_CHUNK = 1024 * 1024
 _MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
+# Загрузка ZIP-пресетов (MAX_ZIP_BYTES=100 МиБ в presets.py) + multipart-обвязка.
+_MAX_UPLOAD_BODY_BYTES = 101 * 1024 * 1024
+_UPLOAD_PATHS = {
+    "/api/presets/convert",
+    "/api/presets/import",
+    "/api/presets/import/stream",
+}
 _AUTH_FAIL_WINDOW = 60.0
 _AUTH_MAX_FAILS = 15
 _AUTH_MAX_TRACKED_IPS = 1024
@@ -154,30 +161,65 @@ def _clear_auth_failures(client: str) -> None:
         _auth_failures.pop(client, None)
 
 
+def _same_origin(url: str, host: str) -> bool:
+    if not url or not host:
+        return False
+    if url.strip().lower() == "null":
+        return False
+    parsed = urlparse(url.strip())
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return False
+    return parsed.netloc.lower() == host
+
+
 @app.middleware("http")
 async def request_guard(request: Request, call_next):
     if request.method in _MUTATING_METHODS:
         sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-        if sec_fetch_site == "cross-site":
+        # Разрешаем только same-origin (свой UI) и none (прямой переход);
+        # cross-site и same-site (чужой поддомен/порт) — CSRF.
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
             return Response("Forbidden (cross-site request)", status_code=403)
+        host = (request.headers.get("host") or "").strip().lower()
         origin = (request.headers.get("origin") or "").strip()
         if origin:
-            host = (request.headers.get("host") or "").strip().lower()
-            parsed_origin = urlparse(origin)
-            origin_host = parsed_origin.netloc.lower()
-            if origin.lower() == "null" or not origin_host or (host and origin_host != host):
+            if not _same_origin(origin, host):
                 return Response("Forbidden (invalid origin)", status_code=403)
+        else:
+            # Старые браузеры могут не прислать Origin — проверяем Referer.
+            referer = (request.headers.get("referer") or "").strip()
+            if referer and not _same_origin(referer, host):
+                return Response("Forbidden (invalid referer)", status_code=403)
 
-    content_type = (request.headers.get("content-type") or "").lower()
-    if not content_type.startswith("multipart/form-data"):
-        raw_len = request.headers.get("content-length")
-        if raw_len is not None:
-            try:
-                content_length = int(raw_len)
-            except ValueError:
-                return Response("Bad Content-Length", status_code=400)
-            if content_length > _MAX_JSON_BODY_BYTES:
-                return Response("Payload Too Large", status_code=413)
+    media_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    is_multipart = media_type == "multipart/form-data"
+    if is_multipart:
+        if request.url.path not in _UPLOAD_PATHS:
+            return Response("Unsupported Media Type", status_code=415)
+        body_limit = _MAX_UPLOAD_BODY_BYTES
+    else:
+        body_limit = _MAX_JSON_BODY_BYTES
+
+    # chunked/неизвестная Transfer-Encoding обходит лимит по Content-Length;
+    # для изменяющих запросов требуем обычный Content-Length.
+    transfer_encoding = (request.headers.get("transfer-encoding") or "").strip().lower()
+    if (transfer_encoding and transfer_encoding != "identity"
+            and request.method in _MUTATING_METHODS):
+        return Response(
+            "Length Required",
+            status_code=411,
+            headers={"Connection": "close"},
+        )
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            content_length = int(raw_len)
+        except ValueError:
+            return Response("Bad Content-Length", status_code=400)
+        if content_length < 0:
+            return Response("Bad Content-Length", status_code=400)
+        if content_length > body_limit:
+            return Response("Payload Too Large", status_code=413)
 
     return await call_next(request)
 

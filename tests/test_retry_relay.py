@@ -182,6 +182,39 @@ def test_extract_domain():
     assert rr.extract_domain(b"") is None
 
 
+def test_extract_domain_rejects_hostile_values(tmp_path):
+    assert rr.parse_http_host(b"GET / HTTP/1.1\r\nHost: evil.example;id\r\n\r\n") is None
+    assert rr.parse_http_host(b"GET / HTTP/1.1\r\nHost: -bad.example\r\n\r\n") is None
+    assert rr.parse_http_host(b"GET / HTTP/1.1\r\nHost: " + b"a" * 64 + b".example\r\n\r\n") is None
+    assert rr.parse_tls_sni(make_client_hello("bad domain.example")) is None
+    assert rr.extract_domain(make_client_hello("$()bad.example")) is None
+    assert rr.normalize_domain("ok.example") == "ok.example"
+    assert rr.normalize_domain("bad domain") == ""
+    assert not rr.is_valid_domain("-x.example")
+    assert not rr.is_valid_domain("a" * 254)
+    # файлы списков: невалидные строки не попадают в записи
+    p = tmp_path / "domains.txt"
+    p.write_text("good.example\nbad domain\n*.wild.example\n", encoding="utf-8")
+    assert rr.load_domain_file(str(p)) == ["good.example", "wild.example"]
+
+
+def test_direct_probe_cache_is_pruned(tmp_path):
+    relay = rr.Relay(make_cfg(tmp_path))
+    now_m = 1000.0
+    for i in range(rr._MAX_TRACKED_DOMAINS + 10):
+        relay._last_direct_probe[f"d{i}.example"] = now_m
+    relay._prune_direct_probes(now_m)
+    assert len(relay._last_direct_probe) <= rr._MAX_TRACKED_DOMAINS
+    # устаревшие записи вычищаются при переполнении
+    relay._last_direct_probe.clear()
+    relay._last_direct_probe["old.example"] = 1.0
+    for i in range(rr._MAX_TRACKED_DOMAINS + 1):
+        relay._last_direct_probe[f"new{i}.example"] = now_m
+    relay._prune_direct_probes(now_m)
+    assert "old.example" not in relay._last_direct_probe
+    assert len(relay._last_direct_probe) <= rr._MAX_TRACKED_DOMAINS
+
+
 def test_domain_matches():
     assert rr.domain_matches("example.com", ["example.com"])
     assert rr.domain_matches("www.example.com", ["example.com"])

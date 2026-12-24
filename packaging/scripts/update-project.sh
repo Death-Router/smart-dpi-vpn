@@ -61,23 +61,48 @@ PY
 [ "$(id -u)" = 0 ] || { log "FAIL: нужен root"; exit 1; }
 [ -n "$DIR" ] || { log "FAIL: пустой --dir"; exit 1; }
 case "$DIR" in /*) ;; *) log "FAIL: --dir должен быть абсолютным"; exit 1 ;; esac
+if [ -n "$SHA" ]; then
+    case "$SHA" in
+        *[!0-9a-fA-F]*) log "FAIL: --sha должен быть hex-хэшем коммита"; exit 2 ;;
+    esac
+    [ "${#SHA}" -eq 40 ] || { log "FAIL: --sha должен быть полным 40-символьным SHA"; exit 2; }
+else
+    case "$REF" in
+        ''|*[!A-Za-z0-9._/-]*|*..*) log "FAIL: недопустимое имя ветки --ref"; exit 2 ;;
+    esac
+fi
 
-log "=== обновление проекта ($REF, ${SHA:-latest}) ==="
-URL="https://github.com/Death-Router/smart-dpi-vpn/archive/refs/heads/$REF.tar.gz"
+log "=== обновление проекта (${SHA:-$REF}) ==="
+if [ -n "$SHA" ]; then
+    # Архив конкретного коммита неизменяем (в отличие от ветки main).
+    URL="https://github.com/Death-Router/smart-dpi-vpn/archive/$SHA.tar.gz"
+    REVISION_VALUE="$SHA"
+else
+    URL="https://github.com/Death-Router/smart-dpi-vpn/archive/refs/heads/$REF.tar.gz"
+    REVISION_VALUE="$REF"
+fi
 TMP=$(mktemp -d /tmp/sdv-update-XXXXXX)
 trap 'clear_project_update; rm -rf "$TMP"' EXIT
 
+cleanup_old() {
+    local keep="${PROJECT_OLD_KEEP:-3}" n=0 old
+    case "$keep" in ''|*[!0-9]*) keep=3 ;; esac
+    while IFS= read -r old; do
+        [ -n "$old" ] || continue
+        n=$((n + 1))
+        [ "$n" -gt "$keep" ] && rm -rf -- "$old"
+    done < <(ls -1dt "$DIR".old-* 2>/dev/null || true)
+}
+
 log "скачиваю $URL"
-curl -fsSL --retry 2 --max-time 180 "$URL" -o "$TMP/src.tar.gz" \
+curl -fsSL --proto '=https' --retry 2 --max-time 180 "$URL" -o "$TMP/src.tar.gz" \
     || { log "FAIL: скачивание не удалось"; exit 1; }
 mkdir -p "$TMP/new"
 tar -xzf "$TMP/src.tar.gz" -C "$TMP/new" --strip-components=1 \
     || { log "FAIL: распаковка не удалась"; exit 1; }
 [ -f "$TMP/new/packaging/install.sh" ] || { log "FAIL: в архиве нет packaging/install.sh"; exit 1; }
 [ -f "$TMP/new/packaging/scripts/install-panel.sh" ] || { log "FAIL: в архиве нет install-panel.sh"; exit 1; }
-if [ -n "$SHA" ]; then
-    printf '%s\n' "$SHA" > "$TMP/new/REVISION"
-fi
+printf '%s\n' "$REVISION_VALUE" > "$TMP/new/REVISION"
 
 OLD="$DIR.old-$(date +%Y%m%d-%H%M%S)"
 if [ -d "$DIR" ]; then
@@ -86,6 +111,7 @@ if [ -d "$DIR" ]; then
 fi
 mv "$TMP/new" "$DIR" || { log "FAIL: не смог поставить новый каталог"; exit 1; }
 chmod -R u+rwX,go+rX "$DIR"
+cleanup_old
 
 log "установка роутерной части"
 cd "$DIR" || exit 1
@@ -99,5 +125,6 @@ if ! bash packaging/scripts/install-panel.sh --yes; then
     log "FAIL: install-panel.sh завершился с ошибкой"
     exit 1
 fi
+cleanup_old
 log "=== проект обновлён: ${SHA:-$REF} ==="
 exit 0
