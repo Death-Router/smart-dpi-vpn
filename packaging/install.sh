@@ -131,6 +131,11 @@ EOF
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
     install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
+    # шаблон настроек сборки панели (зеркала/прокси); пользовательский не затираем
+    install -d -m 0755 /etc/default
+    if [ ! -f /etc/default/smart-dpi-update ]; then
+        install -m 0600 "$F/smart-dpi-update.env" /etc/default/smart-dpi-update
+    fi
     # прототип прозрачного retry: юнит ставится ВЫКЛЮЧЕННЫМ, перехват не включается
     install -m 0755 "$DIR/../tools/retry-relay/retry_relay.py" /usr/local/sbin/retry-relay.py
     install -m 0755 "$DIR/scripts/retry-relay-nft.sh" /usr/local/sbin/retry-relay-nft.sh

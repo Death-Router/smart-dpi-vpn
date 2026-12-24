@@ -7,15 +7,21 @@
 #
 #   update-project.sh [--sha <hash>] [--ref main] [--dir /opt/smart-dpi-vpn.src]
 #                     [--image-tar <file>] [--skip-panel]
+#                     [--source-tar <file>]
 #
+#   --source-tar <file> локальный архив исходников (формат GitHub tar.gz) — без сети
 #   --image-tar <file>  готовая панель (docker save tar) вместо сборки на роутере
 #   --skip-panel        только роутерная часть, панель не трогать
+#
+# Настройки сборки (PIP_INDEX_URL, APT_MIRROR, HTTPS_PROXY и т.п.) читаются из
+# /etc/default/smart-dpi-update (или $UPDATE_PROJECT_ENV), если файл существует.
 set -u
 SHA=""
 REF="main"
 DIR=/opt/smart-dpi-vpn.src
 IMAGE_TAR=""
 SKIP_PANEL=0
+SOURCE_TAR=""
 LOG=/var/log/smart-dpi-project-update.log
 
 while [ $# -gt 0 ]; do
@@ -24,8 +30,9 @@ while [ $# -gt 0 ]; do
         --ref) REF="${2:-main}"; shift ;;
         --dir) DIR="${2:-}"; shift ;;
         --image-tar) IMAGE_TAR="${2:-}"; shift ;;
+        --source-tar) SOURCE_TAR="${2:-}"; shift ;;
         --skip-panel) SKIP_PANEL=1 ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
     esac
     shift
@@ -35,6 +42,18 @@ mkdir -p "$(dirname "$LOG")"
 : > "$LOG"
 exec >>"$LOG" 2>&1
 log() { echo "$(date '+%F %T') $*"; }
+
+# Зеркала/прокси для сборки панели. Панельный systemd-run не передаёт окружение
+# вызывающего процесса, поэтому настройки берём из root-only конфига. `set -a`
+# нужен, чтобы install-panel.sh -> docker build унаследовали эти переменные.
+PROJECT_ENV=${UPDATE_PROJECT_ENV:-/etc/default/smart-dpi-update}
+if [ -r "$PROJECT_ENV" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$PROJECT_ENV"
+    set +a
+    log "настройки сборки загружены из $PROJECT_ENV"
+fi
 
 # Панель ставит project_update=true перед запуском скрипта. Новая панель
 # сбросит флаг сама при старте; при ошибке (панель не перезапустилась)
@@ -76,6 +95,10 @@ if [ -n "$IMAGE_TAR" ]; then
     case "$IMAGE_TAR" in /*) ;; *) log "FAIL: --image-tar должен быть абсолютным путём"; exit 2 ;; esac
     [ -f "$IMAGE_TAR" ] || { log "FAIL: нет файла образа: $IMAGE_TAR"; exit 2; }
 fi
+if [ -n "$SOURCE_TAR" ]; then
+    case "$SOURCE_TAR" in /*) ;; *) log "FAIL: --source-tar должен быть абсолютным путём"; exit 2 ;; esac
+    [ -f "$SOURCE_TAR" ] || { log "FAIL: нет файла исходников: $SOURCE_TAR"; exit 2; }
+fi
 if [ -n "$SHA" ]; then
     case "$SHA" in
         *[!0-9a-fA-F]*) log "FAIL: --sha должен быть hex-хэшем коммита"; exit 2 ;;
@@ -109,16 +132,22 @@ cleanup_old() {
     done < <(ls -1dt "$DIR".old-* 2>/dev/null || true)
 }
 
-log "скачиваю $URL"
-# Прямой маршрут может упираться в подмену DNS/блокировку (ТСПУ), поэтому
-# при неудаче пробуем через socks активного VLESS (sing-box 127.0.0.1:10809):
-# --socks5-hostname резолвит имя на стороне прокси, минуя локальный DNS.
-SOCKS_PROXY=${UPDATE_PROJECT_SOCKS:-127.0.0.1:10809}
-CURL_OPTS=(-fsSL --proto '=https' --connect-timeout 10 --retry 2 --retry-delay 1 --max-time 180)
-if ! curl "${CURL_OPTS[@]}" "$URL" -o "$TMP/src.tar.gz"; then
-    log "прямое скачивание не удалось — пробую через VLESS socks $SOCKS_PROXY"
-    curl "${CURL_OPTS[@]}" --socks5-hostname "$SOCKS_PROXY" "$URL" -o "$TMP/src.tar.gz" \
-        || { log "FAIL: скачивание не удалось (напрямую и через $SOCKS_PROXY)"; exit 1; }
+if [ -n "$SOURCE_TAR" ]; then
+    log "использую локальный архив исходников: $SOURCE_TAR"
+    cp -- "$SOURCE_TAR" "$TMP/src.tar.gz" \
+        || { log "FAIL: не смог скопировать $SOURCE_TAR"; exit 1; }
+else
+    log "скачиваю $URL"
+    # Прямой маршрут может упираться в подмену DNS/блокировку (ТСПУ), поэтому
+    # при неудаче пробуем через socks активного VLESS (sing-box 127.0.0.1:10809):
+    # --socks5-hostname резолвит имя на стороне прокси, минуя локальный DNS.
+    SOCKS_PROXY=${UPDATE_PROJECT_SOCKS:-127.0.0.1:10809}
+    CURL_OPTS=(-fsSL --proto '=https' --connect-timeout 10 --retry 2 --retry-delay 1 --max-time 180)
+    if ! curl "${CURL_OPTS[@]}" "$URL" -o "$TMP/src.tar.gz"; then
+        log "прямое скачивание не удалось — пробую через VLESS socks $SOCKS_PROXY"
+        curl "${CURL_OPTS[@]}" --socks5-hostname "$SOCKS_PROXY" "$URL" -o "$TMP/src.tar.gz" \
+            || { log "FAIL: скачивание не удалось (напрямую и через $SOCKS_PROXY)"; exit 1; }
+    fi
 fi
 mkdir -p "$TMP/new"
 tar -xzf "$TMP/src.tar.gz" -C "$TMP/new" --strip-components=1 \

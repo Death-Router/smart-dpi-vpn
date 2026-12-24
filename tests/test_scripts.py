@@ -153,3 +153,37 @@ def test_dockerfile_caches_pip_and_accepts_mirrors():
     for var in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_TRUSTED_HOST",
                 "APT_MIRROR", "HTTPS_PROXY"):
         assert f'--build-arg "{var}=' in panel
+
+
+def test_update_project_loads_build_env_config_and_exports_it():
+    """Автообновление из панели берёт зеркала/прокси из root-only env-файла."""
+    text = (ROOT / "packaging" / "scripts" / "update-project.sh").read_text(encoding="utf-8")
+    assert "/etc/default/smart-dpi-update" in text
+    assert "UPDATE_PROJECT_ENV" in text
+    start = text.index('PROJECT_ENV=${UPDATE_PROJECT_ENV:-/etc/default/smart-dpi-update}')
+    dot = text.index('. "$PROJECT_ENV"', start)
+    panel = text.index("packaging/scripts/install-panel.sh --yes", dot)
+    block = text[start:text.index('log "настройки сборки загружены', start)]
+    assert "set -a" in block and "set +a" in block
+    assert start < dot < panel
+
+    install = (ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+    assert 'install -m 0600 "$F/smart-dpi-update.env" /etc/default/smart-dpi-update' in install
+    assert "if [ ! -f /etc/default/smart-dpi-update ]" in install
+    template = (ROOT / "packaging" / "files" / "smart-dpi-update.env").read_text(encoding="utf-8")
+    for key in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_TRUSTED_HOST",
+                "APT_MIRROR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+                "UPDATE_PROJECT_SOCKS"):
+        assert key in template
+
+
+def test_update_project_accepts_local_source_tar():
+    """--source-tar отменяет скачивание с GitHub для полностью офлайн-обновления."""
+    text = (ROOT / "packaging" / "scripts" / "update-project.sh").read_text(encoding="utf-8")
+    assert "--source-tar" in text
+    assert '--source-tar) SOURCE_TAR=' in text
+    local = text.index('if [ -n "$SOURCE_TAR" ]; then\n    log "использую локальный архив')
+    download = text.index('log "скачиваю $URL"')
+    assert local < download
+    assert 'cp -- "$SOURCE_TAR" "$TMP/src.tar.gz"' in text
+    assert "tar -xzf \"$TMP/src.tar.gz\"" in text

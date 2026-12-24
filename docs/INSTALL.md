@@ -362,10 +362,38 @@ build-контейнера не работает, и `pip install` падает.
 `ARG APP_REVISION` объявлен после `pip install`, поэтому обновление кода без
 изменения `requirements.txt` пересобирает образ из кэша apt/pip без сети.
 
+При обновлении из панели окружение вызывающего процесса не передаётся через
+`systemd-run`, поэтому те же переменные берутся из root-only файла
+`/etc/default/smart-dpi-update` (шаблон ставит `install.sh`, права 0600;
+переопределить путь можно через `UPDATE_PROJECT_ENV`). Это shell-совместимый
+файл вида `KEY=value`, например (значения — условные):
+
+```sh
+PIP_INDEX_URL=https://pypi.example/simple
+PIP_TRUSTED_HOST=pypi.example
+APT_MIRROR=https://deb.example/debian
+HTTPS_PROXY=http://127.0.0.1:3128
+HTTP_PROXY=http://127.0.0.1:3128
+NO_PROXY=localhost,127.0.0.1
+# UPDATE_PROJECT_SOCKS=127.0.0.1:10809
+```
+
+Файл читается перед `install-panel.sh` и экспортируется для `docker build` —
+работает и при запуске обновления из панели.
+
 Полностью офлайн-обновление: собрать образ на машине с сетью
 (`scripts/build-image.ps1`/локальный `docker build`), залить tar на роутер и
-запустить `update-project.sh --sha <sha> --image-tar /path/panel.tar`
-(или `--skip-panel`, если панель трогать не нужно).
+положить туда же архив исходников. Затем:
+
+```bash
+sudo update-project.sh --sha <sha> \
+  --source-tar /root/smart-dpi-vpn-src.tar.gz \
+  --image-tar /root/smart-dpi-panel.tar
+```
+
+`--source-tar` — локальный tar формата GitHub-архива (один каталог верхнего
+уровня); тогда GitHub не нужен даже для исходников. `--skip-panel` обновляет
+только роутерную часть.
 
 ## 10. Удаление
 
