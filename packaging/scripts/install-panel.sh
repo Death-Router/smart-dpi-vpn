@@ -277,6 +277,14 @@ else
     [ -f "$SOURCE/Dockerfile" ] || { echo "в $SOURCE нет Dockerfile"; exit 1; }
     echo "собираем образ…"
     build_args=(--build-arg "APP_REVISION=${APP_REVISION}")
+    # Зеркала/прокси для сетей с фильтрацией — пробрасываем из окружения.
+    [ -n "${PIP_INDEX_URL:-}" ] && build_args+=(--build-arg "PIP_INDEX_URL=$PIP_INDEX_URL")
+    [ -n "${PIP_EXTRA_INDEX_URL:-}" ] && build_args+=(--build-arg "PIP_EXTRA_INDEX_URL=$PIP_EXTRA_INDEX_URL")
+    [ -n "${PIP_TRUSTED_HOST:-}" ] && build_args+=(--build-arg "PIP_TRUSTED_HOST=$PIP_TRUSTED_HOST")
+    [ -n "${APT_MIRROR:-}" ] && build_args+=(--build-arg "APT_MIRROR=$APT_MIRROR")
+    [ -n "${HTTPS_PROXY:-}" ] && build_args+=(--build-arg "HTTPS_PROXY=$HTTPS_PROXY")
+    [ -n "${HTTP_PROXY:-}" ] && build_args+=(--build-arg "HTTP_PROXY=$HTTP_PROXY")
+    [ -n "${NO_PROXY:-}" ] && build_args+=(--build-arg "NO_PROXY=$NO_PROXY")
     [ -n "$BUILD_NETWORK" ] && build_args+=(--network "$BUILD_NETWORK")
     docker build "${build_args[@]}" -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
 fi

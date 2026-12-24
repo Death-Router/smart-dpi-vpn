@@ -356,6 +356,17 @@ sudo packaging/scripts/install-panel.sh --yes   # пересборка пане�
 build-контейнера не работает, и `pip install` падает. Переопределить:
 `--build-network bridge` или `BUILD_NETWORK=` (пусто — без `--network`).
 
+Для сборки в сетях с фильтрацией `install-panel.sh` пробрасывает в
+`docker build` переменные `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`,
+`PIP_TRUSTED_HOST`, `APT_MIRROR` (зеркало Debian) и `HTTP(S)_PROXY`/`NO_PROXY`.
+`ARG APP_REVISION` объявлен после `pip install`, поэтому обновление кода без
+изменения `requirements.txt` пересобирает образ из кэша apt/pip без сети.
+
+Полностью офлайн-обновление: собрать образ на машине с сетью
+(`scripts/build-image.ps1`/локальный `docker build`), залить tar на роутер и
+запустить `update-project.sh --sha <sha> --image-tar /path/panel.tar`
+(или `--skip-panel`, если панель трогать не нужно).
+
 ## 10. Удаление
 
 ```bash

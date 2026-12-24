@@ -11,20 +11,37 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-# Короткий git-хэш, передаётся при сборке (см. install-panel.sh/compose).
-ARG APP_REVISION=unknown
-ENV APP_REVISION=${APP_REVISION}
+# Зеркала для сборки в сетях с фильтрацией (пусто — штатные источники).
+ARG APT_MIRROR=
+ARG PIP_INDEX_URL=
+ARG PIP_EXTRA_INDEX_URL=
+ARG PIP_TRUSTED_HOST=
 
 # util-linux даёт nsenter — через него управляем systemd хоста.
 # bash/mawk нужны конвертеру виндовых пресетов.
-RUN apt-get update \
+RUN set -eu; \
+    if [ -n "$APT_MIRROR" ]; then \
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+            [ -f "$f" ] && sed -i "s|https\?://deb\.debian\.org|$APT_MIRROR|g" "$f"; \
+        done; \
+    fi; \
+    apt-get update \
  && apt-get install -y --no-install-recommends util-linux bash mawk \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
+RUN set -eu; \
+    if [ -n "$PIP_INDEX_URL" ]; then export PIP_INDEX_URL; fi; \
+    if [ -n "$PIP_EXTRA_INDEX_URL" ]; then export PIP_EXTRA_INDEX_URL; fi; \
+    if [ -n "$PIP_TRUSTED_HOST" ]; then export PIP_TRUSTED_HOST; fi; \
+    pip install -r requirements.txt
+
+# Короткий git-хэш, передаётся при сборке (см. install-panel.sh/compose).
+# Объявлен ПОСЛЕ pip install, чтобы смена ревизии не сбрасывала кэш apt/pip.
+ARG APP_REVISION=unknown
+ENV APP_REVISION=${APP_REVISION}
 
 COPY app ./app
 COPY tools ./tools
@@ -39,4 +56,3 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["python", "-m", "app.healthcheck"]
 
 CMD ["python", "-m", "app.serve"]
-

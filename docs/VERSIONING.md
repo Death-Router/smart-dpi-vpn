@@ -97,5 +97,11 @@ checksums, проект по коммиту с retention), вырезание AW
 блокировка GitHub) архив скачивается через VLESS socks `127.0.0.1:10809`
 (`--socks5-hostname`, override `UPDATE_PROJECT_SOCKS`), прямой запрос
 получил `--connect-timeout 10`; тест в `test_scripts.py` (PATCH).
-Далее: UI/багфикс → `7.7.4`, новый функционал → `7.8.0`,
+`7.7.4` — сборка панели без зависимости от сети при обновлении кода:
+`ARG/ENV APP_REVISION` перенесены после `pip install` (кэш apt/pip
+сохраняется), добавлены `ARG APT_MIRROR`/`PIP_INDEX_URL`/`PIP_EXTRA_INDEX_URL`/
+`PIP_TRUSTED_HOST` с пробросом из `install-panel.sh` (и прокси-переменных);
+`update-project.sh` получил `--image-tar <file>` и `--skip-panel` для
+офлайн-обновления; тесты и docs/INSTALL.md (PATCH).
+Далее: UI/багфикс → `7.7.5`, новый функционал → `7.8.0`,
 добавление/удаление модуля → `8.0.0`.

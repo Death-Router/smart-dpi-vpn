@@ -6,10 +6,16 @@
 # Лог: /var/log/smart-dpi-project-update.log
 #
 #   update-project.sh [--sha <hash>] [--ref main] [--dir /opt/smart-dpi-vpn.src]
+#                     [--image-tar <file>] [--skip-panel]
+#
+#   --image-tar <file>  готовая панель (docker save tar) вместо сборки на роутере
+#   --skip-panel        только роутерная часть, панель не трогать
 set -u
 SHA=""
 REF="main"
 DIR=/opt/smart-dpi-vpn.src
+IMAGE_TAR=""
+SKIP_PANEL=0
 LOG=/var/log/smart-dpi-project-update.log
 
 while [ $# -gt 0 ]; do
@@ -17,7 +23,9 @@ while [ $# -gt 0 ]; do
         --sha) SHA="${2:-}"; shift ;;
         --ref) REF="${2:-main}"; shift ;;
         --dir) DIR="${2:-}"; shift ;;
-        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        --image-tar) IMAGE_TAR="${2:-}"; shift ;;
+        --skip-panel) SKIP_PANEL=1 ;;
+        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
         *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
     esac
     shift
@@ -61,6 +69,13 @@ PY
 [ "$(id -u)" = 0 ] || { log "FAIL: нужен root"; exit 1; }
 [ -n "$DIR" ] || { log "FAIL: пустой --dir"; exit 1; }
 case "$DIR" in /*) ;; *) log "FAIL: --dir должен быть абсолютным"; exit 1 ;; esac
+if [ "$SKIP_PANEL" = 1 ] && [ -n "$IMAGE_TAR" ]; then
+    log "FAIL: --image-tar и --skip-panel несовместимы"; exit 2
+fi
+if [ -n "$IMAGE_TAR" ]; then
+    case "$IMAGE_TAR" in /*) ;; *) log "FAIL: --image-tar должен быть абсолютным путём"; exit 2 ;; esac
+    [ -f "$IMAGE_TAR" ] || { log "FAIL: нет файла образа: $IMAGE_TAR"; exit 2; }
+fi
 if [ -n "$SHA" ]; then
     case "$SHA" in
         *[!0-9a-fA-F]*) log "FAIL: --sha должен быть hex-хэшем коммита"; exit 2 ;;
@@ -128,10 +143,20 @@ if ! YES=1 bash packaging/install.sh install; then
     exit 1
 fi
 
-log "пересборка панели (контейнер перезапустится)"
-if ! bash packaging/scripts/install-panel.sh --yes; then
-    log "FAIL: install-panel.sh завершился с ошибкой"
-    exit 1
+if [ "$SKIP_PANEL" = 1 ]; then
+    log "панель не трогаю (--skip-panel)"
+elif [ -n "$IMAGE_TAR" ]; then
+    log "установка панели из готового образа $IMAGE_TAR (контейнер перезапустится)"
+    if ! bash packaging/scripts/install-panel.sh --yes --image-tar "$IMAGE_TAR"; then
+        log "FAIL: install-panel.sh (--image-tar) завершился с ошибкой"
+        exit 1
+    fi
+else
+    log "пересборка панели (контейнер перезапустится)"
+    if ! bash packaging/scripts/install-panel.sh --yes; then
+        log "FAIL: install-panel.sh завершился с ошибкой"
+        exit 1
+    fi
 fi
 cleanup_old
 log "=== проект обновлён: ${SHA:-$REF} ==="

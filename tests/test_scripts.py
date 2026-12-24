@@ -129,3 +129,27 @@ def test_update_project_falls_back_to_vless_socks():
     direct = text.index('curl "${CURL_OPTS[@]}" "$URL"')
     socks = text.index('--socks5-hostname "$SOCKS_PROXY"')
     assert direct < socks
+
+
+def test_update_project_supports_offline_panel_modes():
+    text = (ROOT / "packaging" / "scripts" / "update-project.sh").read_text(encoding="utf-8")
+    assert "--image-tar" in text
+    assert "--skip-panel" in text
+    assert 'install-panel.sh --yes --image-tar "$IMAGE_TAR"' in text
+    assert "панель не трогаю" in text
+    assert "несовместимы" in text
+
+
+def test_dockerfile_caches_pip_and_accepts_mirrors():
+    text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    pip_run = text.index("pip install -r requirements.txt")
+    assert text.index("COPY requirements.txt ./") < pip_run
+    # смена APP_REVISION не должна инвалидировать кэш apt/pip
+    assert pip_run < text.index("ARG APP_REVISION=unknown")
+    assert "ARG APP_REVISION=unknown" not in text[:pip_run]
+    for arg in ("APT_MIRROR", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_TRUSTED_HOST"):
+        assert arg in text
+    panel = (ROOT / "packaging" / "scripts" / "install-panel.sh").read_text(encoding="utf-8")
+    for var in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_TRUSTED_HOST",
+                "APT_MIRROR", "HTTPS_PROXY"):
+        assert f'--build-arg "{var}=' in panel
