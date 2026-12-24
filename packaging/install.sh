@@ -160,6 +160,16 @@ EOF
                   "$F/vpn-core.service" "$F/vpn-core.timer" \
                   "$F/vpn-dns-proxy.service" \
                   /etc/systemd/system/
+    # журнал не должен расти бесконечно: лимит systemd-journald и порог
+    # ротации /var/log/syslog (logrotate запускается ежедневным таймером)
+    install -d -m 0755 /etc/systemd/journald.conf.d
+    install -m 0644 "$F/journald-smart-dpi.conf" \
+        /etc/systemd/journald.conf.d/99-smart-dpi.conf
+    if [ -f /etc/logrotate.d/rsyslog ] && ! grep -q 'maxsize' /etc/logrotate.d/rsyslog; then
+        sed -i 's/^\([[:space:]]*\)rotate 4[[:space:]]*$/\1maxsize 50M\n\1rotate 4/' \
+            /etc/logrotate.d/rsyslog
+    fi
+    systemctl restart systemd-journald 2>/dev/null || true
 
     log "бинарники (awg, awg-quick, amneziawg-go)"
     if [ "$(uname -m)" = "x86_64" ]; then
@@ -408,6 +418,12 @@ do_uninstall() {
           /etc/systemd/system/retry-relay-watchdog.timer \
           /etc/systemd/system/vpn-core.service /etc/systemd/system/vpn-core.timer
     rm -f /etc/systemd/system/vpn-dns-proxy.service
+    rm -f /etc/systemd/journald.conf.d/99-smart-dpi.conf
+    rmdir /etc/systemd/journald.conf.d 2>/dev/null || true
+    if [ -f /etc/logrotate.d/rsyslog ]; then
+        sed -i '/^[[:space:]]*maxsize 50M[[:space:]]*$/d' /etc/logrotate.d/rsyslog
+    fi
+    systemctl restart systemd-journald 2>/dev/null || true
     rm -rf /var/lib/amnezia/retry-relay
     rm -f /etc/dnsmasq.d/zz-vpn-core-l4.conf
     rm -rf /etc/systemd/system/amneziawg.service.d

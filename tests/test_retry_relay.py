@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import socket
 import struct
 import sys
@@ -665,3 +666,20 @@ def test_socks_timeout_releases_socket(tmp_path):
         srv.close()
 
     asyncio.run(scenario())
+
+
+def test_events_logged_at_debug_not_info(tmp_path, caplog):
+    """Частые события relay не должны засорять syslog на уровне INFO:
+    они и так пишутся в events.jsonl/status.json, а в журнал — только DEBUG."""
+    relay = rr.Relay(make_cfg(tmp_path))
+    with caplog.at_level(logging.INFO, logger="retry-relay"):
+        relay._event("direct_ok", "203.0.113.1:443", "example.com")
+    assert not [r for r in caplog.records if "direct_ok" in r.getMessage()]
+    assert relay.stats()["direct_ok"] == 1
+    lines = (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[-1])["event"] == "direct_ok"
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="retry-relay"):
+        relay._event("both_fail", "203.0.113.1:443", "example.com")
+    assert any(r.levelno == logging.DEBUG and "both_fail" in r.getMessage()
+               for r in caplog.records)

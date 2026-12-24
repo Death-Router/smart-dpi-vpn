@@ -299,8 +299,10 @@ class Relay:
                 os.replace(tmp, p)
             except OSError:
                 pass
-        LOG.info("%s dst=%s domain=%s %s", name, dst, domain,
-                 " ".join(f"{k}={v}" for k, v in extra.items()))
+        # Частые события уже пишутся в events.jsonl/status.json; в системный
+        # журнал — только при --log-level DEBUG, иначе syslog растёт на сотни МБ.
+        LOG.debug("%s dst=%s domain=%s %s", name, dst, domain,
+                  " ".join(f"{k}={v}" for k, v in extra.items()))
 
     def _vpn_domains(self) -> list[str]:
         path = self.cfg.vpn_domains_file
@@ -474,7 +476,7 @@ class Relay:
                     self._open_tunnel(thost, port), timeout=self.cfg.socks_timeout
                 )
         except Exception as exc:  # noqa: BLE001
-            LOG.info("%s connect failed dst=%s: %s", kind, dst, exc)
+            LOG.debug("%s connect failed dst=%s: %s", kind, dst, exc)
             return None
         try:
             uwriter.write(initial)
@@ -487,7 +489,7 @@ class Relay:
             await _close(uwriter)
             raise
         except Exception as exc:  # noqa: BLE001
-            LOG.info("%s no response dst=%s: %s", kind, dst, exc)
+            LOG.debug("%s no response dst=%s: %s", kind, dst, exc)
             await _close(uwriter)
             return None
         return ureader, uwriter, first
