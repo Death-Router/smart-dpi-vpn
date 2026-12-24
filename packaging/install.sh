@@ -129,6 +129,7 @@ EOF
     install -m 0755 "$DIR/scripts/install-vless.sh" /usr/local/sbin/install-vless.sh
     install -m 0755 "$F/vless-route-up.sh" /usr/local/sbin/vless-route-up.sh
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
+    install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
     # прототип прозрачного retry: юнит ставится ВЫКЛЮЧЕННЫМ, перехват не включается
     install -m 0755 "$DIR/../tools/retry-relay/retry_relay.py" /usr/local/sbin/retry-relay.py
@@ -390,7 +391,8 @@ do_uninstall() {
           /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/reload-nftables.sh \
           /usr/local/sbin/vless-switch.sh /usr/local/sbin/vless-off.sh \
           /usr/local/sbin/vless-tool.py /usr/local/sbin/vless-exit-geo.sh \
-          /usr/local/sbin/awg-probe.sh /usr/local/sbin/install-vless.sh \
+          /usr/local/sbin/awg-probe.sh /usr/local/sbin/awg-update.sh \
+          /usr/local/sbin/install-vless.sh \
           /usr/local/sbin/vless-route-up.sh \
           /usr/local/sbin/update-project.sh \
           /usr/local/sbin/retry-relay.py /usr/local/sbin/retry-relay-nft.sh \
