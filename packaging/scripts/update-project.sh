@@ -95,8 +95,16 @@ cleanup_old() {
 }
 
 log "скачиваю $URL"
-curl -fsSL --proto '=https' --retry 2 --max-time 180 "$URL" -o "$TMP/src.tar.gz" \
-    || { log "FAIL: скачивание не удалось"; exit 1; }
+# Прямой маршрут может упираться в подмену DNS/блокировку (ТСПУ), поэтому
+# при неудаче пробуем через socks активного VLESS (sing-box 127.0.0.1:10809):
+# --socks5-hostname резолвит имя на стороне прокси, минуя локальный DNS.
+SOCKS_PROXY=${UPDATE_PROJECT_SOCKS:-127.0.0.1:10809}
+CURL_OPTS=(-fsSL --proto '=https' --connect-timeout 10 --retry 2 --retry-delay 1 --max-time 180)
+if ! curl "${CURL_OPTS[@]}" "$URL" -o "$TMP/src.tar.gz"; then
+    log "прямое скачивание не удалось — пробую через VLESS socks $SOCKS_PROXY"
+    curl "${CURL_OPTS[@]}" --socks5-hostname "$SOCKS_PROXY" "$URL" -o "$TMP/src.tar.gz" \
+        || { log "FAIL: скачивание не удалось (напрямую и через $SOCKS_PROXY)"; exit 1; }
+fi
 mkdir -p "$TMP/new"
 tar -xzf "$TMP/src.tar.gz" -C "$TMP/new" --strip-components=1 \
     || { log "FAIL: распаковка не удалась"; exit 1; }

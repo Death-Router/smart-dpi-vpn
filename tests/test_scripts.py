@@ -117,3 +117,15 @@ def test_install_does_not_overwrite_existing_awg_binaries():
     text = (Path(__file__).resolve().parents[1] / "packaging" / "install.sh").read_text(encoding="utf-8")
     assert "AWG уже установлен" in text
     assert 'if [ -x /usr/bin/awg ] && [ -x /usr/bin/awg-quick ] && [ -x /usr/bin/amneziawg-go ]; then' in text
+
+
+def test_update_project_falls_back_to_vless_socks():
+    """При подмене DNS/блокировке GitHub update-project качает через VLESS socks."""
+    text = (ROOT / "packaging" / "scripts" / "update-project.sh").read_text(encoding="utf-8")
+    assert "--socks5-hostname" in text
+    assert "127.0.0.1:10809" in text
+    assert "--connect-timeout" in text
+    assert "UPDATE_PROJECT_SOCKS" in text
+    direct = text.index('curl "${CURL_OPTS[@]}" "$URL"')
+    socks = text.index('--socks5-hostname "$SOCKS_PROXY"')
+    assert direct < socks

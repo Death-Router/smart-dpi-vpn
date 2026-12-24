@@ -93,5 +93,9 @@ checksums, проект по коммиту с retention), вырезание AW
 в DEBUG (остаются в `events.jsonl`/`status.json`), `install.sh` ставит
 лимит journald (`SystemMaxUse=200M`, `MaxRetentionSec=14day`) и `maxsize 50M`
 для `/var/log/syslog` в logrotate (PATCH).
-Далее: UI/багфикс → `7.7.3`, новый функционал → `7.8.0`,
+`7.7.3` — `update-project.sh`: при неудаче прямого `curl` (подмена DNS/
+блокировка GitHub) архив скачивается через VLESS socks `127.0.0.1:10809`
+(`--socks5-hostname`, override `UPDATE_PROJECT_SOCKS`), прямой запрос
+получил `--connect-timeout 10`; тест в `test_scripts.py` (PATCH).
+Далее: UI/багфикс → `7.7.4`, новый функционал → `7.8.0`,
 добавление/удаление модуля → `8.0.0`.
