@@ -1166,22 +1166,30 @@ def auto_refresh_loop(run_host, stop_event: threading.Event,
 
 
 def ping_servers(run_host, now: float | None = None, timeout: float | None = None) -> dict:
-    """TCP-пинг всех серверов реестра через vless-tool (результаты в записи)."""
+    """TCP-пинг всех серверов реестра через vless-tool (результаты в записи).
+
+    Пинг идёт долго (до десятков секунд на большой подписке), поэтому
+    реестр нельзя сохранять из снимка, сделанного до запуска: иначе
+    одновременное определение страны/избранное/активация потеряются.
+    Обновляем только ping/ping_at поверх свежих данных.
+    """
     now = _now(now)
     if timeout is None:
         timeout = float(_tunable("ping_timeout", 2.0))
-    servers, sources = _load()
-    targets = [rec for rec in servers.values()
-               if rec.get("enabled", True) and rec.get("state") != "missing"
-               and rec.get("protocol", "vless") == "vless"]
-    entries = []
-    by_index: dict[str, str] = {}
-    for i, rec in enumerate(targets):
-        entries.append({"index": i, "name": rec.get("name") or rec["id"],
-                        "supported": True, "server": rec["host"], "port": int(rec["port"])})
-        by_index[str(i)] = rec["id"]
-    list_path = _vpn_dir() / "ping_list.json"
-    _write_json(list_path, {"url": "", "entries": entries})
+    with _LOCK:
+        servers, _ = _load()
+        targets = [rec for rec in servers.values()
+                   if rec.get("enabled", True) and rec.get("state") != "missing"
+                   and rec.get("protocol", "vless") == "vless"]
+        entries = []
+        by_index: dict[str, str] = {}
+        for i, rec in enumerate(targets):
+            entries.append({"index": i, "name": rec.get("name") or rec["id"],
+                            "supported": True, "server": rec["host"],
+                            "port": int(rec["port"])})
+            by_index[str(i)] = rec["id"]
+        list_path = _vpn_dir() / "ping_list.json"
+        _write_json(list_path, {"url": "", "entries": entries})
     host_path = "/var/lib/amnezia/vpn/ping_list.json"
     proc = run_host("python3", ["/usr/local/sbin/vless-tool.py", "ping", host_path,
                                 "--json", "--timeout", str(timeout)], timeout=120)
@@ -1192,15 +1200,19 @@ def ping_servers(run_host, now: float | None = None, timeout: float | None = Non
     results = data.get("results") or {}
     at = int(data.get("at") or now)
     updated = 0
-    for key, sid in by_index.items():
-        item = results.get(key) or results.get(key.lstrip("0")) or {}
-        rec = servers.get(sid)
-        if rec is None:
-            continue
-        rec["ping"] = int(item["ms"]) if item.get("ok") is True and isinstance(item.get("ms"), (int, float)) else None
-        rec["ping_at"] = at
-        updated += 1
-    _save(servers, sources)
+    with _LOCK:
+        servers, sources = _load()
+        for key, sid in by_index.items():
+            item = results.get(key) or results.get(key.lstrip("0")) or {}
+            rec = servers.get(sid)
+            if rec is None:
+                continue
+            rec["ping"] = (int(item["ms"])
+                           if item.get("ok") is True
+                           and isinstance(item.get("ms"), (int, float)) else None)
+            rec["ping_at"] = at
+            updated += 1
+        _save(servers, sources)
     return {"pinged": updated, "at": at}
 
 

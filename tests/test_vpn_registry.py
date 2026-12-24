@@ -655,6 +655,35 @@ def test_detect_server_country_failure_keeps_record(tmp_path, monkeypatch):
         vr.detect_server_country("vless:192.0.2.1:1", run_host)
 
 
+def test_ping_does_not_overwrite_concurrent_country_detection(tmp_path, monkeypatch):
+    """Долгий ping не должен сохранять устаревший снимок реестра поверх
+    определения страны, сделанного во время пинга."""
+    target, other = _unknown_country_servers(tmp_path, monkeypatch)
+    detected = []
+
+    def ping_run_host(tool, args, timeout=None):
+        def geo_run_host(tool2, args2, timeout=None):
+            return completed(stdout=json.dumps(
+                {"ip": "203.0.113.99", "country_code": "ru",
+                 "country": "Russian Federation"}))
+        detected.append(vr.detect_server_country(target, geo_run_host))
+        list_path = tmp_path / "var/lib/amnezia/vpn/ping_list.json"
+        entries = json.loads(list_path.read_text(encoding="utf-8"))["entries"]
+        results = {str(i): {"ok": True, "ms": 11 + i} for i in range(len(entries))}
+        return completed(stdout=json.dumps({"results": results, "at": NOW + 60}))
+
+    stats = vr.ping_servers(ping_run_host, now=NOW + 60)
+    assert detected and detected[0]["country_code"] == "ru"
+    assert stats["pinged"] == 2 and stats["at"] == NOW + 60
+    servers = {s["id"]: s for s in vr.payload()["servers"]}
+    assert servers[target]["country_code"] == "ru"
+    assert servers[target]["country_ru"] == "Россия"
+    assert servers[target]["country"] == "Russian Federation"
+    assert servers[target]["ping"] in (11, 12)
+    assert servers[other]["country_code"] == ""
+    assert servers[other]["ping"] is not None
+
+
 def test_vpn_servers_geo_route_supports_single_id_and_no_body(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
