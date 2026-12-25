@@ -196,5 +196,14 @@ auto-refresh, ping/speed, GeoIP), `app/upgrades.py` (check_* всех компо
 переведены на dynamic import, `tests/test_frontend.py` проверяет module-скрипт,
 разрешение всех импортов и достижимость всех модулей из `wire.js`;
 `docs/BACKLOG.md` обновлён (MAJOR: смена архитектуры фронтенда).
-Далее: UI/багфикс → `8.0.1`, новый функционал → `8.1.0`,
+`8.0.1` — DOM-тесты оставшихся рендеров фронтенда в `tests/js_unit_tests.js`:
+`renderListList` / `renderListEdit` / `renderListModal`,
+`renderPresetList` / `renderPresetPreview` / `renderPresetEdit`,
+`renderStrategyList` / `renderStrategyImport`, `renderBackupTabs` /
+`renderBackupBody` (все вкладки), `renderSchemaBody`, `renderServices`;
+DOM-заглушка расширена динамическими id, синхронизацией classList/className,
+очисткой textContent/innerHTML, событиями click, `fetchMock`/`withFetch` и
+асинхронным запуском тестов; `test_frontend.py` проверяет отсутствие
+inline-обработчиков и `style.cssText`; `docs/BACKLOG.md` обновлён (PATCH).
+Далее: UI/багфикс → `8.0.2`, новый функционал → `8.1.0`,
 добавление/удаление модуля → `9.0.0`.

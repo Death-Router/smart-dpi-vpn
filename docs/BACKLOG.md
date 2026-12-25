@@ -1,28 +1,26 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 25.12.2026 (версия панели 8.0.0).
+Актуально на 25.12.2026 (версия панели 8.0.1).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
-### 1. Фронтенд-тесты: добить оставшиеся рендеры и текст-ассерты
+### 1. Постепенно заменять текст-ассерты `test_frontend.py` поведенческими
 
-В 7.8.4 DOM-заглушка (`tests/js_unit_tests.js`) покрывает: чистые функции
-(`fmt*`, `vpnServerSearchText`, `vpnSourceCaption`, `encodeBasicAuth`),
-`renderStatus`, `renderIndicators`, `renderVpnCore`,
-`renderVpnSettingsSummary`, `renderVpnLists`, `renderVpnRegistry` (счётчики,
-источники, плитки, поиск, скрытие фильтром подписок).
+В 8.0.1 DOM-заглушка `tests/js_unit_tests.js` покрывает все доменные рендеры:
+`renderListList` / `renderListEdit` / `renderListModal`, `renderPresetList` /
+`renderPresetPreview` / `renderPresetEdit`, `renderStrategyList` /
+`renderStrategyImport`, `renderBackupTabs` / `renderBackupBody`,
+`renderSchemaBody`, `renderServices` (плюс прежние `renderStatus`,
+`renderIndicators`, `renderVpnCore`, `renderVpnSettingsSummary`,
+`renderVpnLists`, `renderVpnRegistry`).
 
 Что осталось:
 
-- перенести на DOM-заглушку остальные рендеры: `renderListList` /
-  `renderListEdit` / `renderListModal` (lists.js), `renderPresetList` /
-  `renderPresetPreview` / `renderPresetEdit` (presets.js), `renderStrategyList`
-  / `renderStrategyImport` (strategies.js), `renderBackupTabs` / `renderBackupBody`
-  (backups.js), `renderSchemaBody` (config.js), `renderServices` (system.js);
-- постепенно заменять текст-ассерты `test_frontend.py` поведенческими;
-  текстовыми оставить инварианты: порядок подключения скриптов в
-  `index.html`, CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
+- переносить проверки поведения из `test_frontend.py` в Node DOM-тесты по мере
+  правок соответствующих мест;
+- текстовыми оставить инварианты: подключение module-скрипта/порядок,
+  CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
 ### 2. (Опционально) Поднять coverage-порог дальше
 
@@ -35,6 +33,18 @@
 
 ## Уже закрыто (для контекста)
 
+- 8.0.1: DOM-тесты рендеров в `tests/js_unit_tests.js`: `renderListList` /
+  `renderListEdit` / `renderListModal` (фильтр, валидация, возврат к списку),
+  `renderPresetList` / `renderPresetPreview` / `renderPresetEdit` (вкладки
+  наборов, карточки, preview/edit), `renderStrategyList` /
+  `renderStrategyImport` (бейджи, кнопки, применение импорта),
+  `renderBackupTabs` / `renderBackupBody` (все 4 вкладки),
+  `renderSchemaBody` (bool-switch/hint/doc, ports), `renderServices`
+  (строки служб, vpn-core, индикаторы, кэш сигнатуры); DOM-заглушка
+  расширена динамическими id, классами, textContent/innerHTML-очисткой,
+  событиями/click, `fetchMock`/`withFetch` и асинхронными тестами;
+  `test_frontend.py` проверяет отсутствие inline-обработчиков и `style.cssText`;
+  всего 21 Node-тест.
 - 8.0.0: фронтенд переведён с classic-скриптов на ES-модули: все 13 файлов
   `app/static/js/*.js` — модули с явными `import`/`export`; в `index.html`
   одна точка входа `<script type="module" src="/static/js/wire.js?v=...">`;

@@ -147,6 +147,12 @@ def test_no_native_dialogs_in_frontend():
         assert not re.search(rf"(?<![A-Za-z0-9_]){name}\s*\(", script), name
 
 
+def test_no_inline_event_handlers_and_css_text():
+    html = INDEX.read_text(encoding="utf-8")
+    assert not re.search(r"\son[a-z]+\s*=", html, re.I)
+    assert "style.cssText" not in js_text()
+
+
 def test_dialog_and_toast_markup_present():
     html = INDEX.read_text(encoding="utf-8")
     assert 'id="dialog-overlay"' in html

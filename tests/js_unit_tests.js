@@ -14,12 +14,31 @@ const names = [
 
 async function main() {
 
+function clearChildren(node) {
+  if (!node || typeof node !== 'object') return;
+  for (const child of node.children || []) {
+    if (child && typeof child === 'object') {
+      if (child.id && elements[child.id] === child) delete elements[child.id];
+      clearChildren(child);
+    }
+  }
+  if (Array.isArray(node.children)) node.children.length = 0;
+  if (Array.isArray(node.childNodes)) node.childNodes.length = 0;
+}
 function mkEl(tag = 'div') {
   const el = {
     tagName: String(tag).toUpperCase(),
-    id: '',
+    _id: '',
+    get id() { return el._id; },
+    set id(v) {
+      if (el._id && elements[el._id] === el) delete elements[el._id];
+      el._id = String(v || '');
+      if (el._id) elements[el._id] = el;
+    },
     _text: '',
     _html: '',
+    _className: '',
+    _handlers: {},
     value: '',
     checked: false,
     style: {},
@@ -28,23 +47,39 @@ function mkEl(tag = 'div') {
     title: '',
     disabled: false,
     hidden: false,
-    className: '',
     type: '',
+    placeholder: '',
+    spellcheck: true,
+    htmlFor: '',
     children: [],
     childNodes: [],
+    _attrs: {},
     classList: {
       _s: new Set(),
-      add(...c) { c.forEach((x) => this._s.add(x)); },
-      remove(...c) { c.forEach((x) => this._s.delete(x)); },
+      _sync() { el._className = Array.from(this._s).join(' '); },
+      add(...c) { c.forEach((x) => this._s.add(x)); this._sync(); },
+      remove(...c) { c.forEach((x) => this._s.delete(x)); this._sync(); },
       toggle(c, f) {
         if (f === undefined) { this._s.has(c) ? this._s.delete(c) : this._s.add(c); }
         else if (f) this._s.add(c); else this._s.delete(c);
+        this._sync();
       },
       contains(c) { return this._s.has(c); },
     },
-    _attrs: {},
-    addEventListener() {},
-    removeEventListener() {},
+    get className() { return el._className; },
+    set className(v) {
+      el._className = String(v);
+      el.classList._s = new Set(el._className.split(/\s+/).filter(Boolean));
+    },
+    addEventListener(type, fn) { (el._handlers[type] ||= []).push(fn); },
+    removeEventListener(type, fn) {
+      const list = el._handlers[type] || [];
+      el._handlers[type] = list.filter((item) => item !== fn);
+    },
+    click() {
+      const event = { target: el, currentTarget: el, preventDefault() {}, stopPropagation() {} };
+      for (const fn of (el._handlers.click || []).slice()) fn(event);
+    },
     setAttribute(k, v) { el._attrs[k] = String(v); },
     removeAttribute(k) { delete el._attrs[k]; },
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(el._attrs, k) ? el._attrs[k] : null; },
@@ -52,25 +87,30 @@ function mkEl(tag = 'div') {
     appendChild(n) { el.children.push(n); el.childNodes.push(n); return n; },
     prepend(...nodes) { el.children.unshift(...nodes); el.childNodes.unshift(...nodes); },
     replaceChildren(...nodes) {
-      el.children.length = 0;
-      el.childNodes.length = 0;
+      clearChildren(el);
       for (const n of nodes) { el.children.push(n); el.childNodes.push(n); }
     },
     remove() {},
-    insertBefore() {},
+    insertBefore(n, ref) {
+      const idx = el.children.indexOf(ref);
+      if (idx < 0) el.children.push(n);
+      else el.children.splice(idx, 0, n);
+    },
     querySelector() { return mkEl(); },
     querySelectorAll() { return []; },
     closest() { return null; },
     focus() {},
-    click() {},
     contains() { return false; },
     scrollIntoView() {},
     get firstChild() { return el.childNodes[0] || null; },
     get lastElementChild() { return el.children[el.children.length - 1] || null; },
     get textContent() { return el._text; },
-    set textContent(v) { el._text = String(v); },
+    set textContent(v) {
+      el._text = String(v);
+      clearChildren(el);
+    },
     get innerHTML() { return el._html; },
-    set innerHTML(v) { el._html = String(v); if (v === '') { el.children.length = 0; el.childNodes.length = 0; } },
+    set innerHTML(v) { el._html = String(v); if (v === '') { el._text = ''; clearChildren(el); } },
   };
   return el;
 }
@@ -97,6 +137,23 @@ const document = {
 
 const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 const pending = () => new Promise(() => {});
+let fetchMock = null;
+function jsonResponse(data) {
+  return Promise.resolve({
+    status: 200,
+    ok: true,
+    json: async () => data,
+  });
+}
+async function withFetch(handler, fn) {
+  const previous = fetchMock;
+  fetchMock = handler;
+  try {
+    return await fn();
+  } finally {
+    fetchMock = previous;
+  }
+}
 function setGlobal(name, value) {
   try {
     Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
@@ -111,7 +168,7 @@ setGlobal('sessionStorage', storage);
 setGlobal('localStorage', storage);
 setGlobal('addEventListener', () => {});
 setGlobal('removeEventListener', () => {});
-setGlobal('fetch', pending);
+setGlobal('fetch', (url, options) => (fetchMock ? fetchMock(url, options) : pending()));
 setGlobal('setTimeout', () => 1);
 setGlobal('setInterval', () => 1);
 setGlobal('clearTimeout', () => {});
@@ -137,15 +194,27 @@ Date.now = () => 1800000000000;
 
 let passed = 0;
 let failed = 0;
+const tests = [];
 function test(name, fn) {
-  try {
-    fn();
-    passed += 1;
-    console.log('OK', name);
-  } catch (e) {
-    failed += 1;
-    console.log('FAIL', name, '\n ', (e && e.stack) || e);
+  tests.push({ name, fn });
+}
+async function runTests() {
+  for (const { name, fn } of tests) {
+    try {
+      await fn();
+      passed += 1;
+      console.log('OK', name);
+    } catch (e) {
+      failed += 1;
+      console.log('FAIL', name, '\n ', (e && e.stack) || e);
+    }
   }
+  if (failed > 0) {
+    console.log(`FAILED ${failed}, passed ${passed}`);
+    process.exit(1);
+  }
+  console.log(`ALL OK (${passed})`);
+  Promise.resolve().then(() => process.exit(0));
 }
 function eq(actual, expected, msg = '') {
   if (actual !== expected) {
@@ -176,6 +245,11 @@ function allText(node) {
   const parts = [];
   walk(node, (n) => { if (typeof n.textContent === 'string' && n.textContent) parts.push(n.textContent); });
   return parts.join(' | ');
+}
+function byId(node, id) {
+  let found = null;
+  walk(node, (n) => { if (n.id === id) found = n; });
+  return found;
 }
 
 const NOW = 1800000000;
@@ -496,12 +570,483 @@ test('renderVpnRegistry: поиск и скрытие фильтром подп�
   modules['vpn-servers.js'].setVpnServerSearch("");
 });
 
-if (failed > 0) {
-  console.log(`FAILED ${failed}, passed ${passed}`);
-  process.exit(1);
-}
-console.log(`ALL OK (${passed})`);
-Promise.resolve().then(() => process.exit(0));
+test('renderListList / renderListEdit / renderListModal', async () => {
+  const LISTS_FIXTURE = {
+    data_root: '/var/lib/zapret2/lists',
+    lists: [
+      { name: 'hostlist.txt', type: 'hostlist', lines: 12, size: 1536, mtime: '2026-12-25T10:20:30' },
+      { name: 'custom-ipset.txt', type: 'ipset', lines: 3, size: 512, mtime: '2026-12-25T11:00:00' },
+    ],
+  };
+  const EDIT_FIXTURE = {
+    name: 'hostlist.txt', content: 'example.com\n# comment\n', type: 'hostlist',
+    lines: 2, size: 18, mtime: '2026-12-25T10:20:30',
+    validation: {
+      ok: true,
+      counts: { lines: 2, domains: 1, ips: 0, comments: 1 },
+      errors: [],
+      error_count: 0,
+    },
+  };
+  await withFetch((url) => {
+    if (url === '/api/lists') return jsonResponse(LISTS_FIXTURE);
+    if (url === '/api/lists/hostlist.txt') return jsonResponse(EDIT_FIXTURE);
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadLists();
+  });
+  eq(elements['list-subtitle'].textContent, '/var/lib/zapret2/lists · 2 списков');
+  eq(elements['list-count-badge'].textContent, '(2)');
+  eq(elements['list-toolbar'].style.display, '');
+  const list = elements['list-body'].children[0];
+  eq(list.className, 'strategy-list');
+  const rows = byClass(list, 'strategy-row');
+  eq(rows.length, 2);
+  eq(byClass(rows[0], 'strategy-name')[0].textContent, 'hostlist.txt');
+  eq(byClass(rows[0], 'pill').map((p) => p.textContent).join('|'),
+    'домены|12 строк|1.5 КБ|2026-12-25 10:20:30');
+  eq(byClass(rows[1], 'pill').map((p) => p.textContent).join('|'),
+    'IP/CIDR|3 строк|512 Б|2026-12-25 11:00:00');
+  const buttons = byTag(byClass(rows[0], 'strategy-actions')[0], 'BUTTON');
+  eq(buttons.map((b) => b.textContent).join('|'), '✎|⧉|✕');
+  eq(buttons[2].title, 'Удалить');
+  ok(buttons[2].classList.contains('danger'));
+
+  modules['lists.js'].setListFilter('zzz');
+  G.renderListModal();
+  eq(elements['list-body'].children.length, 1);
+  eq(elements['list-body'].children[0].className, 'strategy-empty');
+  eq(elements['list-body'].children[0].textContent, 'Ничего не найдено');
+  modules['lists.js'].setListFilter('');
+  G.renderListModal();
+
+  await withFetch((url) => {
+    if (url === '/api/lists/hostlist.txt') return jsonResponse(EDIT_FIXTURE);
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.openListEdit('hostlist.txt');
+  });
+  eq(elements['list-toolbar'].style.display, 'none');
+  const wrap = elements['list-body'].children[0];
+  eq(wrap.className, 'strategy-edit');
+  eq(byClass(wrap, 'strategy-name')[0].textContent, 'hostlist.txt');
+  eq(byId(wrap, 'list-edit-meta').textContent,
+    'тип: домены · 2 строк · 18 Б · изменён 2026-12-25 10:20:30');
+  eq(byId(wrap, 'list-content').value, EDIT_FIXTURE.content);
+  eq(byId(wrap, 'list-validation').textContent,
+    'проверено: строк 2, доменов 1, IP/CIDR 0, комментариев 1');
+  eq(byId(wrap, 'list-validation').className, 'param-hint');
+  eq(byId(wrap, 'list-force-label').style.display, 'none');
+  eq(byTag(wrap, 'BUTTON').map((b) => b.textContent).join('|'),
+    '← К списку|Проверить|Сохранить|Применить');
+  byTag(wrap, 'BUTTON')[0].click();
+  eq(elements['list-toolbar'].style.display, '');
+  eq(elements['list-body'].children[0].className, 'strategy-list');
+});
+
+test('renderPresetList / renderPresetPreview / renderPresetEdit', async () => {
+  const PRESETS_FIXTURE = {
+    data_root: '/var/lib/zapret2/presets',
+    active: 'Default',
+    sources: [],
+    sets: [
+      { id: 'local', title: 'Локальные', count: 1 },
+      { id: 'zapret2-gui', title: 'Zapret2 GUI', count: 1 },
+    ],
+    presets: [
+      { name: 'Default', set: 'local', strategies: 4, active: true, missing: [],
+        mtime: '2026-12-25T09:00:00' },
+      { name: 'RemoteOne', set: 'zapret2-gui', strategies: 1, active: false,
+        missing: ['a.txt'], mtime: '2026-12-25T09:05:00' },
+    ],
+  };
+  await withFetch((url) => {
+    if (url === '/api/presets') return jsonResponse(PRESETS_FIXTURE);
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadPresets();
+  });
+  eq(elements['preset-subtitle'].textContent,
+    '/var/lib/zapret2/presets · 2 пресетов · активный: Default');
+  eq(elements['preset-count-badge'].textContent, '(2)');
+  eq(elements['preset-toolbar'].style.display, '');
+  eq(elements['preset-tabs'].style.display, '');
+  const tabs = byTag(elements['preset-tabs'], 'BUTTON');
+  eq(tabs.length, 3);
+  eq(byTag(tabs[0], 'SPAN').map((s) => s.textContent).join('|'), 'Все|2');
+  eq(byTag(tabs[1], 'SPAN').map((s) => s.textContent).join('|'), 'Локальные|1');
+  eq(byTag(tabs[2], 'SPAN').map((s) => s.textContent).join('|'), 'Zapret2 GUI|1');
+  eq(tabs[0].className, 'preset-tab active');
+  eq(tabs[0].getAttribute('aria-selected'), 'true');
+  eq(tabs[1].getAttribute('aria-selected'), 'false');
+  eq(elements['btn-net-update'].textContent, '⟳ Обновление пресетов');
+
+  const rows = byClass(elements['preset-body'], 'strategy-row');
+  eq(rows.length, 2);
+  eq(byClass(rows[0], 'strategy-name')[0].textContent, 'Default');
+  eq(byClass(rows[0], 'pill').map((p) => p.textContent).join('|'),
+    'local|4 стратегий|активен|ассеты OK|2026-12-25 09:00:00');
+  eq(byClass(rows[1], 'pill').map((p) => p.textContent).join('|'),
+    'zapret2-gui|1 стратегий|нет 1 файлов|2026-12-25 09:05:00');
+  eq(byTag(rows[0], 'BUTTON').map((b) => b.textContent).join('|'), '▸|✓|✎|⧉|✕');
+
+  modules['presets.js'].setPresetFilter('zzz');
+  G.renderPresetList();
+  eq(elements['preset-body'].children[0].className, 'strategy-empty');
+  eq(elements['preset-body'].children[0].textContent, 'Ничего не найдено');
+  modules['presets.js'].setPresetFilter('');
+  G.renderPresetList();
+
+  // Переключение вкладки набора фильтрует список и меняет кнопку обновления.
+  byTag(elements['preset-tabs'], 'BUTTON')[2].click();
+  eq(byClass(elements['preset-body'], 'strategy-row').length, 1);
+  eq(byClass(elements['preset-body'], 'strategy-name')[0].textContent, 'RemoteOne');
+  eq(byClass(elements['preset-body'], 'pill').map((p) => p.textContent).join('|'),
+    '1 стратегий|нет 1 файлов|2026-12-25 09:05:00');
+  eq(byTag(elements['preset-tabs'], 'BUTTON')[2].className, 'preset-tab active');
+  eq(elements['btn-net-update'].textContent, '⟳ Обновить «Zapret2 GUI»');
+  eq(elements['btn-net-update'].title, 'Обновить только набор «Zapret2 GUI»');
+  byTag(elements['preset-tabs'], 'BUTTON')[0].click();
+  eq(byClass(elements['preset-body'], 'strategy-row').length, 2);
+  eq(elements['btn-net-update'].textContent, '⟳ Обновление пресетов');
+
+  await withFetch((url, options = {}) => {
+    if (url === '/api/presets/preview' && options.method === 'POST') {
+      return jsonResponse({
+        filename: 'Default.txt',
+        strategies: [{ name: 'YouTube' }, { name: 'Discord' }],
+        ports: { tcp: '443', udp: null },
+        validation: { skipped: false },
+        validation_lua: { skipped: false },
+        report: 'converter report',
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.previewPreset('Default', 'local');
+  });
+  const preview = elements['preset-body'].children[0];
+  eq(preview.className, 'strategy-preview');
+  eq(byClass(preview, 'strategy-name')[0].textContent, 'Default · Локальные · Default.txt');
+  eq(byClass(preview, 'param-hint')[0].textContent,
+    '2 стратегий · TCP: 443 · UDP: — · dry-run OK · Lua init OK');
+  eq(byTag(preview, 'LI').map((li) => li.textContent).join('|'), '1. YouTube|2. Discord');
+  const details = byTag(preview, 'DETAILS')[0];
+  eq(byTag(details, 'SUMMARY')[0].textContent, 'Отчёт конвертера');
+  eq(byTag(details, 'PRE')[0].textContent, 'converter report');
+  eq(byTag(preview, 'BUTTON').map((b) => b.textContent).join('|'),
+    '← К списку|Применить|Без перезапуска');
+
+  await withFetch((url) => {
+    if (url === '/api/presets/Default?set=local') {
+      return jsonResponse({ content: '--filter-tcp=443\n', missing: ['hostlist.txt'] });
+    }
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.editPreset('Default', 'local');
+  });
+  eq(elements['preset-toolbar'].style.display, 'none');
+  eq(elements['preset-tabs'].style.display, 'none');
+  const edit = elements['preset-body'].children[0];
+  eq(edit.className, 'strategy-edit');
+  eq(byTag(edit, 'LABEL')[0].textContent, 'Файл пресета local/Default.txt');
+  eq(byTag(edit, 'LABEL')[0].htmlFor, 'preset-content');
+  eq(byId(edit, 'preset-content').value, '--filter-tcp=443\n');
+  ok(byClass(edit, 'param-hint')[0].textContent.includes('Пути к lua/bin/lists уже нормализованы'));
+  eq(byTag(edit, 'BUTTON').map((b) => b.textContent).join('|'), '← К списку|Сохранить');
+  eq(elements['preset-status'].textContent, 'не хватает файлов: hostlist.txt');
+});
+
+test('renderStrategyList / renderStrategyImport', async () => {
+  const STRATEGIES_FIXTURE = {
+    path: '/var/lib/zapret2/strategies',
+    global_lines: ['--lua-init=@lua/init.lua'],
+    validation_available: true,
+    strategies: [
+      { name: 'YouTube', lines: ['--filter-tcp=443', '--hostlist=youtube.txt',
+        '--lua-desync=fake:blob=tls_google:repeats=6'] },
+      { name: 'QUIC', lines: ['--filter-udp=443', '--filter-l7=quic', '--ipset=quic.txt'] },
+    ],
+  };
+  await withFetch((url) => {
+    if (url === '/api/strategies') return jsonResponse(STRATEGIES_FIXTURE);
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadStrategies();
+  });
+  eq(elements['strategy-subtitle'].textContent,
+    '/var/lib/zapret2/strategies · 2 стратегий · dry-run доступен');
+  eq(elements['strategy-count-badge'].textContent, '(2)');
+  eq(elements['strategy-status'].textContent, 'изменений нет');
+  eq(elements['btn-strategy-save'].disabled, true);
+  eq(elements['btn-strategy-apply'].disabled, true);
+  eq(elements['btn-strategy-reload'].disabled, true);
+  const rows = byClass(elements['strategy-body'], 'strategy-row');
+  eq(rows.length, 2);
+  eq(byClass(rows[0], 'strategy-index')[0].textContent, '1');
+  eq(byClass(rows[0], 'strategy-name')[0].textContent, 'YouTube');
+  eq(byClass(rows[0], 'pill').map((p) => p.textContent).join('|'),
+    'TCP 443|hostlist×1|desync×1');
+  eq(byClass(rows[1], 'pill').map((p) => p.textContent).join('|'),
+    'UDP 443|L7 quic|ipset×1');
+  const b0 = byTag(byClass(rows[0], 'strategy-actions')[0], 'BUTTON');
+  const b1 = byTag(byClass(rows[1], 'strategy-actions')[0], 'BUTTON');
+  eq(b0.map((b) => b.textContent).join('|'), '↑|↓|✎|⧉|✕');
+  eq(b0[0].disabled, true);
+  eq(b0[1].disabled, false);
+  eq(b1[0].disabled, false);
+  eq(b1[1].disabled, true);
+  eq(b0[4].title, 'Удалить');
+  ok(b0[4].classList.contains('danger'));
+
+  await withFetch((url, options = {}) => {
+    if (url === '/api/presets/convert' && options.method === 'POST') {
+      return jsonResponse({
+        filename: 'custom.txt',
+        strategies: [
+          { name: 'S1', lines: ['--filter-tcp=443', '--hostlist=custom.txt'] },
+          { name: 'S2', lines: ['--filter-udp=443'] },
+        ],
+        global_lines: ['--lua-init=@lua/init.lua'],
+        ports: { tcp: '443', udp: '443' },
+        report: 'convert ok',
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.uploadStrategyPreset({ name: 'custom.txt' });
+  });
+  const preview = elements['strategy-body'].children[0];
+  eq(preview.className, 'strategy-preview');
+  eq(byClass(preview, 'strategy-name')[0].textContent, 'Пресет: custom.txt');
+  eq(byClass(preview, 'param-hint')[0].textContent, '2 стратегий · TCP: 443 · UDP: 443');
+  eq(byTag(preview, 'LI').map((li) => li.textContent).join('|'), '1. S1|2. S2');
+  ok(byClass(preview, 'param-hint')[1].textContent.includes('Будут заменены все текущие стратегии'));
+  const details = byTag(preview, 'DETAILS')[0];
+  eq(byTag(details, 'SUMMARY')[0].textContent, 'Отчёт конвертера');
+  eq(byTag(details, 'PRE')[0].textContent, 'convert ok');
+  eq(byTag(preview, 'BUTTON').map((b) => b.textContent).join('|'),
+    '← К списку|Заменить все стратегии');
+
+  byTag(preview, 'BUTTON')[1].click();
+  const updated = byClass(elements['strategy-body'], 'strategy-row');
+  eq(updated.length, 2);
+  eq(byClass(updated[0], 'strategy-name')[0].textContent, 'S1');
+  eq(byClass(updated[1], 'strategy-name')[0].textContent, 'S2');
+  eq(elements['strategy-status'].textContent,
+    'пресет загружен — проверьте и нажмите «Применить»');
+  eq(elements['btn-strategy-save'].disabled, false);
+});
+
+test('renderBackupTabs / renderBackupBody: все вкладки бэкапов', async () => {
+  const BACKUPS_FIXTURE = {
+    backup_root: '/var/backups/zapret2',
+    config: [{ name: 'config.bak.20261225-101500', size: 2048, mtime: '2026-12-25T10:15:00' }],
+    preset_trash: [{ name: 'trash-1', target: 'YouTube.txt', size: 4096,
+      mtime: '2026-12-25T11:00:00' }],
+    list_backups: [{ name: 'list-1.txt.bak', target: 'hostlist.txt', size: 512,
+      mtime: '2026-12-25T12:00:00' }],
+    list_trash: [{ name: 'trash-list.txt', target: 'blocked.txt', size: 256,
+      mtime: '2026-12-25T12:30:00' }],
+    data: [{ name: 'data-20261225-010203.tar.gz', size: 1048576,
+      mtime: '2026-12-25T01:02:03' }],
+    config_archives: [{ name: 'config-20261225-010203', size: 1024,
+      mtime: '2026-12-25T01:02:03' }],
+  };
+  await withFetch((url) => {
+    if (url === '/api/backups') return jsonResponse(BACKUPS_FIXTURE);
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadBackups();
+  });
+  eq(elements['backup-subtitle'].textContent, '/var/backups/zapret2 · 6 бэкапов');
+  eq(elements['backup-count-badge'].textContent, '(6)');
+  const tabs = byTag(elements['backup-tabs'], 'BUTTON');
+  eq(tabs.map((b) => b.textContent).join('|'),
+    'Конфиг (1)|Пресеты (1)|Списки (2)|Архивы (2)');
+  eq(tabs[0].className, 'view-tab active');
+  eq(tabs[1].className, 'view-tab');
+
+  // Вкладка «Конфиг»: кнопка создания + строка бэкапа.
+  let body = elements['backup-body'];
+  eq(body.children[0].textContent, '＋ Создать бэкап');
+  eq(body.children[1].className, 'strategy-row');
+  eq(byClass(body.children[1], 'strategy-name')[0].textContent,
+    'config.bak.20261225-101500');
+  eq(byClass(body.children[1], 'pill').map((p) => p.textContent).join('|'),
+    '2.0 КБ|2026-12-25 10:15:00');
+  eq(byTag(body.children[1], 'BUTTON')[0].title, 'Восстановить конфиг');
+
+  // Вкладка «Пресеты»: корзина пресетов.
+  byTag(elements['backup-tabs'], 'BUTTON')[1].click();
+  body = elements['backup-body'];
+  eq(body.children.length, 1);
+  eq(byClass(body, 'strategy-name')[0].textContent, 'YouTube.txt');
+  eq(byClass(body, 'pill').map((p) => p.textContent).join('|'),
+    'корзина|4.0 КБ|2026-12-25 11:00:00');
+  eq(byClass(body, 'strategy-actions')[0].children[0].title, 'Восстановить пресет');
+
+  // Вкладка «Списки»: бэкапы и корзина с заголовками секций.
+  byTag(elements['backup-tabs'], 'BUTTON')[2].click();
+  body = elements['backup-body'];
+  eq(body.children.length, 4);
+  eq(body.children[0].textContent, 'Бэкапы списков');
+  eq(byClass(body.children[1], 'strategy-name')[0].textContent, 'hostlist.txt');
+  eq(byClass(body.children[1], 'pill').map((p) => p.textContent).join('|'),
+    'бэкап|512 Б|2026-12-25 12:00:00');
+  eq(body.children[2].textContent, 'Корзина списков');
+  eq(byClass(body.children[3], 'strategy-name')[0].textContent, 'blocked.txt');
+  eq(byClass(body.children[3], 'pill').map((p) => p.textContent).join('|'),
+    'корзина|256 Б|2026-12-25 12:30:00');
+  eq(byClass(body.children[3], 'strategy-actions')[0].children[0].title,
+    'Восстановить список');
+
+  // Вкладка «Архивы»: архивы данных + копии конфига.
+  byTag(elements['backup-tabs'], 'BUTTON')[3].click();
+  body = elements['backup-body'];
+  eq(body.children.length, 5);
+  eq(body.children[0].textContent, '＋ Создать архив данных');
+  eq(body.children[1].textContent, 'Архивы данных');
+  eq(byClass(body.children[2], 'strategy-name')[0].textContent,
+    'data-20261225-010203.tar.gz');
+  eq(byClass(body.children[2], 'pill').map((p) => p.textContent).join('|'),
+    '1.0 МБ|2026-12-25 01:02:03');
+  eq(body.children[3].textContent, 'Копии конфига в архивах');
+  eq(byClass(body.children[4], 'strategy-name')[0].textContent,
+    'config-20261225-010203');
+  eq(byClass(body.children[4], 'strategy-actions')[0].children[0].title,
+    'Восстановить конфиг');
+});
+
+test('renderSchemaBody: параметры группы и типы контролов', async () => {
+  const SCHEMA_FIXTURE = {
+    path: '/opt/zapret2/config',
+    groups: [
+      { id: 'general', title: 'Основные' },
+      { id: 'other', title: 'Прочее' },
+      { id: 'strategy', title: 'Стратегии' },
+    ],
+    params: [
+      { name: 'enabled', label: 'Включено', group: 'general', type: 'bool', value: '1',
+        active: true, required: false, can_disable: true, hint: 'Подсказка',
+        doc: ['Первая строка', 'Вторая строка'] },
+      { name: 'ports', label: 'Порты', group: 'general', type: 'ports', value: '80,443',
+        active: true, required: true },
+      { name: 'other_param', label: 'Другое', group: 'other', type: 'int', value: '5',
+        active: true, required: true },
+    ],
+  };
+  await withFetch((url) => {
+    if (url === '/api/config/schema') return jsonResponse(SCHEMA_FIXTURE);
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadSchema();
+  });
+  eq(elements['schema-path'].textContent, '/opt/zapret2/config');
+  eq(byTag(elements['schema-tabs'], 'BUTTON').map((b) => b.textContent).join('|'),
+    'Основные|Прочее|raw редактор');
+  eq(byTag(elements['schema-tabs'], 'BUTTON')[0].className, 'view-tab active');
+  eq(elements['schema-status'].textContent, 'изменений нет');
+  eq(elements['btn-schema-save'].disabled, true);
+  eq(elements['btn-schema-apply'].disabled, true);
+
+  const body = elements['schema-body'];
+  const params = byClass(body, 'param');
+  eq(params.length, 2);
+  const boolWrap = params[0];
+  eq(byClass(boolWrap, 'param-label')[0].textContent, 'Включено');
+  eq(byClass(boolWrap, 'param-name')[0].textContent, 'enabled');
+  const select = byTag(boolWrap, 'SELECT')[0];
+  eq(select.id, 'param-enabled');
+  eq(select.value, '1');
+  eq(select.disabled, false);
+  eq(byTag(select, 'OPTION').map((o) => o.textContent).join('|'),
+    'включено|выключено');
+  eq(select.getAttribute('aria-label'), 'Включено (enabled)');
+  eq(byId(boolWrap, 'enable-enabled').checked, true);
+  eq(byClass(boolWrap, 'switch').length, 1);
+  eq(byClass(boolWrap, 'param-hint')[0].textContent, 'Подсказка');
+  const doc = byClass(boolWrap, 'param-doc')[0];
+  eq(byTag(doc, 'SUMMARY')[0].textContent, 'Описание из config');
+  eq(byTag(doc, 'DIV')[0].textContent, 'Первая строка\nВторая строка');
+
+  const portsWrap = params[1];
+  eq(byClass(portsWrap, 'param-label')[0].textContent, 'Порты');
+  eq(byClass(portsWrap, 'param-name')[0].textContent, 'ports');
+  const input = byTag(portsWrap, 'INPUT')[0];
+  eq(input.type, 'text');
+  eq(input.value, '80,443');
+  eq(input.placeholder, '80,443,8000-8100');
+  eq(input.id, 'param-ports');
+  eq(input.disabled, false);
+  eq(byClass(portsWrap, 'switch').length, 0);
+});
+
+test('renderServices: строки служб, vpn-core, индикаторы и кэш сигнатуры', () => {
+  const SERVICES_FIXTURE = {
+    rows: [
+      { id: 'zapret2', unit: 'zapret2', state: 'active', state_label: 'работает',
+        label: 'zapret2', desc: 'обход DPI', actions: ['start', 'stop', 'restart'] },
+      { id: 'awg', unit: 'amneziawg', state: 'inactive', state_label: 'остановлен',
+        label: 'Amnezia', desc: 'AWG', actions: ['start', 'restart'] },
+      { id: 'dns', unit: 'dnsmasq', state: 'active', state_label: 'работает',
+        label: 'DNS', desc: '', actions: [] },
+    ],
+    vpn_core: {
+      timer: { state: 'active', state_label: 'работает' },
+      fail_policy: 'closed', hold: true,
+      protocols: [{ label: 'VLESS', state: 'active', state_label: 'работает',
+        active: true, role: 'основной', detail: 'AT' }],
+      lists: { learned: 2, learned_ips: 1, hopeless: 3 },
+    },
+    bottom_indicators: [
+      { key: 'wan', label: 'WAN', ok: true, detail: 'доступен' },
+      { key: 'dns', label: 'DNS', ok: false, detail: 'DoT не активен' },
+    ],
+  };
+  G.renderServices(SERVICES_FIXTURE);
+  const box = elements['services-groups'];
+  const grid = box.children[0];
+  eq(grid.className, 'svc-grid svc-grid-v2');
+  const left = grid.children[0];
+  const right = grid.children[1];
+  eq(left.className, 'svc-col-main');
+  eq(right.className, 'svc-col-core');
+  eq(left.children.length, 3);
+  eq(left.children[0].id, 'svc-zapret2');
+  eq(byClass(left.children[0], 'badge')[0].className, 'badge active');
+  eq(byClass(left.children[0], 'svc-name')[0].textContent, 'zapret2');
+  eq(byClass(left.children[0], 'svc-desc')[0].textContent, 'обход DPI');
+  const acts0 = byTag(byClass(left.children[0], 'svc-actions')[0], 'BUTTON');
+  eq(acts0.map((b) => b.textContent).join('|'), '■|⟳');
+  eq(acts0[0].title, 'остановить zapret2');
+  eq(acts0[1].disabled, false);
+  const acts1 = byTag(byClass(left.children[1], 'svc-actions')[0], 'BUTTON');
+  eq(acts1.map((b) => b.textContent).join('|'), '▶|⟳');
+  eq(acts1[0].title, 'запустить amneziawg');
+  eq(acts1[1].disabled, true);
+  eq(acts1[1].title, 'служба остановлена — сначала запустите (amneziawg)');
+  eq(byClass(left.children[2], 'svc-actions').length, 0);
+
+  const core = right.children[0];
+  eq(core.className, 'vpn-core-flat');
+  eq(byClass(core, 'vpn-row').length, 2);
+  eq(byClass(core, 'vpn-core-meta')[0].textContent,
+    'списки: 2 domains · 1 IP · 3 безнад. · удержание: да');
+  const inds = elements['services-indicators'].children;
+  eq(inds.length, 2);
+  eq(inds[0].className, 'ind ok');
+  eq(inds[1].className, 'ind no');
+
+  // Та же сигнатура — DOM-сетка не пересобирается; изменилась — пересобирается.
+  G.renderServices(SERVICES_FIXTURE);
+  eq(elements['services-groups'].children[0], grid);
+  G.renderServices({ ...SERVICES_FIXTURE, bottom_indicators: [] });
+  ok(elements['services-groups'].children[0] !== grid);
+  eq(elements['services-indicators'].children.length, 0);
+});
+
+await runTests();
 }
 
 main().catch((e) => {
