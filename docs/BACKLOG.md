@@ -1,26 +1,26 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 25.12.2026 (версия панели 7.8.4).
+Актуально на 25.12.2026 (версия панели 7.8.5).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
-### 1. Проверка типов (mypy): ужесточить режим по модулям
+### 1. Проверка типов (mypy): расширять strict-список модулей
 
-В 7.8.3 базовый уровень внедрён для `app/`, в 7.8.4 к нему добавлены
-host-инструменты: `tools/vpn-core/vpn_core.py`,
-`tools/retry-relay/retry_relay.py`, `tools/vpn-dns-proxy/vpn_dns_proxy.py`,
-`packaging/scripts/vless-tool.py` (всего `mypy` проверяет 44 файла, ошибок 0;
-щадящий режим — без `check_untyped_defs`/`disallow_untyped_defs`).
+В 7.8.5 mypy ужесточён: `check_untyped_defs = true` для всех 44 файлов
+(`app` + `tools/vpn-core`, `tools/retry-relay`, `tools/vpn-dns-proxy`,
+`packaging/scripts/vless-tool.py`) и `disallow_untyped_defs = true` для
+полностью аннотированных модулей (`app.auth`, `app.fsutil`,
+`app.config_schema`, `app.config_model`, `app.strategies`, `app.validator`).
+Ошибок 0.
 
 Что осталось:
 
-- постепенно ужесточать режим по модулям: сначала `check_untyped_defs = true`,
-  затем `disallow_untyped_defs` для полностью аннотированных (`auth.py`,
-  `fsutil.py`, `config_schema.py`, `config_model.py`, `strategies.py`,
-  `validator.py`); для этого потребуется дописать аннотации в `tools/*`
-  (там много функций без типов);
-- после этого поднять общий уровень до `check_untyped_defs = true`.
+- дописывать аннотации в остальных модулях и добавлять их в
+  `[[tool.mypy.overrides]]` (`app.vpn_registry`, `app.xray`, `app.update`,
+  `app.presets`, `app.upgrades`, `app.routers.*`, `tools/*`) — постепенно;
+- когда `disallow_untyped_defs` покроет все модули — включить его глобально
+  (или `strict = true` по модулям с `check_untyped_defs`).
 
 ### 2. Фронтенд-тесты: добить оставшиеся рендеры и текст-ассерты
 
@@ -52,17 +52,20 @@ Node-smoke и `js_unit_tests.js` уже страхуют текущий вари
 
 ### 4. (Опционально) Поднять coverage-порог дальше
 
-В 7.8.4 порог в CI поднят `75 → 80` (фактически ~85%; добавлены тесты
-API-роутеров и модулей healthcheck/serve/validator/control/backups/config_store).
-Следующая цель — 85–90%. Узкие места (`--cov-report=term-missing`):
+В 7.8.5 порог в CI поднят `80 → 85` (фактически ~89%). Следующая цель — 90%+.
+Узкие места (`--cov-report=term-missing`):
 
-- `app/update.py` (~74%), `app/lists.py` (~68%), `app/config_schema.py` (~72%),
-  `app/awg_update.py` (~79%);
-- `app/backups.py` / `app/fsutil.py` (~81–85%), `app/upgrades.py` (~84%),
-  отдельные роутеры (`routers/presets.py`, `routers/updates.py`).
+- `app/presets.py` (~80%), `app/split.py` (~82%),
+  `app/vpn_registry.py` (~82%), `app/vpn_settings.py` (~82%);
+- `app/upgrades.py` (~84%), `app/backups.py` (~85%), `app/fsutil.py` (~81%),
+  `app/xray.py` (~86%), `app/routers/updates.py` (~88%).
 
 ## Уже закрыто (для контекста)
 
+- 7.8.5: mypy `check_untyped_defs = true` глобально + `disallow_untyped_defs`
+  для 6 аннотированных модулей; покрытие 80 → 85 (фактически ~89%): тесты
+  `app/update.py` (94%), `app/lists.py` (94%), `app/config_schema.py` (~96%),
+  `app/awg_update.py` (~98%).
 - 7.8.4: mypy для `tools/vpn-core`, `tools/retry-relay`,
   `tools/vpn-dns-proxy`, `packaging/scripts/vless-tool.py` (48 замечаний);
   DOM-тесты рендеров фронтенда (`renderIndicators`, `renderVpnCore`,

@@ -156,5 +156,15 @@ Node-юнит-тесты фронтенда расширены DOM-заглуш�
 (config, presets, backups, split, lists, awg, updates, xray, vpn_servers,
 vpn_lists, vpn_settings, system) и модулей (healthcheck, serve, validator,
 control, backups, config_store); `docs/BACKLOG.md` обновлён (PATCH).
-Далее: UI/багфикс → `7.8.5`, новый функционал → `7.9.0`,
+`7.8.5` — техдолг из `docs/BACKLOG.md` (продолжение): mypy ужесточён —
+`check_untyped_defs = true` для всех 44 файлов и
+`disallow_untyped_defs = true` для полностью аннотированных `app.auth`,
+`app.fsutil`, `app.config_schema`, `app.config_model`, `app.strategies`,
+`app.validator` (ошибок 0); покрытие 80 → 85 по порогу (фактически ~89%) —
+добавлены тесты `app/update.py` (94%: download/extract/checksums/архетипы/
+preflight/юниты/reload/откат/бэкапы), `app/lists.py` (94%: CRUD/бэкапы/
+корзина/ошибки), `app/config_schema.py` (~96%: все типы `validate_value`,
+`param_meta`), `app/awg_update.py` (~98%: валидаторы, релизы GitHub,
+лог/ошибки/конкурентный запуск); `docs/BACKLOG.md` обновлён (PATCH).
+Далее: UI/багфикс → `7.8.6`, новый функционал → `7.9.0`,
 добавление/удаление модуля → `9.0.0`.
