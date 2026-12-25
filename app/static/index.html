@@ -319,24 +319,11 @@
         <div class="view-actions">
           <span class="hint" id="dns-servers-info">—</span>
         </div>
+        <div class="hint" id="dns-monitor-info">мониторинг: —</div>
         <div class="vpn-divider" role="group">
           <div class="vpn-divider-line" aria-hidden="true"><span>DNS-серверы</span></div>
         </div>
         <div id="dns-servers-list" class="vpn-servers-grid">загрузка…</div>
-        <div class="dns-monitor" id="dns-monitor">
-          <div class="toolbar" style="margin-top:0">
-            <b>DNS-мониторинг</b>
-            <span class="hint" id="dns-summary">—</span>
-            <button class="btn small" id="btn-dns-check" style="margin-left:auto">Проверить DNS</button>
-          </div>
-          <div class="hint" id="dns-upstream"></div>
-          <div id="dns-resolvers" class="dns-resolvers">загрузка…</div>
-          <details class="dns-matrix-wrap">
-            <summary>Матрица ответов по доменам</summary>
-            <div id="dns-matrix" class="dns-matrix"></div>
-          </details>
-          <div class="hint">&lt;отказов&gt; — единичный сбой A-ответа на домен; &lt;подозрительно&gt; — резолвер не ответил (как Quad9 и www.vtb.ru). &lt;другой IP&gt; бывает у CDN/балансировщиков, а не обязательно подмена.</div>
-        </div>
       </section>
     </div>
 

@@ -727,24 +727,30 @@ def test_all_delete_icons_use_red_danger_style():
         assert "dangerIconButton(" in (JS_DIR / name).read_text(encoding="utf-8"), name
 
 
-def test_dns_monitor_ui_and_endpoints_present():
+def test_dns_monitor_tables_removed_and_folded_into_tiles():
     html = INDEX.read_text(encoding="utf-8")
     core_js = (STATIC / "js" / "core.js").read_text(encoding="utf-8")
     vpn_core_js = (STATIC / "js" / "vpn-core.js").read_text(encoding="utf-8")
     wire_js = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
     for ident in ("dns-monitor", "dns-summary", "dns-upstream", "dns-resolvers",
                   "dns-matrix", "btn-dns-check"):
-        assert f'id="{ident}"' in html, ident
-    assert "async function loadDnsMonitor(force = false)" in vpn_core_js
-    assert "function renderDnsMonitor(data)" in vpn_core_js
-    assert "/api/dns/status" in vpn_core_js and "/api/dns/check" in vpn_core_js
-    assert "loadDnsMonitor()" in vpn_core_js and "loadDnsMonitor(true)" in wire_js
+        assert f'id="{ident}"' not in html, ident
+    assert 'id="dns-monitor-info"' in html
+    for dead in ("renderDnsMonitor(", "loadDnsMonitor", "dns-table", "dns-matrix",
+                 "dns-resolvers"):
+        assert dead not in vpn_core_js, dead
+        assert dead not in wire_js, dead
+    assert ".dns-table" not in css and ".dns-matrix" not in css
+    assert 'api("/api/dns/status"' in vpn_core_js
+    assert 'api("/api/dns/check"' in vpn_core_js
+    assert "function dnsMonitorRowsFor(ips)" in vpn_core_js
+    assert "dns-tile-monitor" in vpn_core_js
     # Диагностика оставляет только проверку Smart VPN; DNS перенесён в Smart VPN → DNS.
     diag = html[html.index('id="panel-diagnostics"'):html.index('id="panel-logs"')]
     assert 'id="split-check-result"' in diag
-    assert "dns-monitor" not in diag and "dns-config" not in diag
+    assert "dns-" not in diag
     assert "loadDnsMonitor" not in core_js
-    assert 'btn-dns-check' in wire_js
 
 
 def test_dns_servers_ui_and_api_present():
@@ -754,24 +760,23 @@ def test_dns_servers_ui_and_api_present():
     wire_js = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
     for ident in ("level-dns", "dns-view", "btn-lvl-dns", "dns-servers-count",
                   "dns-servers-info", "dns-servers-list", "btn-dns-add",
-                  "btn-dns-servers-refresh"):
+                  "btn-dns-servers-refresh", "dns-monitor-info"):
         assert f'id="{ident}"' in html, ident
     order = (html.index('id="btn-lvl-settings"'), html.index('id="btn-lvl-dns"'),
              html.index('id="btn-lvl-servers"'))
     assert order[0] < order[1] < order[2]
     assert 'data-vpn-level="dns"' in html
-    # DNS-монитор и плитки живут внутри панели level-dns, а не в диагностике
     dns_pane = html[html.index('id="level-dns"'):html.index('id="level-common"')]
-    for ident in ("dns-servers-list", "dns-monitor", "dns-resolvers"):
-        assert f'id="{ident}"' in dns_pane, ident
-    assert ".dns-tile" in css
+    assert 'id="dns-servers-list"' in dns_pane
+    assert "dns-matrix" not in dns_pane and "dns-resolvers" not in dns_pane
+    assert ".dns-tile-monitor" in css and ".dns-mon-row" in css
     for fn in ("export function renderDnsServers(data)",
                "export async function loadDnsServers()",
                "export async function addDnsServer()",
                "export async function dnsServerAction(",
                'api("/api/dns/servers"',
                'api("/api/dns/servers/action"',
-               "policy routing"):
+               "UDP/53", "DoT", "мониторинг:", "policy routing"):
         assert fn in vpn_core_js, fn
     assert 'sourcePane === "dns"' in vpn_core_js
     assert 'btn-dns-add' in wire_js and 'btn-dns-servers-refresh' in wire_js

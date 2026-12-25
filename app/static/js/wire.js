@@ -36,7 +36,7 @@ import {
   upgradesData,
 } from "./upgrades.js";
 import {
-  addDnsServer, fitCurrent, loadDnsMonitor, loadDnsServers, loadSplit,
+  addDnsServer, fitCurrent, loadDnsServers, loadSplit,
   selectCommonView, selectSource, showPane, splitCheck, updateSplitLogTimer,
 } from "./vpn-core.js";
 import {
@@ -341,8 +341,6 @@ $("btn-global-refresh").addEventListener("click", () => {
   });
 
 $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
-
-$("btn-dns-check")?.addEventListener("click", () => loadDnsMonitor(true));
 
 $("btn-dns-add")?.addEventListener("click", addDnsServer);
 
