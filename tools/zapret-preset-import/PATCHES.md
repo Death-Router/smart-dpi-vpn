@@ -29,6 +29,12 @@ The following fixes are applied on top of its initial snapshot
 - `--lua-init=<inline code>` is reported as **DROPPED** (it is dropped in both
   `snapshot` and `active`; the old message incorrectly said it was kept in the
   snapshot).
+- Windows application filters (`--applist=...`, `--filter-applist=...`) no
+  longer abort preset import. `--applist` definitions are dropped with a
+  report; profiles using `--filter-applist` are emitted inert with
+  `--filter-mark=0xdeadbeef/0xffffffff` (nfqws2 cannot match by process, and
+  merely dropping the filter would turn "only this app" into "all traffic").
+  Profile numbering is preserved for Lua strategy references.
 - Option lists no longer use magic loop limits (`60`, `6`, `4`); they iterate
   the actual arrays.
 - Dead `p_hl`/`p_ip` state was removed.

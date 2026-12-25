@@ -258,5 +258,15 @@ Basic Auth) + `GET /api/operations/{id}`; `ServiceControl._run` логирует
 вкладки автоматически открываются пресеты (`showInlineView("preset-view")` +
 `loadPresets()` в `wire.js`), а не основной экран; тест `test_frontend.py`
 (PATCH).
-Далее: UI/багфикс → `8.3.4`, новый функционал → `8.4.0`,
+`8.3.4` - конвертер пресетов (`winws2-to-nfqws2.awk`): Windows-фильтры по
+приложению (`--applist=...`, `--filter-applist=...`) больше не вызывают
+`refusing: unknown nfqws2 option(s)` и не ломают импорт пресетов с game
+filter. Определения `--applist` отбрасываются с отчётом; стратегии с
+`--filter-applist` остаются в выводе, но помечаются
+`--filter-mark=0xdeadbeef/0xffffffff` (nfqws2 не умеет фильтровать по
+процессу, а простое удаление фильтра превратило бы «только эта программа»
+в «весь трафик»); нумерация профилей сохраняется. Проверено на всех 142
+пресетах Zapret2 GUI. Тесты `scripts/test-preset-converter.sh`,
+`PATCHES.md` (PATCH).
+Далее: UI/багфикс → `8.3.5`, новый функционал → `8.4.0`,
 добавление/удаление модуля → `9.0.0`.

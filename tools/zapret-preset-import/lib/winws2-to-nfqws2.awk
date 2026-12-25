@@ -420,6 +420,27 @@ function addports(spec, udp,   n, i, parts, tok) {
 		prelude(o, v, mode == "active")
 		next
 	}
+	# --applist / --filter-applist are Windows Windivert application filters
+	# (match by executable name). nfqws2 on Linux has no process filter: the
+	# definitions are dropped, while a profile filtered by applist is kept but
+	# made inert via a filter-mark no normal packet carries. Dropping only the
+	# filter would turn "only tankix.exe" into "all TCP/UDP" (match everything).
+	if (o == "applist") {
+		applist_defs_n++
+		applist_defs_list = applist_defs_list "\n#   --applist=" v
+		next
+	}
+	if (o == "filter-applist") {
+		applist_filtered_n++
+		applist_filtered_id[applist_filtered_n] = id
+		applist_filtered_val[applist_filtered_n] = v
+		if (frame_seen == 0) {
+			frame_seen = 1
+			consider_wf()
+		}
+		push("--filter-mark=0xdeadbeef/0xffffffff")
+		next
+	}
 	# anything not on the allow-list is refused loudly rather than handed to nfqws2,
 	# which would die at start-up with "unrecognized option"
 	if (!(o in KNOWN)) {
@@ -630,6 +651,21 @@ END {
 	if (inline_lua) print "# NOTE: preset carries inline Lua (--lua-init without @); it is DROPPED, because NFQWS2_OPT cannot carry multi-line Lua safely." > rep
 	if (tpl_used) print "# NOTE: preset uses --template/--import; templates are expanded by winws2 itself, not here." > rep
 	if (skip_used) print "# NOTE: preset marks strategies with --skip; they are converted as they would run on Windows." > rep
+	if (applist_defs_n > 0 || applist_filtered_n > 0) {
+		print "#" > rep
+		print "# Windows app filters (--applist / --filter-applist) are not supported by nfqws2." > rep
+		if (applist_defs_n > 0)
+			printf "# %d --applist definition(s) dropped:%s\n", applist_defs_n, applist_defs_list > rep
+		if (applist_filtered_n > 0) {
+			printf "# %d profile(s) filtered by applist are emitted INERT:\n", applist_filtered_n > rep
+			for (i = 1; i <= applist_filtered_n; i++) {
+				nm = names[applist_filtered_id[i]]
+				printf "#   --filter-applist=%s%s\n", applist_filtered_val[i], (nm == "" ? "" : " (" nm ")") > rep
+			}
+			print "#   They got --filter-mark=0xdeadbeef/0xffffffff (matches no normal traffic);" > rep
+			print "#   profile numbering is preserved for Lua strategy references." > rep
+		}
+	}
 	print "# --------------------------------------------------------------------------" > rep
 	close(rep)
 

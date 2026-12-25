@@ -100,6 +100,21 @@ if grep -Fq -- '--description=' "$TMP/description.out"; then
     fail 'description: --description leaked into output'
 fi
 
+# Windows application filters (game filter presets): applist definitions are
+# dropped and app-filtered strategies become inert, not "match everything".
+expect_ok applist-inert \
+    '--lua-init=@lua/zapret-lib.lua' \
+    '--applist=tankix:tankix.exe' \
+    '--name=Tanki X' \
+    '--filter-tcp=80,443-65535 --filter-applist=tankix --lua-desync=fake'
+contains applist-inert '--filter-mark=0xdeadbeef/0xffffffff' "$TMP/applist-inert.out"
+contains applist-inert '--filter-tcp=80,443-65535' "$TMP/applist-inert.out"
+if grep -Eq -- '--(applist|filter-applist)=' "$TMP/applist-inert.out"; then
+    fail 'applist-inert: Windows applist options leaked into output'
+fi
+contains applist-inert '--filter-applist=tankix (Tanki X)' "$TMP/applist-inert.err"
+contains applist-inert '--applist definition(s) dropped' "$TMP/applist-inert.err"
+
 # --- P0: malformed input must fail --------------------------------------
 
 expect_fail stray \
