@@ -143,5 +143,18 @@ routers/presets, main); фронтенд получил поведенчески
 `tests/js_unit_tests.js` (чистые `fmt*`, `vpnServerSearchText`,
 `vpnSourceCaption`, `encodeBasicAuth`, `renderStatus` на DOM-заглушке);
 порог покрытия поднят 70 → 75 (фактически ~76%); `docs/BACKLOG.md`
-актуализирован (PATCH). Далее: UI/багфикс → `7.8.4`, новый функционал →
-`7.9.0`, добавление/удаление модуля → `9.0.0`.
+актуализирован (PATCH).
+`7.8.4` — техдолг из `docs/BACKLOG.md` (продолжение): mypy расширен на
+host-инструменты — `tools/vpn-core/vpn_core.py`, `tools/retry-relay/retry_relay.py`,
+`tools/vpn-dns-proxy/vpn_dns_proxy.py`, `packaging/scripts/vless-tool.py`
+(48 замечаний исправлено: типы кэшей/словарей/счётчиков, `DnsProxy` —
+`asyncio.DatagramProtocol`, `tls`-словари; `mypy` — 44 файла без ошибок);
+Node-юнит-тесты фронтенда расширены DOM-заглушкой: `renderIndicators`,
+`renderVpnCore`, `renderVpnSettingsSummary`, `renderVpnLists`,
+`renderVpnRegistry` (счётчики, источники, плитки, поиск, скрытие фильтром);
+покрытие поднято 75 → 80 (фактически ~85%) — добавлены тесты API-роутеров
+(config, presets, backups, split, lists, awg, updates, xray, vpn_servers,
+vpn_lists, vpn_settings, system) и модулей (healthcheck, serve, validator,
+control, backups, config_store); `docs/BACKLOG.md` обновлён (PATCH).
+Далее: UI/багфикс → `7.8.5`, новый функционал → `7.9.0`,
+добавление/удаление модуля → `9.0.0`.

@@ -40,7 +40,7 @@ def make_servfail(query: bytes) -> bytes | None:
     return header + query[12:i]
 
 
-class DnsProxy:
+class DnsProxy(asyncio.DatagramProtocol):
     def __init__(self, host: str, port: int, socks_host: str, socks_port: int,
                  upstreams: list[str], timeout: float = 3.0) -> None:
         self.host, self.port = host, port

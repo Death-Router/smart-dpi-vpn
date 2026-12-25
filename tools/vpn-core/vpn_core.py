@@ -29,6 +29,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 LOG = logging.getLogger("vpn-core")
 SKIP_SUFFIXES = (
@@ -233,7 +234,7 @@ def state_lock(state_file: str, timeout: float = 60.0):
         try:
             import fcntl
         except ImportError:  # pragma: no cover - Windows dev
-            fcntl = None
+            fcntl = None  # type: ignore[assignment]
         if fcntl is not None:
             deadline = time.monotonic() + timeout
             while True:
@@ -258,11 +259,12 @@ class VpnCore:
         self.cfg = cfg
         self.state = self._load_state()
         self.notes: list[str] = []
+        self._geo_cache: tuple[tuple[str, ...], list] | None = None
 
     # --- состояние ------------------------------------------------------
 
     def _load_state(self) -> dict:
-        defaults = {
+        defaults: dict[str, Any] = {
             "version": 1, "events_offset": 0, "learned": {}, "learned_ips": {},
             "hopeless": {}, "endpoints_added": [], "last_run": 0,
             "l4": {"cand": {}, "last_cycle": 0},
@@ -342,7 +344,8 @@ class VpnCore:
                 status = {}
         except (OSError, ValueError):
             status = {}
-        countries = status.get("countries") if isinstance(status.get("countries"), dict) else {}
+        countries_raw = status.get("countries")
+        countries: dict[str, Any] = countries_raw if isinstance(countries_raw, dict) else {}
         max_age = max(1, int(self.cfg.geoip_update_days or 7)) * 86400
         now_i = int(time.time())
         for cc in codes:
@@ -353,7 +356,8 @@ class VpnCore:
                 age = 10 ** 12
             if not force and age <= max_age and fp.exists():
                 continue
-            prev = countries.get(cc) if isinstance(countries.get(cc), dict) else {}
+            prev_raw = countries.get(cc)
+            prev: dict[str, Any] = prev_raw if isinstance(prev_raw, dict) else {}
             if not force and age > max_age and prev.get("error") and now_i - int(prev.get("attempted_at") or 0) < 3600:
                 continue
             try:
@@ -379,10 +383,11 @@ class VpnCore:
                 countries[cc] = {"networks": len(nets), "updated_at": now_i, "attempted_at": now_i, "error": None}
                 self.notes.append(f"GeoIP: {cc.upper()} — {len(nets)} сетей")
             except Exception as exc:  # noqa: BLE001 - сеть/источник могут быть недоступны
-                prev = countries.get(cc) if isinstance(countries.get(cc), dict) else {}
+                prev_raw = countries.get(cc)
+                prev_err: dict[str, Any] = prev_raw if isinstance(prev_raw, dict) else {}
                 countries[cc] = {
-                    "networks": int(prev.get("networks") or 0),
-                    "updated_at": prev.get("updated_at"),
+                    "networks": int(prev_err.get("networks") or 0),
+                    "updated_at": prev_err.get("updated_at"),
                     "attempted_at": now_i,
                     "error": str(exc)[:200],
                 }
@@ -917,9 +922,10 @@ class VpnCore:
         if not isinstance(cache, dict):
             cache = {}
         for host in sorted(hosts):
-            prev = cache.get(host)
+            prev_raw = cache.get(host)
+            prev: dict[str, Any] = prev_raw if isinstance(prev_raw, dict) else {}
             targets: list[str] = []
-            fresh = isinstance(prev, dict) and int(prev.get("expires") or 0) > ts
+            fresh = int(prev.get("expires") or 0) > ts
             if fresh:
                 targets = [str(ip) for ip in (prev.get("ips") or [])]
             else:
@@ -933,7 +939,7 @@ class VpnCore:
                     except (ValueError, IndexError, TypeError):
                         continue
                 targets = sorted(set(targets))
-                if not targets and isinstance(prev, dict):
+                if not targets and isinstance(prev_raw, dict):
                     # DNS временно не ответил — не теряем ранее известный адрес.
                     targets = [str(ip) for ip in (prev.get("ips") or [])]
                 cache[host] = {"ips": targets, "expires": ts + (300 if targets else 30)}
@@ -1015,7 +1021,7 @@ class VpnCore:
     # --- настройки / DNS ------------------------------------------------
 
     def load_settings(self) -> dict:
-        data = {"fail_policy": "closed", "dns_mode": "direct"}
+        data: dict[str, Any] = {"fail_policy": "closed", "dns_mode": "direct"}
         try:
             raw = json.loads(Path(self.cfg.settings_file).read_text(encoding="utf-8"))
         except (OSError, ValueError):

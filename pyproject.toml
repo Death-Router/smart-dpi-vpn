@@ -10,11 +10,17 @@ select = ["E9", "F", "B", "I"]
 "app/main.py" = ["B008"]
 "app/routers/presets.py" = ["B008"]
 
-# Проверка типов: сначала app (щадящий режим — без strict; tools/* добавим
-# следующим шагом, см. docs/BACKLOG.md). Строгие опции включаем по модулям.
+# Проверка типов: app и host-инструменты (щадящий режим — без strict; строгие
+# опции включаем по модулям, см. docs/BACKLOG.md).
 [tool.mypy]
 python_version = "3.12"
-files = ["app"]
+files = [
+    "app",
+    "tools/vpn-core/vpn_core.py",
+    "tools/retry-relay/retry_relay.py",
+    "tools/vpn-dns-proxy/vpn_dns_proxy.py",
+    "packaging/scripts/vless-tool.py",
+]
 ignore_missing_imports = true
 no_implicit_optional = true
 warn_unused_ignores = true
@@ -32,5 +38,5 @@ source = ["app"]
 omit = ["app/__init__.py"]
 
 [tool.coverage.report]
-fail_under = 75
+fail_under = 80
 skip_covered = true

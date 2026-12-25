@@ -32,6 +32,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 DEFAULT_STATE = "/var/lib/amnezia/vless"
@@ -312,6 +313,7 @@ def _read_text(source: str, hwid: str | None = None) -> str:
             "подписка вернула заглушку «App not supported»"
             + (" — проверьте HWID/лимит устройств" if hwid else " — возможно, нужен HWID клиента")
         )
+    raise ToolError("не удалось прочитать источник подписки")
 
 
 def xray_outbound_to_singbox(config: dict) -> dict:
@@ -352,17 +354,17 @@ def xray_outbound_to_singbox(config: dict) -> dict:
     security = (stream.get("security") or "none").lower()
     if security in ("reality", "tls"):
         sni = reality.get("serverName") or tls_settings.get("serverName") or ""
-        tls = {"enabled": True}
+        tls_out: dict[str, Any] = {"enabled": True}
         if sni:
-            tls["server_name"] = sni
+            tls_out["server_name"] = sni
         fingerprint = reality.get("fingerprint") or tls_settings.get("fingerprint")
         if fingerprint:
-            tls["utls"] = {"enabled": True, "fingerprint": fingerprint}
+            tls_out["utls"] = {"enabled": True, "fingerprint": fingerprint}
         if security == "reality":
             public_key = reality.get("publicKey") or ""
             if not public_key:
                 raise ToolError("REALITY-конфиг без publicKey")
-            tls["reality"] = {
+            tls_out["reality"] = {
                 "enabled": True,
                 "public_key": public_key,
                 "short_id": reality.get("shortId") or "",
@@ -370,10 +372,10 @@ def xray_outbound_to_singbox(config: dict) -> dict:
         else:
             alpn = tls_settings.get("alpn")
             if alpn:
-                tls["alpn"] = list(alpn)
+                tls_out["alpn"] = list(alpn)
             if _bool(tls_settings.get("allowInsecure")):
-                tls["insecure"] = True
-        outbound["tls"] = tls
+                tls_out["insecure"] = True
+        outbound["tls"] = tls_out
 
     network = (stream.get("network") or "tcp").lower()
     if network in ("tcp", "raw"):
@@ -539,7 +541,7 @@ def _clash_entries(text: str) -> list[dict] | None:
     if not re.search(r"(?m)^proxies\s*:", text):
         return None
     try:
-        import yaml
+        import yaml  # type: ignore[import-untyped]
     except ImportError as exc:
         raise ToolError("для Clash-подписки нужен PyYAML") from exc
     try:
@@ -607,12 +609,12 @@ def load_subscription(source: str, hwid: str | None = None) -> list[dict]:
                     body = decoded
             except (ValueError, TypeError):
                 pass
-        entries = _uri_list_entries(body)
-        if entries is None:
+        uri_entries = _uri_list_entries(body)
+        if uri_entries is None:
             raise ToolError(f"подписка не JSON: {exc}") from exc
-        if not entries:
+        if not uri_entries:
             raise ToolError("подписка пуста или не список конфигов") from exc
-        return entries
+        return uri_entries
     if isinstance(data, dict):
         data = [data]
     if not isinstance(data, list) or not data:
@@ -671,7 +673,7 @@ def resolve_ip(host: str) -> str | None:
     except OSError:
         return None
     for info in infos:
-        return info[4][0]
+        return str(info[4][0])
     return None
 
 
@@ -773,8 +775,10 @@ def link_meta(link: str, outbound: dict) -> dict:
         remark = ""
     server = str(outbound.get("server") or "")
     port = int(outbound.get("server_port") or 0)
-    tls = outbound.get("tls") if isinstance(outbound.get("tls"), dict) else {}
-    reality = tls.get("reality") if isinstance(tls.get("reality"), dict) else {}
+    tls_raw = outbound.get("tls")
+    tls: dict = tls_raw if isinstance(tls_raw, dict) else {}
+    reality_raw = tls.get("reality")
+    reality: dict = reality_raw if isinstance(reality_raw, dict) else {}
     if reality.get("enabled"):
         security = "reality"
     elif tls.get("enabled"):
@@ -867,8 +871,8 @@ def cmd_sub(args) -> int:
                 fh.write(url + "\n")
             os.chmod(tmp, 0o600)
             os.replace(tmp, args.save_url)
-        supported = sum(1 for entry in entries if entry["supported"])
-        print(f"подписка: серверов {len(entries)}, поддерживаемых {supported}")
+        supported_count = sum(1 for entry in entries if entry["supported"])
+        print(f"подписка: серверов {len(entries)}, поддерживаемых {supported_count}")
         return 0
     if args.list:
         payload = [
@@ -887,7 +891,7 @@ def cmd_sub(args) -> int:
         return 0
 
     supported = [entry for entry in entries if entry["supported"]]
-    chosen = None
+    chosen: dict | None = None
     if args.index is not None:
         chosen = next((item for item in entries if item["index"] == args.index), None)
         if chosen is None or not chosen["supported"]:

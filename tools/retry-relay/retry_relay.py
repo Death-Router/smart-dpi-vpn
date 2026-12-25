@@ -25,6 +25,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 LOG = logging.getLogger("retry-relay")
 SO_ORIGINAL_DST = 80
@@ -243,9 +244,9 @@ class Relay:
         self.server: asyncio.base_events.Server | None = None
         self._started = time.time()
         self._stats: dict[str, int] = {"connections": 0}
-        self._domain_cache = {"path": "", "mtime": None, "entries": []}
-        self._hopeless_cache = {"path": "", "mtime": None, "entries": []}
-        self._policy_cache = {"mtime": None, "value": "closed"}
+        self._domain_cache: dict[str, Any] = {"path": "", "mtime": None, "entries": []}
+        self._hopeless_cache: dict[str, Any] = {"path": "", "mtime": None, "entries": []}
+        self._policy_cache: dict[str, Any] = {"mtime": None, "value": "closed"}
         self._last_direct_probe: dict[str, float] = {}
         self._active_conns = 0
 
@@ -703,8 +704,11 @@ def build_config(args) -> RelayConfig:
                 ("buffer_bytes", "buffer_bytes", 4096.0, 65536.0),
                 ("log_max_bytes", "log_max_bytes", 65536.0, 20971520.0),
             ):
+                raw_value = data.get(key)
+                if raw_value is None:
+                    continue
                 try:
-                    num = float(data.get(key))
+                    num = float(raw_value)
                 except (TypeError, ValueError):
                     continue
                 if num == num and lo <= num <= hi:
