@@ -27,6 +27,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -198,7 +199,7 @@ def norm_domain(value: str) -> str:
     return d if is_valid_domain(d) else ""
 
 
-def is_ignored(domain: str, suffixes=SKIP_SUFFIXES) -> bool:
+def is_ignored(domain: str, suffixes: Iterable[str] = SKIP_SUFFIXES) -> bool:
     d = norm_domain(domain)
     if not d:
         return False
@@ -221,7 +222,7 @@ def atomic_write(path: str, text: str) -> bool:
 
 
 @contextlib.contextmanager
-def state_lock(state_file: str, timeout: float = 60.0):
+def state_lock(state_file: str, timeout: float = 60.0) -> Iterator[None]:
     """Межпроцессный замок state.json (state.json.lock, POSIX flock).
 
     Панель (app/vpn_lists.py) берёт тот же замок, поэтому её удаление/очистка
@@ -871,7 +872,7 @@ class VpnCore:
         ips: set[str] = set()
         hosts: set[str] = set()
 
-        def add(value) -> None:
+        def add(value: Any) -> None:
             value = str(value or "").strip()
             if not value:
                 return

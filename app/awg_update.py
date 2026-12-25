@@ -75,7 +75,7 @@ def _version_text(text: str) -> str:
     return match.group(0) if match else ""
 
 
-def _fetch_json(url: str, timeout: float = 10.0):
+def _fetch_json(url: str, timeout: float = 10.0) -> Any:
     return _github_request(
         url,
         user_agent=USER_AGENT,
@@ -113,7 +113,7 @@ def _go_latest_tag() -> str:
     return max(tags, key=_version_tuple)
 
 
-def installed_versions(control) -> dict:
+def installed_versions(control: Any) -> dict:
     """Версии с хоста: awg и amneziawg-go (пусто, если снять не удалось)."""
     result: dict[str, Any] = {"tools": "", "go": "", "raw": {}, "error": None}
     try:
@@ -131,7 +131,7 @@ def installed_versions(control) -> dict:
     return result
 
 
-def check(control) -> dict:
+def check(control: Any) -> dict:
     versions = installed_versions(control)
     tools = _tools_release()
     go_tag = _go_latest_tag()
@@ -165,7 +165,7 @@ class _State:
 
 
 class AwgUpdater:
-    def __init__(self, control, log_path: Path = LOG_PATH) -> None:
+    def __init__(self, control: Any, log_path: Path = LOG_PATH) -> None:
         self.control = control
         self.log_path = log_path
         self._lock = threading.Lock()

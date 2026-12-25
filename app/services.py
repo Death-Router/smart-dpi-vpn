@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 
 ALLOWED_ACTIONS = ("start", "stop", "restart")
 
@@ -598,7 +599,7 @@ class ServicesMonitor:
 
     # --- низкий уровень ----------------------------------------------------
 
-    def _run(self, tool: str, args: list[str], timeout: float | None = None):
+    def _run(self, tool: str, args: list[str], timeout: float | None = None) -> Any:
         try:
             return self.run_host(tool, args, timeout=timeout)
         except Exception:

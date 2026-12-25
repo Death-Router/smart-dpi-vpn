@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _CC_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
@@ -78,17 +79,17 @@ class Settings:
 class SplitMonitor:
     """Читает состояние и выполняет действия Smart VPN на хосте."""
 
-    def __init__(self, run_host, settings: Settings) -> None:
+    def __init__(self, run_host: Any, settings: Settings) -> None:
         self._run_host = run_host
         self.settings = settings
 
-    def _run(self, tool: str, args: list[str], timeout: float | None = None):
+    def _run(self, tool: str, args: list[str], timeout: float | None = None) -> Any:
         try:
             return self._run_host(tool, args, timeout=timeout)
         except Exception as exc:
             raise SplitError(str(exc)) from exc
 
-    def _try_run(self, tool: str, args: list[str], timeout: float | None = None):
+    def _try_run(self, tool: str, args: list[str], timeout: float | None = None) -> Any:
         try:
             return self._run(tool, args, timeout=timeout)
         except SplitError:

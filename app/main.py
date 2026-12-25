@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -94,7 +95,7 @@ upgrades = UpgradeRunner(control, updater, awg_updater, xray)
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logger.info(
         "Сервис: %s, режим управления: %s", settings.service, control.mode
     )
@@ -182,7 +183,9 @@ def _same_origin(url: str, host: str) -> bool:
 
 
 @app.middleware("http")
-async def request_guard(request: Request, call_next):
+async def request_guard(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     if request.method in _MUTATING_METHODS:
         sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
         # Разрешаем только same-origin (свой UI) и none (прямой переход);
@@ -234,7 +237,9 @@ async def request_guard(request: Request, call_next):
 
 
 @app.middleware("http")
-async def basic_auth(request: Request, call_next):
+async def basic_auth(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     # /api/health открыт для HEALTHCHECK контейнера.
     with _auth_lock:
         current_auth = AUTH
@@ -268,7 +273,9 @@ async def basic_auth(request: Request, call_next):
 
 
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
+async def security_headers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")

@@ -816,7 +816,7 @@ def _read_link_source(source: str) -> str:
     return link
 
 
-def cmd_link(args) -> int:
+def cmd_link(args: Any) -> int:
     link = _read_link_source(args.source)
     outbound = parse_vless_link(link)
     _write(args.outbound, outbound)
@@ -831,7 +831,7 @@ def cmd_link(args) -> int:
     return 0
 
 
-def cmd_file(args) -> int:
+def cmd_file(args: Any) -> int:
     outbound = load_outbound(args.source)
     _write(args.outbound, outbound)
     _write(args.config, build_config(outbound))
@@ -839,14 +839,14 @@ def cmd_file(args) -> int:
     return 0
 
 
-def cmd_build(args) -> int:
+def cmd_build(args: Any) -> int:
     outbound = load_outbound(args.outbound_file)
     _write(args.config, build_config(outbound))
     print(f"собран sing-box конфиг: {args.config}")
     return 0
 
 
-def cmd_sub(args) -> int:
+def cmd_sub(args: Any) -> int:
     entries = load_subscription(args.source, hwid=getattr(args, "hwid", None))
     if args.save_list or args.save_url:
         if args.save_list:
@@ -942,7 +942,7 @@ def tcp_ping(host: str, port: int, timeout: float) -> dict:
     return {"ok": True, "ms": round((time.monotonic() - started) * 1000)}
 
 
-def cmd_ping(args) -> int:
+def cmd_ping(args: Any) -> int:
     """TCP-пинг серверов: соединение на server:port, без ICMP и без трафика."""
     source = args.source
     try:
@@ -986,7 +986,7 @@ def cmd_ping(args) -> int:
     return 0
 
 
-def cmd_geo_ip(args) -> int:
+def cmd_geo_ip(args: Any) -> int:
     info = geo_lookup(str(args.ip), {})
     if not info:
         raise ToolError("не удалось определить страну")
@@ -994,7 +994,7 @@ def cmd_geo_ip(args) -> int:
     return 0
 
 
-def cmd_exit_update(args) -> int:
+def cmd_exit_update(args: Any) -> int:
     """Слить результаты проверки выхода в subscription.json."""
     try:
         with open(args.list, encoding="utf-8") as fh:

@@ -10,8 +10,8 @@ select = ["E9", "F", "B", "I"]
 "app/main.py" = ["B008"]
 "app/routers/presets.py" = ["B008"]
 
-# Проверка типов: app и host-инструменты (щадящий режим — без strict; строгие
-# опции включаем по модулям, см. docs/BACKLOG.md).
+# Проверка типов: app и host-инструменты. Все функции должны быть аннотированы
+# (check_untyped_defs + disallow_untyped_defs); новые модули сразу проверяются.
 [tool.mypy]
 python_version = "3.12"
 files = [
@@ -25,17 +25,6 @@ ignore_missing_imports = true
 no_implicit_optional = true
 warn_unused_ignores = true
 check_untyped_defs = true
-
-# Полностью аннотированные модули: новые функции без аннотаций запрещены.
-[[tool.mypy.overrides]]
-module = [
-    "app.auth",
-    "app.fsutil",
-    "app.config_schema",
-    "app.config_model",
-    "app.strategies",
-    "app.validator",
-]
 disallow_untyped_defs = true
 
 [tool.pytest.ini_options]

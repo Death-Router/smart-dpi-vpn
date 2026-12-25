@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from app.countries import flag, ru_name
 
@@ -61,7 +62,7 @@ class XrayError(RuntimeError):
 
 
 class XrayManager:
-    def __init__(self, control, host_root: Path) -> None:
+    def __init__(self, control: Any, host_root: Path) -> None:
         self.control = control
         self.host_root = Path(host_root)
         self.state = self.host_root / "var/lib/amnezia/vless"
@@ -85,7 +86,7 @@ class XrayManager:
         self._watchdog_started = False
         self._watchdog_stop = threading.Event()
 
-    def _tune(self, key: str, default):
+    def _tune(self, key: str, default: Any) -> Any:
         """Параметр из settings.json (панель настроек), иначе default."""
         try:
             data = json.loads(
@@ -361,7 +362,7 @@ class XrayManager:
             self._save_health_locked()
         return self.health()
 
-    def _set_health(self, **changes) -> None:
+    def _set_health(self, **changes: Any) -> None:
         with self._health_lock:
             self._health.update(changes)
             self._save_health_locked()

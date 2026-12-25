@@ -9,6 +9,7 @@ import tarfile
 import tempfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from app.config_store import ConfigError, ConfigStore
 from app.fsutil import atomic_write_bytes
@@ -64,7 +65,7 @@ def _safe_child(directory: Path, filename: str) -> Path:
     return path
 
 
-def _entry(path: Path, **extra) -> dict:
+def _entry(path: Path, **extra: Any) -> dict:
     stat = path.stat()
     return {
         "name": path.name,

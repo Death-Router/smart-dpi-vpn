@@ -15,7 +15,9 @@ import os
 import re
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from app.fsutil import atomic_write_bytes
 
@@ -88,7 +90,7 @@ def _write_state(data: dict) -> None:
 
 
 @contextlib.contextmanager
-def _state_flock(timeout: float = 60.0):
+def _state_flock(timeout: float = 60.0) -> Iterator[None]:
     """Тот же замок state.json.lock, что берёт vpn-core (см. state_lock там).
 
     Нужен, чтобы read-modify-write панели не потерялся, пока таймер ядра
@@ -225,7 +227,7 @@ def save_manual(domains_text: str, ips_text: str) -> dict:
     return {"manual_domains": domains, "manual_ips": ips}
 
 
-def apply_core(run_host) -> dict:
+def apply_core(run_host: Any) -> dict:
     """Перегенерировать domains.txt/hopeless.txt и nft-сеты на хосте."""
     try:
         proc = run_host("/usr/bin/python3", ["/usr/local/sbin/vpn-core.py"], timeout=40)

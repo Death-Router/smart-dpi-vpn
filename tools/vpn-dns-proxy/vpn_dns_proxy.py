@@ -14,6 +14,7 @@ import logging
 import socket
 import struct
 import sys
+from typing import Any
 
 LOG = logging.getLogger("vpn-dns-proxy")
 
@@ -94,13 +95,13 @@ class DnsProxy(asyncio.DatagramProtocol):
                 LOG.debug("upstream %s failed: %s", upstream, exc)
         return make_servfail(data)
 
-    def connection_made(self, transport) -> None:
+    def connection_made(self, transport: Any) -> None:
         self.transport = transport
 
-    def datagram_received(self, data: bytes, addr) -> None:
+    def datagram_received(self, data: bytes, addr: Any) -> None:
         asyncio.create_task(self._handle(data, addr))
 
-    async def _handle(self, data: bytes, addr) -> None:
+    async def _handle(self, data: bytes, addr: Any) -> None:
         resp = await self.resolve(data)
         if resp and self.transport is not None:
             self.transport.sendto(resp, addr)
@@ -113,7 +114,7 @@ def parse_host_port(text: str) -> tuple[str, int]:
     return host, int(port)
 
 
-async def amain(args) -> None:
+async def amain(args: Any) -> None:
     host, port = parse_host_port(args.listen)
     shost, sport = parse_host_port(args.socks)
     proxy = DnsProxy(host, port, shost, sport, list(args.upstream), args.timeout)

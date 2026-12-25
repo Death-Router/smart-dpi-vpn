@@ -122,7 +122,7 @@ def check_project() -> dict:
     return item
 
 
-def check_zapret2(control) -> dict:
+def check_zapret2(control: Any) -> dict:
     from app.update import UpdateError, check_updates
 
     item: dict[str, Any] = {
@@ -150,7 +150,7 @@ def check_zapret2(control) -> dict:
     return item
 
 
-def check_awg(control) -> dict:
+def check_awg(control: Any) -> dict:
     from app.awg_update import AwgUpdateError
     from app.awg_update import check as awg_check
 
@@ -178,7 +178,7 @@ def check_awg(control) -> dict:
     return item
 
 
-def check_vless(xray) -> dict:
+def check_vless(xray: Any) -> dict:
     item = {
         "id": "vless",
         "label": COMPONENTS["vless"],
@@ -204,7 +204,7 @@ def check_vless(xray) -> dict:
     return item
 
 
-def check_all(control, xray) -> dict:
+def check_all(control: Any, xray: Any) -> dict:
     items = [
         check_project(),
         check_zapret2(control),
@@ -215,7 +215,7 @@ def check_all(control, xray) -> dict:
 
 
 class UpgradeRunner:
-    def __init__(self, control, updater, awg_updater, xray) -> None:
+    def __init__(self, control: Any, updater: Any, awg_updater: Any, xray: Any) -> None:
         self.control = control
         self.updater = updater
         self.awg_updater = awg_updater
@@ -339,7 +339,7 @@ class UpgradeRunner:
         except (OSError, ValueError):
             return {"components": [], "log": []}
 
-    def _update(self, **changes) -> None:
+    def _update(self, **changes: Any) -> None:
         with self._lock:
             data = self._read()
             if "components" in changes:

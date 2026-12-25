@@ -394,8 +394,8 @@ def _detect_arch(release_root: Path, install: Path) -> str:
 class Updater:
     def __init__(
         self,
-        control,
-        validator,
+        control: Any,
+        validator: Any,
         *,
         host_root: str | Path | None = None,
         install_dir: str | None = None,

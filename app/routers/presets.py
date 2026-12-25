@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+from collections.abc import Callable, Iterator
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -180,10 +181,12 @@ async def preset_check(payload: PresetCheckPayload) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _stream_preset_task(worker) -> StreamingResponse:
+def _stream_preset_task(
+    worker: Callable[[Callable[[dict], None]], dict],
+) -> StreamingResponse:
     """Запустить задачу в фоне и отдавать её подзадачи потоком NDJSON."""
 
-    def events():
+    def events() -> Iterator[str]:
         channel: queue.Queue[dict | None] = queue.Queue()
         outcome: dict[str, object] = {}
 

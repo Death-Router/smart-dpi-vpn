@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from app.fsutil import atomic_write_bytes
 
@@ -126,7 +128,7 @@ def settings_path() -> Path:
     return Path(prefix) / "var/lib/amnezia/vpn/settings.json"
 
 
-def _validate_value(key: str, value):
+def _validate_value(key: str, value: Any) -> Any:
     if key in VALID:
         if not isinstance(value, str) or value not in VALID[key]:
             allowed = "|".join(sorted(VALID[key]))
@@ -257,7 +259,7 @@ def save_settings(updates: dict, path: str | Path | None = None) -> dict:
     return merged
 
 
-def apply_settings(run_host) -> dict:
+def apply_settings(run_host: Callable[..., Any]) -> dict[str, Any]:
     """Применить настройки на хосте: политика удержания + прогон ядра (DNS/списки)."""
     results: dict = {}
     for name, tool, args in (

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -12,7 +13,7 @@ from app.xray import XrayError
 router = APIRouter()
 
 
-def _registry_sync(label: str, fn) -> None:
+def _registry_sync(label: str, fn: Callable[[], object]) -> None:
     """Синхронизация реестра после geo-детекта XRAY: ошибки не должны ломать API."""
     try:
         fn()

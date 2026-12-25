@@ -175,5 +175,14 @@ replace_data_root, ошибки), `app/routers/updates.py` (кэш, устаре
 auto-refresh, ping/speed, GeoIP), `app/upgrades.py` (check_* всех компонентов,
 статус/лог/очистка, запуск компонентов, отказы, конкурентность);
 `docs/BACKLOG.md` обновлён (PATCH).
-Далее: UI/багфикс → `7.8.7`, новый функционал → `7.9.0`,
+`7.8.7` — техдолг из `docs/BACKLOG.md` (п.1): `disallow_untyped_defs = true`
+включён глобально для всех 44 проверяемых файлов вместо overrides для
+6 модулей; аннотированы оставшиеся 79 функций в 18 файлах (`app.vpn_registry`,
+`app.xray`, `app.github`, `app.awg_update`, `app.vpn_settings`,
+`app.vpn_lists`, `app.split`, `app.update`, `app.services`, `app.backups`,
+`app.upgrades`, `app.main`, `app.routers.presets`, `app.routers.vpn_servers`,
+`tools/vpn-core`, `tools/retry-relay`, `tools/vpn-dns-proxy`,
+`packaging/scripts/vless-tool.py`); mypy — 0 ошибок, `docs/BACKLOG.md`
+обновлён (PATCH).
+Далее: UI/багфикс → `7.8.8`, новый функционал → `7.9.0`,
 добавление/удаление модуля → `9.0.0`.

@@ -1,28 +1,11 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 25.12.2026 (версия панели 7.8.6).
+Актуально на 25.12.2026 (версия панели 7.8.7).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
-### 1. Проверка типов (mypy): расширять strict-список модулей
-
-В 7.8.5 mypy ужесточён: `check_untyped_defs = true` для всех 44 файлов
-(`app` + `tools/vpn-core`, `tools/retry-relay`, `tools/vpn-dns-proxy`,
-`packaging/scripts/vless-tool.py`) и `disallow_untyped_defs = true` для
-полностью аннотированных модулей (`app.auth`, `app.fsutil`,
-`app.config_schema`, `app.config_model`, `app.strategies`, `app.validator`).
-Ошибок 0.
-
-Что осталось:
-
-- дописывать аннотации в остальных модулях и добавлять их в
-  `[[tool.mypy.overrides]]` (`app.vpn_registry`, `app.xray`, `app.update`,
-  `app.presets`, `app.upgrades`, `app.routers.*`, `tools/*`) — постепенно;
-- когда `disallow_untyped_defs` покроет все модули — включить его глобально
-  (или `strict = true` по модулям с `check_untyped_defs`).
-
-### 2. Фронтенд-тесты: добить оставшиеся рендеры и текст-ассерты
+### 1. Фронтенд-тесты: добить оставшиеся рендеры и текст-ассерты
 
 В 7.8.4 DOM-заглушка (`tests/js_unit_tests.js`) покрывает: чистые функции
 (`fmt*`, `vpnServerSearchText`, `vpnSourceCaption`, `encodeBasicAuth`),
@@ -41,7 +24,7 @@
   текстовыми оставить инварианты: порядок подключения скриптов в
   `index.html`, CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
-### 3. (Опционально) ES-модули вместо classic-скриптов
+### 2. (Опционально) ES-модули вместо classic-скриптов
 
 Сейчас `app/static/js/*.js` — обычные скрипты в общем глобальном контексте,
 `wire.js` загружается последним. Это сознательно выбранный путь без сборщика.
@@ -50,7 +33,7 @@
 работы с общим состоянием и порядком загрузки). Guard дублей top-level имён,
 Node-smoke и `js_unit_tests.js` уже страхуют текущий вариант.
 
-### 4. (Опционально) Поднять coverage-порог дальше
+### 3. (Опционально) Поднять coverage-порог дальше
 
 В 7.8.6 порог в CI поднят `85 → 90` (фактически ~91%). Следующая цель — 92%+.
 Узкие места (`--cov-report=term-missing`):
@@ -61,6 +44,15 @@ Node-smoke и `js_unit_tests.js` уже страхуют текущий вари
 
 ## Уже закрыто (для контекста)
 
+- 7.8.7: mypy — все 44 файла аннотированы, `disallow_untyped_defs = true`
+  включён глобально (вместо `[[tool.mypy.overrides]]` для 6 модулей):
+  исправлены 79 безымянных `def` в 18 файлах (`app.vpn_registry`, `app.xray`,
+  `app.github`, `app.awg_update`, `app.vpn_settings`, `app.vpn_lists`,
+  `app.split`, `app.update`, `app.services`, `app.backups`, `app.upgrades`,
+  `app.main`, `app.routers.presets`, `app.routers.vpn_servers`,
+  `tools/vpn-core`, `tools/retry-relay`, `tools/vpn-dns-proxy`,
+  `packaging/scripts/vless-tool.py`), ошибок 0. Дальнейшее ужесточение
+  (`strict = true` / `disallow_any_generics` по модулям) — опционально.
 - 7.8.6: покрытие 85 → 90 (фактически ~91%): тесты `app/split.py` (82 → 93%),
   `app/vpn_settings.py` (82 → 95%), `app/backups.py` (85 → 92%),
   `app/routers/updates.py` (88 → 93%), `app/vpn_registry.py` (82 → 86%),

@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any
 
 LOG = logging.getLogger("retry-relay")
+StreamPair = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+AttemptResult = tuple[asyncio.StreamReader, asyncio.StreamWriter, bytes]
 SO_ORIGINAL_DST = 80
 MAX_PIECE = 65536
 _HTTP_METHODS = (
@@ -285,7 +287,7 @@ class Relay:
         except OSError:
             pass
 
-    def _event(self, name: str, dst: str, domain: str | None, **extra) -> None:
+    def _event(self, name: str, dst: str, domain: str | None, **extra: Any) -> None:
         self._stats[name] = self._stats.get(name, 0) + 1
         rec = {"ts": round(time.time(), 3), "event": name, "dst": dst,
                "domain": domain, **extra}
@@ -366,7 +368,7 @@ class Relay:
 
     # --- исходный адрес / апстримы ---------------------------------------
 
-    def _original_dst(self, sock) -> tuple[str, int] | None:
+    def _original_dst(self, sock: Any) -> tuple[str, int] | None:
         if self.cfg.test_target:
             return parse_host_port(self.cfg.test_target)
         try:
@@ -380,12 +382,12 @@ class Relay:
             return parse_host_port(self.cfg.test_direct_target)
         return dst
 
-    async def _open_tunnel(self, host: str, port: int):
+    async def _open_tunnel(self, host: str, port: int) -> StreamPair:
         if self.cfg.tunnel_bind_iface:
             return await self._open_bound(self.cfg.tunnel_bind_iface, host, port)
         return await self._open_socks5(host, port)
 
-    async def _open_bound(self, iface: str, host: str, port: int):
+    async def _open_bound(self, iface: str, host: str, port: int) -> StreamPair:
         loop = asyncio.get_running_loop()
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setblocking(False)
@@ -399,7 +401,7 @@ class Relay:
             sock.close()
             raise
 
-    async def _open_socks5(self, host: str, port: int):
+    async def _open_socks5(self, host: str, port: int) -> StreamPair:
         reader, writer = await asyncio.open_connection(self.cfg.socks_host, self.cfg.socks_port)
         try:
             writer.write(b"\x05\x01\x00")
@@ -437,7 +439,7 @@ class Relay:
 
     # --- сессия -----------------------------------------------------------
 
-    async def _read_initial(self, reader) -> bytes:
+    async def _read_initial(self, reader: asyncio.StreamReader) -> bytes:
         cfg = self.cfg
         loop = asyncio.get_running_loop()
         deadline = loop.time() + cfg.initial_read_timeout
@@ -461,7 +463,7 @@ class Relay:
         return bytes(data)
 
     async def _attempt(self, kind: str, initial: bytes, dst: tuple[str, int],
-                       domain: str | None):
+                       domain: str | None) -> AttemptResult | None:
         """Открыть апстрим, отправить буфер, дождаться первых байт ответа."""
         host, port = dst
         try:
@@ -495,7 +497,12 @@ class Relay:
             return None
         return ureader, uwriter, first
 
-    async def _relay_session(self, creader, cwriter, res) -> None:
+    async def _relay_session(
+        self,
+        creader: asyncio.StreamReader,
+        cwriter: asyncio.StreamWriter,
+        res: AttemptResult,
+    ) -> None:
         ureader, uwriter, first = res
         tasks: list[asyncio.Task] = []
         try:
@@ -529,7 +536,9 @@ class Relay:
             await _close(uwriter)
             await _close(cwriter)
 
-    async def _handle(self, creader, cwriter) -> None:
+    async def _handle(
+        self, creader: asyncio.StreamReader, cwriter: asyncio.StreamWriter
+    ) -> None:
         peer = cwriter.get_extra_info("peername")
         sock = cwriter.get_extra_info("socket")
         if self._active_conns >= max(1, self.cfg.max_connections):
@@ -631,7 +640,9 @@ class Relay:
             self.server = None
 
 
-async def _pipe(reader, writer) -> None:
+async def _pipe(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
     try:
         while True:
             data = await reader.read(MAX_PIECE)
@@ -649,7 +660,7 @@ async def _pipe(reader, writer) -> None:
             pass
 
 
-async def _close(writer) -> None:
+async def _close(writer: asyncio.StreamWriter) -> None:
     try:
         writer.close()
     except Exception:  # noqa: BLE001
@@ -660,7 +671,7 @@ async def _close(writer) -> None:
         pass
 
 
-def build_config(args) -> RelayConfig:
+def build_config(args: argparse.Namespace) -> RelayConfig:
     lhost, lport = parse_host_port(args.listen)
     shost, sport = parse_host_port(args.socks)
     cfg = RelayConfig(
@@ -744,7 +755,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-async def amain(args) -> None:
+async def amain(args: argparse.Namespace) -> None:
     cfg = build_config(args)
     relay = Relay(cfg)
     loop = asyncio.get_running_loop()

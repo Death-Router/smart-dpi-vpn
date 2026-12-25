@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 DEFAULT_CACHE_DIR = "/var/lib/zapret2/cache/github"
 DEFAULT_TOKEN_FILE = "/var/lib/zapret2/managed/github_token"
@@ -68,7 +69,7 @@ def _token() -> str:
         return ""
 
 
-def _rate_limit_message(headers) -> str | None:
+def _rate_limit_message(headers: Any) -> str | None:
     """Текст ошибки для 403/429 лимита; None — это не лимит."""
     if headers is None:
         return None
@@ -91,10 +92,10 @@ def request_json(
     *,
     user_agent: str,
     timeout: float,
-    error_cls,
+    error_cls: type[Exception],
     accept: str = _ACCEPT,
     max_bytes: int = 4 * 1024 * 1024,
-):
+) -> Any:
     """GET JSON с ETag-кэшем; ошибки оборачиваются в error_cls."""
     path = _cache_path(url)
     cached: tuple[str, object] | None = None

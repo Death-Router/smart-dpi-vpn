@@ -24,6 +24,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 from app.countries import flag, ru_name
@@ -129,7 +130,7 @@ def _now(now: float | None = None) -> int:
     return int(time.time() if now is None else now)
 
 
-def _tunable(key: str, default):
+def _tunable(key: str, default: Any) -> Any:
     """Значение из settings.json (панель настроек), иначе default."""
     try:
         from app import vpn_settings
@@ -478,7 +479,7 @@ def update_source_error(sid: str, error: str, now: float | None = None) -> None:
             _save(servers, sources)
 
 
-def _subscription_title(url: str, run_host) -> str:
+def _subscription_title(url: str, run_host: Any) -> str:
     """Название подписки из заголовка Profile-Title (Happ/Remnawave).
 
     Заголовок приходит и на stub-ответе, поэтому HWID не нужен. Формат:
@@ -729,7 +730,7 @@ def _best_reserve(servers: dict) -> str | None:
     return cands[0]["id"]
 
 
-def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
+def refresh_subscription(sid: str, run_host: Any, now: float | None = None) -> dict:
     """Скачать подписку на хосте через vless-tool и слить в реестр."""
     servers, sources = _load()
     src = sources.get(sid)
@@ -818,7 +819,7 @@ def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
     return stats
 
 
-def _switch_quiesce(run_host) -> None:
+def _switch_quiesce(run_host: Any) -> None:
     """Перед сменой транспорта: остановить relay/ядро и снять перехват/hold.
     Короткое окно прямого доступа без удержания — лучше, чем оставить relay
     с мёртвым туннелем (именно это ломало LAN при переходе на AWG)."""
@@ -834,7 +835,7 @@ def _switch_quiesce(run_host) -> None:
         pass
 
 
-def _switch_resume(run_host) -> dict:
+def _switch_resume(run_host: Any) -> dict:
     """После успешного переключения: вернуть ядро и relay (обёртка выберет
     socks для VLESS или bind awg0 для AWG), дождаться relay и вернуть перехват,
     если он был включён (intercept.enabled)."""
@@ -866,7 +867,7 @@ def _switch_resume(run_host) -> dict:
     return result
 
 
-def activate_server(sid_server: str, run_host, already_locked: bool = False) -> dict:
+def activate_server(sid_server: str, run_host: Any, already_locked: bool = False) -> dict:
     """Безопасное переключение: quiesce → туннель+проверка → resume; при сбое
     откат на прежний active (VLESS или AWG) и resume."""
     try:
@@ -901,7 +902,7 @@ def activate_server(sid_server: str, run_host, already_locked: bool = False) -> 
     return result
 
 
-def deactivate_vpn(run_host) -> dict:
+def deactivate_vpn(run_host: Any) -> dict:
     """Выключить VPN-туннель и вернуть штатный интернет; active снять.
 
     Использует штатный vpn-restore-internet.sh (стоп vpn-core/relay/туннеля,
@@ -926,7 +927,7 @@ def deactivate_vpn(run_host) -> dict:
     return {"ok": True, "deactivated": True}
 
 
-def _activate_vless_raw(sid_server: str, run_host) -> dict:
+def _activate_vless_raw(sid_server: str, run_host: Any) -> dict:
     """VLESS-переключение без quiesce/resume (vless-switch sub/link)."""
     servers, sources = _load()
     rec = servers.get(sid_server)
@@ -1152,7 +1153,7 @@ def add_awg_config(config_text: str, label: str = "") -> str:
     return sid
 
 
-def _activate_awg(sid_server: str, run_host) -> dict:
+def _activate_awg(sid_server: str, run_host: Any) -> dict:
     """VLESS → AWG: пишем awg0.conf, vless-off.sh (transport=awg + amneziawg),
     ждём handshake. Quiesce/resume и откат — в activate_server()."""
     servers, sources = _load()
@@ -1322,7 +1323,7 @@ def due_sources(now: float | None = None) -> list[dict]:
     return due
 
 
-def auto_refresh_loop(run_host, stop_event: threading.Event,
+def auto_refresh_loop(run_host: Any, stop_event: threading.Event,
                       start_delay: float = 60.0, tick: float = 300.0) -> None:
     if stop_event.wait(start_delay):
         return
@@ -1348,7 +1349,7 @@ def auto_refresh_loop(run_host, stop_event: threading.Event,
             return
 
 
-def ping_servers(run_host, now: float | None = None, timeout: float | None = None) -> dict:
+def ping_servers(run_host: Any, now: float | None = None, timeout: float | None = None) -> dict:
     """TCP-пинг всех серверов реестра через vless-tool (результаты в записи).
 
     Пинг идёт долго (до десятков секунд на большой подписке), поэтому
@@ -1399,7 +1400,7 @@ def ping_servers(run_host, now: float | None = None, timeout: float | None = Non
     return {"pinged": updated, "at": at}
 
 
-def detect_server_country(sid_server: str, run_host) -> dict:
+def detect_server_country(sid_server: str, run_host: Any) -> dict:
     """Определить страну одного сервера по GeoIP его host (vless-tool geo-ip).
 
     Туннель не переключается, другие записи реестра не меняются: обновляются
@@ -1461,7 +1462,7 @@ def set_active_speed(result: dict, now: float | None = None) -> dict | None:
         return active
 
 
-def start_auto_refresh(run_host) -> None:
+def start_auto_refresh(run_host: Any) -> None:
     global _AUTO_STOP, _AUTO_THREAD
     if os.getenv("VPN_REGISTRY_AUTOREFRESH", "1") == "0":
         return
