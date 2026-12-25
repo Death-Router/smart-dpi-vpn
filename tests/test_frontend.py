@@ -266,6 +266,22 @@ def test_preset_tabs_split_sets():
     assert 'form.append("set", "local")' in script
 
 
+def test_presets_compact_grid_and_zapret2_tab_resets_inline_view():
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    core = (STATIC / "js" / "core.js").read_text(encoding="utf-8")
+    assert "#preset-body .strategy-list" in css
+    assert "repeat(6, minmax(0, 1fr))" in css
+    assert "#preset-body .strategy-row" in css
+    preset_block = css[css.index("#preset-body .strategy-list"):]
+    assert "flex-direction: column" in preset_block[:500]
+    assert "#preset-body .icon-btn.mini" in css
+    # Возврат на Zapret2 из другой вкладки закрывает оставшуюся встроенную панель.
+    assert 'name === "config" && activeTab() !== "config"' in core
+    show_tab = core[core.index("export function showTab(name)"):]
+    assert "for (const id of INLINE_VIEWS)" in show_tab[:700]
+    assert 'view.classList.add("hidden")' in show_tab[:700]
+
+
 def test_overwrite_option_is_shared_for_zip_and_github():
     html = INDEX.read_text(encoding="utf-8")
     script = js_text()

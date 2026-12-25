@@ -871,6 +871,42 @@
     background: var(--panel-2);
   }
   .strategy-row:hover { border-color: #2b3b4d; }
+  /* Пресеты: компактные плитки, 6 штук в строке на широком экране. */
+  #preset-body .strategy-list {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+  #preset-body .strategy-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px 9px;
+  }
+  #preset-body .strategy-main { width: 100%; }
+  #preset-body .strategy-name { font-size: 12.5px; }
+  #preset-body .strategy-badges { gap: 3px; margin-top: 3px; }
+  #preset-body .pill { font-size: 9.5px; padding: 1px 5px; }
+  #preset-body .strategy-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 3px;
+  }
+  #preset-body .icon-btn.mini {
+    width: 26px;
+    height: 26px;
+    font-size: 11px;
+    border-radius: 6px;
+  }
+  @media (max-width: 1500px) {
+    #preset-body .strategy-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @media (max-width: 1050px) {
+    #preset-body .strategy-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    #preset-body .strategy-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .strategy-index {
     color: var(--muted);
     font-size: 11px;
