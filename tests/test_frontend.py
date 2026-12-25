@@ -791,6 +791,7 @@ def test_dns_servers_ui_and_api_present():
     assert 'id="dns-servers-list"' in dns_pane
     assert "dns-matrix" not in dns_pane and "dns-resolvers" not in dns_pane
     assert ".dns-tile-monitor" in css and ".dns-mon-row" in css
+    assert ".dns-tile .vpn-tile-actions { margin-top: auto; }" in css
     for fn in ("export function renderDnsServers(data)",
                "export async function loadDnsServers()",
                "export async function addDnsServer()",

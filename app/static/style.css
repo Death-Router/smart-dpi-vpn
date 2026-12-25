@@ -1640,6 +1640,9 @@
 .vpn-setting-options input[type="checkbox"] { accent-color: var(--blue); }
 .dns-tile .vpn-tile-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: normal; }
 .dns-tile .vpn-tile-meta { white-space: normal; }
+/* Кнопки прижаты к нижней границе плитки: плитки в строке одной высоты,
+   а текст мониторинга у серверов разной длины. */
+.dns-tile .vpn-tile-actions { margin-top: auto; }
 .dns-tile-monitor {
   display: flex;
   flex-direction: column;
