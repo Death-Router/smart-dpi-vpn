@@ -213,6 +213,141 @@ export function renderDnsMonitor(data) {
     }
 }
 
+const DNS_PRESETS = {
+    yandex: ["77.88.8.8", "77.88.8.1"],
+    cloudflare: ["1.1.1.1", "1.0.0.1"],
+    google: ["8.8.8.8", "8.8.4.4"],
+    quad9: ["9.9.9.9", "149.112.112.112"],
+  };
+
+export let dnsConfigData = null;
+
+let dnsConfigBusy = false;
+
+function parseDnsServers(text) {
+    return String(text || "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  }
+
+function dnsPresetKey(servers) {
+    const joined = (servers || []).join(",");
+    return Object.keys(DNS_PRESETS).find((key) => DNS_PRESETS[key].join(",") === joined) || "custom";
+  }
+
+function renderDnsConfigStatus(data, overrideText) {
+    const el = $("dns-config-status");
+    if (!el) return;
+    const policy = (data && data.policy) || {};
+    const bits = [];
+    if (overrideText) bits.push(overrideText);
+    if (data && data.message && !overrideText) bits.push(data.message);
+    if (policy.ok) {
+      bits.push("policy routing: OK" + (policy.iface ? " (" + policy.iface + ")" : ""));
+      el.style.color = "";
+    } else {
+      bits.push("policy routing: правило 0x100 / table 100 требуют восстановления");
+      el.style.color = "var(--amber)";
+    }
+    if (data && Array.isArray(data.warnings) && data.warnings.length) {
+      bits.push("предупреждения: " + data.warnings.join("; "));
+    }
+    el.textContent = bits.join(" · ") || "-";
+  }
+
+export function onDnsPresetChange() {
+    const select = $("dns-config-preset");
+    const input = $("dns-config-servers");
+    if (!select || !input) return;
+    const preset = DNS_PRESETS[select.value];
+    if (preset) input.value = preset.join(", ");
+  }
+
+export function onDnsServersInput() {
+    const select = $("dns-config-preset");
+    const input = $("dns-config-servers");
+    if (!select || !input) return;
+    select.value = dnsPresetKey(parseDnsServers(input.value));
+  }
+
+export async function loadDnsConfig(keepInput = false) {
+    try {
+      const data = await api("/api/dns/config");
+      dnsConfigData = data;
+      const upstream = (data.upstream || []).join(", ") || "-";
+      const configured = (data.configured || []).join(", ") || "-";
+      const policy = data.policy || {};
+      const pol = policy.ok ? "policy OK" : "policy требует восстановления";
+      if ($("dns-config-current")) {
+        $("dns-config-current").textContent =
+          "upstream: " + upstream + " · netplan: " + configured +
+          " · DoT: " + (data.dns_over_tls || "?") + " · " + pol;
+      }
+      const input = $("dns-config-servers");
+      const servers = (data.configured && data.configured.length)
+        ? data.configured
+        : (data.upstream || []);
+      if (input && !keepInput) {
+        input.value = servers.join(", ");
+        const select = $("dns-config-preset");
+        if (select) select.value = dnsPresetKey(servers);
+      }
+      renderDnsConfigStatus(data);
+    } catch (error) {
+      if ($("dns-config-current")) $("dns-config-current").textContent = "ошибка: " + error.message;
+      if ($("dns-config-status")) {
+        $("dns-config-status").textContent = "не удалось получить настройки DNS: " + error.message;
+        $("dns-config-status").style.color = "var(--red)";
+      }
+    }
+  }
+
+export async function applyDnsConfig() {
+    if (dnsConfigBusy) return;
+    const select = $("dns-config-preset");
+    const input = $("dns-config-servers");
+    let servers = parseDnsServers(input ? input.value : "");
+    const preset = select ? DNS_PRESETS[select.value] : null;
+    if (select && select.value !== "custom" && preset) servers = preset.slice();
+    if (!servers.length) {
+      showToast("Укажите DNS-серверы", "err");
+      return;
+    }
+    const btn = $("btn-dns-apply");
+    dnsConfigBusy = true;
+    if (btn) { btn.disabled = true; btn.textContent = "Применяю…"; }
+    if ($("dns-config-status")) {
+      $("dns-config-status").textContent = "применяю DNS…";
+      $("dns-config-status").style.color = "";
+    }
+    try {
+      const data = await api("/api/dns/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ servers }),
+      });
+      dnsConfigData = data;
+      const applied = (data.servers || servers).join(", ");
+      const polMsg = data.policy_restored
+        ? "policy routing восстановлен (" + (data.policy_actions || []).join(", ") + ")"
+        : "policy routing в порядке";
+      const msg = "DNS применены: " + applied + " · " + polMsg +
+        (data.warnings && data.warnings.length ? " · " + data.warnings.join("; ") : "");
+      showToast(data.policy_restored ? "DNS применены, policy routing восстановлен" : "DNS применены", "ok");
+      log(msg, "ok");
+      await loadDnsConfig(false);
+      renderDnsConfigStatus(data, msg);
+      await loadDnsMonitor(true);
+    } catch (error) {
+      if ($("dns-config-status")) {
+        $("dns-config-status").textContent = "Ошибка: " + error.message;
+        $("dns-config-status").style.color = "var(--red)";
+      }
+      showToast(error.message, "err");
+    } finally {
+      dnsConfigBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Применить DNS"; }
+    }
+  }
+
 export async function loadDnsMonitor(force = false) {
     if (dnsMonitorBusy) return;
     dnsMonitorBusy = true;

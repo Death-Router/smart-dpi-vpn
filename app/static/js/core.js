@@ -3,7 +3,7 @@ import { changesFromDraft, loadConfig } from "./config.js";
 import { listEditDirty } from "./lists.js";
 import { presetEditDirty } from "./presets.js";
 import { strategyDirty, strategyEditFormChanged } from "./strategies.js";
-import { loadDnsMonitor, splitCheck } from "./vpn-core.js";
+import { loadDnsConfig, loadDnsMonitor, splitCheck } from "./vpn-core.js";
 
 export const $ = (id) => document.getElementById(id);
 
@@ -452,7 +452,7 @@ export function showTab(name) {
     });
     if (name === "logs") loadLogs();
     if (name === "config" && !configLoaded) loadConfig();
-    if (name === "diagnostics") { splitCheck(); loadDnsMonitor(); }
+    if (name === "diagnostics") { splitCheck(); loadDnsMonitor(); loadDnsConfig(); }
     updateLogTimer();
   }
 

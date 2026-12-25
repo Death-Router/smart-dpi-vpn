@@ -366,6 +366,29 @@
       <span class="hint" id="split-status-top"></span>
     </div>
     <div id="split-check-result"></div>
+    <div class="dns-config" id="dns-config">
+      <div class="toolbar" style="margin-top:14px">
+        <b>DNS-серверы (systemd-resolved / DoT)</b>
+        <span class="hint" id="dns-config-current">-</span>
+      </div>
+      <div class="dns-config-row">
+        <label class="field">Пресет
+          <select id="dns-config-preset">
+            <option value="yandex">Яндекс — 77.88.8.8, 77.88.8.1</option>
+            <option value="cloudflare">Cloudflare — 1.1.1.1, 1.0.0.1</option>
+            <option value="google">Google — 8.8.8.8, 8.8.4.4</option>
+            <option value="quad9">Quad9 — 9.9.9.9, 149.112.112.112</option>
+            <option value="custom">Вручную</option>
+          </select>
+        </label>
+        <label class="field dns-config-servers-field">Серверы (через запятую)
+          <input type="text" id="dns-config-servers" spellcheck="false" placeholder="77.88.8.8, 77.88.8.1" autocomplete="off" />
+        </label>
+        <button class="btn small apply" id="btn-dns-apply" type="button">Применить DNS</button>
+      </div>
+      <div class="hint" id="dns-config-status">-</div>
+      <div class="hint">Сохраняет DNS в netplan (WAN) и применяет в systemd-resolved без <span class="mono">netplan apply</span>; после смены проверяется policy routing (<span class="mono">fwmark 0x100 → table 100</span>) и при необходимости восстанавливается — Telegram не отваливается. Нужны серверы с DoT (пресеты подходят).</div>
+    </div>
     <div class="dns-monitor" id="dns-monitor">
       <div class="toolbar" style="margin-top:14px">
         <b>DNS-мониторинг</b>

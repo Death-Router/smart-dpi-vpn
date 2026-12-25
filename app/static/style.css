@@ -1538,6 +1538,25 @@
 .vpn-setting textarea { min-height: 78px; resize: vertical; line-height: 1.35; }
 .vpn-setting textarea:focus, .vpn-setting input[type="text"]:focus { outline: none; border-color: var(--blue); }
 .vpn-setting-options input[type="checkbox"] { accent-color: var(--blue); }
+.dns-config { margin-top: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.dns-config-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 8px 0; }
+.dns-config-row .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.dns-config-row select, .dns-config-row input[type="text"] {
+  height: 30px;
+  padding: 4px 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.dns-config-row .dns-config-servers-field { flex: 1 1 280px; min-width: 240px; }
+.dns-config-row input[type="text"] {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.dns-config-row select:focus, .dns-config-row input[type="text"]:focus { outline: none; border-color: var(--blue); }
+.dns-config-row .btn { height: 30px; }
 .dns-monitor { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
 .dns-resolvers, .dns-matrix { overflow-x: auto; margin-top: 8px; }
 .dns-table { border-collapse: collapse; width: 100%; font-size: 12px; }

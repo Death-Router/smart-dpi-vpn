@@ -124,6 +124,7 @@ EOF
     install -m 0755 "$DIR/scripts/vless-off.sh" /usr/local/sbin/vless-off.sh
     install -m 0755 "$DIR/scripts/vless-tool.py" /usr/local/sbin/vless-tool.py
     install -m 0755 "$DIR/scripts/dns-monitor.py" /usr/local/sbin/dns-monitor.py
+    install -m 0755 "$DIR/scripts/dns-config.py" /usr/local/sbin/dns-config.py
     install -m 0755 "$DIR/scripts/vless-exit-geo.sh" /usr/local/sbin/vless-exit-geo.sh
     # нужен панели для обновления движка VLESS (кнопка «Обновления» → VLESS)
     install -m 0755 "$DIR/scripts/install-vless.sh" /usr/local/sbin/install-vless.sh
@@ -417,7 +418,8 @@ do_uninstall() {
           /usr/local/sbin/retry-relay.py /usr/local/sbin/retry-relay-nft.sh \
           /usr/local/sbin/retry-relay-watchdog.sh /usr/local/sbin/retry-relay-run.sh \
           /usr/local/sbin/vpn-core.py \
-          /usr/local/sbin/vpn-dns-proxy.py /usr/local/sbin/vpn-policy-ctl.sh \
+          /usr/local/sbin/vpn-dns-proxy.py /usr/local/sbin/dns-config.py \
+          /usr/local/sbin/vpn-policy-ctl.sh \
           /usr/local/sbin/vpn-restore-internet.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \

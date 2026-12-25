@@ -205,5 +205,12 @@ DOM-заглушка расширена динамическими id, синх�
 очисткой textContent/innerHTML, событиями click, `fetchMock`/`withFetch` и
 асинхронным запуском тестов; `test_frontend.py` проверяет отсутствие
 inline-обработчиков и `style.cssText`; `docs/BACKLOG.md` обновлён (PATCH).
-Далее: UI/багфикс → `8.0.2`, новый функционал → `8.1.0`,
+`8.1.0` — смена upstream DNS из панели: новая секция в «Диагностике»
+(пресеты Яндекс/Cloudflare/Google/Quad9 или свои IP), API
+`GET/POST /api/dns/config`, host-скрипт `/usr/local/sbin/dns-config.py`
+(валидация IP, сохранение в netplan, применение через `resolvectl dns` без
+`netplan apply`, проверка и авто-восстановление `ip rule 0x100` / table 100
+через `vless-route-up.sh`, `ip rule add`, `ip route replace`, с откатом DNS
+при неудаче); тесты `test_dns_config.py` и UI (MINOR: новый функционал).
+Далее: UI/багфикс → `8.1.1`, новый функционал → `8.2.0`,
 добавление/удаление модуля → `9.0.0`.

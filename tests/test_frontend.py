@@ -719,6 +719,25 @@ def test_dns_monitor_ui_and_endpoints_present():
     assert 'btn-dns-check' in wire_js
 
 
+def test_dns_config_ui_and_api_present():
+    html = INDEX.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    core_js = (STATIC / "js" / "core.js").read_text(encoding="utf-8")
+    vpn_core_js = (STATIC / "js" / "vpn-core.js").read_text(encoding="utf-8")
+    wire_js = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
+    for ident in ("dns-config", "dns-config-current", "dns-config-preset",
+                  "dns-config-servers", "btn-dns-apply", "dns-config-status"):
+        assert f'id="{ident}"' in html, ident
+    assert "77.88.8.8, 77.88.8.1" in html
+    assert ".dns-config-row" in css
+    assert "export async function loadDnsConfig" in vpn_core_js
+    assert "export async function applyDnsConfig" in vpn_core_js
+    assert "policy routing" in vpn_core_js
+    assert 'api("/api/dns/config"' in vpn_core_js
+    assert "loadDnsConfig()" in core_js and "loadDnsConfig()" in wire_js
+    assert 'btn-dns-apply' in wire_js
+
+
 def test_vpn_source_caption_prefers_human_label_for_subscriptions():
     js = (STATIC / "js" / "vpn-servers.js").read_text(encoding="utf-8")
     fn = js.split("function vpnSourceCaption(src) {", 1)[1].split("\\n  }", 1)[0]
