@@ -750,6 +750,36 @@ def test_read_text_sends_hwid_headers_with_fallback_ua(monkeypatch):
     assert any(ua == "clash-verge/v1.7.0" and h == hwid and os_ == "Linux" for ua, h, os_ in seen)
 
 
+def test_read_text_keeps_hwid_when_url_is_in_file(tmp_path, monkeypatch):
+    """vpn_registry передаёт URL файлом (не в argv); HWID не должен теряться."""
+    hwid = "77c129b8-1234-5678-9abc-def012345678"
+    seen = []
+
+    class Resp:
+        def __init__(self, data):
+            self.data = data
+        def read(self, n=None):
+            return self.data[:n] if n else self.data
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        ua = req.get_header("User-agent") or ""
+        got_hwid = req.get_header("X-hwid")
+        seen.append((ua, got_hwid))
+        ok = ua == "clash-verge/v1.7.0" and got_hwid == hwid
+        return Resp(CLASH_YAML.encode() if ok else _stub_uri_b64())
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", fake_urlopen)
+    url_file = tmp_path / "refresh-sub.url.tmp"
+    url_file.write_text("https://geodema.example/sub/token\n", encoding="utf-8")
+    entries = tool.load_subscription(str(url_file), hwid=hwid)
+    assert any(e["server"] != "0.0.0.0" for e in entries)
+    assert any(ua == "clash-verge/v1.7.0" and h == hwid for ua, h in seen)
+
+
 def test_read_text_skips_empty_remnawave_and_reports_hwid_needed(monkeypatch):
     class Resp:
         def __init__(self, data):

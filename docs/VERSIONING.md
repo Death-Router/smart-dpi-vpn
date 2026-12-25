@@ -212,5 +212,10 @@ inline-обработчиков и `style.cssText`; `docs/BACKLOG.md` обнов
 `netplan apply`, проверка и авто-восстановление `ip rule 0x100` / table 100
 через `vless-route-up.sh`, `ip rule add`, `ip route replace`, с откатом DNS
 при неудаче); тесты `test_dns_config.py` и UI (MINOR: новый функционал).
-Далее: UI/багфикс → `8.1.1`, новый функционал → `8.2.0`,
+`8.1.1` — fix подписок с HWID: `vless-tool._read_text` терял `hwid` при
+чтении URL из файла (передача URL не через argv после 7.8.2), из-за чего
+Remnawave-подписки (Geodema Network) получали заглушку «App not supported»;
+теперь `_read_text(text, hwid=hwid)`. Заодно убран двойной префикс
+«ошибка:» в `last_error` реестра. Тест в `test_vless_tool.py` (PATCH).
+Далее: UI/багфикс → `8.1.2`, новый функционал → `8.2.0`,
 добавление/удаление модуля → `9.0.0`.

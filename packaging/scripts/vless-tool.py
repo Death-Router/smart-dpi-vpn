@@ -279,7 +279,9 @@ def _read_text(source: str, hwid: str | None = None) -> str:
             raise ToolError(f"не читается {source}: {exc}") from exc
         # файл может содержать просто URL подписки (панель пишет его без argv)
         if text.startswith(("http://", "https://")) and len(text) <= 4096 and "\n" not in text:
-            return _read_text(text)
+            # URL из файла (передаётся вместо argv): hwid обязан сохраниться,
+            # иначе HWID-подписки получают заглушку «App not supported».
+            return _read_text(text, hwid=hwid)
         return text
     if source.startswith(("http://", "https://")):
         if hwid:

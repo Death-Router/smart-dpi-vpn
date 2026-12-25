@@ -752,8 +752,10 @@ def refresh_subscription(sid: str, run_host: Any, now: float | None = None) -> d
         finally:
             _unlink_quiet(url_file)
         if proc.returncode != 0:
-            raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
-                               or "vless-tool вернул ошибку")
+            detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+            if detail.startswith("ошибка:"):
+                detail = detail[len("ошибка:"):].strip()
+            raise RuntimeError(detail or "vless-tool вернул ошибку")
         data = json.loads(proc.stdout or "[]")
         if not isinstance(data, list):
             raise RuntimeError("неожиданный ответ подписки")
