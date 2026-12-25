@@ -113,7 +113,9 @@ build_config() {
         link)
             [ -n "$ARG" ] || fail "нет vless:// ссылки"
             resolve_link_source
-            python3 "$TOOL" link "$LINK_SRC" --outbound "$TMP_OB" --config "$TMP_CFG" \
+            # исходный ARG (ссылка или файл с ней) — vless-tool сам прочитает
+            # файл, поэтому UUID не попадает в argv даже внутреннего python
+            python3 "$TOOL" link "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" \
                 --meta "$META" ;;
         file)
             [ -r "$ARG" ] || fail "нет файла $ARG"
@@ -123,10 +125,10 @@ build_config() {
             [ -n "$ARG" ] || fail "нет ссылки/файла подписки"
             resolve_sub_source
             if [ -n "$OPT_INDEX" ]; then
-                python3 "$TOOL" sub "$SUB_SRC" --index "$OPT_INDEX" --outbound "$TMP_OB" \
+                python3 "$TOOL" sub "$ARG" --index "$OPT_INDEX" --outbound "$TMP_OB" \
                     --config "$TMP_CFG" --meta "$META" "${HWID_ARGS[@]}"
             elif [ -n "$OPT_NAME" ]; then
-                python3 "$TOOL" sub "$SUB_SRC" --name "$OPT_NAME" --outbound "$TMP_OB" \
+                python3 "$TOOL" sub "$ARG" --name "$OPT_NAME" --outbound "$TMP_OB" \
                     --config "$TMP_CFG" --meta "$META" "${HWID_ARGS[@]}"
             else
                 return 2  # автоподбор — вызывается отдельно по индексам
@@ -203,7 +205,7 @@ ACTIVE_LABEL=""
 if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
     log "подписка: автоподбор сервера"
     resolve_sub_source
-    candidates=$(python3 "$TOOL" sub "$SUB_SRC" --candidates "${HWID_ARGS[@]}" 2>&1) || fail "не прочитал подписку: $candidates"
+    candidates=$(python3 "$TOOL" sub "$ARG" --candidates "${HWID_ARGS[@]}" 2>&1) || fail "не прочитал подписку: $candidates"
     [ -n "$candidates" ] || fail "в подписке нет поддерживаемых серверов"
     ok=0; tried=0; last_name=""
     while IFS=$'\t' read -r idx name transport server port; do
@@ -221,7 +223,7 @@ if [ "$SOURCE" = sub ] && [ -z "$OPT_INDEX" ] && [ -z "$OPT_NAME" ]; then
         fi
         log "пробую sub#$idx: $name ($transport)"
         rm -f "$TMP_OB" "$TMP_CFG" "$META"
-        python3 "$TOOL" sub "$SUB_SRC" --index "$idx" --outbound "$TMP_OB" \
+        python3 "$TOOL" sub "$ARG" --index "$idx" --outbound "$TMP_OB" \
             --config "$TMP_CFG" --meta "$META" "${HWID_ARGS[@]}" >/dev/null 2>&1 \
             || { rm -f "$TMP_CFG" "$TMP_OB"; continue; }
         if start_and_probe; then

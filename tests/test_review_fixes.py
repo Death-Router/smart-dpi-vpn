@@ -4,7 +4,9 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -94,8 +96,83 @@ def test_detect_bind_ip_prefers_lan_over_wan():
 def test_vless_switch_reads_link_from_file():
     text = (ROOT / "packaging" / "scripts" / "vless-switch.sh").read_text(encoding="utf-8")
     assert "resolve_link_source()" in text
-    assert 'python3 "$TOOL" link "$LINK_SRC"' in text
+    assert 'python3 "$TOOL" link "$ARG"' in text
     assert 'printf \'%s\\n\' "$LINK_SRC" > "$STATE/link.url.tmp"' in text
+    # внутренний python тоже получает файл, а не URL/UUID (не светим в ps)
+    assert '"$TOOL" link "$LINK_SRC"' not in text
+    assert '"$TOOL" sub "$SUB_SRC"' not in text
+    assert '"$TOOL" sub "$ARG"' in text
+
+
+def _fake_cmd(bin_dir: Path, name: str, body: str) -> None:
+    path = bin_dir / name
+    path.write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="нужен bash")
+def test_panel_guard_apply_check_remove(tmp_path):
+    script = ROOT / "packaging" / "scripts" / "panel-guard.sh"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    nft_log = tmp_path / "nft.log"
+    loaded = tmp_path / "loaded.nft"
+    _fake_cmd(bin_dir, "id", "echo 0")
+    _fake_cmd(bin_dir, "ip", 'echo "default via 10.72.20.125 dev enp2s0 proto static"')
+    _fake_cmd(
+        bin_dir, "nft",
+        f'printf \'%s\\n\' "$*" >> "{nft_log}"\n'
+        f'if [ "${{1:-}}" = "-f" ]; then cp "$2" "{loaded}"; exit 0; fi\n'
+        f'if [ "${{1:-}}" = "list" ]; then cat "{loaded}" 2>/dev/null; exit 0; fi\n'
+        "exit 0",
+    )
+    guard_file = tmp_path / "nftables.d" / "15-sddpi-guard.nft"
+    env = {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "PANEL_GUARD_FILE": str(guard_file),
+        "PANEL_ENV_FILE": str(tmp_path / "panel.env"),
+        "SPLIT_ENV_FILE": str(tmp_path / "split.env"),
+        "HOME": str(tmp_path),
+    }
+    (tmp_path / "split.env").write_text("WAN_IF=enp2s0\nLAN_IF=enp3s0\n", encoding="utf-8")
+    (tmp_path / "panel.env").write_text("WEB_PORT=8090\n", encoding="utf-8")
+
+    def run(*args):
+        return subprocess.run(
+            ["bash", str(script), *args], env=env,
+            capture_output=True, text=True, check=False,
+        )
+
+    res = run("apply")
+    assert res.returncode == 0, res.stderr
+    guard = guard_file.read_text(encoding="utf-8")
+    assert 'iifname "enp2s0" tcp dport 8090 counter drop' in guard
+    assert "destroy table inet sddpi_guard" in guard
+    assert "priority dstnat - 10" in guard
+    assert run("check").returncode == 0
+    # порт сменился: check видит несоответствие, apply обновляет правило
+    (tmp_path / "panel.env").write_text("WEB_PORT=8443\n", encoding="utf-8")
+    assert run("check").returncode != 0
+    assert run("apply").returncode == 0
+    assert 'iifname "enp2s0" tcp dport 8443 counter drop' in guard_file.read_text(encoding="utf-8")
+    assert run("check").returncode == 0
+    # панель не опубликована — правило не требуется
+    (tmp_path / "panel.env").unlink()
+    assert run("check").returncode == 0
+    assert run("apply").returncode == 0
+    # remove снимает таблицу и файл
+    assert run("remove").returncode == 0
+    assert not guard_file.exists()
+    assert "delete table inet sddpi_guard" in nft_log.read_text(encoding="utf-8")
+
+
+def test_panel_guard_wired_into_installers():
+    install = (ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+    assert 'install -m 0755 "$DIR/scripts/panel-guard.sh" /usr/local/sbin/panel-guard.sh' in install
+    assert '/usr/local/sbin/panel-guard.sh check' in install
+    assert '/usr/local/sbin/panel-guard.sh apply' in install
+    panel = (ROOT / "packaging" / "scripts" / "install-panel.sh").read_text(encoding="utf-8")
+    assert '"$SCRIPT_DIR/panel-guard.sh" apply' in panel
 
 
 def test_hopeless_backups_pruned_and_private(tmp_path):

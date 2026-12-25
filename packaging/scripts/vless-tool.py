@@ -27,6 +27,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -188,26 +189,50 @@ def _sub_headers(user_agent: str, hwid: str | None = None) -> dict:
     return headers
 
 
+def _curl_quote(value: str) -> str:
+    """Экранировать строку для двойных кавычек в конфиге curl (-K)."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _fetch_via_socks(url: str, user_agent: str = SUB_USER_AGENT,
                      hwid: str | None = None) -> bytes | None:
-    """Запасной путь для подписок, недоступных напрямую: скачать через socks5 VLESS."""
+    """Запасной путь для подписок, недоступных напрямую: скачать через socks5 VLESS.
+
+    URL (в нём токен подписки) и заголовки передаём curl через конфиг-файл
+    `-K` 0600, а не аргументами: argv процесса виден всем локальным
+    пользователям хоста (ps)."""
     curl = shutil.which("curl")
     if not curl:
         return None
-    cmd = [curl, "-sS", "-f", "--max-time", str(SUB_TIMEOUT),
-           "--socks5-hostname", VLESS_SOCKS, "-A", user_agent]
+    lines = [
+        f'url = "{_curl_quote(url)}"',
+        f'user-agent = "{_curl_quote(user_agent)}"',
+    ]
     if hwid:
-        cmd += ["-H", f"X-Hwid: {hwid}", "-H", f"x-hwid: {hwid}"]
+        lines += [f'header = "X-Hwid: {_curl_quote(hwid)}"',
+                  f'header = "x-hwid: {_curl_quote(hwid)}"']
         for key, value in ROUTER_HWID_DEVICE.items():
-            cmd += ["-H", f"{key}: {value}"]
-    cmd.append(url)
+            lines.append(f'header = "{key}: {_curl_quote(value)}"')
+    cfg_path = None
     try:
+        fd, cfg_path = tempfile.mkstemp(prefix="vless-socks-", suffix=".conf")
+        os.chmod(cfg_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        cmd = [curl, "-sS", "-f", "--max-time", str(SUB_TIMEOUT),
+               "--socks5-hostname", VLESS_SOCKS, "-K", cfg_path]
         proc = subprocess.run(
             cmd,
             capture_output=True, timeout=SUB_TIMEOUT + 10,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
+    finally:
+        if cfg_path:
+            try:
+                os.unlink(cfg_path)
+            except OSError:
+                pass
     if proc.returncode != 0 or not proc.stdout:
         return None
     return proc.stdout
@@ -769,13 +794,32 @@ def link_meta(link: str, outbound: dict) -> dict:
     }
 
 
+def _read_link_source(source: str) -> str:
+    """vless:// ссылка или путь к файлу с ней.
+
+    Панель передаёт путь к 0600-файлу, чтобы UUID/параметры ссылки не были
+    видны в argv процесса (ps)."""
+    if source.startswith("vless://"):
+        return source
+    try:
+        with open(source, encoding="utf-8") as fh:
+            text = fh.read().strip()
+    except OSError as exc:
+        raise ToolError(f"не читается файл со ссылкой: {exc}") from exc
+    link = text.splitlines()[0].strip() if text else ""
+    if not link.startswith("vless://"):
+        raise ToolError("в файле не vless:// ссылка")
+    return link
+
+
 def cmd_link(args) -> int:
-    outbound = parse_vless_link(args.source)
+    link = _read_link_source(args.source)
+    outbound = parse_vless_link(link)
     _write(args.outbound, outbound)
     _write(args.config, build_config(outbound))
     meta = getattr(args, "meta", None)
     if meta:
-        _write(meta, link_meta(args.source, outbound))
+        _write(meta, link_meta(link, outbound))
     print(
         f"vless: {outbound['server']}:{outbound['server_port']} "
         f"(tls={(outbound.get('tls') or {}).get('server_name') or '—'}) -> {args.config}"

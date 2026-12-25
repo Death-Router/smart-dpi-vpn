@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -127,6 +128,31 @@ def test_link_meta_without_remark_uses_endpoint():
     meta = tool.link_meta(link, outbound)
     assert meta["name"] == "10.0.0.1:8443"
     assert meta["security"] == "tls"
+
+
+def test_cmd_link_reads_link_from_file(tmp_path):
+    """Панель передаёт ссылку файлом: UUID не попадает в argv python."""
+    link = f"vless://{UUID}@5.6.7.8:443?security=tls#%D0%A4%D0%B0%D0%B9%D0%BB"
+    src = tmp_path / "link.tmp"
+    src.write_text(link + "\n", encoding="utf-8")
+
+    class Args:
+        source = str(src)
+        outbound = str(tmp_path / "outbound.json")
+        config = str(tmp_path / "config.json")
+        meta = str(tmp_path / "meta.json")
+
+    assert tool.cmd_link(Args()) == 0
+    meta = json.loads((tmp_path / "meta.json").read_text(encoding="utf-8"))
+    assert meta["name"] == "Файл" and meta["server"] == "5.6.7.8" and meta["link"] is True
+    outbound = json.loads((tmp_path / "outbound.json").read_text(encoding="utf-8"))
+    assert outbound["server"] == "5.6.7.8"
+
+    bad = tmp_path / "bad.tmp"
+    bad.write_text("https://example.com/sub\n", encoding="utf-8")
+    Args.source = str(bad)
+    with pytest.raises(tool.ToolError):
+        tool.cmd_link(Args())
 
 
 def test_load_outbound_from_json_file(tmp_path):
@@ -515,7 +541,11 @@ def test_read_text_falls_back_to_socks(monkeypatch):
         raise tool.urllib.error.URLError("handshake timed out")
 
     def fake_run(cmd, **kwargs):
-        seen["cmd"] = cmd
+        seen["cmd"] = list(cmd)
+        cfg_path = cmd[cmd.index("-K") + 1]
+        seen["cfg_path"] = cfg_path
+        with open(cfg_path, encoding="utf-8") as fh:
+            seen["cfg"] = fh.read()
         return subprocess.CompletedProcess(cmd, 0, b"dmxlc3M6Ly8=", b"")
 
     monkeypatch.setattr(tool.urllib.request, "urlopen", fail_urlopen)
@@ -524,6 +554,10 @@ def test_read_text_falls_back_to_socks(monkeypatch):
     assert tool._read_text("https://furynet.example/api/sub/x") == "dmxlc3M6Ly8="
     assert "--socks5-hostname" in seen["cmd"]
     assert tool.VLESS_SOCKS in seen["cmd"]
+    # URL подписки с токеном — в конфиг-файле curl (-K 0600), не в argv (ps)
+    assert not any("furynet.example" in str(arg) for arg in seen["cmd"])
+    assert 'url = "https://furynet.example/api/sub/x"' in seen["cfg"]
+    assert not os.path.exists(seen["cfg_path"])
 
 
 def test_read_text_raises_when_direct_and_socks_fail(monkeypatch):

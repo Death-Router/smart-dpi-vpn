@@ -318,4 +318,12 @@ else
     echo "  пароль:   задан вами   ($DIR/secrets/web_password)"
 fi
 
+# --- защита от доступа с WAN -------------------------------------------------
+# Docker DNAT опубликованного порта идёт мимо INPUT: закрываем порт панели на
+# WAN-интерфейсе (правило /etc/nftables.d/15-sddpi-guard.nft).
+if [ -f "$SCRIPT_DIR/panel-guard.sh" ]; then
+    bash "$SCRIPT_DIR/panel-guard.sh" apply \
+        || echo "[!] panel-guard: не удалось закрыть порт панели с WAN — проверьте panel-guard.sh apply вручную" >&2
+fi
+
 

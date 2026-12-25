@@ -686,4 +686,10 @@ if command -v curl >/dev/null 2>&1; then
     fi
 fi
 
+# Панель опубликована через Docker DNAT мимо INPUT: закрываем порт с WAN,
+# если на хосте уже стоит panel-guard.sh (ставится роутерной частью).
+if [[ -x /usr/local/sbin/panel-guard.sh ]]; then
+    /usr/local/sbin/panel-guard.sh apply || warn "panel-guard: не удалось закрыть порт панели с WAN"
+fi
+
 finish

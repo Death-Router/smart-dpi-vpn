@@ -111,6 +111,20 @@ def _sources_path() -> Path:
     return _vpn_dir() / "sources.json"
 
 
+def _registry_path() -> Path:
+    """Единый снимок реестра (servers+sources) — точка атомарной фиксации.
+
+    servers.json/sources.json остаются зеркалами для совместимости, но
+    читатель всегда видит согласованное состояние даже после падения между
+    записями двух файлов-зеркал."""
+    return _vpn_dir() / "registry.json"
+
+
+def _deleted_path() -> Path:
+    """Tombstone-список серверов, удалённых вручную из подписок."""
+    return _vpn_dir() / "deleted.json"
+
+
 def _now(now: float | None = None) -> int:
     return int(time.time() if now is None else now)
 
@@ -154,18 +168,70 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def _legacy_files_mtime_ns() -> int:
+    """mtime более старого из зеркал; -1, если какого-то файла нет.
+
+    Нужен именно минимум: при штатной записи оба зеркала новее registry.json,
+    а если запись прервалась между ними — одно из зеркал старше снимка, и
+    читать надо согласованный registry.json."""
+    try:
+        return min(_servers_path().stat().st_mtime_ns,
+                   _sources_path().stat().st_mtime_ns)
+    except OSError:
+        return -1
+
+
 def _load() -> tuple[dict, dict]:
     with _LOCK:
-        servers = _read_json(_servers_path(), {}).get("servers")
-        sources = _read_json(_sources_path(), {}).get("sources")
+        servers = sources = None
+        # Канонический registry.json новее зеркал (например, падение после его
+        # записи, до зеркал) — читаем его; иначе зеркала (в т.ч. внешние правки).
+        try:
+            reg_mtime = _registry_path().stat().st_mtime_ns
+            reg = _read_json(_registry_path(), {})
+            if isinstance(reg, dict) and reg_mtime > _legacy_files_mtime_ns():
+                servers = reg.get("servers")
+                sources = reg.get("sources")
+        except OSError:
+            pass
+        if not (isinstance(servers, dict) and isinstance(sources, dict)):
+            servers = _read_json(_servers_path(), {}).get("servers")
+            sources = _read_json(_sources_path(), {}).get("sources")
     return (servers if isinstance(servers, dict) else {},
             sources if isinstance(sources, dict) else {})
 
 
 def _save(servers: dict, sources: dict) -> None:
     with _LOCK:
+        # Сначала единый атомарный снимок — это точка фиксации операции.
+        _write_json(_registry_path(),
+                    {"version": 2, "servers": servers, "sources": sources})
+        # Затем зеркала (совместимость: старые версии, тесты, внешние скрипты).
         _write_json(_servers_path(), {"version": 1, "servers": servers})
         _write_json(_sources_path(), {"version": 1, "sources": sources})
+
+
+def _load_deleted() -> dict[str, dict]:
+    raw = _read_json(_deleted_path(), {}).get("deleted")
+    out: dict[str, dict] = {}
+    if not isinstance(raw, dict):
+        return out
+    for rid, val in raw.items():
+        if not isinstance(val, dict):
+            continue
+        sids = [str(x) for x in (val.get("sources") or []) if isinstance(x, str)]
+        out[str(rid)] = {"sources": sids, "deleted_at": int(val.get("deleted_at") or 0)}
+    return out
+
+
+def _save_deleted(deleted: dict[str, dict]) -> None:
+    if deleted:
+        _write_json(_deleted_path(), {"version": 1, "deleted": deleted})
+        return
+    try:
+        _deleted_path().unlink()
+    except OSError:
+        pass
 
 
 def server_id(protocol: str, host: str, port: int) -> str:
@@ -328,7 +394,9 @@ def merge_subscription(sid: str, entries: list[dict], now: float | None = None) 
         servers, sources = _load()
         if sid not in sources:
             raise ValueError(f"неизвестный источник: {sid}")
+        deleted = _load_deleted()
         seen: set[str] = set()
+        present: set[str] = set()
         added = updated = 0
         for entry in entries or []:
             if not isinstance(entry, dict) or not entry.get("supported", False):
@@ -344,6 +412,11 @@ def merge_subscription(sid: str, entries: list[dict], now: float | None = None) 
             if protocol not in ("vless", "hysteria2"):
                 protocol = "vless"
             rid = _entry_server_id(entry, host, port)
+            present.add(rid)
+            if rid in deleted:
+                # Сервер удалён пользователем из плиток, но всё ещё есть в
+                # подписке — не воскрешаем до её следующего refresh без него.
+                continue
             rec = servers.get(rid)
             if rec is None:
                 rec = _new_server(protocol, host, port)
@@ -378,6 +451,18 @@ def merge_subscription(sid: str, entries: list[dict], now: float | None = None) 
                 if not refs:
                     rec["state"] = "missing"
                     rec["missing_since"] = now
+        # Tombstone живёт, пока удалённый сервер присутствует в подписке; если
+        # подписка его убрала — снимаем (появится снова — вернётся как новый).
+        tomb_changed = False
+        for rid in list(deleted):
+            tomb = deleted[rid]
+            if sid in tomb["sources"] and rid not in present:
+                tomb["sources"].remove(sid)
+                tomb_changed = True
+                if not tomb["sources"]:
+                    deleted.pop(rid)
+        if tomb_changed:
+            _save_deleted(deleted)
         sources[sid]["last_refresh"] = now
         sources[sid]["last_error"] = None
         _save(servers, sources)
@@ -547,6 +632,17 @@ def remove_source(sid: str, now: float | None = None) -> dict:
             elif not refs:
                 rec["state"] = "missing"
                 rec["missing_since"] = now
+        # Источник удалён — его tombstone'ы больше не нужны
+        deleted = _load_deleted()
+        tomb_changed = False
+        for rid in list(deleted):
+            if sid in deleted[rid]["sources"]:
+                deleted[rid]["sources"].remove(sid)
+                tomb_changed = True
+                if not deleted[rid]["sources"]:
+                    deleted.pop(rid)
+        if tomb_changed:
+            _save_deleted(deleted)
         _save(servers, sources)
         return {"removed_source": sid, "removed_servers": removed}
 
@@ -568,12 +664,24 @@ def delete_server(sid_server: str) -> dict:
         rec = servers.pop(sid_server, None)
         if rec is None:
             raise ValueError(f"сервер не найден: {sid_server}")
-        for ref in (rec.get("refs") or {}):
+        refs = list((rec.get("refs") or {}).keys())
+        sub_sids: list[str] = []
+        for ref in refs:
             src = sources.get(ref)
             if src and src.get("kind") == "manual_link":
                 others = [s for s in servers.values() if ref in (s.get("refs") or {})]
                 if not others:
                     sources.pop(ref, None)
+            elif src and src.get("kind") == "subscription":
+                sub_sids.append(ref)
+        if sub_sids:
+            # Сервер из подписки иначе вернулся бы при следующем refresh
+            # (merge_subscription). Помним tombstone, пока он есть в подписке.
+            deleted = _load_deleted()
+            prev = deleted.get(sid_server) or {}
+            sids = sorted(set(prev.get("sources") or []) | set(sub_sids))
+            deleted[sid_server] = {"sources": sids, "deleted_at": _now()}
+            _save_deleted(deleted)
         _save(servers, sources)
         return {"deleted": sid_server}
 

@@ -165,6 +165,26 @@ healthcheck сам переключается на HTTPS. Альтернатив
 с TLS перед HTTP-портом панели. Сертификаты без приватного ключа/пары не
 принимаются: `WEB_TLS_CERT` и `WEB_TLS_KEY` задаются только вместе.
 
+### Защита от доступа с WAN
+
+`install-panel.sh` и `install.sh install` создают правило
+`/etc/nftables.d/15-sddpi-guard.nft` (таблица `inet sddpi_guard`):
+`iifname <WAN_IF> tcp dport <WEB_PORT> drop` в prerouting ДО Docker DNAT —
+опубликованный порт панели идёт мимо `INPUT`, поэтому без этого правила он
+был бы доступен с WAN-интерфейса даже при `WEB_BIND` на LAN-адресе. WAN_IF
+берётся из `/etc/amnezia/split.env` (или default route), порт — из
+`/opt/smart-dpi-vpn/.env`. Проверка:
+
+```bash
+sudo /usr/local/sbin/panel-guard.sh check   # 0 — правило на месте (или панель не опубликована)
+sudo /usr/local/sbin/panel-guard.sh apply   # пересоздать правило (после смены WAN_IF/порта)
+sudo /usr/local/sbin/panel-guard.sh remove  # снять правило (например, панель удалена)
+```
+
+В `install.sh check` есть пункт «панель закрыта с WAN». `uninstall` роутерной
+части правило и скрипт не удаляет — панель остаётся установленной; снимайте
+явно через `panel-guard.sh remove`, когда панель снята.
+
 ## 6. Серверы VPN (реестр подписок и ссылок)
 
 Amnezia Premium удалена; серверы ведутся в едином реестре панели
@@ -194,13 +214,19 @@ Amnezia Premium удалена; серверы ведутся в едином р
 ### Состояние
 
 ```
-/var/lib/amnezia/vpn/servers.json       # серверы реестра
+/var/lib/amnezia/vpn/registry.json      # единый атомарный снимок реестра (600)
+/var/lib/amnezia/vpn/servers.json       # серверы реестра (зеркало)
 /var/lib/amnezia/vpn/sources.json       # подписки/ссылки (секреты, 600)
+/var/lib/amnezia/vpn/deleted.json       # tombstone удалённых серверов подписок
 /var/lib/amnezia/vpn/settings.json      # настройки VPN-блока
 /var/lib/amnezia/vpn/subscriptions/     # загруженные YAML (600)
 /var/lib/amnezia/vpn/transport          # awg | vless
 /var/lib/amnezia/vless/config.json      # sing-box конфиг (600)
 ```
+
+Удалённый вручную сервер из подписки не возвращается при обновлении, пока
+присутствует в её ответе; если подписка его убрала (или удалён сам источник) —
+tombstone снимается, и при повторном появлении сервер добавится как новый.
 
 ### Проверка
 
@@ -208,7 +234,7 @@ Amnezia Premium удалена; серверы ведутся в едином р
 наборы `awg_split`.
 
 ```bash
-sudo packaging/install.sh check      # ожидаем PASS=19 FAIL=0
+sudo packaging/install.sh check      # ожидаем PASS=20 FAIL=0
 sudo packaging/install.sh status
 journalctl -u retry-relay -n 20
 journalctl -u vpn-core -n 20
@@ -301,7 +327,7 @@ sudo packaging/install.sh install
 Итоговая проверка:
 
 ```bash
-sudo packaging/install.sh check     # ожидаем PASS=19 FAIL=0
+sudo packaging/install.sh check     # ожидаем PASS=20 FAIL=0
 sudo packaging/install.sh status
 ```
 
@@ -446,5 +472,6 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | `packaging/scripts/awg-update.sh` | обновление amneziawg-tools/go с проверкой sha256 |
 | `packaging/scripts/vless-switch.sh`, `vless-off.sh`, `vless-tool.py` | ручной выбор VLESS/Hysteria2 и возврат на AWG |
 | `packaging/scripts/update-project.sh` | обновление проекта по ветке/коммиту (с retention бэкапов) |
+| `packaging/scripts/panel-guard.sh` | блокировка порта панели на WAN-интерфейсе (nftables, `inet sddpi_guard`; `apply/check/remove`) |
 | `packaging/scripts/vpn-policy-ctl.sh` | fail-closed/open политика и удержание |
 | `packaging/install.sh` | роутерная часть: nft, DNS, туннель, `vpn-core`, `retry-relay` |

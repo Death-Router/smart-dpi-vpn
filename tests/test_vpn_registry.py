@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -838,3 +839,80 @@ def test_refresh_autodetects_profile_title(tmp_path, monkeypatch):
     curl_args = next(a for t, a in calls if t == "curl")
     assert any(arg.endswith("curl-title.conf.tmp") for arg in curl_args)
     assert not any("geodema.example" in arg for arg in curl_args)
+
+
+def _sub_entries(extra=()):
+    entries = [
+        {"index": 0, "name": "DE#1", "supported": True, "server": "203.0.113.10",
+         "port": 443, "transport": "grpc", "security": "reality",
+         "exit_country": "Германия", "exit_country_code": "de"},
+        {"index": 1, "name": "NL#2", "supported": True, "server": "203.0.113.11",
+         "port": 443, "transport": "tcp", "security": "reality"},
+    ]
+    return entries + list(extra)
+
+
+def test_deleted_subscription_server_not_resurrected_by_refresh(tmp_path, monkeypatch):
+    """Удалённый из плиток сервер подписки не возвращается при refresh,
+    пока он есть в ответе подписки; пропал из подписки — tombstone снят."""
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    sid = vr.add_subscription("https://sub.example/extra", "Extra", 6)
+    vr.merge_subscription(sid, _sub_entries(), now=NOW + 1)
+    servers = {s["id"] for s in vr.payload(now=NOW + 1)["servers"]}
+    assert {"vless:203.0.113.10:443", "vless:203.0.113.11:443"} <= servers
+
+    vr.delete_server("vless:203.0.113.11:443")
+    assert "vless:203.0.113.11:443" not in {s["id"] for s in vr.payload(now=NOW + 2)["servers"]}
+    # refresh с тем же ответом подписки — сервер не воскресает
+    vr.merge_subscription(sid, _sub_entries(), now=NOW + 10)
+    ids = {s["id"] for s in vr.payload(now=NOW + 10)["servers"]}
+    assert "vless:203.0.113.11:443" not in ids
+    assert "vless:203.0.113.10:443" in ids
+    # сервер пропал из подписки — tombstone очищается
+    only_de = [e for e in _sub_entries() if e["server"] == "203.0.113.10"]
+    vr.merge_subscription(sid, only_de, now=NOW + 20)
+    vdir = tmp_path / "var/lib/amnezia/vpn"
+    assert vr._load_deleted() == {}
+    assert not (vdir / "deleted.json").exists()
+    # появился в подписке снова — приходит как новый
+    stats = vr.merge_subscription(sid, _sub_entries(), now=NOW + 30)
+    assert stats["added"] == 1
+    assert "vless:203.0.113.11:443" in {s["id"] for s in vr.payload(now=NOW + 30)["servers"]}
+
+
+def test_deleted_server_tombstone_cleared_with_source_removal(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    sid = vr.add_subscription("https://sub.example/extra", "Extra", 6)
+    vr.merge_subscription(sid, _sub_entries(), now=NOW + 1)
+    vr.delete_server("vless:203.0.113.11:443")
+    assert "vless:203.0.113.11:443" in vr._load_deleted()
+    vr.remove_source(sid, now=NOW + 5)
+    assert vr._load_deleted() == {}
+
+
+def test_registry_snapshot_is_atomic_and_mirrors_kept(tmp_path, monkeypatch):
+    """Единый registry.json — точка фиксации: если зеркала не успели
+    записаться (падение между ними), _load читает согласованный снимок."""
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    sid = vr.add_subscription("https://sub.example/snap")
+    vdir = tmp_path / "var/lib/amnezia/vpn"
+    reg = vdir / "registry.json"
+    raw = json.loads(reg.read_text(encoding="utf-8"))
+    assert sid in raw["sources"] and "servers" in raw
+    if os.name == "posix":
+        assert reg.stat().st_mode & 0o777 == 0o600
+    # зеркала на месте (совместимость)
+    assert sid in json.loads((vdir / "sources.json").read_text(encoding="utf-8"))["sources"]
+    # имитируем обрыв после записи снимка, до обновления зеркал:
+    # зеркала старее registry.json и не содержат источник
+    (vdir / "sources.json").write_text(json.dumps({"version": 1, "sources": {}}), encoding="utf-8")
+    (vdir / "servers.json").write_text(json.dumps({"version": 1, "servers": {}}), encoding="utf-8")
+    old = reg.stat().st_mtime_ns - 5_000_000_000
+    os.utime(vdir / "sources.json", ns=(old, old))
+    os.utime(vdir / "servers.json", ns=(old, old))
+    data = vr.payload()
+    assert any(s["id"] == sid for s in data["sources"])
+    # штатное сохранение снова выравнивает зеркала
+    vr.add_subscription("https://sub.example/second")
+    srcs = json.loads((vdir / "sources.json").read_text(encoding="utf-8"))["sources"]
+    assert len(srcs) == 2

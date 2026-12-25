@@ -131,6 +131,7 @@ EOF
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
     install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
+    install -m 0755 "$DIR/scripts/panel-guard.sh" /usr/local/sbin/panel-guard.sh
     # шаблон настроек сборки панели (зеркала/прокси); пользовательский не затираем
     install -d -m 0755 /etc/default
     if [ ! -f /etc/default/smart-dpi-update ]; then
@@ -344,6 +345,9 @@ EOF
     else
         warn "нет awg0.conf — выберите страну в панели (Smart VPN → Серверы)"
     fi
+    # Панель публикуется через Docker DNAT мимо INPUT: закрываем её порт с WAN
+    # (правило /etc/nftables.d/15-sddpi-guard.nft; если панели ещё нет — no-op).
+    [ -x /usr/local/sbin/panel-guard.sh ] && /usr/local/sbin/panel-guard.sh apply || true
     log "готово. Диагностика: $0 check"
 }
 
@@ -525,6 +529,7 @@ do_check() {
     ck "retry-relay active"       'systemctl is-active --quiet retry-relay'
     ck "watchdog retry активен"   'systemctl is-active --quiet retry-relay-watchdog.timer'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
+    ck "панель закрыта с WAN"     '/usr/local/sbin/panel-guard.sh check'
     if [ "$transport" = vless ]; then
         ck "транспорт vless"          '[ "$(cat /var/lib/amnezia/vpn/transport)" = vless ]'
         ck "TUN vless0"               'ip link show vless0'

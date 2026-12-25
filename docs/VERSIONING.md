@@ -120,5 +120,20 @@ docker-proxy все клиенты видят один IP); URL подписок
 берёт LAN-интерфейс, а не WAN; права 0600 на state/settings/manual/hopeless,
 лок в `save_settings`, prune бэкапов `hopeless.txt`, RLock реестра, DEBUG для
 клиентских RST в retry-relay (PATCH). Регрессионные тесты —
-`tests/test_review_fixes.py`. Далее: UI/багфикс → `7.8.2`,
-новый функционал → `7.9.0`, добавление/удаление модуля → `9.0.0`.
+`tests/test_review_fixes.py`.
+`7.8.2` — остаток техдолга по ревью 7.8.0: tombstone удалённых серверов
+подписок (`deleted.json`: `delete_server` + `merge_subscription`, снимается,
+когда сервер пропал из подписки или удалён источник; `remove_source` чистит) —
+плитка больше не воскресает при refresh; единый атомарный снимок реестра
+`registry.json` (servers+sources, `servers.json`/`sources.json` остаются
+зеркалами; `_load` выбирает согласованный источник по mtime); URL подписки
+больше не попадает в argv и во внутренних вызовах: `vless-tool.py`
+`_fetch_via_socks` передаёт URL/заголовки curl через `-K`-конфиг 0600,
+`vless-switch.sh` отдаёт `vless-tool.py` исходный `$ARG` (файл), `cmd_link`
+читает ссылку из файла; правило «панель закрыта с WAN» переехало в проект:
+`packaging/scripts/panel-guard.sh` (`apply/check/remove`, таблица
+`inet sddpi_guard`, `/etc/nftables.d/15-sddpi-guard.nft`, порт из `.env`,
+WAN_IF из `split.env`) — ставится `install.sh install` и `install-panel.sh`,
+новый пункт `install.sh check` (PASS=20). Тесты и docs/INSTALL.md (PATCH).
+Далее: UI/багфикс → `7.8.3`, новый функционал → `7.9.0`,
+добавление/удаление модуля → `9.0.0`.
