@@ -3,7 +3,8 @@
 import {
   $, INLINE_VIEWS, act, activeTab, api, applyButtons, closeOperationModal,
   confirmDialog, inlineHost, loadLogs, rawEditor, rawHost, refresh,
-  resolveDialog, setAuthOverride, showTab as origShowTab, updateLogTimer,
+  resolveDialog, setAuthOverride, showInlineView, showTab as origShowTab,
+  updateLogTimer,
 } from "./core.js";
 import {
   closeBackupModal, loadBackups, loadVersion, openBackupModal,
@@ -390,7 +391,14 @@ $("split-log-auto").addEventListener("change", updateSplitLogTimer);
 let splitLoaded = false;
 
 function showTab(name) {
+    const prevPanel = activeTab();
     origShowTab(name);
+    // При переходе на вкладку Zapret2 с другой вкладки сразу открываем пресеты
+    // (основной рабочий экран zapret2), как и ожидается по клику на вкладку.
+    if (name === "config" && prevPanel !== "config") {
+      showInlineView("preset-view");
+      loadPresets();
+    }
     if (name === "split") {
       if (!splitLoaded) {
         splitLoaded = true;

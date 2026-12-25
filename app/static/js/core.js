@@ -682,15 +682,6 @@ export function updateLogTimer() {
   }
 
 export function showTab(name) {
-    // При переходе на вкладку Zapret2 из другой вкладки возвращаем основной
-    // экран (кнопки Параметры/Стратегии/Пресеты/...), а не оставляем открытую
-    // ранее встроенную панель (пресеты/стратегии/списки/бэкапы).
-    if (name === "config" && activeTab() !== "config") {
-      for (const id of INLINE_VIEWS) {
-        const view = $(id);
-        if (view) view.classList.add("hidden");
-      }
-    }
     document.querySelectorAll(".tab").forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.panel === name);
     });
