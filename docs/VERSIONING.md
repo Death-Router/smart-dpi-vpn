@@ -225,5 +225,15 @@ Remnawave-подписки (Geodema Network) получали заглушку �
 `GET /static/v/{version}/{path:path}` отдаёт файлы через `StaticFiles` (404 для
 чужой версии); для `/static/*` выставлен `Cache-Control: no-cache`
 (перевалидация по ETag); тесты `test_http_app.py`/`test_frontend.py` (PATCH).
-Далее: UI/багфикс → `8.1.3`, новый функционал → `8.2.0`,
+`8.2.0` — окно длительных операций (>1 с) с журналом выполняемых команд:
+`app/operations.py` (реестр операций, TTL/лимиты, редакция секретов,
+журнал команд); middleware в `app/main.py` по `X-Operation-Id` (внутри
+Basic Auth) + `GET /api/operations/{id}`; `ServiceControl._run` логирует
+запуск/exit code/stdout/stderr/ошибки; `api()` во фронтенде через 1 с
+показывает небольшую модалку с логом и опрашивает статус, быстрые
+операции (<1 с) окно не открывают; модалка `#operation-overlay` в
+`index.html`, стили и крестик/закрытие в `wire.js`; тесты
+`test_operations.py`, `test_http_app.py`, `test_frontend.py`,
+`js_unit_tests.js` (MINOR: новый функционал).
+Далее: UI/багфикс → `8.2.1`, новый функционал → `8.3.0`,
 добавление/удаление модуля → `9.0.0`.

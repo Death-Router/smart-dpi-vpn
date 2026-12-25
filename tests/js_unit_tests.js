@@ -1046,6 +1046,173 @@ test('renderServices: строки служб, vpn-core, индикаторы и
   eq(elements['services-indicators'].children.length, 0);
 });
 
+test('api: окно длительной операции (>1с), лог команд, быстрый вызов и ошибка', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const timeouts = new Map();
+  const intervals = new Map();
+  let nextTimer = 1;
+  globalThis.setTimeout = (fn, ms) => {
+    const id = nextTimer++;
+    timeouts.set(id, { fn, ms, cleared: false });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    const item = timeouts.get(id);
+    if (item) item.cleared = true;
+  };
+  globalThis.setInterval = (fn, ms) => {
+    const id = nextTimer++;
+    intervals.set(id, { fn, ms, cleared: false });
+    return id;
+  };
+  globalThis.clearInterval = (id) => {
+    const item = intervals.get(id);
+    if (item) item.cleared = true;
+  };
+  try {
+    const overlay = document.getElementById('operation-overlay');
+    overlay.classList.add('hidden');
+    let resolveMain;
+    const mainResponse = new Promise((resolve) => { resolveMain = resolve; });
+    const calls = [];
+    let snapshot = {
+      id: '',
+      status: 'running',
+      running: true,
+      log: [
+        { ts: '2026-12-25T10:00:00.000Z', level: 'cmd', text: '▶ POST /api/config/values' },
+        { ts: '2026-12-25T10:00:00.100Z', level: 'cmd', text: '$ systemctl restart zapret2' },
+      ],
+    };
+    await withFetch((url, options = {}) => {
+      calls.push({ url, options });
+      if (url === '/api/config/values') return mainResponse;
+      if (url.startsWith('/api/operations/')) {
+        return jsonResponse({ ...snapshot, log: snapshot.log.slice() });
+      }
+      throw new Error('unexpected fetch ' + url);
+    }, async () => {
+      const promise = G.api('/api/config/values', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      const mainCall = calls.find((item) => item.url === '/api/config/values');
+      const opId = mainCall.options.headers['X-Operation-Id'];
+      ok(/^op-[A-Za-z0-9_-]{8,40}$/.test(opId), opId);
+      // пока прошло меньше 1 с — окно скрыто
+      ok(overlay.classList.contains('hidden'));
+      const timer = [...timeouts.values()].find((item) => item.ms === 1000 && !item.cleared);
+      ok(timer, 'таймер 1 с не поставлен');
+      timer.fn();
+      eq(elements['operation-title'].textContent, 'Сохранение параметров zapret2');
+      ok(!overlay.classList.contains('hidden'));
+      eq(elements['operation-status'].textContent, 'Выполняется…');
+      eq(elements['operation-close'].disabled, true);
+      const poll = [...intervals.values()].find((item) => !item.cleared);
+      ok(poll, 'нет polling-интервала');
+      await poll.fn();
+      const logBox = elements['operation-log'];
+      eq(logBox.children.length, 2);
+      ok(logBox.children[1].className.includes('cmd'));
+      eq(logBox.children[1].children[1].textContent, '$ systemctl restart zapret2');
+
+      snapshot = {
+        id: opId,
+        status: 'done',
+        running: false,
+        log: [
+          { ts: '2026-12-25T10:00:00.000Z', level: 'cmd', text: '▶ POST /api/config/values' },
+          { ts: '2026-12-25T10:00:00.100Z', level: 'cmd', text: '$ systemctl restart zapret2' },
+          { ts: '2026-12-25T10:00:00.200Z', level: 'ok', text: '✓ exit 0 · 10 мс' },
+        ],
+      };
+      resolveMain({ status: 200, ok: true, json: async () => ({ ok: true }) });
+      const data = await promise;
+      eq(data.ok, true);
+      eq(elements['operation-status'].textContent, 'Готово');
+      eq(elements['operation-close'].disabled, false);
+      eq(logBox.children.length, 3);
+      ok(elements['operation-card'].className.includes('done'));
+      ok([...intervals.values()].every((item) => item.cleared));
+      ok(calls.some((item) => item.url === '/api/operations/' + opId));
+    });
+    G.closeOperationModal();
+    ok(overlay.classList.contains('hidden'));
+
+    // быстрая операция (<1 с) и обычный GET окно не открывают
+    overlay.classList.add('hidden');
+    const fastCalls = [];
+    await withFetch((url, options = {}) => {
+      fastCalls.push({ url, headers: options.headers || {} });
+      if (url === '/api/lists/copy') return jsonResponse({ ok: true });
+      if (url === '/api/status') return jsonResponse({ state: 'active' });
+      throw new Error('unexpected fetch ' + url);
+    }, async () => {
+      await G.api('/api/lists/copy', { method: 'POST', body: '{}' });
+      await G.api('/api/status');
+    });
+    eq(fastCalls.length, 2);
+    ok('X-Operation-Id' in fastCalls[0].headers);
+    ok(!('X-Operation-Id' in fastCalls[1].headers));
+    ok(overlay.classList.contains('hidden'));
+
+    // ошибка длительной операции остаётся в окне
+    overlay.classList.add('hidden');
+    let resolveErr;
+    const errResponse = new Promise((resolve) => { resolveErr = resolve; });
+    const errCalls = [];
+    await withFetch((url, options = {}) => {
+      errCalls.push({ url, options });
+      if (url === '/api/lists/hostlist.txt') return errResponse;
+      if (url.startsWith('/api/operations/')) {
+        return jsonResponse({
+          id: '', status: 'error', running: false,
+          log: [{ ts: '2026-12-25T10:00:00.000Z', level: 'err', text: 'HTTP 400' }],
+        });
+      }
+      throw new Error('unexpected fetch ' + url);
+    }, async () => {
+      const promise = G.api('/api/lists/hostlist.txt', { method: 'PUT', body: '{}' });
+      await Promise.resolve();
+      await Promise.resolve();
+      const timer = [...timeouts.values()].filter((item) => item.ms === 1000).pop();
+      timer.fn();
+      eq(elements['operation-title'].textContent, 'Сохранение списка');
+      resolveErr({
+        status: 400,
+        ok: false,
+        json: async () => ({ detail: 'плохо' }),
+      });
+      let thrown = null;
+      try {
+        await promise;
+      } catch (error) {
+        thrown = error;
+      }
+      ok(thrown && thrown.message === 'плохо');
+      eq(elements['operation-status'].textContent, 'Ошибка: плохо');
+      ok(elements['operation-card'].className.includes('error'));
+      eq(elements['operation-close'].disabled, false);
+      const rows = elements['operation-log'].children;
+      ok(rows[rows.length - 1].children[1].textContent.includes('Ошибка: плохо'));
+    });
+    G.closeOperationModal();
+    ok(overlay.classList.contains('hidden'));
+  } finally {
+    G.closeOperationModal();
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
+});
+
 await runTests();
 }
 

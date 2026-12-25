@@ -679,6 +679,20 @@
   </div>
 </div>
 
+<div class="overlay hidden" id="operation-overlay" role="dialog" aria-modal="true" aria-labelledby="operation-title">
+  <div class="dialog-card operation-card" id="operation-card">
+    <div class="operation-head">
+      <div class="operation-spinner" id="operation-spinner" aria-hidden="true"></div>
+      <h2 class="dialog-title" id="operation-title">Выполняется операция</h2>
+    </div>
+    <div class="operation-status" id="operation-status">Выполняется…</div>
+    <div class="operation-log" id="operation-log"></div>
+    <div class="operation-actions">
+      <button class="btn small" id="operation-close" type="button" disabled>Закрыть</button>
+    </div>
+  </div>
+</div>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script type="module" src="/static/v/{{APP_VERSION}}/js/wire.js"></script>

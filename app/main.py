@@ -34,6 +34,14 @@ from app.auth import (
 from app.awg_update import AwgUpdater
 from app.config_store import ConfigStore
 from app.control import ServiceControl, Settings
+from app.operations import (
+    finish_operation,
+    is_valid_operation_id,
+    log_operation,
+    reset_current_operation,
+    set_current_operation,
+    start_operation,
+)
 from app.presets import (
     DATA_ROOT,
     list_presets,
@@ -245,6 +253,41 @@ async def request_guard(
             return Response("Payload Too Large", status_code=413)
 
     return await call_next(request)
+
+
+@app.middleware("http")
+async def operation_trace(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Журнал длительной операции, если клиент передал X-Operation-Id.
+
+    Middleware стоит внутри basic_auth, поэтому неавторизованные запросы
+    операции не создают; команды пишет control._run через ContextVar.
+    """
+    op_id = request.headers.get("x-operation-id")
+    if (
+        not is_valid_operation_id(op_id)
+        or request.url.path.startswith("/api/operations/")
+    ):
+        return await call_next(request)
+    assert op_id is not None
+    start_operation(op_id, f"{request.method} {request.url.path}")
+    token = set_current_operation(op_id)
+    try:
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            log_operation(f"ошибка: {exc}", "err")
+            finish_operation(op_id, "error", str(exc))
+            raise
+        if response.status_code >= 400:
+            log_operation(f"HTTP {response.status_code}", "err")
+            finish_operation(op_id, "error", f"HTTP {response.status_code}")
+        else:
+            finish_operation(op_id, "done")
+        return response
+    finally:
+        reset_current_operation(token)
 
 
 @app.middleware("http")

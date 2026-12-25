@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from app import main as m
 from app.auth import AuthSettings, PasswordValidationError, save_persisted_password
 from app.control import ALLOWED_ACTIONS, ControlError
+from app.operations import get_operation
 from app.presets import DATA_ROOT
 from app.services import ServicesError
 from app.version import WEB_VERSION, revision
@@ -71,6 +72,14 @@ def index() -> Response:
 @router.get("/api/health")
 def health() -> dict:
     return {"status": "ok", "service": m.settings.service, "mode": m.control.mode}
+
+
+@router.get("/api/operations/{op_id}")
+def operation_status(op_id: str) -> dict:
+    data = get_operation(op_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="операция не найдена")
+    return data
 
 
 @router.get("/api/dns/status")

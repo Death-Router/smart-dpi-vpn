@@ -1,5 +1,6 @@
 import base64
 import json
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -83,6 +84,65 @@ def test_versioned_static_assets_bust_module_cache(client):
     assert client.get("/static/v/0.0.0/js/wire.js", headers=headers).status_code == 404
     # без авторизации версионированная статика тоже закрыта
     assert client.get(f"/static/v/{WEB_VERSION}/js/wire.js").status_code == 401
+
+
+def test_operation_trace_and_status_endpoint(client):
+    headers = auth_header()
+    op_id = "op-test-" + uuid.uuid4().hex[:12]
+    response = client.post(
+        "/api/lists/validate",
+        json={"content": "example.com\n"},
+        headers={**headers, "X-Operation-Id": op_id},
+    )
+    assert response.status_code == 200
+    snapshot = client.get(f"/api/operations/{op_id}", headers=headers)
+    assert snapshot.status_code == 200
+    data = snapshot.json()
+    assert data["id"] == op_id
+    assert data["label"] == "POST /api/lists/validate"
+    assert data["status"] == "done"
+    assert data["running"] is False
+    assert data["finished_at"] is not None
+    assert any("POST /api/lists/validate" in item["text"] for item in data["log"])
+
+    assert client.get("/api/operations/unknown-op-123", headers=headers).status_code == 404
+
+    err_id = "op-err-" + uuid.uuid4().hex[:12]
+    bad = client.post(
+        "/api/lists/validate",
+        json={},
+        headers={**headers, "X-Operation-Id": err_id},
+    )
+    assert bad.status_code == 422
+    err_data = client.get(f"/api/operations/{err_id}", headers=headers).json()
+    assert err_data["status"] == "error"
+    assert err_data["error"] == "HTTP 422"
+    assert any("HTTP 422" in item["text"] for item in err_data["log"])
+
+    # запрос без авторизации не должен создавать операцию (middleware внутри auth)
+    unauth_id = "op-unauth-" + uuid.uuid4().hex[:12]
+    unauth = client.post(
+        "/api/lists/validate",
+        json={"content": "example.com\n"},
+        headers={"X-Operation-Id": unauth_id},
+    )
+    assert unauth.status_code == 401
+    assert (
+        client.get(f"/api/operations/{unauth_id}", headers=headers).status_code == 404
+    )
+
+    # команды из sync-эндпоинта (threadpool) попадают в журнал через ContextVar
+    cmd_id = "op-cmd-" + uuid.uuid4().hex[:12]
+    failed = client.post(
+        "/api/split/tunnel/restart",
+        headers={**headers, "X-Operation-Id": cmd_id},
+    )
+    assert failed.status_code == 500
+    cmd_data = client.get(f"/api/operations/{cmd_id}", headers=headers).json()
+    assert cmd_data["status"] == "error"
+    log_text = "\n".join(item["text"] for item in cmd_data["log"])
+    assert "$ systemctl restart amneziawg" in log_text
+    assert "mock-режим не выполняет команды" in log_text
 
 
 def test_security_headers_are_set_on_401(client):

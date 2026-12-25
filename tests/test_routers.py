@@ -44,10 +44,10 @@ def test_all_domains_have_routers_and_app_includes_them():
                  "/api/presets", "/api/config", "/api/backups", "/api/lists",
                  "/api/xray/health", "/api/upgrades/check", "/api/split/status",
                  "/api/awg/versions", "/api/strategies", "/api/dns/status",
-                 "/api/dns/config"):
+                 "/api/dns/config", "/api/operations/{op_id}"):
         assert path in paths, path
-    # 81 - 8 удалённых legacy /api/xray/* маршрутов + /api/dns/config (смена DNS)
-    assert len(paths) == 76
+    # 82 - 8 удалённых legacy /api/xray/* маршрутов + /api/dns/config + /api/operations/{op_id}
+    assert len(paths) == 77
     for removed in ("/api/xray/status", "/api/xray/subscription", "/api/xray/refresh",
                     "/api/xray/switch", "/api/xray/import", "/api/xray/off",
                     "/api/xray/speed", "/api/xray/geo"):

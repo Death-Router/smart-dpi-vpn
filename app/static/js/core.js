@@ -297,32 +297,270 @@ export function clearAuthOverride() {
   }
 
 export async function api(path, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
     const headers = { ...(options.headers || {}) };
     if (authOverride && !headers.Authorization) {
       headers.Authorization = authOverride;
     }
-    const response = await fetch(path, {
-      cache: "no-store",
-      ...options,
-      headers,
-    });
-    if (response.status === 401 && authOverride) {
-      clearAuthOverride();
+    let tracker = null;
+    if (shouldTrackOperation(path, method)) {
+      const opId = newOperationId();
+      headers["X-Operation-Id"] = opId;
+      tracker = {
+        id: opId,
+        title: operationTitle(path, method),
+        timer: null,
+        shown: false,
+        settled: false,
+      };
+      const current = tracker;
+      current.timer = setTimeout(() => {
+        if (current.settled || current.shown) return;
+        current.shown = true;
+        current.timer = null;
+        showOperationModal(current.id, current.title);
+      }, 1000);
     }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const detail = data.detail;
-      let message = "HTTP " + response.status;
-      if (typeof detail === "string") {
-        message = detail;
-      } else if (detail && typeof detail === "object") {
-        message = detail.message || JSON.stringify(detail);
+    try {
+      const response = await fetch(path, {
+        cache: "no-store",
+        ...options,
+        headers,
+      });
+      if (response.status === 401 && authOverride) {
+        clearAuthOverride();
       }
-      const err = new Error(message);
-      err.status = response.status;
-      throw err;
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        let message = "HTTP " + response.status;
+        if (typeof detail === "string") {
+          message = detail;
+        } else if (detail && typeof detail === "object") {
+          message = detail.message || JSON.stringify(detail);
+        }
+        const err = new Error(message);
+        err.status = response.status;
+        throw err;
+      }
+      if (tracker) await finishOperationTracking(tracker, "");
+      return data;
+    } catch (error) {
+      if (tracker) {
+        await finishOperationTracking(
+          tracker,
+          error && error.message ? error.message : String(error)
+        );
+      }
+      throw error;
     }
-    return data;
+  }
+
+// --- длительные операции: окно с логом выполнения ---------------------
+
+let activeOperation = null;
+
+function shouldTrackOperation(path, method) {
+    if (!path || path.startsWith("/api/operations/")) return false;
+    if (path === "/api/auth/password") return false;
+    if (method === "GET" || method === "HEAD") {
+      return path === "/api/split/check" || path === "/api/dns/status";
+    }
+    return true;
+  }
+
+function operationTitle(path, method) {
+    const clean = String(path || "").split("?")[0];
+    const rules = [
+      [/^\/api\/service\//, "Управление сервисом zapret2"],
+      [/^\/api\/services\//, "Действие со службой"],
+      [/^\/api\/dns\/check$/, "Проверка DNS"],
+      [/^\/api\/dns\/status$/, "Проверка DNS"],
+      [/^\/api\/dns\/config$/, "Применение настроек DNS"],
+      [/^\/api\/config\/values$/, "Сохранение параметров zapret2"],
+      [/^\/api\/config$/, "Сохранение конфига zapret2"],
+      [/^\/api\/strategies\/validate$/, "Проверка стратегий"],
+      [/^\/api\/strategies$/, "Сохранение стратегий"],
+      [/^\/api\/presets\/convert$/, "Конвертация пресета"],
+      [/^\/api\/presets\/preview$/, "Проверка пресета"],
+      [/^\/api\/presets\/apply$/, "Применение пресета"],
+      [/^\/api\/presets\/copy$/, "Копирование пресета"],
+      [/^\/api\/presets\/sync$/, "Обновление пресетов"],
+      [/^\/api\/presets\/import$/, "Импорт пресетов"],
+      [/^\/api\/presets\//, method === "DELETE" ? "Удаление пресета" : "Сохранение пресета"],
+      [/^\/api\/lists\/validate$/, "Проверка списка"],
+      [/^\/api\/lists\/copy$/, "Копирование списка"],
+      [/^\/api\/lists$/, "Создание списка"],
+      [/^\/api\/lists\//, method === "DELETE" ? "Удаление списка" : "Сохранение списка"],
+      [/^\/api\/backups\/config\/restore$/, "Восстановление конфига"],
+      [/^\/api\/backups\/config-archive\/restore$/, "Восстановление конфига из архива"],
+      [/^\/api\/backups\/config$/, "Создание бэкапа конфига"],
+      [/^\/api\/backups\/preset\/restore$/, "Восстановление пресета"],
+      [/^\/api\/backups\/list\/restore$/, "Восстановление списка"],
+      [/^\/api\/backups\/data\/restore$/, "Восстановление данных"],
+      [/^\/api\/backups\/data$/, "Создание архива данных"],
+      [/^\/api\/backups/, "Операция с бэкапом"],
+      [/^\/api\/vpn\/settings$/, "Применение настроек VPN"],
+      [/^\/api\/vpn\/geo\/refresh$/, "Обновление базы GeoIP"],
+      [/^\/api\/vpn\/servers\/ping$/, "Пинг VPN-серверов"],
+      [/^\/api\/vpn\/servers\/speed$/, "Замер скорости VPN"],
+      [/^\/api\/vpn\/servers\/geo$/, "Определение страны сервера"],
+      [/^\/api\/vpn\/servers\/action$/, "Переключение VPN-сервера"],
+      [/^\/api\/vpn\/servers/, "Операция с VPN-сервером"],
+      [/^\/api\/vpn\/sources\/refresh$/, "Обновление подписки"],
+      [/^\/api\/vpn\/sources\/remove$/, "Удаление источника"],
+      [/^\/api\/vpn\/sources$/, "Добавление источника"],
+      [/^\/api\/vpn\/restore-internet$/, "Восстановление штатного интернета"],
+      [/^\/api\/vpn\/lists\//, "Изменение списков VPN"],
+      [/^\/api\/vpn\//, "Операция VPN"],
+      [/^\/api\/split\/check$/, "Диагностика Smart VPN"],
+      [/^\/api\/split\/service\//, "Управление службой Smart VPN"],
+      [/^\/api\/split\/tunnel\/restart$/, "Перезапуск туннеля Smart VPN"],
+      [/^\/api\/split\/hopeless$/, "Сохранение hopeless"],
+      [/^\/api\/upgrades\/apply$/, "Запуск обновления компонентов"],
+      [/^\/api\/update$/, "Запуск обновления zapret2"],
+      [/^\/api\/awg\/update$/, "Запуск обновления AWG"],
+      [/^\/api\/xray\/health$/, "Управление watchdog VLESS"],
+    ];
+    for (const [pattern, title] of rules) {
+      if (pattern.test(clean)) return title;
+    }
+    return (method === "GET" ? "Запрос" : "Операция") + ": " + clean;
+  }
+
+function newOperationId() {
+    let random = "";
+    try {
+      const bytes = new Uint8Array(8);
+      if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+        crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      random = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    } catch (error) {
+      random = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+    }
+    return "op-" + Date.now().toString(36) + "-" + random.slice(0, 16);
+  }
+
+function operationAuthHeaders() {
+    return authOverride ? { Authorization: authOverride } : {};
+  }
+
+async function fetchOperation(opId) {
+    try {
+      const response = await fetch("/api/operations/" + encodeURIComponent(opId), {
+        cache: "no-store",
+        headers: operationAuthHeaders(),
+      });
+      if (!response.ok) return null;
+      return await response.json().catch(() => null);
+    } catch (error) {
+      return null;
+    }
+  }
+
+function operationLogLine(level, timeText, text) {
+    const row = document.createElement("div");
+    row.className = "op-log-line " + (level || "info");
+    const timeEl = document.createElement("span");
+    timeEl.className = "op-log-time";
+    timeEl.textContent = timeText || "";
+    const textEl = document.createElement("span");
+    textEl.className = "op-log-text";
+    textEl.textContent = text || "";
+    row.append(timeEl, textEl);
+    return row;
+  }
+
+function renderOperationSnapshot(snapshot) {
+    const logBox = $("operation-log");
+    if (!logBox) return;
+    logBox.textContent = "";
+    for (const entry of snapshot.log || []) {
+      const dt = entry.ts ? new Date(entry.ts) : null;
+      const timeText = dt && !Number.isNaN(dt.getTime())
+        ? dt.toLocaleTimeString("ru-RU")
+        : "";
+      logBox.append(operationLogLine(entry.level, timeText, entry.text));
+    }
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+
+function stopOperationPolling(op) {
+    if (op && op.pollTimer) {
+      clearInterval(op.pollTimer);
+      op.pollTimer = null;
+    }
+  }
+
+function showOperationModal(opId, title) {
+    if (activeOperation) {
+      if (activeOperation.timer) clearTimeout(activeOperation.timer);
+      stopOperationPolling(activeOperation);
+    }
+    activeOperation = {
+      id: opId,
+      title,
+      final: false,
+      pollTimer: null,
+      timer: null,
+    };
+    $("operation-title").textContent = title;
+    $("operation-status").textContent = "Выполняется…";
+    $("operation-status").className = "operation-status";
+    const card = $("operation-card");
+    if (card) card.className = "dialog-card operation-card";
+    $("operation-log").textContent = "";
+    $("operation-close").disabled = true;
+    $("operation-overlay").classList.remove("hidden");
+    const op = activeOperation;
+    op.pollTimer = setInterval(async () => {
+      if (!activeOperation || activeOperation.id !== opId || activeOperation.final) return;
+      const snapshot = await fetchOperation(opId);
+      if (!activeOperation || activeOperation.id !== opId || activeOperation.final || !snapshot) return;
+      renderOperationSnapshot(snapshot);
+    }, 350);
+  }
+
+export function closeOperationModal() {
+    if (activeOperation) {
+      if (activeOperation.timer) clearTimeout(activeOperation.timer);
+      stopOperationPolling(activeOperation);
+      activeOperation = null;
+    }
+    $("operation-overlay").classList.add("hidden");
+  }
+
+async function finishOperationTracking(tracker, errorMessage) {
+    tracker.settled = true;
+    if (tracker.timer) {
+      clearTimeout(tracker.timer);
+      tracker.timer = null;
+    }
+    if (!tracker.shown) return;
+    if (!activeOperation || activeOperation.id !== tracker.id) return;
+    const current = activeOperation;
+    current.final = true;
+    stopOperationPolling(current);
+    const snapshot = await fetchOperation(tracker.id);
+    if (!activeOperation || activeOperation.id !== tracker.id) return;
+    if (snapshot) renderOperationSnapshot(snapshot);
+    const box = $("operation-log");
+    if (errorMessage) {
+      const now = new Date().toLocaleTimeString("ru-RU");
+      if (box) box.append(operationLogLine("err", now, "Ошибка: " + errorMessage));
+      if (box) box.scrollTop = box.scrollHeight;
+      $("operation-status").textContent = "Ошибка: " + errorMessage;
+      $("operation-status").className = "operation-status err";
+      if ($("operation-card")) $("operation-card").className = "dialog-card operation-card error";
+    } else {
+      $("operation-status").textContent = "Готово";
+      $("operation-status").className = "operation-status ok";
+      if ($("operation-card")) $("operation-card").className = "dialog-card operation-card done";
+    }
+    $("operation-close").disabled = false;
   }
 
 export let offline = false;

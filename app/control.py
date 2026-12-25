@@ -12,6 +12,12 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from app.operations import (
+    log_command_error,
+    log_command_result,
+    log_command_start,
+)
+
 ALLOWED_ACTIONS = ("start", "stop", "restart")
 
 # Имя юнита не должно начинаться с '-' или давать подсунуть лишние аргументы systemctl.
@@ -126,25 +132,47 @@ class ServiceControl:
         tool: str = "systemctl",
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        cmd = self._host_prefix(tool) + args
+        log_command_start(tool, list(args))
         try:
-            return subprocess.run(
+            cmd = self._host_prefix(tool) + args
+        except ControlError as exc:
+            log_command_error(str(exc))
+            raise
+        started = time.monotonic()
+        limit = timeout or self.settings.timeout
+        try:
+            proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=timeout or self.settings.timeout,
+                timeout=limit,
                 check=False,
             )
         except FileNotFoundError as exc:
-            raise ControlError(f"Не найден исполняемый файл: {cmd[0]}") from exc
+            duration = (time.monotonic() - started) * 1000
+            message = f"Не найден исполняемый файл: {cmd[0]}"
+            log_command_error(message, duration)
+            raise ControlError(message) from exc
         except subprocess.TimeoutExpired as exc:
-            raise ControlError(
-                f"Команда не завершилась за {timeout or self.settings.timeout:g} с"
-            ) from exc
+            duration = (time.monotonic() - started) * 1000
+            message = f"Команда не завершилась за {limit:g} с"
+            log_command_error(message, duration)
+            raise ControlError(message) from exc
         except OSError as exc:
-            raise ControlError(f"Не удалось выполнить {cmd[0]}: {exc}") from exc
+            duration = (time.monotonic() - started) * 1000
+            message = f"Не удалось выполнить {cmd[0]}: {exc}"
+            log_command_error(message, duration)
+            raise ControlError(message) from exc
+        duration = (time.monotonic() - started) * 1000
+        log_command_result(
+            proc.returncode,
+            proc.stdout or "",
+            proc.stderr or "",
+            duration,
+        )
+        return proc
 
     def run_host(
         self,

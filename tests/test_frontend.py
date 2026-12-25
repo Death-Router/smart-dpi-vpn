@@ -159,6 +159,27 @@ def test_dialog_and_toast_markup_present():
     assert 'id="toasts"' in html
 
 
+def test_operation_modal_markup_present():
+    html = INDEX.read_text(encoding="utf-8")
+    for element in (
+        'id="operation-overlay"',
+        'id="operation-card"',
+        'id="operation-title"',
+        'id="operation-status"',
+        'id="operation-log"',
+        'id="operation-close"',
+    ):
+        assert element in html, element
+    script = js_text()
+    assert "function shouldTrackOperation(" in script
+    assert "function operationTitle(" in script
+    assert 'headers["X-Operation-Id"] = opId' in script
+    assert "export function closeOperationModal(" in script
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    for rule in (".operation-card", ".operation-log", ".op-log-line.cmd"):
+        assert rule in css, rule
+
+
 def test_tabs_are_disambiguated():
     html = INDEX.read_text(encoding="utf-8")
     assert "Действия" in html
@@ -268,10 +289,12 @@ def test_overlay_layers_keep_confirm_above_network_modal():
 
     network = z_index("#net-update-overlay")
     upgrades = z_index("#upgrades-overlay")
+    operation = z_index("#operation-overlay")
     password = z_index("#password-overlay")
     confirm = z_index("#dialog-overlay")
     toasts = z_index(".toasts")
     assert network < upgrades
+    assert upgrades < operation < password
     assert upgrades < confirm
     assert network < confirm
     assert password < confirm

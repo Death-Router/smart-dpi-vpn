@@ -1,9 +1,9 @@
 // wire.js — точка входа ES-модулей: DOM-обработчики и стартовая инициализация панели.
 // Подключается из index.html одним <script type="module"> и импортирует остальные модули.
 import {
-  $, INLINE_VIEWS, act, activeTab, api, applyButtons, confirmDialog,
-  inlineHost, loadLogs, rawEditor, rawHost, refresh, resolveDialog,
-  setAuthOverride, showTab as origShowTab, updateLogTimer,
+  $, INLINE_VIEWS, act, activeTab, api, applyButtons, closeOperationModal,
+  confirmDialog, inlineHost, loadLogs, rawEditor, rawHost, refresh,
+  resolveDialog, setAuthOverride, showTab as origShowTab, updateLogTimer,
 } from "./core.js";
 import {
   closeBackupModal, loadBackups, loadVersion, openBackupModal,
@@ -409,6 +409,8 @@ function showTab(name) {
   }
 
 $("btn-upgrades").addEventListener("click", openUpgrades);
+
+$("operation-close").addEventListener("click", closeOperationModal);
 
 $("btn-upgrades-close").addEventListener("click", closeUpgrades);
 
