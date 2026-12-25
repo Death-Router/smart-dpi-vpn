@@ -21,6 +21,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from app.github import request_json as _github_request
 
@@ -124,7 +125,7 @@ def check_project() -> dict:
 def check_zapret2(control) -> dict:
     from app.update import UpdateError, check_updates
 
-    item = {
+    item: dict[str, Any] = {
         "id": "zapret2",
         "label": COMPONENTS["zapret2"],
         "current": "",
@@ -381,8 +382,8 @@ class UpgradeRunner:
         for item in (result.get("items") or []):
             if not isinstance(item, dict):
                 continue
-            label = str(item.get("label") or COMPONENTS.get(item.get("id"))
-                        or item.get("id") or "?")
+            comp_id = str(item.get("id") or "")
+            label = str(item.get("label") or COMPONENTS.get(comp_id) or comp_id or "?")
             if item.get("error"):
                 errors.append(f"{label}: {item.get('error')}")
             elif item.get("update_available"):

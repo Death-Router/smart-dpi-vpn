@@ -135,5 +135,13 @@ docker-proxy все клиенты видят один IP); URL подписок
 `inet sddpi_guard`, `/etc/nftables.d/15-sddpi-guard.nft`, порт из `.env`,
 WAN_IF из `split.env`) — ставится `install.sh install` и `install-panel.sh`,
 новый пункт `install.sh check` (PASS=20). Тесты и docs/INSTALL.md (PATCH).
-Далее: UI/багфикс → `7.8.3`, новый функционал → `7.9.0`,
-добавление/удаление модуля → `9.0.0`.
+`7.8.3` — техдолг из `docs/BACKLOG.md`: внедрён mypy (щадящий режим,
+`[tool.mypy]` для `app/`, шаг `Types` в CI, `requirements-dev.txt`) — исправлены
+42 замечания типов в 10 модулях без изменения поведения (xray/failover,
+services, update rollback, vpn_registry, upgrades, awg_update, presets,
+routers/presets, main); фронтенд получил поведенческие Node-тесты
+`tests/js_unit_tests.js` (чистые `fmt*`, `vpnServerSearchText`,
+`vpnSourceCaption`, `encodeBasicAuth`, `renderStatus` на DOM-заглушке);
+порог покрытия поднят 70 → 75 (фактически ~76%); `docs/BACKLOG.md`
+актуализирован (PATCH). Далее: UI/багфикс → `7.8.4`, новый функционал →
+`7.9.0`, добавление/удаление модуля → `9.0.0`.

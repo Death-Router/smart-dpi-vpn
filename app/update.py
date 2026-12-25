@@ -374,9 +374,9 @@ def _detect_arch(release_root: Path, install: Path) -> str:
                 return candidate
 
     machine = platform.machine().lower()
-    candidate = _ARCH_MAP.get(machine)
-    if candidate and (release_root / "binaries" / candidate / "nfqws2").is_file():
-        return candidate
+    mapped = _ARCH_MAP.get(machine)
+    if mapped and (release_root / "binaries" / mapped / "nfqws2").is_file():
+        return mapped
 
     available = [
         item.name
@@ -406,25 +406,28 @@ class Updater:
         self.control = control
         self.validator = validator
         self.host_root = Path(
-            host_root or os.getenv("HOST_ROOT", "/host")
+            str(host_root or os.getenv("HOST_ROOT", "/host") or "/host")
         ).resolve()
-        install_dir = (install_dir or os.getenv("ZAPRET_INSTALL_DIR", "/opt/zapret2")).strip()
+        install_dir = str(
+            install_dir or os.getenv("ZAPRET_INSTALL_DIR", "/opt/zapret2") or "/opt/zapret2"
+        ).strip()
         if not install_dir.startswith("/") or ".." in PurePosixPath(install_dir).parts:
             raise ValueError(f"Некорректный ZAPRET_INSTALL_DIR: {install_dir!r}")
         self.install_dir = install_dir
         self.install = self.host_root / install_dir.lstrip("/")
-        self.data_root = Path(
-            data_root or os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2")
-        )
-        self.backup_root = Path(
+        self.data_root = Path(str(
+            data_root or os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2") or "/var/lib/zapret2"
+        ))
+        self.backup_root = Path(str(
             backup_root
             or os.getenv(
                 "ZAPRET_BACKUP_ROOT",
                 str(self.host_root / "var" / "backups" / "zapret2"),
             )
-        )
+            or str(self.host_root / "var" / "backups" / "zapret2")
+        ))
         self.timeout = float(
-            timeout or os.getenv("ZAPRET_UPDATE_TIMEOUT", "180")
+            timeout or os.getenv("ZAPRET_UPDATE_TIMEOUT", "180") or "180"
         )
         self.systemd_dirs = (
             self.host_root / "etc" / "systemd" / "system",
@@ -1180,6 +1183,8 @@ class Updater:
 
         try:
             if swapped:
+                if old_tree is None:
+                    raise UpdateError("откат: старое дерево не сохранено")
                 failed = install.parent / (
                     f"{install.name}.failed.{_now()}"
                 )

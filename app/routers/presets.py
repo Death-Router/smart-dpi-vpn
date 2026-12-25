@@ -332,9 +332,9 @@ def preset_copy(payload: PresetCopyPayload) -> dict:
 
 def _validate_import_preset(name: str, content: str) -> None:
     """Проверяет импортированный пресет запуском nfqws2 --dry-run."""
-    def short(message: str) -> str:
-        message = str(message)
-        return message[:400] + "…" if len(message) > 400 else message
+    def short(message: object) -> str:
+        text = str(message)
+        return text[:400] + "…" if len(text) > 400 else text
 
     try:
         converted = convert_preset(content.encode("utf-8"), name)

@@ -1,30 +1,47 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 24.12.2026 (версия панели 7.8.0).
-Здесь зафиксировано то, что из ревью сознательно отложено «на потом».
+Актуально на 25.12.2026 (версия панели 7.8.3).
+Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
-### 1. Проверка типов (mypy / pyright) — не внедрена
+### 1. Проверка типов (mypy): расширить на tools/* и ужесточить режим
 
-В проекте пока нет статической проверки типов. Аннотации есть лишь частично,
-поэтому включать строгий mypy/pyright «как есть» сейчас нецелесообразно.
+Базовый уровень внедрён в 7.8.3: `[tool.mypy]` в `pyproject.toml` (щадящий
+режим: `files = ["app"]`, `ignore_missing_imports`, без strict), шаг `Types`
+в CI (`mypy`) и `mypy` в `requirements-dev.txt`; 42 замечания в `app/`
+исправлены без изменения поведения.
 
-- что сделать: выбрать инструмент, добавить конфиг с щадящим режимом для
-  непокрытых модулей и постепенно закрывать `app/vpn_registry.py`,
-  `app/routers/*`, `app/xray.py`, `tools/vpn-core`, `tools/retry-relay`;
-- затем добавить отдельный шаг в CI (рядом с ruff и pytest).
+Что осталось:
 
-### 2. Фронтенд-тесты всё ещё в основном текстовые
+- добавить в проверку `tools/vpn-core/vpn_core.py`,
+  `tools/retry-relay/retry_relay.py`, `tools/vpn-dns-proxy/vpn_dns_proxy.py`
+  и `packaging/scripts/vless-tool.py` (пробный прогон `mypy` по первым трём:
+  31 замечание в 3 файлах — сначала закрыть их, потом добавить в `files`);
+- постепенно ужесточать режим по модулям: `check_untyped_defs`,
+  `disallow_untyped_defs` (сначала для полностью аннотированных:
+  `config_schema.py`, `config_model.py`, `strategies.py`, `auth.py`,
+  `fsutil.py`);
+- после этого можно поднять общий уровень до `check_untyped_defs = true`.
 
-`tests/test_frontend.py` проверяет исходники через `js_text()` + regex/подстроки.
-Уже добавлены `tests/test_js_runtime.py` (Node VM smoke: все 13 модулей
-грузятся по порядку) и guard дублей top-level имён, но это только страховка.
+### 2. Фронтенд-тесты: расширять поведенческие (Node VM)
 
-- что осталось: постепенно переводить проверки по доменам на модульные
-  тесты/экспортируемые чистые функции (например, `fmtVpnTtl`, `fmtAgo`,
-  `fmtBytes`, `vpnServerSearchText`, рендер списков на DOM-заглушке);
-- цель — чтобы рефакторинг модулей не ломал десятки текстовых assert'ов.
+В 7.8.3 добавлены `tests/js_unit_tests.js` + `test_js_runtime.py`:
+чистые функции (`fmtVpnTtl`, `fmtAgo`, `fmtBytes`, `fmtSince`, `fmtMtime`,
+`vpnServerSearchText`, `vpnSourceCaption`, `vpnRegistrySourceBadge`,
+`encodeBasicAuth`) и `renderStatus` на DOM-заглушке с реестром элементов по
+id. Текстовая проверка `tests/test_frontend.py` (tree-sitter + подстроки)
+остаётся.
+
+Что осталось:
+
+- перенести на DOM-заглушку рендеры списков/плиток: `renderVpnRegistry`,
+  `renderVpnLists`, `renderListList`, `renderIndices`/`renderIndicators`
+  (system.js), `renderVpnSettingsSummary` — проверять состав/классы/тексты
+  узлов, а не подстроки исходника;
+- постепенно заменять текст-ассерты `test_frontend.py` поведенческими;
+  текстовыми оставить инварианты: порядок подключения скриптов в
+  `index.html`, CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
 ### 3. (Опционально) ES-модули вместо classic-скриптов
 
@@ -32,17 +49,32 @@
 `wire.js` загружается последним. Это сознательно выбранный путь без сборщика.
 Если понадобится строгая изоляция/декларативные зависимости — отдельный
 будущий переход на `type="module"` + import/export (потребует аккуратной
-работы с общим состоянием и порядком загрузки).
+работы с общим состоянием и порядком загрузки). Guard дублей top-level имён,
+Node-smoke и `js_unit_tests.js` уже страхуют текущий вариант.
 
-### 4. (Опционально) Поднимать coverage-порог
+### 4. (Опционально) Поднять coverage-порог дальше
 
-Сейчас в CI порог `fail_under = 70` (фактическое покрытие около 74% по
-локальному прогону). По мере добавления тестов порог можно постепенно
-поднимать; узкие места — `app/update.py`, `app/upgrades.py`, `app/split.py`,
-`app/strategies.py`.
+В 7.8.3 порог в CI поднят `70 → 75` (фактическое покрытие ~76%, 7.8.2/7.8.3).
+Следующая цель — 80%. Узкие места (`--cov-report=term-missing`):
+
+- `app/healthcheck.py` (~54%), `app/routers/vpn_lists.py` (~52%),
+  `app/routers/awg.py` (~62%), `app/validator.py` (~70%);
+- `app/strategies.py` (~73%), `app/update.py` (~74%),
+  `app/config_store.py` (~74%), `app/serve.py` (~74%).
 
 ## Уже закрыто (для контекста)
 
+- 7.8.3: mypy-база для `app/` в CI (42 замечания исправлено);
+  поведенческие Node-тесты фронтенда (`tests/js_unit_tests.js`);
+  coverage-порог 75.
+- 7.8.2: tombstone удалённых серверов подписок; единый атомарный снимок
+  реестра `registry.json` (+ зеркала); URL подписки не в argv (`curl -K`,
+  `vless-switch.sh` передаёт файл); `panel-guard.sh` в проекте + пункт
+  `check` (PASS=20).
+- 7.8.1: «Отключить»/restore-internet не отменяются watchdog'ом и refresh;
+  `restore-internet` через `deactivate_vpn`; rate-limit Basic Auth проверяет
+  креды до 429; секреты не в argv; `url_hint` без userinfo; `detect_bind_ip`
+  берёт LAN; права 0600, prune бэкапов, RLock реестра, DEBUG для RST.
 - legacy `/api/xray/*` удалены, остались health/versions; мёртвые методы
   `XrayManager` вычищены (7.1.0–7.1.1);
 - `pytest-cov` + порог покрытия в CI (7.1.1);

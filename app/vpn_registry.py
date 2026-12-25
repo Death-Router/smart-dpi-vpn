@@ -368,16 +368,16 @@ def migrate_from_xray(now: float | None = None) -> dict:
                     "link": link, "created_at": now, "last_refresh": now,
                     "last_error": None, "auto_refresh_hours": 0,
                 }
-                rec = servers.get(server_id("vless", hp[0], hp[1]))
-                if rec is None:
-                    rec = _new_server("vless", hp[0], hp[1])
-                    servers[rec["id"]] = rec
-                rec["name"] = str(meta.get("name") or rec["name"])
-                rec["transport"] = str(meta.get("transport") or rec["transport"])
-                rec["security"] = str(meta.get("security") or rec["security"])
-                rec["refs"][sid] = {}
+                link_rec = servers.get(server_id("vless", hp[0], hp[1]))
+                if link_rec is None:
+                    link_rec = _new_server("vless", hp[0], hp[1])
+                    servers[link_rec["id"]] = link_rec
+                link_rec["name"] = str(meta.get("name") or link_rec["name"])
+                link_rec["transport"] = str(meta.get("transport") or link_rec["transport"])
+                link_rec["security"] = str(meta.get("security") or link_rec["security"])
+                link_rec["refs"][sid] = {}
                 if active == "link":
-                    rec["state"] = "active"
+                    link_rec["state"] = "active"
         # ровно один active
         actives = [s for s in servers.values() if s.get("state") == "active"]
         if len(actives) > 1:
@@ -1267,7 +1267,11 @@ def sync_current_subscription(now: float | None = None) -> dict:
     migrate_from_xray(now)
     vdir = _vless_dir()
     sub = _read_json(vdir / "subscription.json", {})
-    entries = sub.get("entries") if isinstance(sub.get("entries"), list) else []
+    raw_entries = sub.get("entries")
+    entries: list[dict] = (
+        [e for e in raw_entries if isinstance(e, dict)]
+        if isinstance(raw_entries, list) else []
+    )
     try:
         url = (vdir / "subscription.url").read_text(encoding="utf-8").strip()
     except OSError:

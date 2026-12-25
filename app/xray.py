@@ -201,10 +201,10 @@ class XrayManager:
             except (OSError, ValueError):
                 ob = {}
             if isinstance(ob, dict) and ob.get("type") == "vless":
-                tls = ob.get("tls") if isinstance(ob.get("tls"), dict) else {}
-                reality = (
-                    tls.get("reality") if isinstance(tls.get("reality"), dict) else {}
-                )
+                tls_raw = ob.get("tls")
+                tls: dict = tls_raw if isinstance(tls_raw, dict) else {}
+                reality_raw = tls.get("reality")
+                reality: dict = reality_raw if isinstance(reality_raw, dict) else {}
                 if reality.get("enabled"):
                     security = "reality"
                 elif tls.get("enabled"):
@@ -488,11 +488,11 @@ class XrayManager:
             for server in self.servers():
                 if not server.get("supported") or server.get("name") == active:
                     continue
-                index = str(server.get("index"))
-                ping = results.get(index) or {}
-                speed = self._fresh_speed(server.get("name"), speeds)
-                if speed is not None:
-                    candidates.append(((0, -speed), server))
+                index_key = str(server.get("index"))
+                ping = results.get(index_key) or {}
+                speed_mbit = self._fresh_speed(server.get("name"), speeds)
+                if speed_mbit is not None:
+                    candidates.append(((0, -speed_mbit), server))
                 elif ping.get("ok") is True and isinstance(ping.get("ms"), (int, float)):
                     candidates.append(((1, float(ping["ms"])), server))
                 elif not ping:
@@ -501,9 +501,17 @@ class XrayManager:
             candidates.sort(key=lambda item: (item[0], item[1].get("name") or ""))
             tried: list[str] = []
             for _, server in candidates[:self._tune("failover_tries", FAILOVER_TRIES)]:
-                index = int(server.get("index"))
+                raw_index = server.get("index")
+                if raw_index is None or isinstance(raw_index, bool):
+                    tried.append(f"{server.get('name')}: нет индекса")
+                    continue
                 try:
-                    self.switch(index)
+                    srv_index = int(raw_index)
+                except (TypeError, ValueError):
+                    tried.append(f"{server.get('name')}: некорректный индекс")
+                    continue
+                try:
+                    self.switch(srv_index)
                 except XrayError as exc:
                     tried.append(f"{server.get('name')}: {exc}")
                     continue
@@ -528,7 +536,7 @@ class XrayManager:
                     last_failover={
                         "from": active,
                         "to": server.get("name"),
-                        "index": index,
+                        "index": srv_index,
                         "at": now,
                         "failed_code": (failed_probe or {}).get("code"),
                         "mbit": speed.get("mbit"),
@@ -543,7 +551,7 @@ class XrayManager:
                     "ok": True,
                     "from": active,
                     "to": server.get("name"),
-                    "index": index,
+                    "index": srv_index,
                     "tried": tried,
                     "mbit": speed.get("mbit"),
                 }

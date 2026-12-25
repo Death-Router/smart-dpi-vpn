@@ -235,8 +235,8 @@ class SplitMonitor:
         if proc.returncode != 0:
             raise SplitError((proc.stderr or proc.stdout or "journalctl завершился с ошибкой").strip())
         raw_lines = proc.stdout.rstrip("\n").splitlines()
-        lines = [_strip_journal_prefix(line) for line in raw_lines]
-        return {"tag": tag, "lines": lines, "checked_at": _now()}
+        decoded = [_strip_journal_prefix(line) for line in raw_lines]
+        return {"tag": tag, "lines": decoded, "checked_at": _now()}
 
     def health(self) -> dict:
         proc = self._run("curl", ["-s", "-o", "/dev/null", "-m", "12", "--interface", self.settings.iface, "-w", "%{http_code}", _HEALTH_URL], timeout=20)

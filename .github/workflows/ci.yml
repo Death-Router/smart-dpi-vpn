@@ -23,6 +23,9 @@ jobs:
       - name: Lint
         run: ruff check app tests
 
+      - name: Types
+        run: mypy
+
       - name: Tests
         run: pytest -q --cov=app --cov-report=term-missing
 

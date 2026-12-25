@@ -19,9 +19,9 @@ class DryRunValidator:
         lib_path: str | None = None,
     ) -> None:
         self.control = control
-        self.lib_path = lib_path or os.getenv(
+        self.lib_path: str = str(lib_path or os.getenv(
             "ZAPRET_LIB", "/opt/zapret2/lua/zapret-lib.lua"
-        )
+        ))
 
     @property
     def available(self) -> bool:

@@ -84,12 +84,12 @@ CONFIG_PATH = os.getenv("ZAPRET_CONFIG_PATH", "/host/opt/zapret2/config")
 settings = Settings.from_env()
 control = ServiceControl(settings)
 split = SplitMonitor(control.run_host, SplitSettings.from_env())
+xray = XrayManager(control, HOST_ROOT)
 services = ServicesMonitor(control.run_host, xray_status=lambda: xray.indicator())
 config_store = ConfigStore(CONFIG_PATH)
 dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
 awg_updater = AwgUpdater(control)
-xray = XrayManager(control, HOST_ROOT)
 upgrades = UpgradeRunner(control, updater, awg_updater, xray)
 
 

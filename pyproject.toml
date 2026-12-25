@@ -10,6 +10,16 @@ select = ["E9", "F", "B", "I"]
 "app/main.py" = ["B008"]
 "app/routers/presets.py" = ["B008"]
 
+# Проверка типов: сначала app (щадящий режим — без strict; tools/* добавим
+# следующим шагом, см. docs/BACKLOG.md). Строгие опции включаем по модулям.
+[tool.mypy]
+python_version = "3.12"
+files = ["app"]
+ignore_missing_imports = true
+no_implicit_optional = true
+warn_unused_ignores = true
+check_untyped_defs = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
@@ -22,5 +32,5 @@ source = ["app"]
 omit = ["app/__init__.py"]
 
 [tool.coverage.report]
-fail_under = 70
+fail_under = 75
 skip_covered = true

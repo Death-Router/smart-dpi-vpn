@@ -303,10 +303,10 @@ def _migrate_flat_files(entries: list[os.DirEntry[str]]) -> None:
             _safe_name(name)
         except PresetError:
             continue
-        target_set = moved.get(name)
-        if target_set is None:
-            target_set = _infer_set(_legacy_meta(name))
-        directory = set_path(target_set)
+        mapped_set = moved.get(name)
+        if mapped_set is None:
+            mapped_set = _infer_set(_legacy_meta(name))
+        directory = set_path(mapped_set)
         target = directory / entry.name
         try:
             if not target.exists():

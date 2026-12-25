@@ -12,6 +12,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from app.github import request_json as _github_request
 
@@ -114,7 +115,7 @@ def _go_latest_tag() -> str:
 
 def installed_versions(control) -> dict:
     """Версии с хоста: awg и amneziawg-go (пусто, если снять не удалось)."""
-    result = {"tools": "", "go": "", "raw": {}, "error": None}
+    result: dict[str, Any] = {"tools": "", "go": "", "raw": {}, "error": None}
     try:
         tools = control.run_host("awg", ["--version"], timeout=10)
         result["raw"]["awg"] = (tools.stdout or "").strip()

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -116,8 +117,8 @@ class ServicesError(RuntimeError):
 
 @dataclass
 class ServicesMonitor:
-    run_host: object  # control.run_host(tool, args, timeout=None)
-    xray_status: object | None = None  # callable -> dict (XrayManager.indicator)
+    run_host: Callable[..., object]  # control.run_host(tool, args, timeout=None)
+    xray_status: Callable[[], dict] | None = None  # XrayManager.indicator
 
     # --- чтение -----------------------------------------------------------
 
@@ -319,9 +320,12 @@ class ServicesMonitor:
         state = self._read_host_json("/var/lib/amnezia/vpn/state.json")
         settings = self._read_host_json("/var/lib/amnezia/vpn/settings.json")
         policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
-        learned = state.get("learned") if isinstance(state.get("learned"), dict) else {}
-        learned_ips = state.get("learned_ips") if isinstance(state.get("learned_ips"), dict) else {}
-        hopeless = state.get("hopeless") if isinstance(state.get("hopeless"), dict) else {}
+        learned_raw = state.get("learned")
+        learned: dict = learned_raw if isinstance(learned_raw, dict) else {}
+        learned_ips_raw = state.get("learned_ips")
+        learned_ips: dict = learned_ips_raw if isinstance(learned_ips_raw, dict) else {}
+        hopeless_raw = state.get("hopeless")
+        hopeless: dict = hopeless_raw if isinstance(hopeless_raw, dict) else {}
         fail_policy = settings.get("fail_policy")
         if fail_policy not in ("closed", "open"):
             fail_policy = "closed"
@@ -387,6 +391,7 @@ class ServicesMonitor:
         if fail_policy not in ("closed", "open"):
             fail_policy = "closed"
         hold = bool(policy.get("hold"))
+        hold_item: dict
         if fail_policy == "open":
             hold_item = {"key": "hold", "label": "Удержание", "ok": None,
                          "detail": "fail-open · трафик не удерживается"}
@@ -471,10 +476,13 @@ class ServicesMonitor:
         if not active or link is None or link.returncode != 0:
             return {"key": "tunnel", "label": "Туннель VLESS", "ok": False,
                     "detail": "нет соединения"}
-        try:
-            info = self.xray_status() or {}
-        except Exception:  # noqa: BLE001
+        if self.xray_status is None:
             info = {}
+        else:
+            try:
+                info = self.xray_status() or {}
+            except Exception:  # noqa: BLE001
+                info = {}
         country = info.get("active_country") or {}
         where = ((country.get("flag") or "") + " " + (country.get("name") or "")).strip() \
             or (info.get("active_name") or "")
