@@ -8,7 +8,14 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
+
+from app.fsutil import atomic_write_bytes
+
+# Сериализует read-modify-write settings.json между потоками панели:
+# иначе два параллельных PUT с разными полями затирают изменения друг друга.
+_LOCK = threading.Lock()
 
 DEFAULTS: dict = {
     "fail_policy": "closed",
@@ -239,12 +246,14 @@ def validate_updates(updates: dict) -> dict:
 def save_settings(updates: dict, path: str | Path | None = None) -> dict:
     clean = validate_updates(updates)
     p = Path(path) if path else settings_path()
-    merged = load_settings(p)
-    merged.update(clean)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
+    with _LOCK:
+        merged = load_settings(p)
+        merged.update(clean)
+        atomic_write_bytes(
+            p,
+            (json.dumps(merged, ensure_ascii=False, indent=1) + "\n").encode("utf-8"),
+            mode=0o600,
+        )
     return merged
 
 

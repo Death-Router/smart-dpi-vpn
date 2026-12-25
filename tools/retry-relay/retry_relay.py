@@ -597,6 +597,10 @@ class Relay:
                 self._event("both_fail", dst_s, domain)
         except asyncio.CancelledError:
             raise
+        except (ConnectionError, OSError) as exc:
+            # обычный RST/EPIPE клиента или удалённого сервера — не ошибка
+            # сервиса, не засоряем журнал ERROR-трейсбеками
+            LOG.debug("connection closed peer=%s: %s", peer, exc)
         except Exception as exc:  # noqa: BLE001
             LOG.exception("handle error peer=%s: %s", peer, exc)
         finally:

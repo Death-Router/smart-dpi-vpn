@@ -17,6 +17,8 @@ import threading
 import time
 from pathlib import Path
 
+from app.fsutil import atomic_write_bytes
+
 DOMAIN_TTL = 21600
 IP_TTL = 3600
 HOPELESS_TTL = 86400
@@ -63,10 +65,9 @@ def _read_lines(path: Path) -> list[str]:
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    # 0600: state.json/manual-* содержат историю обращений пользователей,
+    # локальным пользователям хоста читать её незачем.
+    atomic_write_bytes(path, text.encode("utf-8"), mode=0o600)
 
 
 def _read_state() -> dict:

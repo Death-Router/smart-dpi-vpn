@@ -108,5 +108,17 @@ checksums, проект по коммиту с retention), вырезание AW
 `install.sh` кладёт шаблон 0600. Добавлен `--source-tar` для локального
 архива исходников — полностью офлайн-обновление вместе с `--image-tar`.
 Тесты и docs/INSTALL.md (MINOR: новый функционал).
-Далее: UI/багфикс → `7.8.1`, новый функционал → `7.9.0`,
-добавление/удаление модуля → `9.0.0`.
+`7.8.1` — исправления по ревью 7.8.0: «Отключить»/«Восстановить штатный
+интернет» больше не отменяются watchdog'ом и автообновлением подписок
+(`vless/active=off` → `health_check`/`failover`/`refresh_subscription` не
+поднимают туннель); `/api/vpn/restore-internet` идёт через `deactivate_vpn`
+(active→reserve в реестре, иначе UI снова показывал сервер активным); лимит
+Basic Auth проверяет креды до 429 и вытесняет только самый старый ключ (за
+docker-proxy все клиенты видят один IP); URL подписок и `vless://`-ссылки
+передаются host-скриптам файлом 0600 (`vless-switch.sh link <file>`), а не
+через argv; `url_hint` без userinfo; `detect_bind_ip` в `install-router.sh`
+берёт LAN-интерфейс, а не WAN; права 0600 на state/settings/manual/hopeless,
+лок в `save_settings`, prune бэкапов `hopeless.txt`, RLock реестра, DEBUG для
+клиентских RST в retry-relay (PATCH). Регрессионные тесты —
+`tests/test_review_fixes.py`. Далее: UI/багфикс → `7.8.2`,
+новый функционал → `7.9.0`, добавление/удаление модуля → `9.0.0`.

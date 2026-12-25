@@ -73,6 +73,23 @@ HWID_ARGS=()
 
 # --- сборка конфига по источнику -----------------------------------------
 SUB_SRC=""
+# ссылка для режима link (прямая или из файла, чтобы не светить UUID в argv)
+LINK_SRC=""
+resolve_link_source() {
+    LINK_SRC="$ARG"
+    case "$LINK_SRC" in
+        vless://*) ;;
+        *)
+            # панель передаёт путь к файлу со ссылкой (как и для sub)
+            [ -r "$LINK_SRC" ] || fail "нет файла со ссылкой: $LINK_SRC"
+            LINK_SRC=$(head -n1 "$LINK_SRC" | tr -d '\r\n')
+            case "$LINK_SRC" in
+                vless://*) ;;
+                *) fail "в файле не vless:// ссылка" ;;
+            esac
+            ;;
+    esac
+}
 resolve_sub_source() {
     SUB_SRC="$ARG"
     case "$SUB_SRC" in
@@ -95,7 +112,8 @@ build_config() {
     case "$SOURCE" in
         link)
             [ -n "$ARG" ] || fail "нет vless:// ссылки"
-            python3 "$TOOL" link "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" \
+            resolve_link_source
+            python3 "$TOOL" link "$LINK_SRC" --outbound "$TMP_OB" --config "$TMP_CFG" \
                 --meta "$META" ;;
         file)
             [ -r "$ARG" ] || fail "нет файла $ARG"
@@ -250,7 +268,7 @@ if [ "$SOURCE" = link ]; then
     # Ручная ссылка: запоминаем её и метаданные, чтобы плитка в панели
     # показывала сервер и могла вернуться на него после подписки.
     umask 077
-    printf '%s\n' "$ARG" > "$STATE/link.url.tmp" && mv -f "$STATE/link.url.tmp" "$STATE/link.url"
+    printf '%s\n' "$LINK_SRC" > "$STATE/link.url.tmp" && mv -f "$STATE/link.url.tmp" "$STATE/link.url"
     chmod 600 "$STATE/link.url" 2>/dev/null || true
     if [ -f "$META" ]; then
         cp -f "$META" "$STATE/link-meta.json"

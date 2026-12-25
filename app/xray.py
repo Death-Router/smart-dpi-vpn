@@ -29,6 +29,7 @@ HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
 # пути С ХОСТА (для аргументов host-скриптов); self.*_path — через /host
 HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
 HOST_URL = "/var/lib/amnezia/vless/subscription.url"
+HOST_LINK_URL = "/var/lib/amnezia/vless/link.url"
 PROBE_URL = "https://www.google.com/generate_204"
 # Замер реальной скорости через туннель (socks). 3 МБ — компромисс между
 # точностью и трафиком; результат живёт SPEED_TTL и участвует в выборе сервера.
@@ -116,6 +117,14 @@ class XrayManager:
 
     def active(self) -> str | None:
         return self._text(self.state / "active") or None
+
+    def vpn_off(self) -> bool:
+        """VPN выключен пользователем («Отключить»/restore-internet: active=off).
+
+        Пока флаг стоит, watchdog и авто-обновление подписок не должны
+        поднимать туннель обратно — иначе выключение держится ~2 минуты.
+        """
+        return (self.active() or "").strip().lower() == "off"
 
     def active_name(self) -> str | None:
         active = self.active() or ""
@@ -431,7 +440,7 @@ class XrayManager:
         state = self.health()
         if not state["enabled"]:
             return state
-        if self.transport() != "vless" or not self.configured():
+        if self.transport() != "vless" or not self.configured() or self.vpn_off():
             self._set_health(fails=0, last_check_at=int(time.time()), last_error=None)
             return self.health()
         probe = self.probe(force=True)
@@ -459,6 +468,9 @@ class XrayManager:
         if not self._failover_guard.acquire(blocking=False):
             return {"ok": False, "error": "переключение уже выполняется"}
         try:
+            if self.vpn_off():
+                # пользователь нажал «Отключить» — не воскрешаем туннель
+                return {"ok": False, "error": "VPN выключен пользователем"}
             active = self.active_name()
             pings = self.pings()
             if not pings.get("results") or not pings.get("at") or \
@@ -614,7 +626,8 @@ class XrayManager:
                 raise XrayError(
                     "ручная ссылка не сохранена — вставьте vless:// заново"
                 )
-            result = self._run([SWITCH, "link", link], timeout=300)
+            # путь к файлу, а не сама ссылка: UUID/параметры не видны в argv (ps)
+            result = self._run([SWITCH, "link", HOST_LINK_URL], timeout=300)
             return {**result, "index": -1}
         if not self.url_path.is_file():
             raise XrayError("сначала сохраните URL подписки")

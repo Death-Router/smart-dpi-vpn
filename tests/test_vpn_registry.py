@@ -153,6 +153,10 @@ def test_refresh_subscription_uses_host_tool_and_autoactivates(tmp_path, monkeyp
 
     stats = vr.refresh_subscription(sid, run_host, now=NOW + 10)
     assert calls[0][0] == "python3" and "/usr/local/sbin/vless-tool.py" in calls[0][1]
+    # URL подписки (с токеном) передаётся файлом, а не аргументом (виден в ps)
+    assert calls[0][1][2].startswith("/var/lib/amnezia/vpn/")
+    assert not any("https://" in arg for arg in calls[0][1])
+    assert not (vdir.parent / "vpn" / "refresh-sub.url.tmp").exists()
     assert stats["seen"] == 1
     data = vr.payload(now=NOW + 10)
     servers = {s["id"]: s for s in data["servers"]}
@@ -177,6 +181,9 @@ def test_activate_manual_link_marks_active(tmp_path, monkeypatch):
     assert res["ok"] is True
     sw = [a for t, a in calls if t == "bash" and a and a[0].endswith("vless-switch.sh")]
     assert sw and sw[0][1] == "link"
+    # ссылка передаётся файлом (путь в argv), UUID не светится в ps
+    assert sw[0][2].startswith("/var/lib/amnezia/vpn/")
+    assert not any("vless://" in arg for arg in sw[0])
     servers = {s["id"]: s for s in vr.payload()["servers"]}
     assert servers["vless:203.0.113.50:8443"]["state"] == "active"
     assert servers["vless:203.0.113.10:443"]["state"] == "reserve"
@@ -297,7 +304,9 @@ def test_activate_vless_subscription_passes_hwid(tmp_path, monkeypatch):
     res = vr.activate_server("hysteria2:203.0.113.77:8445", run_host)
     assert res["ok"] is True
     sw = [a for t, a in calls if t == "bash" and a and a[0].endswith("vless-switch.sh")]
-    assert sw and sw[0][1] == "sub" and sw[0][2] == "https://geodema.example/sub/hwid"
+    assert sw and sw[0][1] == "sub"
+    assert sw[0][2].startswith("/var/lib/amnezia/vpn/")
+    assert not any("https://" in arg for arg in sw[0])
     assert "--hwid" in sw[0] and hwid in sw[0]
 
 
@@ -503,6 +512,48 @@ def test_deactivate_vpn_runs_restore_and_clears_active(tmp_path, monkeypatch):
     # sync по active-файлу не должен «воскрешать» активный сервер
     vr.sync_active_from_xray(now=NOW + 1)
     assert vr.payload(now=NOW + 1)["counts"]["active"] == 0
+
+
+def test_refresh_does_not_reactivate_after_deactivate(tmp_path, monkeypatch):
+    """После «Отключить» (active=off) автообновление подписки не поднимает VPN."""
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+
+    def run_host(tool, args, timeout=None):
+        return completed(stdout="Штатный интернет восстановлен\n")
+
+    vr.deactivate_vpn(run_host)
+    assert vr.payload()["counts"]["active"] == 0
+    sid = next(s["id"] for s in vr.payload()["sources"] if s["kind"] == "subscription")
+    entries = json.dumps([
+        {"index": 0, "name": "NEW#1", "supported": True, "server": "203.0.113.70",
+         "port": 443, "transport": "tcp", "security": "reality"},
+    ])
+    calls = []
+
+    def refresh_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if tool == "python3":
+            return completed(stdout=entries)
+        return completed(stdout="")
+
+    stats = vr.refresh_subscription(sid, refresh_host, now=NOW + 10)
+    assert stats["seen"] == 1
+    assert "auto_activated" not in stats
+    assert vr.payload(now=NOW + 10)["counts"]["active"] == 0
+    assert not any(a and a[0].endswith("vless-switch.sh") for _, a in calls)
+    assert (vdir / "active").read_text(encoding="utf-8").strip() == "off"
+
+
+def test_public_source_hint_hides_userinfo(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    sid = vr.add_subscription(
+        "https://secret-token:s3cret@sub.example.com:8443/sub/path?token=abc"
+    )
+    data = vr.payload()
+    src = next(s for s in data["sources"] if s["id"] == sid)
+    assert src["url_hint"] == "https://sub.example.com:8443/…"
+    assert "secret-token" not in json.dumps(data) and "s3cret" not in json.dumps(data)
 
 
 def test_merge_subscription_uid_unique_and_hysteria2(tmp_path, monkeypatch):
@@ -784,4 +835,6 @@ def test_refresh_autodetects_profile_title(tmp_path, monkeypatch):
     data = vr.payload(now=NOW + 10)
     src = next(x for x in data["sources"] if x["id"] == sid)
     assert src["label"] == "Geodema Network"
-    assert any(c[0] == "curl" for c in calls)
+    curl_args = next(a for t, a in calls if t == "curl")
+    assert any(arg.endswith("curl-title.conf.tmp") for arg in curl_args)
+    assert not any("geodema.example" in arg for arg in curl_args)

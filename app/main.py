@@ -130,30 +130,39 @@ def _client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _recent_auth_failures(client: str, now: float) -> list[float]:
+    """Окно неудачных попыток клиента; вызывать под _auth_lock."""
+    recent = [
+        ts for ts in _auth_failures.get(client, ()) if now - ts < _AUTH_FAIL_WINDOW
+    ]
+    if recent:
+        _auth_failures[client] = recent
+    else:
+        _auth_failures.pop(client, None)
+    return recent
+
+
 def _is_auth_rate_limited(client: str, now: float) -> bool:
     with _auth_lock:
-        recent = [
-            ts for ts in _auth_failures.get(client, ()) if now - ts < _AUTH_FAIL_WINDOW
-        ]
-        if recent:
-            _auth_failures[client] = recent
-        else:
-            _auth_failures.pop(client, None)
-        return len(recent) >= _AUTH_MAX_FAILS
+        return len(_recent_auth_failures(client, now)) >= _AUTH_MAX_FAILS
 
 
 def _record_auth_failure(client: str, now: float) -> None:
     with _auth_lock:
-        if (
-            client not in _auth_failures
-            and len(_auth_failures) >= _AUTH_MAX_TRACKED_IPS
-        ):
-            _auth_failures.clear()
-        recent = [
-            ts for ts in _auth_failures.get(client, ()) if now - ts < _AUTH_FAIL_WINDOW
-        ]
+        # Чистим протухшие записи и вытесняем только самый старый ключ, а не
+        # всю таблицу: иначе счётчики всех клиентов сбрасываются разом.
+        for key in list(_auth_failures):
+            _recent_auth_failures(key, now)
+        if client not in _auth_failures and len(_auth_failures) >= _AUTH_MAX_TRACKED_IPS:
+            oldest = min(
+                _auth_failures,
+                key=lambda key: max(_auth_failures[key] or [0.0]),
+            )
+            _auth_failures.pop(oldest, None)
+        recent = _auth_failures.setdefault(client, [])
         recent.append(now)
-        _auth_failures[client] = recent
+        if len(recent) > _AUTH_MAX_FAILS * 2:
+            del recent[: -_AUTH_MAX_FAILS * 2]
 
 
 def _clear_auth_failures(client: str) -> None:
@@ -233,15 +242,21 @@ async def basic_auth(request: Request, call_next):
         client = _client_key(request)
         now = time.monotonic()
         header = request.headers.get("authorization")
-        if header and _is_auth_rate_limited(client, now):
-            return Response(
-                "Too Many Requests",
-                status_code=429,
-                headers={"Retry-After": str(int(_AUTH_FAIL_WINDOW))},
-            )
-        if not is_authorized(header, current_auth):
+        if is_authorized(header, current_auth):
+            # Верные креды принимаем всегда, даже если лимит для этого адреса
+            # исчерпан чужими/старыми ошибками (за docker-proxy все клиенты
+            # видят один IP — иначе 15 ошибок кого угодно блокировали бы вход).
+            _clear_auth_failures(client)
+        else:
+            limited = bool(header) and _is_auth_rate_limited(client, now)
             if header:
                 _record_auth_failure(client, now)
+            if limited:
+                return Response(
+                    "Too Many Requests",
+                    status_code=429,
+                    headers={"Retry-After": str(int(_AUTH_FAIL_WINDOW))},
+                )
             return Response(
                 "Unauthorized",
                 status_code=401,
@@ -249,7 +264,6 @@ async def basic_auth(request: Request, call_next):
                     "WWW-Authenticate": 'Basic realm="zapret2", charset="UTF-8"'
                 },
             )
-        _clear_auth_failures(client)
     return await call_next(request)
 
 

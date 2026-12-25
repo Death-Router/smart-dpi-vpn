@@ -317,15 +317,38 @@ def _backup_and_write(path: Path, text: str) -> None:
     if path.exists():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = path.with_name(f"{path.name}.bak.{stamp}")
+        counter = 1
+        while backup.exists():
+            backup = path.with_name(f"{path.name}.bak.{stamp}-{counter}")
+            counter += 1
         try:
             shutil.copy2(path, backup)
         except OSError as exc:
             raise SplitError(f"Не удалось создать бэкап {backup}: {exc}") from exc
+        _prune_backups(path, keep=10)
     from app.fsutil import atomic_write_bytes
 
     try:
-        atomic_write_bytes(path, text.encode("utf-8"), mode=0o644)
+        atomic_write_bytes(path, text.encode("utf-8"), mode=0o600)
     except OSError as exc:
         raise SplitError(f"Не удалось записать {path}: {exc}") from exc
+
+
+def _prune_backups(path: Path, keep: int = 10) -> None:
+    """Оставить только keep последних бэкапов (иначе их число растёт безлимитно).
+
+    Сортируем по имени: метка времени в имени новее — значит, имя больше
+    (mtime копии бесполезен: copy2 сохраняет старое время файла).
+    """
+    try:
+        candidates = [p for p in path.parent.glob(f"{path.name}.bak.*") if p.is_file()]
+    except OSError:
+        return
+    candidates.sort(key=lambda item: item.name, reverse=True)
+    for old in candidates[keep:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
 

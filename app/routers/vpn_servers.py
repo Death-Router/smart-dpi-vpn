@@ -178,18 +178,22 @@ def vpn_servers_geo(payload: VpnServerGeo | None = None) -> dict:
 
 @router.post("/api/vpn/restore-internet")
 def vpn_restore_internet() -> dict:
-    """Аварийно вернуть штатный прямой интернет: стоп VPN/relay/ядра, снять hold."""
+    """Аварийно вернуть штатный прямой интернет: стоп VPN/relay/ядра, снять hold.
+
+    Тот же путь, что «Отключить» у сервера (deactivate_vpn): скрипт
+    vpn-restore-internet.sh + active→reserve в реестре + vless/active=off.
+    Иначе UI по старому active-файлу снова показал бы сервер активным, а
+    watchdog/автообновление подписки подняли бы туннель обратно.
+    """
     try:
-        proc = m.control.run_host(
-            "bash", ["/usr/local/sbin/vpn-restore-internet.sh"], timeout=90)
+        result = m.vpn_registry_store.deactivate_vpn(m.control.run_host)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
-            status_code=502, detail=f"не удалось запустить восстановление: {exc}") from exc
-    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    lines = [line for line in out.splitlines() if line.strip()]
-    last = lines[-1] if lines else ""
-    if proc.returncode != 0:
-        raise HTTPException(
             status_code=502,
-            detail=last or "восстановление штатного интернета не удалось")
-    return {"ok": True, "message": last or "Штатный интернет восстановлен"}
+            detail=f"не удалось восстановить штатный интернет: {exc}",
+        ) from exc
+    return {
+        **result,
+        "message": "Штатный интернет восстановлен",
+        **m.vpn_registry_store.payload(run_prune=True),
+    }

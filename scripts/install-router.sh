@@ -90,12 +90,30 @@ host_platform() {
 }
 
 detect_bind_ip() {
-    local ip=""
+    local ip="" wan_if="" lan_if=""
     if command -v ip >/dev/null 2>&1; then
-        ip="$(ip -4 -o addr show scope global 2>/dev/null \
-            | awk '$4 ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ {
-                sub(/\/.*/, "", $4); print $4; exit
-            }')"
+        # 1) LAN-интерфейс из split.env (его пишет роутерная часть)
+        if [ -r /etc/amnezia/split.env ]; then
+            lan_if=$(grep -E '^LAN_IF=' /etc/amnezia/split.env 2>/dev/null \
+                | tail -n1 | cut -d= -f2 | cut -d'#' -f1 | tr -d ' \r')
+        fi
+        if [ -n "$lan_if" ]; then
+            ip="$(ip -4 -o addr show dev "$lan_if" scope global 2>/dev/null \
+                | awk '{sub(/\/.*/, "", $4); print $4; exit}')"
+        fi
+        wan_if=$(ip route show default 2>/dev/null \
+            | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
+        # 2) первый приватный адрес не на WAN-интерфейсе (192.168.* приоритетом)
+        if [ -z "$ip" ]; then
+            ip="$(ip -4 -o addr show scope global 2>/dev/null | awk -v wan="${wan_if:-none}" '
+                $2 != wan && $4 ~ /^192\.168\./ {sub(/\/.*/, "", $4); print $4; exit}')"
+        fi
+        if [ -z "$ip" ]; then
+            ip="$(ip -4 -o addr show scope global 2>/dev/null | awk -v wan="${wan_if:-none}" '
+                $2 != wan && $4 ~ /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/ {
+                    sub(/\/.*/, "", $4); print $4; exit
+                }')"
+        fi
     fi
     printf '%s' "${ip:-192.168.10.1}"
 }

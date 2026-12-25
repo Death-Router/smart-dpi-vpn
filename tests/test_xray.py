@@ -11,6 +11,7 @@ import pytest
 
 from app.xray import (
     EXIT_GEO,
+    HOST_LINK_URL,
     HOST_LIST,
     HOST_URL,
     SINGBOX,
@@ -311,6 +312,34 @@ def test_health_check_ok_resets_failures(tmp_path, monkeypatch):
     assert state["fails"] == 0
 
 
+def test_health_check_skips_when_vpn_deactivated(tmp_path, monkeypatch):
+    """После «Отключить» (active=off) watchdog не должен считать сбои и жечь failover."""
+    write_state(tmp_path, active="off")
+    mgr = make_manager(tmp_path, FakeControl())
+    probed: list = []
+    monkeypatch.setattr(
+        mgr, "probe",
+        lambda force=False: probed.append(force) or {"ok": False, "code": "000"},
+    )
+    calls = []
+    monkeypatch.setattr(mgr, "failover", lambda probe=None: calls.append(probe))
+    mgr._health["fails"] = 1
+    state = mgr.health_check()
+    assert state["fails"] == 0
+    assert calls == [] and probed == []
+
+
+def test_failover_noop_when_vpn_deactivated(tmp_path, monkeypatch):
+    write_state(tmp_path, active="off")
+    mgr = make_manager(tmp_path, FakeControl())
+    switched: list = []
+    monkeypatch.setattr(mgr, "switch", lambda index: switched.append(index) or {})
+    result = mgr.failover({"ok": False, "code": "000"})
+    assert result["ok"] is False
+    assert "выключен" in result["error"]
+    assert switched == []
+
+
 def test_health_check_skips_when_awg(tmp_path, monkeypatch):
     mgr = make_manager(tmp_path, FakeControl())
     monkeypatch.setattr(mgr, "transport", lambda: "awg")
@@ -597,16 +626,8 @@ def test_switch_to_link_uses_saved_url(tmp_path):
     mgr = make_manager(tmp_path, control)
     result = mgr.switch(-1)
     assert result["index"] == -1
-    assert control.calls == [
-        (
-            "bash",
-            [
-                SWITCH,
-                "link",
-                "vless://uuid@5.6.7.8:443?security=tls#%D0%9C%D0%BE%D0%B9",
-            ],
-        )
-    ]
+    # передаётся путь к файлу, а не сама ссылка: UUID не светится в argv (ps)
+    assert control.calls == [("bash", [SWITCH, "link", HOST_LINK_URL])]
 
 
 def test_switch_to_link_without_saved_url(tmp_path):

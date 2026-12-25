@@ -27,9 +27,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from app.countries import flag, ru_name
+from app.fsutil import atomic_write_bytes
 
 MISSING_RETENTION_DAYS = 14
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _AUTO_STOP: threading.Event | None = None
 _AUTO_THREAD: threading.Thread | None = None
 _VLESS_RE = re.compile(r"^vless://[^\s]+@[^\s]+:\d+", re.I)
@@ -62,12 +63,44 @@ def _prefix() -> Path:
     return Path((os.getenv("VPN_REGISTRY_PREFIX") or "/host").rstrip("/"))
 
 
+_HOST_VPN_DIR = "/var/lib/amnezia/vpn"
+
+
 def _vpn_dir() -> Path:
     return _prefix() / "var/lib/amnezia/vpn"
 
 
 def _vless_dir() -> Path:
     return _prefix() / "var/lib/amnezia/vless"
+
+
+def _host_vpn_file(name: str) -> str:
+    """Путь к файлу состояния VPN, видимый host-скриптам (не через /host)."""
+    return f"{_HOST_VPN_DIR}/{name}"
+
+
+def _write_secret_tmp(name: str, text: str) -> Path:
+    """Записать секрет (URL/ссылку) в 0600-файл, чтобы не светить его в argv."""
+    path = _vpn_dir() / name
+    atomic_write_bytes(path, (text.strip() + "\n").encode("utf-8"), mode=0o600)
+    return path
+
+
+def _unlink_quiet(path: Path | None) -> None:
+    if path is None:
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _vless_off_flag() -> bool:
+    """VPN явно выключен пользователем (vless/active == off)."""
+    try:
+        return (_vless_dir() / "active").read_text(encoding="utf-8").strip().lower() == "off"
+    except OSError:
+        return False
 
 
 def _servers_path() -> Path:
@@ -122,15 +155,17 @@ def _write_json(path: Path, data: dict) -> None:
 
 
 def _load() -> tuple[dict, dict]:
-    servers = _read_json(_servers_path(), {}).get("servers")
-    sources = _read_json(_sources_path(), {}).get("sources")
+    with _LOCK:
+        servers = _read_json(_servers_path(), {}).get("servers")
+        sources = _read_json(_sources_path(), {}).get("sources")
     return (servers if isinstance(servers, dict) else {},
             sources if isinstance(sources, dict) else {})
 
 
 def _save(servers: dict, sources: dict) -> None:
-    _write_json(_servers_path(), {"version": 1, "servers": servers})
-    _write_json(_sources_path(), {"version": 1, "sources": sources})
+    with _LOCK:
+        _write_json(_servers_path(), {"version": 1, "servers": servers})
+        _write_json(_sources_path(), {"version": 1, "sources": sources})
 
 
 def server_id(protocol: str, host: str, port: int) -> str:
@@ -366,11 +401,17 @@ def _subscription_title(url: str, run_host) -> str:
     """
     if not url.startswith(("http://", "https://")):
         return ""
+    cfg_file: Path | None = None
     try:
+        escaped = url.replace("\\", "\\\\").replace('"', '\\"')
+        cfg_file = _write_secret_tmp("curl-title.conf.tmp", f'url = "{escaped}"')
         proc = run_host("curl", ["-4", "-sS", "-L", "-D", "-", "-o", "/dev/null",
-                                 "-m", "20", "-A", "vless-tool/1", url], timeout=25)
+                                 "-m", "20", "-A", "vless-tool/1",
+                                 "-K", _host_vpn_file(cfg_file.name)], timeout=25)
     except Exception:  # noqa: BLE001 - название не критично для обновления
         return ""
+    finally:
+        _unlink_quiet(cfg_file)
     if getattr(proc, "returncode", 1) != 0:
         return ""
     title = ""
@@ -587,10 +628,20 @@ def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
     if not src or src.get("kind") != "subscription":
         raise ValueError(f"подписка не найдена: {sid}")
     def fetch(use_hwid: str) -> list[dict]:
-        cmd = ["/usr/local/sbin/vless-tool.py", "sub", src["url"], "--list"]
-        if use_hwid:
-            cmd += ["--hwid", use_hwid]
-        proc = run_host("python3", cmd, timeout=120)
+        # URL подписки (с токеном) передаём файлом 0600, а не аргументом:
+        # argv процесса на хосте виден всем локальным пользователям (ps).
+        url_file: Path | None = None
+        url_arg = src["url"]
+        try:
+            if url_arg.startswith(("http://", "https://")):
+                url_file = _write_secret_tmp("refresh-sub.url.tmp", url_arg)
+                url_arg = _host_vpn_file(url_file.name)
+            cmd = ["/usr/local/sbin/vless-tool.py", "sub", url_arg, "--list"]
+            if use_hwid:
+                cmd += ["--hwid", use_hwid]
+            proc = run_host("python3", cmd, timeout=120)
+        finally:
+            _unlink_quiet(url_file)
         if proc.returncode != 0:
             raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
                                or "vless-tool вернул ошибку")
@@ -643,7 +694,9 @@ def refresh_subscription(sid: str, run_host, now: float | None = None) -> dict:
     servers, sources = _load()
     active = next((r for r in servers.values() if r.get("state") == "active"), None)
     switched_to = None
-    if active is None or active.get("state") == "missing":
+    # После «Отключить»/restore-internet (vless/active=off) не поднимаем туннель
+    # сами: иначе первое же автообновление подписки включает VPN обратно.
+    if not _vless_off_flag() and (active is None or active.get("state") == "missing"):
         best = _best_reserve(servers)
         if best:
             try:
@@ -774,19 +827,30 @@ def _activate_vless_raw(sid_server: str, run_host) -> dict:
     refs = rec.get("refs") or {}
     sub_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "subscription"), None)
     link_ref = next((sid for sid in refs if sources.get(sid, {}).get("kind") == "manual_link"), None)
-    if sub_ref:
-        src = sources[sub_ref]
-        idx = (refs[sub_ref] or {}).get("index")
-        if idx is None:
-            raise ValueError("у сервера нет индекса в подписке")
-        args = ["/usr/local/sbin/vless-switch.sh", "sub", src["url"], "--index", str(idx)]
-        if src.get("hwid"):
-            args += ["--hwid", str(src["hwid"])]
-    elif link_ref:
-        args = ["/usr/local/sbin/vless-switch.sh", "link", sources[link_ref]["link"]]
-    else:
-        raise ValueError("у сервера нет активного источника")
-    proc = run_host("bash", args, timeout=300)
+    # URL/ссылку передаём файлом 0600 (путь в argv), чтобы токены и UUID
+    # не были видны в /proc/<pid>/cmdline, пока идёт переключение (до 300 с).
+    tmp_file: Path | None = None
+    try:
+        if sub_ref:
+            src = sources[sub_ref]
+            idx = (refs[sub_ref] or {}).get("index")
+            if idx is None:
+                raise ValueError("у сервера нет индекса в подписке")
+            url_arg = src["url"]
+            if url_arg.startswith(("http://", "https://")):
+                tmp_file = _write_secret_tmp("switch-sub.url.tmp", url_arg)
+                url_arg = _host_vpn_file(tmp_file.name)
+            args = ["/usr/local/sbin/vless-switch.sh", "sub", url_arg, "--index", str(idx)]
+            if src.get("hwid"):
+                args += ["--hwid", str(src["hwid"])]
+        elif link_ref:
+            tmp_file = _write_secret_tmp("switch-link.url.tmp", sources[link_ref]["link"])
+            args = ["/usr/local/sbin/vless-switch.sh", "link", _host_vpn_file(tmp_file.name)]
+        else:
+            raise ValueError("у сервера нет активного источника")
+        proc = run_host("bash", args, timeout=300)
+    finally:
+        _unlink_quiet(tmp_file)
     if proc.returncode != 0:
         detail = ((proc.stderr or "") + (proc.stdout or "")).strip().splitlines()
         raise RuntimeError(detail[-1] if detail else "vless-switch не удался")
@@ -850,7 +914,14 @@ def _public_source(src: dict, servers: dict) -> dict:
             return out
         try:
             parsed = urlparse(raw_url)
-            out["url_hint"] = f"{parsed.scheme}://{parsed.netloc}/…"
+            host = parsed.hostname or ""
+            if host and ":" in host:
+                host = f"[{host}]"
+            if host and parsed.port:
+                host = f"{host}:{parsed.port}"
+            # только scheme://host[:port]: userinfo (логин/пароль/токен), путь
+            # и query подписки в ответ API не попадают
+            out["url_hint"] = f"{parsed.scheme}://{host}/…" if host else "—"
         except ValueError:
             out["url_hint"] = "—"
     else:
