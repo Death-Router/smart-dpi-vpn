@@ -36,9 +36,8 @@ import {
   upgradesData,
 } from "./upgrades.js";
 import {
-  applyDnsConfig, fitCurrent, loadDnsConfig, loadDnsMonitor, loadSplit,
-  onDnsPresetChange, onDnsServersInput, selectCommonView, selectSource,
-  showPane, splitCheck, updateSplitLogTimer,
+  addDnsServer, fitCurrent, loadDnsMonitor, loadDnsServers, loadSplit,
+  selectCommonView, selectSource, showPane, splitCheck, updateSplitLogTimer,
 } from "./vpn-core.js";
 import {
   addVpnSource, detectVpnCountries, importVpnAwgFile, loadVpnRegistry,
@@ -335,7 +334,7 @@ document.querySelectorAll("[data-split-view]").forEach((btn) => {
 $("btn-global-refresh").addEventListener("click", () => {
     const tab = activeTab();
     if (tab === "split") refreshSplitPane();
-    else if (tab === "diagnostics") { splitCheck(); loadDnsMonitor(true); loadDnsConfig(); }
+    else if (tab === "diagnostics") splitCheck();
     else if (tab === "logs") loadLogs();
     else if (tab === "config") loadConfig();
     else if (tab === "control") loadServices();
@@ -345,11 +344,9 @@ $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
 
 $("btn-dns-check")?.addEventListener("click", () => loadDnsMonitor(true));
 
-$("btn-dns-apply")?.addEventListener("click", applyDnsConfig);
+$("btn-dns-add")?.addEventListener("click", addDnsServer);
 
-$("dns-config-preset")?.addEventListener("change", onDnsPresetChange);
-
-$("dns-config-servers")?.addEventListener("input", onDnsServersInput);
+$("btn-dns-servers-refresh")?.addEventListener("click", loadDnsServers);
 
 $("btn-vpn-targets-refresh").addEventListener("click", loadVpnLists);
 

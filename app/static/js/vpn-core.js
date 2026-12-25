@@ -1,10 +1,10 @@
 // vpn-core.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- Smart VPN (split) ------------------------------------------------
 
-import { $, activeTab, api, log, showToast } from "./core.js";
+import { $, activeTab, api, confirmDialog, log, promptDialog, showToast } from "./core.js";
 import { loadVpnRegistry } from "./vpn-servers.js";
 import { loadVpnSettings } from "./vpn-settings.js";
-import { loadHopelessText, loadVpnLists } from "./vpn-targets.js";
+import { emptyNote, loadHopelessText, loadVpnLists } from "./vpn-targets.js";
 
 export let splitLogTimer = null;
 
@@ -213,138 +213,202 @@ export function renderDnsMonitor(data) {
     }
 }
 
-const DNS_PRESETS = {
-    yandex: ["77.88.8.8", "77.88.8.1"],
-    cloudflare: ["1.1.1.1", "1.0.0.1"],
-    google: ["8.8.8.8", "8.8.4.4"],
-    quad9: ["9.9.9.9", "149.112.112.112"],
-  };
+export let dnsServersData = null;
 
-export let dnsConfigData = null;
+let dnsServersBusy = false;
 
-let dnsConfigBusy = false;
-
-function parseDnsServers(text) {
-    return String(text || "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
-  }
-
-function dnsPresetKey(servers) {
-    const joined = (servers || []).join(",");
-    return Object.keys(DNS_PRESETS).find((key) => DNS_PRESETS[key].join(",") === joined) || "custom";
-  }
-
-function renderDnsConfigStatus(data, overrideText) {
-    const el = $("dns-config-status");
-    if (!el) return;
-    const policy = (data && data.policy) || {};
-    const bits = [];
-    if (overrideText) bits.push(overrideText);
-    if (data && data.message && !overrideText) bits.push(data.message);
-    if (policy.ok) {
-      bits.push("policy routing: OK" + (policy.iface ? " (" + policy.iface + ")" : ""));
-      el.style.color = "";
-    } else {
-      bits.push("policy routing: правило 0x100 / table 100 требуют восстановления");
-      el.style.color = "var(--amber)";
+function dnsCheckSummary(check) {
+    if (!check) return "";
+    if (check.ok && !check.partial) {
+      const ms = check.ms != null ? " · " + check.ms + " мс" : "";
+      const dot = check.dot_ok ? " · DoT ✓" : " · DoT ✗";
+      return "Проверка: OK" + ms + dot;
     }
-    if (data && Array.isArray(data.warnings) && data.warnings.length) {
-      bits.push("предупреждения: " + data.warnings.join("; "));
+    if (check.partial) return "Проверка: частично";
+    return "Проверка: ошибка";
+  }
+
+function dnsCheckClass(check) {
+    if (!check) return "";
+    return check.ok && !check.partial ? "ok" : "warn";
+  }
+
+export function renderDnsServers(data) {
+    dnsServersData = data;
+    const counts = data.counts || {};
+    if ($("dns-servers-count")) {
+      $("dns-servers-count").textContent =
+        "(всего " + (counts.total || 0) +
+        " · активен " + (counts.active || 0) +
+        " · резерв " + (counts.reserve || 0) + ")";
     }
-    el.textContent = bits.join(" · ") || "-";
-  }
-
-export function onDnsPresetChange() {
-    const select = $("dns-config-preset");
-    const input = $("dns-config-servers");
-    if (!select || !input) return;
-    const preset = DNS_PRESETS[select.value];
-    if (preset) input.value = preset.join(", ");
-  }
-
-export function onDnsServersInput() {
-    const select = $("dns-config-preset");
-    const input = $("dns-config-servers");
-    if (!select || !input) return;
-    select.value = dnsPresetKey(parseDnsServers(input.value));
-  }
-
-export async function loadDnsConfig(keepInput = false) {
-    try {
-      const data = await api("/api/dns/config");
-      dnsConfigData = data;
-      const upstream = (data.upstream || []).join(", ") || "-";
-      const configured = (data.configured || []).join(", ") || "-";
+    if ($("dns-servers-info")) {
+      const upstream = (data.upstream || []).join(", ") || "—";
+      const configured = (data.configured || []).join(", ") || "—";
       const policy = data.policy || {};
-      const pol = policy.ok ? "policy OK" : "policy требует восстановления";
-      if ($("dns-config-current")) {
-        $("dns-config-current").textContent =
-          "upstream: " + upstream + " · netplan: " + configured +
-          " · DoT: " + (data.dns_over_tls || "?") + " · " + pol;
+      $("dns-servers-info").textContent =
+        "upstream: " + upstream + " · netplan: " + configured +
+        " · DoT: " + (data.dns_over_tls || "?") +
+        " · policy routing: " + (policy.ok ? "OK" : "требует восстановления");
+    }
+    const box = $("dns-servers-list");
+    if (!box) return;
+    box.replaceChildren();
+    const list = data.servers || [];
+    if (!list.length) {
+      box.append(emptyNote("DNS-серверы не добавлены — нажмите «Добавить»"));
+    }
+    for (const s of list) {
+      const active = Boolean(s.active);
+      const tile = document.createElement("div");
+      tile.className = "vpn-tile dns-tile state-" + (active ? "active" : "reserve");
+      tile.title = (s.name || "") + " — " + (s.ips || []).join(", ");
+      const head = document.createElement("div");
+      head.className = "vpn-tile-head";
+      const name = document.createElement("span");
+      name.className = "vpn-tile-country";
+      name.textContent = s.name || s.id;
+      const state = document.createElement("span");
+      state.className = "vpn-tile-state state-" + (active ? "active" : "reserve");
+      state.textContent = active ? "активен" : "резерв";
+      head.append(name, state);
+
+      const sub = document.createElement("div");
+      sub.className = "vpn-tile-sub";
+      sub.textContent = (s.ips || []).join(", ");
+
+      const stats = document.createElement("div");
+      stats.className = "vpn-tile-stats";
+      const checkEl = document.createElement("span");
+      checkEl.className = "vpn-tile-ping " + dnsCheckClass(s.last_check);
+      checkEl.textContent = s.last_check
+        ? dnsCheckSummary(s.last_check)
+        : "Проверка: не выполнялась";
+      stats.append(checkEl);
+
+      const meta = document.createElement("div");
+      meta.className = "vpn-tile-meta";
+      meta.textContent = s.last_check && s.last_check.at
+        ? "проверен " + new Date(Number(s.last_check.at) * 1000).toLocaleString("ru-RU")
+        : "systemd-resolved / DoT";
+
+      const acts = document.createElement("div");
+      acts.className = "vpn-tile-actions";
+      if (!active) {
+        const go = document.createElement("button");
+        go.className = "btn small apply";
+        go.textContent = "Подключить";
+        go.addEventListener("click", () => dnsServerAction(s.id, "activate", go));
+        acts.append(go);
       }
-      const input = $("dns-config-servers");
-      const servers = (data.configured && data.configured.length)
-        ? data.configured
-        : (data.upstream || []);
-      if (input && !keepInput) {
-        input.value = servers.join(", ");
-        const select = $("dns-config-preset");
-        if (select) select.value = dnsPresetKey(servers);
+      const checkBtn = document.createElement("button");
+      checkBtn.className = "btn small";
+      checkBtn.textContent = "Проверить";
+      checkBtn.addEventListener("click", () => dnsServerAction(s.id, "check", checkBtn));
+      acts.append(checkBtn);
+      if (!active) {
+        const del = document.createElement("button");
+        del.className = "btn small stop";
+        del.textContent = "Удалить";
+        del.addEventListener("click", () => dnsServerAction(s.id, "delete", del));
+        acts.append(del);
       }
-      renderDnsConfigStatus(data);
-    } catch (error) {
-      if ($("dns-config-current")) $("dns-config-current").textContent = "ошибка: " + error.message;
-      if ($("dns-config-status")) {
-        $("dns-config-status").textContent = "не удалось получить настройки DNS: " + error.message;
-        $("dns-config-status").style.color = "var(--red)";
-      }
+      tile.append(head, sub, stats, meta, acts);
+      box.append(tile);
     }
   }
 
-export async function applyDnsConfig() {
-    if (dnsConfigBusy) return;
-    const select = $("dns-config-preset");
-    const input = $("dns-config-servers");
-    let servers = parseDnsServers(input ? input.value : "");
-    const preset = select ? DNS_PRESETS[select.value] : null;
-    if (select && select.value !== "custom" && preset) servers = preset.slice();
-    if (!servers.length) {
-      showToast("Укажите DNS-серверы", "err");
+export async function loadDnsServers() {
+    try {
+      const data = await api("/api/dns/servers");
+      renderDnsServers(data);
+    } catch (error) {
+      if ($("dns-servers-list")) {
+        $("dns-servers-list").replaceChildren(emptyNote("ошибка: " + error.message));
+      }
+      if ($("dns-servers-info")) $("dns-servers-info").textContent = "ошибка: " + error.message;
+      showToast("DNS: " + error.message, "err");
+    }
+  }
+
+export async function addDnsServer() {
+    const raw = await promptDialog(
+      "Вставьте DNS-серверы: IP через запятую. Можно указать название через «;» — например: Яндекс DNS; 77.88.8.8, 77.88.8.1",
+      { title: "Добавить DNS-сервер", placeholder: "77.88.8.8, 77.88.8.1", okLabel: "Добавить" }
+    );
+    if (raw === null) return;
+    const address = raw.trim();
+    if (!address) {
+      showToast("Пустой адрес", "err");
       return;
     }
-    const btn = $("btn-dns-apply");
-    dnsConfigBusy = true;
-    if (btn) { btn.disabled = true; btn.textContent = "Применяю…"; }
-    if ($("dns-config-status")) {
-      $("dns-config-status").textContent = "применяю DNS…";
-      $("dns-config-status").style.color = "";
-    }
+    const btn = $("btn-dns-add");
+    if (btn) btn.disabled = true;
     try {
-      const data = await api("/api/dns/config", {
+      const data = await api("/api/dns/servers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ servers }),
+        body: JSON.stringify({ address }),
       });
-      dnsConfigData = data;
-      const applied = (data.servers || servers).join(", ");
-      const polMsg = data.policy_restored
-        ? "policy routing восстановлен (" + (data.policy_actions || []).join(", ") + ")"
-        : "policy routing в порядке";
-      const msg = "DNS применены: " + applied + " · " + polMsg +
-        (data.warnings && data.warnings.length ? " · " + data.warnings.join("; ") : "");
-      showToast(data.policy_restored ? "DNS применены, policy routing восстановлен" : "DNS применены", "ok");
-      log(msg, "ok");
-      await loadDnsConfig(false);
-      renderDnsConfigStatus(data, msg);
-      await loadDnsMonitor(true);
+      renderDnsServers(data);
+      showToast("DNS-сервер добавлен — нажмите «Подключить»", "ok");
     } catch (error) {
-      if ($("dns-config-status")) {
-        $("dns-config-status").textContent = "Ошибка: " + error.message;
-        $("dns-config-status").style.color = "var(--red)";
-      }
       showToast(error.message, "err");
     } finally {
-      dnsConfigBusy = false;
-      if (btn) { btn.disabled = false; btn.textContent = "Применить DNS"; }
+      if (btn) btn.disabled = false;
+    }
+  }
+
+export async function dnsServerAction(id, action, btn) {
+    if (dnsServersBusy) return;
+    const srv = dnsServersData && (dnsServersData.servers || []).find((s) => s.id === id);
+    const title = srv ? (srv.name || id) : id;
+    if (action === "activate") {
+      const ok = await confirmDialog(
+        "Переключить systemd-resolved на DNS «" + title + "»?\n\nПосле смены проверяется policy routing (ip rule 0x100 → table 100) и восстанавливается при необходимости.",
+        { title: "Подключение DNS" }
+      );
+      if (!ok) return;
+    }
+    if (action === "delete") {
+      const ok = await confirmDialog("Удалить DNS-сервер «" + title + "»?", {
+        title: "Удаление DNS-сервера", danger: true,
+      });
+      if (!ok) return;
+    }
+    dnsServersBusy = true;
+    const oldText = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = action === "check" ? "Проверяю…" : "Выполняю…";
+    }
+    try {
+      const data = await api("/api/dns/servers/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action }),
+      });
+      renderDnsServers(data);
+      if (action === "activate") {
+        const msg = data.message || "DNS подключён";
+        showToast(data.policy_restored
+          ? "DNS подключён, policy routing восстановлен"
+          : "DNS подключён", "ok");
+        log(msg, "ok");
+        await loadDnsMonitor(true);
+      } else if (action === "check") {
+        const check = data.check || {};
+        const result = data.message || (check.ok ? "Проверка: OK" : "Проверка: ошибка");
+        showToast(result, check.ok && !check.partial ? "ok" : "err");
+      } else {
+        showToast("DNS-сервер удалён", "ok");
+      }
+    } catch (error) {
+      showToast(error.message, "err");
+      await loadDnsServers();
+    } finally {
+      dnsServersBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
     }
   }
 
@@ -422,6 +486,7 @@ export function fitCommonView() {
 export function fitCurrent() {
     if (commonView) fitCommonView();
     else if (sourcePane === "settings") fitScrollView("settings-view");
+    else if (sourcePane === "dns") fitScrollView("dns-view");
     else if (sourcePane === "servers") fitScrollView("servers-view");
     else fitSplitView();
   }
@@ -442,9 +507,11 @@ export function showPane() {
     });
     const common = $("level-common");
     const settings = $("level-settings");
+    const dns = $("level-dns");
     const servers = $("level-servers");
     if (common) common.hidden = !isCommon;
     if (settings) settings.hidden = isCommon || sourcePane !== "settings";
+    if (dns) dns.hidden = isCommon || sourcePane !== "dns";
     if (servers) servers.hidden = isCommon || sourcePane !== "servers";
     if (isCommon) {
       document.querySelectorAll("#common-view .split-view-panel").forEach((panel) => {
@@ -452,6 +519,10 @@ export function showPane() {
       });
       loadCommonView(commonView);
       fitCommonView();
+    } else if (sourcePane === "dns") {
+      loadDnsServers();
+      loadDnsMonitor();
+      fitScrollView("dns-view");
     } else if (sourcePane === "servers") {
       loadVpnRegistry();
       fitScrollView("servers-view");
@@ -463,7 +534,7 @@ export function showPane() {
   }
 
 export function selectSource(name) {
-    sourcePane = name === "servers" ? "servers" : "settings";
+    sourcePane = (name === "servers" || name === "dns") ? name : "settings";
     commonView = null;
     showPane();
   }

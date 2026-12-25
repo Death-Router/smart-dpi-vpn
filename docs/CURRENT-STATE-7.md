@@ -1,7 +1,7 @@
 # Текущее состояние проекта — smart-dpi-vpn 7.x
 
 **Снимок:** 22.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 8.2.0) · формат версий — [VERSIONING.md](VERSIONING.md).
+(на момент — 8.3.0) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений от 20–22.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
@@ -59,10 +59,14 @@
   авто-HWID для подписок из панели, автоназвание из `Profile-Title`.
 - DNS-мониторинг (8 резолверов × 9 доменов, UDP/53 + DoT, сравнение IP) в панели
   и `/usr/local/sbin/dns-monitor.py`.
-- Смена upstream DNS из панели (Диагностика → DNS-серверы): пресеты Яндекс/
-  Cloudflare/Google/Quad9 или свои IP; сохраняется в netplan, применяется через
-  `resolvectl dns` без `netplan apply`, с проверкой и восстановлением policy
-  routing (`fwmark 0x100 → table 100`, `/usr/local/sbin/dns-config.py`).
+- Вкладка **Smart VPN → DNS** (плитки DNS-серверов как VPN-серверы): Яндекс/
+  Cloudflare/Google/Quad9 и свои IP, добавление/подключение/проверка/удаление
+  (активный не удаляется), под плитками — DNS-мониторинг. Реестр
+  `/var/lib/amnezia/vpn/dns-servers.json`; смена DNS сохраняется в netplan,
+  применяется через `resolvectl dns` без `netplan apply`, с проверкой и
+  восстановлением policy routing (`fwmark 0x100 → table 100`,
+  `/usr/local/sbin/dns-config.py`). Вкладка **Диагностика** — только проверка
+  Smart VPN.
 - У плитки без страны подпись «страна не определена» — кнопка: по нажатию
   GeoIP конкретного host (`vless-tool geo-ip`), обновляется только эта запись
   (`POST /api/vpn/servers/geo` с `{"id": ...}`; вызов без тела — старый общий).

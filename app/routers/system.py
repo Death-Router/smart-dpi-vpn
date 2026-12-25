@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import secrets
 import threading
 import time
@@ -92,8 +93,15 @@ def dns_check() -> dict:
     return _dns_monitor(force=True)
 
 
-class DnsConfigUpdate(BaseModel):
+class DnsServerCreate(BaseModel):
+    address: str = ""
+    name: str = ""
     servers: list[str] = Field(default_factory=list)
+
+
+class DnsServerAction(BaseModel):
+    id: str
+    action: str
 
 
 _DNS_MAX_SERVERS = 4
@@ -145,27 +153,78 @@ def _dns_config_call(args: list[str], timeout: float) -> dict:
         detail = str(data.get("error") or "").strip()
         if not detail:
             detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
-        raise HTTPException(status_code=502, detail=detail or "dns-config вернул ошибку")
+        code = 400 if data.get("kind") == "bad" else 502
+        raise HTTPException(status_code=code, detail=detail or "dns-config вернул ошибку")
     if not data:
         raise HTTPException(status_code=502, detail="dns-config: неожиданный ответ")
     return data
 
 
-@router.get("/api/dns/config")
-def dns_config_get() -> dict:
-    return _dns_config_call(["status"], timeout=15.0)
+def _parse_dns_server_create(payload: DnsServerCreate) -> tuple[str, list[str]]:
+    raw = (payload.address or "").strip()
+    name = (payload.name or "").strip()
+    servers = list(payload.servers or [])
+    if raw:
+        if ";" in raw:
+            left, right = raw.split(";", 1)
+            if left.strip() and not name:
+                name = left.strip()
+            raw = right.strip()
+        if not servers and raw:
+            servers = [part for part in re.split(r"[\s,]+", raw) if part]
+    if not servers:
+        raise ValueError("укажите IP DNS-серверов через запятую")
+    if len(servers) > _DNS_MAX_SERVERS:
+        raise ValueError(f"слишком много DNS-серверов (максимум {_DNS_MAX_SERVERS})")
+    normalized: list[str] = []
+    for value in servers:
+        part = (value or "").strip()
+        if not part or "%" in part:
+            raise ValueError(f"некорректный IP-адрес DNS: {value!r}")
+        try:
+            addr = ipaddress.ip_address(part)
+        except ValueError as exc:
+            raise ValueError(f"некорректный IP-адрес DNS: {part}") from exc
+        if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local:
+            raise ValueError(
+                f"недопустимый DNS-адрес (loopback/0.0.0.0/multicast/link-local): {addr}"
+            )
+        norm = str(addr)
+        if norm not in normalized:
+            normalized.append(norm)
+    name = " ".join(name.split())[:64].lstrip("- ").strip()
+    return name, normalized
 
 
-@router.post("/api/dns/config")
-def dns_config_set(payload: DnsConfigUpdate) -> dict:
+@router.get("/api/dns/servers")
+def dns_servers_list() -> dict:
+    return _dns_config_call(["list"], timeout=20.0)
+
+
+@router.post("/api/dns/servers")
+def dns_servers_add(payload: DnsServerCreate) -> dict:
     try:
-        servers = _normalize_dns_servers(payload.servers)
+        name, servers = _parse_dns_server_create(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    data = _dns_config_call(["set", *servers], timeout=45.0)
-    with _dns_lock:
-        _dns_cache.update(at=0.0, data=None)
-    m.logger.info("DNS upstream изменён через UI: %s", ", ".join(servers))
+    data = _dns_config_call(["add", name, *servers], timeout=20.0)
+    m.logger.info("DNS-сервер добавлен через UI: %s", ", ".join(servers))
+    return data
+
+
+@router.post("/api/dns/servers/action")
+def dns_servers_action(payload: DnsServerAction) -> dict:
+    action = (payload.action or "").strip().lower()
+    if action not in ("activate", "delete", "check"):
+        raise HTTPException(status_code=400, detail=f"неизвестное действие: {action!r}")
+    profile_id = (payload.id or "").strip()
+    if not profile_id or len(profile_id) > 128:
+        raise HTTPException(status_code=400, detail="некорректный id DNS-сервера")
+    data = _dns_config_call([action, profile_id], timeout=60.0)
+    if action == "activate":
+        with _dns_lock:
+            _dns_cache.update(at=0.0, data=None)
+        m.logger.info("DNS-сервер активирован через UI: %s", profile_id)
     return data
 
 

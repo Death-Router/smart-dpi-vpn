@@ -235,5 +235,13 @@ Basic Auth) + `GET /api/operations/{id}`; `ServiceControl._run` логирует
 `index.html`, стили и крестик/закрытие в `wire.js`; тесты
 `test_operations.py`, `test_http_app.py`, `test_frontend.py`,
 `js_unit_tests.js` (MINOR: новый функционал).
-Далее: UI/багфикс → `8.2.1`, новый функционал → `8.3.0`,
+`8.3.0` — DNS-серверы вынесены в отдельную вкладку Smart VPN → DNS (после
+«Настройки»), «Диагностика» снова содержит только проверку Smart VPN:
+плитки DNS-серверов как VPN-серверы (`renderDnsServers`: имя, IP, активен/
+резерв, проверка/DoT, «Подключить»/«Проверить»/«Удалить»), добавление через
+диалог как у подписки, реестр `dns-servers.json` в `dns-config.py`
+(`list/add/activate/delete/check`, UDP/53+DoT-проба), API
+`/api/dns/servers` и `/api/dns/servers/action`, мониторинг DNS перенесён под
+плитки. Тесты и docs (MINOR: новый функционал/UI).
+Далее: UI/багфикс → `8.3.1`, новый функционал → `8.4.0`,
 добавление/удаление модуля → `9.0.0`.

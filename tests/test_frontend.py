@@ -738,27 +738,44 @@ def test_dns_monitor_ui_and_endpoints_present():
     assert "async function loadDnsMonitor(force = false)" in vpn_core_js
     assert "function renderDnsMonitor(data)" in vpn_core_js
     assert "/api/dns/status" in vpn_core_js and "/api/dns/check" in vpn_core_js
-    assert "loadDnsMonitor()" in core_js and "loadDnsMonitor(true)" in wire_js
+    assert "loadDnsMonitor()" in vpn_core_js and "loadDnsMonitor(true)" in wire_js
+    # Диагностика оставляет только проверку Smart VPN; DNS перенесён в Smart VPN → DNS.
+    diag = html[html.index('id="panel-diagnostics"'):html.index('id="panel-logs"')]
+    assert 'id="split-check-result"' in diag
+    assert "dns-monitor" not in diag and "dns-config" not in diag
+    assert "loadDnsMonitor" not in core_js
     assert 'btn-dns-check' in wire_js
 
 
-def test_dns_config_ui_and_api_present():
+def test_dns_servers_ui_and_api_present():
     html = INDEX.read_text(encoding="utf-8")
     css = STYLE_CSS.read_text(encoding="utf-8")
-    core_js = (STATIC / "js" / "core.js").read_text(encoding="utf-8")
     vpn_core_js = (STATIC / "js" / "vpn-core.js").read_text(encoding="utf-8")
     wire_js = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
-    for ident in ("dns-config", "dns-config-current", "dns-config-preset",
-                  "dns-config-servers", "btn-dns-apply", "dns-config-status"):
+    for ident in ("level-dns", "dns-view", "btn-lvl-dns", "dns-servers-count",
+                  "dns-servers-info", "dns-servers-list", "btn-dns-add",
+                  "btn-dns-servers-refresh"):
         assert f'id="{ident}"' in html, ident
-    assert "77.88.8.8, 77.88.8.1" in html
-    assert ".dns-config-row" in css
-    assert "export async function loadDnsConfig" in vpn_core_js
-    assert "export async function applyDnsConfig" in vpn_core_js
-    assert "policy routing" in vpn_core_js
-    assert 'api("/api/dns/config"' in vpn_core_js
-    assert "loadDnsConfig()" in core_js and "loadDnsConfig()" in wire_js
-    assert 'btn-dns-apply' in wire_js
+    order = (html.index('id="btn-lvl-settings"'), html.index('id="btn-lvl-dns"'),
+             html.index('id="btn-lvl-servers"'))
+    assert order[0] < order[1] < order[2]
+    assert 'data-vpn-level="dns"' in html
+    # DNS-монитор и плитки живут внутри панели level-dns, а не в диагностике
+    dns_pane = html[html.index('id="level-dns"'):html.index('id="level-common"')]
+    for ident in ("dns-servers-list", "dns-monitor", "dns-resolvers"):
+        assert f'id="{ident}"' in dns_pane, ident
+    assert ".dns-tile" in css
+    for fn in ("export function renderDnsServers(data)",
+               "export async function loadDnsServers()",
+               "export async function addDnsServer()",
+               "export async function dnsServerAction(",
+               'api("/api/dns/servers"',
+               'api("/api/dns/servers/action"',
+               "policy routing"):
+        assert fn in vpn_core_js, fn
+    assert 'sourcePane === "dns"' in vpn_core_js
+    assert 'btn-dns-add' in wire_js and 'btn-dns-servers-refresh' in wire_js
+    assert "77.88.8.8" in vpn_core_js  # подсказка добавления DNS
 
 
 def test_vpn_source_caption_prefers_human_label_for_subscriptions():

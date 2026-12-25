@@ -87,6 +87,7 @@
 
     <div class="toolbar split-topbar" id="split-topbar">
       <button class="btn small toolbar-tab" data-vpn-level="settings" id="btn-lvl-settings">Настройки</button>
+      <button class="btn small toolbar-tab" data-vpn-level="dns" id="btn-lvl-dns">DNS</button>
       <button class="btn small toolbar-tab" data-vpn-level="servers" id="btn-lvl-servers">VPN-серверы</button>
       <span class="topbar-sep"></span>
       <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">VPN-цели</button>
@@ -309,6 +310,36 @@
       </section>
     </div>
 
+    <div id="level-dns" hidden>
+      <section class="split-view" id="dns-view">
+        <div class="sv-panel-head">DNS-серверы <span class="hint" id="dns-servers-count">—</span>
+          <button class="btn small apply" id="btn-dns-add" style="margin-left:auto">Добавить</button>
+          <button class="btn small" id="btn-dns-servers-refresh">Обновить</button>
+        </div>
+        <div class="view-actions">
+          <span class="hint" id="dns-servers-info">—</span>
+        </div>
+        <div class="vpn-divider" role="group">
+          <div class="vpn-divider-line" aria-hidden="true"><span>DNS-серверы</span></div>
+        </div>
+        <div id="dns-servers-list" class="vpn-servers-grid">загрузка…</div>
+        <div class="dns-monitor" id="dns-monitor">
+          <div class="toolbar" style="margin-top:0">
+            <b>DNS-мониторинг</b>
+            <span class="hint" id="dns-summary">—</span>
+            <button class="btn small" id="btn-dns-check" style="margin-left:auto">Проверить DNS</button>
+          </div>
+          <div class="hint" id="dns-upstream"></div>
+          <div id="dns-resolvers" class="dns-resolvers">загрузка…</div>
+          <details class="dns-matrix-wrap">
+            <summary>Матрица ответов по доменам</summary>
+            <div id="dns-matrix" class="dns-matrix"></div>
+          </details>
+          <div class="hint">&lt;отказов&gt; — единичный сбой A-ответа на домен; &lt;подозрительно&gt; — резолвер не ответил (как Quad9 и www.vtb.ru). &lt;другой IP&gt; бывает у CDN/балансировщиков, а не обязательно подмена.</div>
+        </div>
+      </section>
+    </div>
+
     <div id="level-common" hidden>
       <section class="split-view" id="common-view">
         <div class="split-view-panel active" id="sv-panel-tspu">
@@ -366,43 +397,6 @@
       <span class="hint" id="split-status-top"></span>
     </div>
     <div id="split-check-result"></div>
-    <div class="dns-config" id="dns-config">
-      <div class="toolbar" style="margin-top:14px">
-        <b>DNS-серверы (systemd-resolved / DoT)</b>
-        <span class="hint" id="dns-config-current">-</span>
-      </div>
-      <div class="dns-config-row">
-        <label class="field">Пресет
-          <select id="dns-config-preset">
-            <option value="yandex">Яндекс — 77.88.8.8, 77.88.8.1</option>
-            <option value="cloudflare">Cloudflare — 1.1.1.1, 1.0.0.1</option>
-            <option value="google">Google — 8.8.8.8, 8.8.4.4</option>
-            <option value="quad9">Quad9 — 9.9.9.9, 149.112.112.112</option>
-            <option value="custom">Вручную</option>
-          </select>
-        </label>
-        <label class="field dns-config-servers-field">Серверы (через запятую)
-          <input type="text" id="dns-config-servers" spellcheck="false" placeholder="77.88.8.8, 77.88.8.1" autocomplete="off" />
-        </label>
-        <button class="btn small apply" id="btn-dns-apply" type="button">Применить DNS</button>
-      </div>
-      <div class="hint" id="dns-config-status">-</div>
-      <div class="hint">Сохраняет DNS в netplan (WAN) и применяет в systemd-resolved без <span class="mono">netplan apply</span>; после смены проверяется policy routing (<span class="mono">fwmark 0x100 → table 100</span>) и при необходимости восстанавливается — Telegram не отваливается. Нужны серверы с DoT (пресеты подходят).</div>
-    </div>
-    <div class="dns-monitor" id="dns-monitor">
-      <div class="toolbar" style="margin-top:14px">
-        <b>DNS-мониторинг</b>
-        <span class="hint" id="dns-summary">—</span>
-        <button class="btn small" id="btn-dns-check" style="margin-left:auto">Проверить DNS</button>
-      </div>
-      <div class="hint" id="dns-upstream"></div>
-      <div id="dns-resolvers" class="dns-resolvers">загрузка…</div>
-      <details class="dns-matrix-wrap">
-        <summary>Матрица ответов по доменам</summary>
-        <div id="dns-matrix" class="dns-matrix"></div>
-      </details>
-      <div class="hint">«Выборочный отказ» — резолвер не дал A-запись по домену, который большинство резолверов разрешили (как Quad9 и www.vtb.ru). «Другой IP» может быть CDN/геолокацией, а не блокировкой.</div>
-    </div>
   </section>
 
   <section class="panel" id="panel-logs">
