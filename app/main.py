@@ -122,9 +122,20 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="smart-dpi-vpn", version=WEB_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-app.mount(
-    "/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static"
-)
+_STATIC_DIR = BASE_DIR / "static"
+static_files = StaticFiles(directory=str(_STATIC_DIR))
+
+
+@app.get("/static/v/{version}/{path:path}", include_in_schema=False)
+async def versioned_static(version: str, path: str, request: Request) -> Response:
+    """Статика с версией в пути: ES-модули импортируют друг друга по
+    относительным URL и получают новый URL при каждом обновлении панели."""
+    if version != WEB_VERSION:
+        return Response(status_code=404)
+    return await static_files.get_response(path, request.scope)
+
+
+app.mount("/static", static_files, name="static")
 
 
 def _client_key(request: Request) -> str:
@@ -280,6 +291,10 @@ async def security_headers(
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith("/static/"):
+        # Без версии в URL браузер мог держать старый JS/CSS после обновления
+        # панели (эвристический кэш). Перевалидируем статику по ETag каждый раз.
+        response.headers.setdefault("Cache-Control", "no-cache")
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; script-src 'self'; style-src 'self'; "

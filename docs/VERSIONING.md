@@ -217,5 +217,13 @@ inline-обработчиков и `style.cssText`; `docs/BACKLOG.md` обнов
 Remnawave-подписки (Geodema Network) получали заглушку «App not supported»;
 теперь `_read_text(text, hwid=hwid)`. Заодно убран двойной префикс
 «ошибка:» в `last_error` реестра. Тест в `test_vless_tool.py` (PATCH).
-Далее: UI/багфикс → `8.1.2`, новый функционал → `8.2.0`,
+`8.1.2` — фикс кэша ES-модулей после обновления через панель (страница
+оставалась на «загрузка…» до Ctrl+F5): статика панели отдаётся по
+версионированному пути `/static/v/{APP_VERSION}/...` — `index.html` подключает
+`/static/v/.../style.css` и `/static/v/.../js/wire.js`, поэтому относительные
+`import`'ы модулей получают версию в URL и не берутся из старого кэша; маршрут
+`GET /static/v/{version}/{path:path}` отдаёт файлы через `StaticFiles` (404 для
+чужой версии); для `/static/*` выставлен `Cache-Control: no-cache`
+(перевалидация по ETag); тесты `test_http_app.py`/`test_frontend.py` (PATCH).
+Далее: UI/багфикс → `8.1.3`, новый функционал → `8.2.0`,
 добавление/удаление модуля → `9.0.0`.

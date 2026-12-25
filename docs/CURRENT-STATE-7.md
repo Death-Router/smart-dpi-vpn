@@ -1,7 +1,7 @@
 # Текущее состояние проекта — smart-dpi-vpn 7.x
 
 **Снимок:** 22.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 8.1.1) · формат версий — [VERSIONING.md](VERSIONING.md).
+(на момент — 8.1.2) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений от 20–22.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
@@ -31,8 +31,10 @@
   `app/routers/*.py` по доменам: `system`, `split`, `updates`, `awg`,
   `vpn_settings`, `vpn_lists`, `vpn_servers`, `xray`, `config`, `presets`,
   `lists`, `backups`. Фронтенд — ES-модули `app/static/js/*.js` (12 доменных
-  модулей + `wire.js` — точка входа с обработчиками/стартом; подключён одним
-  `<script type="module">`).
+  модулей + `wire.js` — точка входа с обработчиками/стартом; подключается
+  одним `<script type="module">` по версионированному пути
+  `/static/v/<version>/js/wire.js`, чтобы обновление не оставляло старый JS
+  в кэше браузера).
 - **Amnezia Premium** удалена; legacy XRAY UI удалён. От `/api/xray/*` оставлены
   только `GET /api/xray/health`, `POST /api/xray/health` (флажок failover) и
   `GET /api/xray/versions`. Управление серверами/подписками —

@@ -54,14 +54,35 @@ def test_static_assets_are_served(client):
     css = client.get("/static/style.css", headers=headers)
     assert css.status_code == 200
     assert "css" in css.headers["content-type"]
+    assert css.headers["Cache-Control"] == "no-cache"
     js = client.get("/static/js/core.js", headers=headers)
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
+    assert js.headers["Cache-Control"] == "no-cache"
     icon = client.get("/static/favicon.svg", headers=headers)
     assert icon.status_code == 200
     assert "svg" in icon.headers["content-type"]
     # без авторизации статика тоже закрыта
     assert client.get("/static/js/core.js").status_code == 401
+
+
+def test_versioned_static_assets_bust_module_cache(client):
+    from app.version import WEB_VERSION
+
+    headers = auth_header()
+    js = client.get(f"/static/v/{WEB_VERSION}/js/wire.js", headers=headers)
+    assert js.status_code == 200
+    assert "javascript" in js.headers["content-type"]
+    assert js.headers["Cache-Control"] == "no-cache"
+    core = client.get(f"/static/v/{WEB_VERSION}/js/core.js", headers=headers)
+    assert core.status_code == 200
+    css = client.get(f"/static/v/{WEB_VERSION}/style.css", headers=headers)
+    assert css.status_code == 200
+    assert "css" in css.headers["content-type"]
+    # чужая/устаревшая версия в пути — 404
+    assert client.get("/static/v/0.0.0/js/wire.js", headers=headers).status_code == 404
+    # без авторизации версионированная статика тоже закрыта
+    assert client.get(f"/static/v/{WEB_VERSION}/js/wire.js").status_code == 401
 
 
 def test_security_headers_are_set_on_401(client):

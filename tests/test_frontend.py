@@ -87,10 +87,10 @@ def test_js_modules_are_esm_with_resolved_imports():
 
 def test_index_references_external_assets():
     html = INDEX.read_text(encoding="utf-8")
-    assert '<link rel="stylesheet" href="/static/style.css?v={{APP_VERSION}}" />' in html
+    assert '<link rel="stylesheet" href="/static/v/{{APP_VERSION}}/style.css" />' in html
     scripts = re.findall(r"<script[^>]*>", html)
     assert scripts == [
-        '<script type="module" src="/static/js/wire.js?v={{APP_VERSION}}">'
+        '<script type="module" src="/static/v/{{APP_VERSION}}/js/wire.js">'
     ]
     assert "<style>" not in html
     # внутри <script> не должно быть тела (только src)
@@ -103,8 +103,8 @@ def test_index_version_placeholder_is_replaced():
 
     html = main.index().body.decode("utf-8")
     assert "{{APP_VERSION}}" not in html
-    assert f'<script type="module" src="/static/js/wire.js?v={main.app.version}">' in html
-    assert f"/static/style.css?v={main.app.version}" in html
+    assert f'<script type="module" src="/static/v/{main.app.version}/js/wire.js">' in html
+    assert f"/static/v/{main.app.version}/style.css" in html
 
 
 def test_app_js_is_valid_javascript():
