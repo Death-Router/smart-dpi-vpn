@@ -166,5 +166,14 @@ preflight/юниты/reload/откат/бэкапы), `app/lists.py` (94%: CRUD/
 корзина/ошибки), `app/config_schema.py` (~96%: все типы `validate_value`,
 `param_meta`), `app/awg_update.py` (~98%: валидаторы, релизы GitHub,
 лог/ошибки/конкурентный запуск); `docs/BACKLOG.md` обновлён (PATCH).
-Далее: UI/багфикс → `7.8.6`, новый функционал → `7.9.0`,
+`7.8.6` — техдолг из `docs/BACKLOG.md` (п.4): порог покрытия поднят `85 → 90`
+(фактически ~91%) — добавлены тесты `app/split.py` (статус/логи/health/
+действия, ошибки, отсутствующие каталоги), `app/vpn_settings.py` (валидация
+всех типов, geo-статус), `app/backups.py` (архивы, безопасная распаковка,
+replace_data_root, ошибки), `app/routers/updates.py` (кэш, устаревшие данные,
+ошибки), `app/vpn_registry.py` (sync link/subscription, due_sources,
+auto-refresh, ping/speed, GeoIP), `app/upgrades.py` (check_* всех компонентов,
+статус/лог/очистка, запуск компонентов, отказы, конкурентность);
+`docs/BACKLOG.md` обновлён (PATCH).
+Далее: UI/багфикс → `7.8.7`, новый функционал → `7.9.0`,
 добавление/удаление модуля → `9.0.0`.

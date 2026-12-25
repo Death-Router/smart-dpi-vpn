@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 25.12.2026 (версия панели 7.8.5).
+Актуально на 25.12.2026 (версия панели 7.8.6).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -52,16 +52,19 @@ Node-smoke и `js_unit_tests.js` уже страхуют текущий вари
 
 ### 4. (Опционально) Поднять coverage-порог дальше
 
-В 7.8.5 порог в CI поднят `80 → 85` (фактически ~89%). Следующая цель — 90%+.
+В 7.8.6 порог в CI поднят `85 → 90` (фактически ~91%). Следующая цель — 92%+.
 Узкие места (`--cov-report=term-missing`):
 
-- `app/presets.py` (~80%), `app/split.py` (~82%),
-  `app/vpn_registry.py` (~82%), `app/vpn_settings.py` (~82%);
-- `app/upgrades.py` (~84%), `app/backups.py` (~85%), `app/fsutil.py` (~81%),
-  `app/xray.py` (~86%), `app/routers/updates.py` (~88%).
+- `app/presets.py` (~80%, основной остаток);
+- `app/vpn_registry.py` (~86%), `app/xray.py` (~86%), `app/config_store.py`
+  (~88%), `app/fsutil.py` (~81%).
 
 ## Уже закрыто (для контекста)
 
+- 7.8.6: покрытие 85 → 90 (фактически ~91%): тесты `app/split.py` (82 → 93%),
+  `app/vpn_settings.py` (82 → 95%), `app/backups.py` (85 → 92%),
+  `app/routers/updates.py` (88 → 93%), `app/vpn_registry.py` (82 → 86%),
+  `app/upgrades.py` (84 → 97%).
 - 7.8.5: mypy `check_untyped_defs = true` глобально + `disallow_untyped_defs`
   для 6 аннотированных модулей; покрытие 80 → 85 (фактически ~89%): тесты
   `app/update.py` (94%), `app/lists.py` (94%), `app/config_schema.py` (~96%),
