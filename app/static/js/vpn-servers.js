@@ -1,19 +1,28 @@
-// vpn-servers.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// vpn-servers.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- VPN-серверы: единый реестр (подписки + ручные ссылки) ---------------
 
-let vpnRegistryData = null;
+import { $, api, confirmDialog, promptDialog, showToast } from "./core.js";
+import { loadServices } from "./system.js";
+import { loadSplit } from "./vpn-core.js";
+import { emptyNote, loadVpnLists } from "./vpn-targets.js";
 
-const vpnHiddenSources = new Set();
+export let vpnRegistryData = null;
 
-let vpnServerSearch = "";
+export const vpnHiddenSources = new Set();
 
-function vpnRegistrySourceBadge(kind) {
+export let vpnServerSearch = "";
+
+export function setVpnServerSearch(value) {
+    vpnServerSearch = value;
+  }
+
+export function vpnRegistrySourceBadge(kind) {
     if (kind === "subscription") return "подписка";
     if (kind === "awg_config") return "AWG";
     return "ссылка";
   }
 
-function fmtAgo(ts) {
+export function fmtAgo(ts) {
     const n = Number(ts) || 0;
     if (!n) return "ещё не обновлялась";
     const sec = Math.max(0, Math.floor(Date.now() / 1000 - n));
@@ -23,7 +32,7 @@ function fmtAgo(ts) {
     return Math.round(sec / 86400) + " дн назад";
   }
 
-function vpnSourceCaption(src) {
+export function vpnSourceCaption(src) {
     if (!src) return "—";
     const label = String(src.label || "").trim();
     // Человеческое название из Profile-Title (Geodema Network, FuryNet…)
@@ -36,12 +45,12 @@ function vpnSourceCaption(src) {
     return label || src.url_hint || src.id || "—";
   }
 
-function vpnServerSource(srcIds, sources) {
+export function vpnServerSource(srcIds, sources) {
     const src = (sources || []).find((x) => (srcIds || []).includes(x.id));
     return vpnSourceCaption(src);
   }
 
-function vpnServerSearchText(s, sources) {
+export function vpnServerSearchText(s, sources) {
     // Только значения плитки: без постоянных подписей «Подписка», «Пинг» и т.п.
     const stateText = s.state === "active" ? "активен"
       : (s.state === "missing" ? "нет в подписке" : "резерв");
@@ -55,7 +64,7 @@ function vpnServerSearchText(s, sources) {
     ].filter((x) => x !== undefined && x !== null && x !== "").join(" ").toLowerCase();
   }
 
-function renderVpnRegistry(data) {
+export function renderVpnRegistry(data) {
     vpnRegistryData = data;
     const knownSourceIds = new Set((data.sources || []).map((x) => x.id));
     for (const id of [...vpnHiddenSources]) {
@@ -255,7 +264,7 @@ function renderVpnRegistry(data) {
     }
   }
 
-async function loadVpnRegistry() {
+export async function loadVpnRegistry() {
     try {
       const data = await api("/api/vpn/servers");
       renderVpnRegistry(data);
@@ -271,7 +280,7 @@ async function loadVpnRegistry() {
     }
   }
 
-async function toggleVpnFailover() {
+export async function toggleVpnFailover() {
     const cb = $("vpn-failover");
     if (!cb) return;
     const enabled = cb.checked;
@@ -288,7 +297,7 @@ async function toggleVpnFailover() {
     }
   }
 
-async function pingVpnServers() {
+export async function pingVpnServers() {
     const btn = $("btn-vpn-ping");
     if (btn) { btn.disabled = true; btn.textContent = "Пингую…"; }
     try {
@@ -302,7 +311,7 @@ async function pingVpnServers() {
     }
   }
 
-async function measureVpnSpeed() {
+export async function measureVpnSpeed() {
     const btn = $("btn-vpn-speed");
     if (btn) { btn.disabled = true; btn.textContent = "Замеряю…"; }
     try {
@@ -317,7 +326,7 @@ async function measureVpnSpeed() {
     }
   }
 
-async function detectVpnCountries() {
+export async function detectVpnCountries() {
     const btn = $("btn-vpn-geo");
     if (btn) { btn.disabled = true; btn.textContent = "Определяю…"; }
     try {
@@ -331,7 +340,7 @@ async function detectVpnCountries() {
     }
   }
 
-async function detectVpnServerCountry(id, btn) {
+export async function detectVpnServerCountry(id, btn) {
     if (btn) { btn.disabled = true; btn.textContent = "определяю…"; }
     try {
       const data = await api("/api/vpn/servers/geo", {
@@ -349,7 +358,7 @@ async function detectVpnServerCountry(id, btn) {
     }
   }
 
-async function importVpnAwgFile(event) {
+export async function importVpnAwgFile(event) {
     const file = event.target.files && event.target.files[0];
     event.target.value = "";
     if (!file) return;
@@ -411,7 +420,7 @@ async function importVpnAwgFile(event) {
     }
   }
 
-async function addVpnSource() {
+export async function addVpnSource() {
     const raw = await promptDialog(
       "Вставьте адрес: https://… — подписка (Xray-список, base64-ссылки или Clash/Mihomo YAML; VLESS и Hysteria2), vless://… — ручная ссылка, file:///… — файл на роутере. Тип определится автоматически. Или нажмите «Добавить AWG/YAML» и выберите файл .conf или .yaml/.yml.",
       { title: "Добавить источник", placeholder: "https://…, vless://… или file://…", okLabel: "Добавить",
@@ -452,7 +461,7 @@ async function addVpnSource() {
     }
   }
 
-async function refreshVpnSource(id) {
+export async function refreshVpnSource(id) {
     try {
       const data = await api("/api/vpn/sources/refresh", {
         method: "POST",
@@ -469,7 +478,7 @@ async function refreshVpnSource(id) {
     }
   }
 
-async function removeVpnSource(id, src) {
+export async function removeVpnSource(id, src) {
     const label = (src && (src.label || src.url_hint)) || id;
     const ok = await confirmDialog(
       "Удалить источник «" + label + "»?\n\n" +
@@ -493,7 +502,7 @@ async function removeVpnSource(id, src) {
     }
   }
 
-async function vpnServerAction(id, action, favorite) {
+export async function vpnServerAction(id, action, favorite) {
     const srv = vpnRegistryData && (vpnRegistryData.servers || []).find((s) => s.id === id);
     if (action === "delete") {
       const ok = await confirmDialog("Удалить сервер «" + (srv ? (srv.name || srv.id) : id) + "» из реестра?", {

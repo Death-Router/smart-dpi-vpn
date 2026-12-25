@@ -1,43 +1,55 @@
-// presets.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// presets.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- пресеты ---------------------------------------------------------
 
-let presetData = { presets: [], sets: [], active: null, data_root: "" };
+import { loadConfig, loadSchema, schemaData } from "./config.js";
+import {
+  $, api, applyButtons, authOverride, busy, canSwitchInlineView, configLoaded,
+  confirmDialog, invalidateRefresh, lastState, log, promptDialog, renderStatus,
+  setBusy, showInlineView, showToast,
+} from "./core.js";
+import { dangerIconButton, iconButton } from "./strategies.js";
 
-let presetView = "list";
+export let presetData = { presets: [], sets: [], active: null, data_root: "" };
 
-let presetFilter = "";
+export let presetView = "list";
 
-let presetSetFilter = null;
+export let presetFilter = "";
 
-let presetBusy = false;
+export function setPresetFilter(value) {
+    presetFilter = value;
+  }
 
-let presetPreview = null;
+export let presetSetFilter = null;
 
-let presetEditName = null;
+export let presetBusy = false;
 
-let presetEditSet = "local";
+export let presetPreview = null;
 
-let presetEditOriginal = "";
+export let presetEditName = null;
 
-function setPresetStatus(text) {
+export let presetEditSet = "local";
+
+export let presetEditOriginal = "";
+
+export function setPresetStatus(text) {
     $("preset-status").textContent = text;
   }
 
-function setPresetToolbarStatus(text) {
+export function setPresetToolbarStatus(text) {
     $("preset-toolbar-status").textContent = text;
   }
 
-function setOfPreset(preset) {
+export function setOfPreset(preset) {
     return preset.set || "local";
   }
 
-function setTitleOf(setId) {
+export function setTitleOf(setId) {
     const found = (presetData.sets || []).find((item) => item.id === setId);
     if (found) return found.title;
     return setId === "local" ? "Локальные" : setId;
   }
 
-function updatePresetHeader() {
+export function updatePresetHeader() {
     const count = presetData.presets.length;
     $("preset-subtitle").textContent =
       (presetData.data_root || "") +
@@ -48,7 +60,7 @@ function updatePresetHeader() {
     $("preset-count-badge").textContent = count ? "(" + count + ")" : "";
   }
 
-function renderPresetTabs() {
+export function renderPresetTabs() {
     const host = $("preset-tabs");
     if (!host) return;
     host.innerHTML = "";
@@ -85,13 +97,13 @@ function renderPresetTabs() {
     for (const item of sets) addTab(item.id, item.title, item.count);
   }
 
-function presetEditDirty() {
+export function presetEditDirty() {
     if (presetView !== "edit") return false;
     const textarea = $("preset-content");
     return Boolean(textarea && textarea.value !== presetEditOriginal);
   }
 
-function renderPresetList() {
+export function renderPresetList() {
     const body = $("preset-body");
     body.innerHTML = "";
     const query = presetFilter.trim().toLowerCase();
@@ -183,7 +195,7 @@ function renderPresetList() {
     body.append(list);
   }
 
-function renderPresetPreview() {
+export function renderPresetPreview() {
     const body = $("preset-body");
     body.innerHTML = "";
     if (!presetPreview) {
@@ -261,7 +273,7 @@ function renderPresetPreview() {
     body.append(wrap);
   }
 
-function renderPresetEdit() {
+export function renderPresetEdit() {
     const body = $("preset-body");
     body.innerHTML = "";
     if (!presetEditName) {
@@ -318,7 +330,7 @@ function renderPresetEdit() {
     body.append(wrap);
   }
 
-function renderPresetModal() {
+export function renderPresetModal() {
     $("preset-toolbar").style.display =
       presetView === "edit" ? "none" : "";
     const tabs = $("preset-tabs");
@@ -345,7 +357,7 @@ function renderPresetModal() {
     updatePresetHeader();
   }
 
-async function loadPresets(nested = false) {
+export async function loadPresets(nested = false) {
     if (!nested && presetBusy) return;
     if (!nested) presetBusy = true;
     $("preset-body").textContent = "загрузка…";
@@ -377,14 +389,14 @@ async function loadPresets(nested = false) {
     }
   }
 
-async function openPresetModal() {
+export async function openPresetModal() {
     if (!(await canSwitchInlineView("preset-view"))) return;
     showInlineView("preset-view");
     $("preset-body").textContent = "загрузка…";
     await loadPresets();
   }
 
-async function closePresetModal() {
+export async function closePresetModal() {
     if (
       presetEditDirty() &&
       !(await confirmDialog("Закрыть без сохранения изменений?", {
@@ -397,7 +409,7 @@ async function closePresetModal() {
     $("preset-view").classList.add("hidden");
   }
 
-async function previewPreset(name, set = "local") {
+export async function previewPreset(name, set = "local") {
     if (presetBusy) return;
     presetBusy = true;
     setPresetStatus("конвертация и проверка…");
@@ -418,7 +430,7 @@ async function previewPreset(name, set = "local") {
     }
   }
 
-async function applyPreset(name, restart, set = "local") {
+export async function applyPreset(name, restart, set = "local") {
     if (presetBusy || (restart && busy)) return;
     if (
       restart &&
@@ -432,8 +444,8 @@ async function applyPreset(name, restart, set = "local") {
     if (presetBusy || (restart && busy)) return;
     presetBusy = true;
     if (restart) {
-      refreshSeq++;
-      busy = true;
+      invalidateRefresh();
+      setBusy(true);
       applyButtons(lastState);
     }
     setPresetStatus("применение…");
@@ -466,13 +478,13 @@ async function applyPreset(name, restart, set = "local") {
     } finally {
       presetBusy = false;
       if (restart) {
-        busy = false;
+        setBusy(false);
         applyButtons(lastState);
       }
     }
   }
 
-async function editPreset(name, set = "local") {
+export async function editPreset(name, set = "local") {
     if (presetBusy) return;
     presetBusy = true;
     setPresetStatus("загрузка…");
@@ -497,7 +509,7 @@ async function editPreset(name, set = "local") {
     }
   }
 
-async function savePresetEdit() {
+export async function savePresetEdit() {
     if (!presetEditName || presetBusy) return;
     const content = $("preset-content").value;
     if (!content.trim()) {
@@ -531,7 +543,7 @@ async function savePresetEdit() {
     }
   }
 
-async function copyPreset(name, set = "local") {
+export async function copyPreset(name, set = "local") {
     const newName = await promptDialog("Новое имя пресета", {
       title: "Копия пресета",
       defaultValue: name + " (копия)",
@@ -555,7 +567,7 @@ async function copyPreset(name, set = "local") {
     }
   }
 
-async function deletePreset(name, set = "local") {
+export async function deletePreset(name, set = "local") {
     if (presetBusy) return;
     if (
       !(await confirmDialog("Удалить пресет «" + name + "»?", { danger: true }))
@@ -580,7 +592,7 @@ async function deletePreset(name, set = "local") {
     }
   }
 
-function applyPresetImportResult(data, label) {
+export function applyPresetImportResult(data, label) {
     const updatedCount = data.imported.filter((item) => !item.unchanged).length;
     const unchangedCount = data.imported.length - updatedCount;
     const importedLabel = unchangedCount
@@ -616,11 +628,11 @@ function applyPresetImportResult(data, label) {
 
 // --- обновление пресетов из сети -----------------------------------
 
-let netRunning = false;
+export let netRunning = false;
 
-const netSelected = new Set();
+export const netSelected = new Set();
 
-function resetNetProgress() {
+export function resetNetProgress() {
     $("progress-bar").style.width = "0%";
     $("progress-bar").classList.remove("indeterminate");
     $("progress-track").setAttribute("aria-valuenow", "0");
@@ -628,7 +640,7 @@ function resetNetProgress() {
     $("progress-steps").innerHTML = "";
   }
 
-function setProgress(percent, label) {
+export function setProgress(percent, label) {
     const bar = $("progress-bar");
     const track = $("progress-track");
     if (percent === null || percent === undefined) {
@@ -644,7 +656,7 @@ function setProgress(percent, label) {
     if (label) $("progress-meta").textContent = label;
   }
 
-function progressLog(message, kind = "info") {
+export function progressLog(message, kind = "info") {
     const box = $("progress-steps");
     const empty = box.querySelector(".empty");
     if (empty) empty.remove();
@@ -661,7 +673,7 @@ function progressLog(message, kind = "info") {
     box.scrollTop = box.scrollHeight;
   }
 
-function setNetRunning(value) {
+export function setNetRunning(value) {
     netRunning = value;
     $("progress-close").disabled = value;
     $("net-zip-import").disabled = value;
@@ -674,7 +686,7 @@ function setNetRunning(value) {
       });
   }
 
-function updateNetOverwriteHint() {
+export function updateNetOverwriteHint() {
     const box = $("net-overwrite");
     const hint = $("net-overwrite-hint");
     if (!box || !hint) return;
@@ -685,7 +697,7 @@ function updateNetOverwriteHint() {
       : "существующие пресеты в наборе пропускаются, добавляются только новые";
   }
 
-function renderNetSources() {
+export function renderNetSources() {
     const host = $("net-sources");
     if (!host) return;
     const sources = presetData.sources || [];
@@ -713,7 +725,7 @@ function renderNetSources() {
     }
   }
 
-function openNetDialog() {
+export function openNetDialog() {
     if (presetSetFilter && presetSetFilter !== "local") {
       netSelected.clear();
       netSelected.add(presetSetFilter);
@@ -725,12 +737,12 @@ function openNetDialog() {
     $("net-zip-import").focus();
   }
 
-function closeNetDialog() {
+export function closeNetDialog() {
     if (netRunning) return;
     $("net-update-overlay").classList.add("hidden");
   }
 
-async function streamPresetTask(path, body, onProgress) {
+export async function streamPresetTask(path, body, onProgress) {
     const headers = {};
     if (authOverride) headers.Authorization = authOverride;
     const isForm = body instanceof FormData;
@@ -779,7 +791,7 @@ async function streamPresetTask(path, body, onProgress) {
     return result;
   }
 
-async function importNetZip(file) {
+export async function importNetZip(file) {
     if (netRunning) return;
     const overwrite = $("net-overwrite").checked;
     const modeNote = overwrite
@@ -854,7 +866,7 @@ async function importNetZip(file) {
     }
   }
 
-async function importNetGithub() {
+export async function importNetGithub() {
     if (netRunning) return;
     const sources = (presetData.sources || []).filter((source) =>
       netSelected.has(source.id)

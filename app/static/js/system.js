@@ -1,16 +1,23 @@
-// system.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// system.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- смена пароля ----------------------------------------------------
 
-let passwordPrevFocus = null;
+import {
+  $, api, confirmDialog, encodeBasicAuth, log, setAuthOverride, showToast,
+  versionData,
+} from "./core.js";
+import { loadSplit } from "./vpn-core.js";
+import { loadVpnRegistry } from "./vpn-servers.js";
 
-function setPasswordError(message) {
+export let passwordPrevFocus = null;
+
+export function setPasswordError(message) {
     const box = $("pw-error");
     if (!box) return;
     box.textContent = message || "";
     box.classList.toggle("hidden", !message);
   }
 
-function setPasswordVisibility(visible) {
+export function setPasswordVisibility(visible) {
     const type = visible ? "text" : "password";
     for (const id of ["pw-current", "pw-new", "pw-confirm"]) {
       const input = $(id);
@@ -18,7 +25,7 @@ function setPasswordVisibility(visible) {
     }
   }
 
-function openPasswordModal() {
+export function openPasswordModal() {
     passwordPrevFocus = document.activeElement;
     $("pw-current").value = "";
     $("pw-new").value = "";
@@ -30,7 +37,7 @@ function openPasswordModal() {
     $("pw-current").focus();
   }
 
-function closePasswordModal() {
+export function closePasswordModal() {
     $("password-overlay").classList.add("hidden");
     setPasswordVisibility(false);
     if (passwordPrevFocus && document.contains(passwordPrevFocus)) {
@@ -39,7 +46,7 @@ function closePasswordModal() {
     passwordPrevFocus = null;
   }
 
-async function submitPasswordChange(event) {
+export async function submitPasswordChange(event) {
     event.preventDefault();
     const currentPassword = $("pw-current").value;
     const newPassword = $("pw-new").value;
@@ -73,15 +80,16 @@ async function submitPasswordChange(event) {
         }),
       });
       const user = data.user || versionData.user || "admin";
-      authOverride = encodeBasicAuth(user, newPassword);
+      const override = encodeBasicAuth(user, newPassword);
+      setAuthOverride(override);
       try {
-        sessionStorage.setItem("z2w_auth", authOverride);
+        sessionStorage.setItem("z2w_auth", override);
       } catch (error) {
         // sessionStorage может быть недоступен в приватном режиме.
       }
       fetch("/", {
         cache: "no-store",
-        headers: { Authorization: authOverride },
+        headers: { Authorization: override },
       }).catch(() => {});
       closePasswordModal();
       log("Пароль пользователя " + user + " изменён.", "ok");
@@ -97,7 +105,7 @@ async function submitPasswordChange(event) {
 
 // --- Панель статуса служб ----------------------------------------------
 
-let servicesLoaded = false;
+export let servicesLoaded = false;
 
 // Открытый <select> стран нельзя трогать: любое перемещение/пересборка
 
@@ -107,17 +115,17 @@ let servicesLoaded = false;
 
 //  - если он изменился, пока список открыт, пересборка ждёт закрытия.
 
-let splitSelectOpen = false;
+export let splitSelectOpen = false;
 
-let servicesGroupsSig = "";
+export let servicesGroupsSig = "";
 
-let pendingServicesData = null;
+export let pendingServicesData = null;
 
 // Сколько хостов маршрутизируется в VPN (из /api/split/status), для панели.
 
-let splitVpnHosts = null;
+export let splitVpnHosts = null;
 
-function vpnHostsText() {
+export function vpnHostsText() {
     if (splitVpnHosts === null) return "—";
     const n = splitVpnHosts;
     const word = n % 10 === 1 && n % 100 !== 11
@@ -128,14 +136,14 @@ function vpnHostsText() {
     return n + " " + word;
   }
 
-function updateVpnHostsCell() {
+export function updateVpnHostsCell() {
     const cell = document.getElementById("svc-vpn-hosts");
     if (!cell) return;
     const value = cell.querySelector(".svc-info-value");
     if (value) value.textContent = vpnHostsText();
   }
 
-async function loadServices() {
+export async function loadServices() {
     try {
       const data = await api("/api/services");
       renderServices(data);
@@ -146,7 +154,7 @@ async function loadServices() {
     }
   }
 
-function servicesSignature(data) {
+export function servicesSignature(data) {
     return JSON.stringify({
       rows: (data.rows || []).map((r) => [
         r.id, r.unit, r.state, r.state_label, r.label, r.desc,
@@ -158,7 +166,7 @@ function servicesSignature(data) {
     });
   }
 
-function renderIndicators(items) {
+export function renderIndicators(items) {
     const ind = $("services-indicators");
     ind.textContent = "";
     for (const item of items) {
@@ -175,7 +183,7 @@ function renderIndicators(items) {
     }
   }
 
-function badgeEl(state, label) {
+export function badgeEl(state, label) {
     const badge = document.createElement("span");
     badge.className = "badge " + (state || "unknown");
     const dot = document.createElement("span");
@@ -186,7 +194,7 @@ function badgeEl(state, label) {
     return badge;
   }
 
-function vpnFlatRow(state, stateLabel, name, desc) {
+export function vpnFlatRow(state, stateLabel, name, desc) {
     const row = document.createElement("div");
     row.className = "svc-row vpn-row";
     row.append(badgeEl(state, stateLabel));
@@ -201,7 +209,7 @@ function vpnFlatRow(state, stateLabel, name, desc) {
     return row;
   }
 
-function renderVpnCore(core) {
+export function renderVpnCore(core) {
     const wrap = document.createElement("div");
     wrap.className = "vpn-core-flat";
     const timer = core.timer || {};
@@ -231,7 +239,7 @@ function renderVpnCore(core) {
     return wrap;
   }
 
-function renderServices(data) {
+export function renderServices(data) {
     const box = $("services-groups");
     const sig = servicesSignature(data);
     if (sig !== servicesGroupsSig) {
@@ -251,7 +259,7 @@ function renderServices(data) {
     renderIndicators(data.bottom_indicators || []);
   }
 
-function renderServiceRow(item) {
+export function renderServiceRow(item) {
     const row = document.createElement("div");
     row.className = "svc-row";
     row.id = "svc-" + item.unit;
@@ -305,7 +313,7 @@ function renderServiceRow(item) {
     return row;
   }
 
-async function serviceAction(unit, action) {
+export async function serviceAction(unit, action) {
     if (action === "stop") {
       let message = "Остановить " + unit + "?";
       if (unit === "vless-client") {
@@ -338,7 +346,7 @@ async function serviceAction(unit, action) {
     }
   }
 
-async function restoreInternet() {
+export async function restoreInternet() {
     const ok = await confirmDialog(
       "Аварийно восстановить штатный интернет?\n\nБудут остановлены retry-relay, VPN-туннель (VLESS/AWG) и VPN-ядро, сняты перехват и удержание (vpn_hold), очищена table 100. Zapret2, DNS и панель продолжат работать. Настройки, списки и серверы не удаляются. VPN-цели временно перестанут работать.",
       { title: "Восстановить штатный интернет", danger: true }

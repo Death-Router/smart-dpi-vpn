@@ -1,27 +1,38 @@
-// strategies.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// strategies.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- стратегии -------------------------------------------------------
 
-let strategyData = null;
+import { loadConfig, loadSchema, schemaData } from "./config.js";
+import {
+  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog,
+  invalidateRefresh, lastState, log, renderStatus, setBusy, showInlineView,
+  showToast,
+} from "./core.js";
 
-let strategyDraft = [];
+export let strategyData = null;
 
-let strategyGlobals = [];
+export let strategyDraft = [];
 
-let strategyPorts = null;
+export let strategyGlobals = [];
 
-let strategyBaseline = "";
+export let strategyPorts = null;
 
-let strategyView = "list";
+export let strategyBaseline = "";
 
-let strategyEditIndex = -1;
+export let strategyView = "list";
 
-let strategyFilter = "";
+export let strategyEditIndex = -1;
 
-let strategyBusy = false;
+export let strategyFilter = "";
 
-let strategyImportPreview = null;
+export function setStrategyFilter(value) {
+    strategyFilter = value;
+  }
 
-function strategySnapshot() {
+export let strategyBusy = false;
+
+export let strategyImportPreview = null;
+
+export function strategySnapshot() {
     return JSON.stringify({
       g: strategyGlobals,
       s: strategyDraft.map((item) => ({ name: item.name, lines: item.lines })),
@@ -29,15 +40,15 @@ function strategySnapshot() {
     });
   }
 
-function strategyDirty() {
+export function strategyDirty() {
     return strategySnapshot() !== strategyBaseline;
   }
 
-function setStrategyStatus(text) {
+export function setStrategyStatus(text) {
     $("strategy-status").textContent = text;
   }
 
-function updateStrategyFooter() {
+export function updateStrategyFooter() {
     const dirty = strategyDirty();
     const valid = strategyDraft.length > 0;
     $("btn-strategy-save").disabled = strategyBusy || !dirty || !valid;
@@ -58,14 +69,14 @@ function updateStrategyFooter() {
       : "";
   }
 
-function markStrategyDirty() {
+export function markStrategyDirty() {
     updateStrategyFooter();
     setStrategyStatus(
       strategyDirty() ? "есть несохранённые изменения" : "изменений нет"
     );
   }
 
-function summarizeLines(lines) {
+export function summarizeLines(lines) {
     const summary = {
       filters: [],
       hostlists: 0,
@@ -89,7 +100,7 @@ function summarizeLines(lines) {
     return summary;
   }
 
-function badgeRow(lines) {
+export function badgeRow(lines) {
     const summary = summarizeLines(lines);
     const row = document.createElement("div");
     row.className = "strategy-badges";
@@ -111,7 +122,7 @@ function badgeRow(lines) {
     return row;
   }
 
-function iconButton(label, title, handler, disabled) {
+export function iconButton(label, title, handler, disabled) {
     const button = document.createElement("button");
     button.className = "icon-btn mini";
     button.textContent = label;
@@ -125,13 +136,13 @@ function iconButton(label, title, handler, disabled) {
     return button;
   }
 
-function dangerIconButton(title, handler) {
+export function dangerIconButton(title, handler) {
     const button = iconButton("✕", title, handler);
     button.classList.add("danger");
     return button;
   }
 
-function renderStrategyList() {
+export function renderStrategyList() {
     const body = $("strategy-body");
     body.innerHTML = "";
     if (!strategyDraft.length) {
@@ -205,7 +216,7 @@ function renderStrategyList() {
     body.append(list);
   }
 
-function moveStrategy(index, delta) {
+export function moveStrategy(index, delta) {
     const target = index + delta;
     if (target < 0 || target >= strategyDraft.length) return;
     [strategyDraft[index], strategyDraft[target]] = [
@@ -216,7 +227,7 @@ function moveStrategy(index, delta) {
     renderStrategyList();
   }
 
-function copyStrategy(index) {
+export function copyStrategy(index) {
     const source = strategyDraft[index];
     let name = source.name + " (копия)";
     let counter = 2;
@@ -234,7 +245,7 @@ function copyStrategy(index) {
     renderStrategy();
   }
 
-async function deleteStrategy(index) {
+export async function deleteStrategy(index) {
     if (strategyDraft.length <= 1) {
       showToast("Нужна хотя бы одна стратегия", "err");
       return;
@@ -253,7 +264,7 @@ async function deleteStrategy(index) {
     renderStrategyList();
   }
 
-function createStrategy() {
+export function createStrategy() {
     strategyDraft.push({
       name: "Новая стратегия",
       lines: [
@@ -269,11 +280,11 @@ function createStrategy() {
     renderStrategy();
   }
 
-function strategyLinesWithoutName(lines) {
+export function strategyLinesWithoutName(lines) {
     return lines.filter((line) => !line.trim().startsWith("--name="));
   }
 
-function getStrategyEditValue() {
+export function getStrategyEditValue() {
     const nameInput = document.getElementById("strategy-name");
     const textarea = document.getElementById("strategy-lines");
     return {
@@ -285,7 +296,7 @@ function getStrategyEditValue() {
     };
   }
 
-function validateStrategyEdit(name, lines) {
+export function validateStrategyEdit(name, lines) {
     if (!name) return "Укажите имя стратегии";
     if (!lines.length) return "Стратегия пуста";
     for (const line of lines) {
@@ -303,12 +314,12 @@ function validateStrategyEdit(name, lines) {
     return null;
   }
 
-function setStrategyCheckStatus(text) {
+export function setStrategyCheckStatus(text) {
     const element = $("strategy-check-status");
     if (element) element.textContent = text;
   }
 
-function applyStrategyEdit() {
+export function applyStrategyEdit() {
     const { name, lines } = getStrategyEditValue();
     const error = validateStrategyEdit(name, lines);
     if (error) {
@@ -324,7 +335,7 @@ function applyStrategyEdit() {
     renderStrategy();
   }
 
-async function checkStrategyEdit() {
+export async function checkStrategyEdit() {
     const { name, lines } = getStrategyEditValue();
     const error = validateStrategyEdit(name, lines);
     if (error) {
@@ -356,7 +367,7 @@ async function checkStrategyEdit() {
     }
   }
 
-function renderStrategyEdit() {
+export function renderStrategyEdit() {
     const body = $("strategy-body");
     body.innerHTML = "";
     const item = strategyDraft[strategyEditIndex];
@@ -440,7 +451,7 @@ function renderStrategyEdit() {
     body.append(wrap);
   }
 
-function renderStrategyImport() {
+export function renderStrategyImport() {
     const body = $("strategy-body");
     body.innerHTML = "";
     const preview = strategyImportPreview;
@@ -518,7 +529,7 @@ function renderStrategyImport() {
     body.append(wrap);
   }
 
-function renderStrategy() {
+export function renderStrategy() {
     $("strategy-toolbar").style.display =
       strategyView === "edit" ? "none" : "";
     if (strategyView === "edit") renderStrategyEdit();
@@ -527,7 +538,7 @@ function renderStrategy() {
     updateStrategyFooter();
   }
 
-async function loadStrategies() {
+export async function loadStrategies() {
     strategyBusy = true;
     $("strategy-body").textContent = "загрузка…";
     $("strategy-toolbar-status").textContent = "";
@@ -556,14 +567,14 @@ async function loadStrategies() {
     }
   }
 
-async function openStrategyModal() {
+export async function openStrategyModal() {
     if (!(await canSwitchInlineView("strategy-view"))) return;
     showInlineView("strategy-view");
     $("strategy-body").textContent = "загрузка…";
     await loadStrategies();
   }
 
-function strategyEditFormChanged() {
+export function strategyEditFormChanged() {
     if (strategyView !== "edit") return false;
     const item = strategyDraft[strategyEditIndex];
     if (!item) return false;
@@ -574,7 +585,7 @@ function strategyEditFormChanged() {
     );
   }
 
-async function closeStrategyModal() {
+export async function closeStrategyModal() {
     if (
       (strategyDirty() || strategyEditFormChanged()) &&
       !(await confirmDialog("Закрыть без сохранения изменений?", {
@@ -587,7 +598,7 @@ async function closeStrategyModal() {
     $("strategy-view").classList.add("hidden");
   }
 
-async function reloadStrategies() {
+export async function reloadStrategies() {
     if (
       (strategyDirty() || strategyEditFormChanged()) &&
       !(await confirmDialog("Отменить несохранённые изменения?", {
@@ -600,7 +611,7 @@ async function reloadStrategies() {
     await loadStrategies();
   }
 
-async function saveStrategies(restart) {
+export async function saveStrategies(restart) {
     if (strategyBusy || !strategyDirty() || !strategyDraft.length || (restart && busy)) return;
     if (
       restart &&
@@ -615,8 +626,8 @@ async function saveStrategies(restart) {
 
     strategyBusy = true;
     if (restart) {
-      refreshSeq++;
-      busy = true;
+      invalidateRefresh();
+      setBusy(true);
       applyButtons(lastState);
     }
     updateStrategyFooter();
@@ -681,14 +692,14 @@ async function saveStrategies(restart) {
     } finally {
       strategyBusy = false;
       if (restart) {
-        busy = false;
+        setBusy(false);
         applyButtons(lastState);
       }
       updateStrategyFooter();
     }
   }
 
-async function uploadStrategyPreset(file) {
+export async function uploadStrategyPreset(file) {
     strategyBusy = true;
     updateStrategyFooter();
     $("strategy-toolbar-status").textContent = "конвертация…";
@@ -712,7 +723,7 @@ async function uploadStrategyPreset(file) {
     }
   }
 
-function setupStrategyDrop(element) {
+export function setupStrategyDrop(element) {
     element.addEventListener("dragover", (event) => {
       event.preventDefault();
       element.classList.add("drag");

@@ -1,10 +1,9 @@
 // Модульные (поведенческие) тесты чистых функций фронтенда и renderStatus.
 // Запуск: node tests/js_unit_tests.js app/static/js
-// Скрипты грузятся в общем VM-контексте (как classic-скрипты в браузере),
+// Модули грузятся как ES-модули (package.json type=module в app/static/js),
 // DOM — минимальная заглушка с реестром элементов по id.
-const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
+const { pathToFileURL } = require('url');
 
 const dir = process.argv[2];
 const names = [
@@ -12,6 +11,8 @@ const names = [
   'system.js', 'vpn-core.js', 'vpn-servers.js', 'vpn-settings.js', 'vpn-targets.js',
   'upgrades.js', 'wire.js',
 ];
+
+async function main() {
 
 function mkEl(tag = 'div') {
   const el = {
@@ -96,39 +97,43 @@ const document = {
 
 const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 const pending = () => new Promise(() => {});
-const sandbox = {
-  console, document,
-  navigator: { userAgent: 'node', clipboard: { writeText() { return Promise.resolve(); } } },
-  location: { href: 'http://127.0.0.1/', origin: 'http://127.0.0.1', protocol: 'http:', host: '127.0.0.1' },
-  sessionStorage: storage, localStorage: storage,
-  addEventListener() {}, removeEventListener() {},
-  fetch: pending,
-  setTimeout() { return 1; }, setInterval() { return 1; },
-  clearTimeout() {}, clearInterval() {},
-  requestAnimationFrame() { return 1; }, cancelAnimationFrame() {},
-  URL, URLSearchParams,
-  performance: { now: () => 0 },
-  btoa: (s) => Buffer.from(String(s), 'binary').toString('base64'),
-  atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
-  TextEncoder,
-};
-sandbox.window = sandbox;
-sandbox.self = sandbox;
-sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-for (const name of names) {
-  const code = fs.readFileSync(path.join(dir, name), 'utf8');
-  vm.runInContext(code, sandbox, { filename: name });
+function setGlobal(name, value) {
+  try {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  } catch (e) {
+    globalThis[name] = value;
+  }
 }
-const G = vm.runInContext(
-  '({fmtVpnTtl, fmtAgo, fmtBytes, fmtSince, fmtMtime, vpnServerSearchText,' +
-  ' vpnSourceCaption, vpnRegistrySourceBadge, renderStatus, encodeBasicAuth,' +
-  ' renderIndicators, renderVpnLists, renderVpnSettingsSummary, renderVpnRegistry,' +
-  ' renderVpnCore})',
-  sandbox,
-);
+setGlobal('document', document);
+setGlobal('navigator', { userAgent: 'node', clipboard: { writeText() { return Promise.resolve(); } } });
+setGlobal('location', { href: 'http://127.0.0.1/', origin: 'http://127.0.0.1', protocol: 'http:', host: '127.0.0.1' });
+setGlobal('sessionStorage', storage);
+setGlobal('localStorage', storage);
+setGlobal('addEventListener', () => {});
+setGlobal('removeEventListener', () => {});
+setGlobal('fetch', pending);
+setGlobal('setTimeout', () => 1);
+setGlobal('setInterval', () => 1);
+setGlobal('clearTimeout', () => {});
+setGlobal('clearInterval', () => {});
+setGlobal('requestAnimationFrame', () => 1);
+setGlobal('cancelAnimationFrame', () => {});
+setGlobal('URL', URL);
+setGlobal('URLSearchParams', URLSearchParams);
+setGlobal('performance', { now: () => 0 });
+setGlobal('btoa', (s) => Buffer.from(String(s), 'binary').toString('base64'));
+setGlobal('atob', (s) => Buffer.from(String(s), 'base64').toString('binary'));
+setGlobal('TextEncoder', TextEncoder);
+setGlobal('window', globalThis);
+setGlobal('self', globalThis);
+
+const modules = {};
+for (const name of names) {
+  modules[name] = await import(pathToFileURL(path.join(dir, name)).href);
+}
+const G = Object.assign({}, ...names.map((name) => modules[name]));
 // Фиксируем «сейчас» для fmtAgo: 1800000000 c.
-vm.runInContext('Date.now = () => 1800000000000;', sandbox);
+Date.now = () => 1800000000000;
 
 let passed = 0;
 let failed = 0;
@@ -411,7 +416,8 @@ const REGISTRY_FIXTURE = {
 };
 
 test('renderVpnRegistry: счётчики, источники и плитки', () => {
-  vm.runInContext('vpnHiddenSources.clear(); vpnServerSearch = "";', sandbox);
+  modules['vpn-servers.js'].vpnHiddenSources.clear();
+  modules['vpn-servers.js'].setVpnServerSearch("");
   G.renderVpnRegistry(REGISTRY_FIXTURE);
   eq(elements['vpn-servers-count'].textContent,
     '(всего 2 · активно 1 · резерв 1 · нет в подписке 0 · ★ 1)');
@@ -466,25 +472,28 @@ test('renderVpnRegistry: счётчики, источники и плитки', 
 });
 
 test('renderVpnRegistry: поиск и скрытие фильтром подписки', () => {
-  vm.runInContext('vpnHiddenSources.clear(); vpnServerSearch = "германия";', sandbox);
+  modules['vpn-servers.js'].vpnHiddenSources.clear();
+  modules['vpn-servers.js'].setVpnServerSearch("германия");
   G.renderVpnRegistry(REGISTRY_FIXTURE);
   eq(elements['vpn-servers-list'].children.length, 1);
   eq(byClass(elements['vpn-servers-list'].children[0], 'vpn-tile-name')[0].textContent, 'DE#1');
   ok(elements['vpn-servers-count'].textContent.endsWith(' · показано 1'));
 
-  vm.runInContext('vpnServerSearch = "zzz";', sandbox);
+  modules['vpn-servers.js'].setVpnServerSearch("zzz");
   G.renderVpnRegistry(REGISTRY_FIXTURE);
   eq(elements['vpn-servers-list'].children.length, 1);
   const note = elements['vpn-servers-list'].children[0];
   eq(note.className, 'log-empty');
   ok(note.textContent.includes('ничего не найдено по фильтру «zzz»'), note.textContent);
 
-  vm.runInContext('vpnServerSearch = ""; vpnHiddenSources.add("sub-1");', sandbox);
+  modules['vpn-servers.js'].setVpnServerSearch("");
+  modules['vpn-servers.js'].vpnHiddenSources.add("sub-1");
   G.renderVpnRegistry(REGISTRY_FIXTURE);
   eq(elements['vpn-servers-list'].children.length, 1);
   ok(elements['vpn-servers-list'].children[0].textContent
     .includes('все серверы скрыты фильтрами подписок'));
-  vm.runInContext('vpnHiddenSources.clear(); vpnServerSearch = "";', sandbox);
+  modules['vpn-servers.js'].vpnHiddenSources.clear();
+  modules['vpn-servers.js'].setVpnServerSearch("");
 });
 
 if (failed > 0) {
@@ -493,3 +502,9 @@ if (failed > 0) {
 }
 console.log(`ALL OK (${passed})`);
 Promise.resolve().then(() => process.exit(0));
+}
+
+main().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});

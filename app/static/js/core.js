@@ -1,7 +1,13 @@
-// core.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
-const $ = (id) => document.getElementById(id);
+// core.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
+import { changesFromDraft, loadConfig } from "./config.js";
+import { listEditDirty } from "./lists.js";
+import { presetEditDirty } from "./presets.js";
+import { strategyDirty, strategyEditFormChanged } from "./strategies.js";
+import { loadDnsMonitor, splitCheck } from "./vpn-core.js";
 
-const STATE_LABELS = {
+export const $ = (id) => document.getElementById(id);
+
+export const STATE_LABELS = {
     active: "работает",
     inactive: "остановлен",
     failed: "ошибка",
@@ -10,7 +16,7 @@ const STATE_LABELS = {
     unknown: "неизвестно",
   };
 
-const UNIT_LABELS = {
+export const UNIT_LABELS = {
     enabled: "включён",
     disabled: "отключён",
     static: "статический",
@@ -21,7 +27,7 @@ const UNIT_LABELS = {
 
 // --- тосты и диалоги -------------------------------------------------
 
-function showToast(message, kind = "info") {
+export function showToast(message, kind = "info") {
     const wrap = $("toasts");
     if (!wrap) return;
     const el = document.createElement("div");
@@ -32,13 +38,13 @@ function showToast(message, kind = "info") {
     setTimeout(() => el.remove(), 5000);
   }
 
-let dialogOkHandler = null;
+export let dialogOkHandler = null;
 
-let dialogCancelHandler = null;
+export let dialogCancelHandler = null;
 
-let dialogPrevFocus = null;
+export let dialogPrevFocus = null;
 
-function openDialog(onOk, onCancel, focusTarget) {
+export function openDialog(onOk, onCancel, focusTarget) {
     if (dialogCancelHandler) {
       const prevCancel = dialogCancelHandler;
       dialogOkHandler = null;
@@ -53,7 +59,7 @@ function openDialog(onOk, onCancel, focusTarget) {
     else $("dialog-ok").focus();
   }
 
-function closeDialog() {
+export function closeDialog() {
     $("dialog-overlay").classList.add("hidden");
     dialogOkHandler = null;
     dialogCancelHandler = null;
@@ -63,12 +69,12 @@ function closeDialog() {
     dialogPrevFocus = null;
   }
 
-function resolveDialog(result) {
+export function resolveDialog(result) {
     const handler = result ? dialogOkHandler : dialogCancelHandler;
     if (handler) handler();
   }
 
-function confirmDialog(message, opts = {}) {
+export function confirmDialog(message, opts = {}) {
     return new Promise((resolve) => {
       $("dialog-title").textContent = opts.title || "Подтверждение";
       $("dialog-message").textContent = message;
@@ -92,7 +98,7 @@ function confirmDialog(message, opts = {}) {
     });
   }
 
-function promptDialog(message, opts = {}) {
+export function promptDialog(message, opts = {}) {
     return new Promise((resolve) => {
       $("dialog-title").textContent = opts.title || "Ввод";
       $("dialog-message").textContent = message;
@@ -133,7 +139,7 @@ function promptDialog(message, opts = {}) {
     });
   }
 
-const INLINE_VIEWS = [
+export const INLINE_VIEWS = [
     "schema-view",
     "strategy-view",
     "preset-view",
@@ -143,22 +149,22 @@ const INLINE_VIEWS = [
 
 // The former view cards are rendered inline in the Settings panel.
 
-const inlineHost = $("inline-views");
+export const inlineHost = $("inline-views");
 
 // Move the raw config editor into the Parameters view.
 
-const rawEditor = $("raw-editor-block");
+export const rawEditor = $("raw-editor-block");
 
-const rawHost = $("schema-raw");
+export const rawHost = $("schema-raw");
 
-function showInlineView(id) {
+export function showInlineView(id) {
     for (const view of INLINE_VIEWS) {
       const element = $(view);
       if (element) element.classList.toggle("hidden", view !== id);
     }
   }
 
-async function canSwitchInlineView(target) {
+export async function canSwitchInlineView(target) {
     const current = INLINE_VIEWS.find(
       (id) => $(id) && !$(id).classList.contains("hidden")
     );
@@ -182,23 +188,39 @@ async function canSwitchInlineView(target) {
     });
   }
 
-let busy = false;
+export let busy = false;
 
-let lastState = null;
+export function setBusy(value) {
+    busy = value;
+  }
 
-let logsTimer = null;
+export let lastState = null;
 
-let logsLoading = false;
+export let logsTimer = null;
 
-let logsPending = false;
+export let logsLoading = false;
 
-let configLoaded = false;
+export let logsPending = false;
 
-let loadedContent = "";
+export let configLoaded = false;
 
-let versionData = {};
+export let loadedContent = "";
 
-function log(message, kind = "info") {
+export let versionData = {};
+
+export function setConfigLoaded(value) {
+    configLoaded = value;
+  }
+
+export function setLoadedContent(value) {
+    loadedContent = value;
+  }
+
+export function setVersionData(value) {
+    versionData = value;
+  }
+
+export function log(message, kind = "info") {
     const box = $("log");
     const empty = box.querySelector(".log-empty");
     if (empty) empty.remove();
@@ -215,24 +237,24 @@ function log(message, kind = "info") {
     while (box.children.length > 60) box.lastElementChild.remove();
   }
 
-function fmtSince(raw) {
+export function fmtSince(raw) {
     if (!raw) return "—";
     const match = raw.match(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
     return match ? `${match[1]} ${match[2]}` : raw;
   }
 
-function fmtMtime(raw) {
+export function fmtMtime(raw) {
     return raw ? raw.replace("T", " ") : "";
   }
 
-function applyButtons(state) {
+export function applyButtons(state) {
     if (!$("btn-start")) return;
     $("btn-start").disabled = busy || state === "active" || state === "activating";
     $("btn-stop").disabled = busy || state === "inactive" || state === "unknown";
     $("btn-restart").disabled = busy;
   }
 
-function renderStatus(status) {
+export function renderStatus(status) {
     const state = status.state || "unknown";
     lastState = state;
     if (!$("state-badge")) {
@@ -252,16 +274,20 @@ function renderStatus(status) {
     applyButtons(state);
   }
 
-let authOverride = null;
+export let authOverride = null;
 
-function encodeBasicAuth(user, password) {
+export function setAuthOverride(value) {
+    authOverride = value;
+  }
+
+export function encodeBasicAuth(user, password) {
     const bytes = new TextEncoder().encode(user + ":" + password);
     let binary = "";
     for (const b of bytes) binary += String.fromCharCode(b);
     return "Basic " + btoa(binary);
   }
 
-function clearAuthOverride() {
+export function clearAuthOverride() {
     authOverride = null;
     try {
       sessionStorage.removeItem("z2w_auth");
@@ -270,7 +296,7 @@ function clearAuthOverride() {
     }
   }
 
-async function api(path, options = {}) {
+export async function api(path, options = {}) {
     const headers = { ...(options.headers || {}) };
     if (authOverride && !headers.Authorization) {
       headers.Authorization = authOverride;
@@ -299,15 +325,19 @@ async function api(path, options = {}) {
     return data;
   }
 
-let offline = false;
+export let offline = false;
 
-let authFailed = false;
+export let authFailed = false;
 
-let refreshInFlight = false;
+export let refreshInFlight = false;
 
-let refreshSeq = 0;
+export let refreshSeq = 0;
 
-function setOffline(value) {
+export function invalidateRefresh() {
+    refreshSeq++;
+  }
+
+export function setOffline(value) {
     offline = value;
     if (value) {
       if ($("state-badge")) $("state-badge").className = "badge failed";
@@ -316,7 +346,7 @@ function setOffline(value) {
     }
   }
 
-async function refresh() {
+export async function refresh() {
     if (busy || refreshInFlight) return;
     refreshInFlight = true;
     const seq = ++refreshSeq;
@@ -353,7 +383,7 @@ async function refresh() {
     }
   }
 
-const SERVICE_ACTIONS = {
+export const SERVICE_ACTIONS = {
     start: {
       request: "Запрос на запуск сервиса zapret2",
       success: "Запуск сервиса zapret2 выполнен успешно.",
@@ -373,7 +403,7 @@ const SERVICE_ACTIONS = {
     },
   };
 
-async function act(action) {
+export async function act(action) {
     const info = SERVICE_ACTIONS[action];
     if (!info || busy) return;
     if (info.confirm && !(await confirmDialog(info.confirm))) return;
@@ -399,12 +429,12 @@ async function act(action) {
 
 // --- вкладки ---------------------------------------------------------
 
-function activeTab() {
+export function activeTab() {
     const tab = document.querySelector(".tab.active");
     return tab ? tab.dataset.panel : "control";
   }
 
-function updateLogTimer() {
+export function updateLogTimer() {
     const enabled = activeTab() === "logs" && $("log-auto").checked;
     if (logsTimer) {
       clearInterval(logsTimer);
@@ -413,7 +443,7 @@ function updateLogTimer() {
     if (enabled) logsTimer = setInterval(loadLogs, 5000);
   }
 
-function showTab(name) {
+export function showTab(name) {
     document.querySelectorAll(".tab").forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.panel === name);
     });
@@ -428,7 +458,7 @@ function showTab(name) {
 
 // --- логи ------------------------------------------------------------
 
-async function loadLogs() {
+export async function loadLogs() {
     if (logsLoading) {
       logsPending = true;
       return;

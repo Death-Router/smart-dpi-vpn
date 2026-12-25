@@ -1,18 +1,24 @@
-// config.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// config.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- конфиг ----------------------------------------------------------
 
-function setConfigDirty() {
+import {
+  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog,
+  configLoaded, fmtMtime, invalidateRefresh, lastState, loadedContent, log,
+  renderStatus, setBusy, setConfigLoaded, setLoadedContent, showInlineView,
+} from "./core.js";
+
+export function setConfigDirty() {
     const dirty = configLoaded && $("config-text").value !== loadedContent;
     $("btn-config-save").disabled = busy || !dirty;
     $("btn-config-save-restart").disabled = busy || !dirty;
   }
 
-async function loadConfig() {
+export async function loadConfig() {
     $("config-status").textContent = "загрузка…";
     try {
       const data = await api("/api/config");
-      loadedContent = data.content;
-      configLoaded = true;
+      setLoadedContent(data.content);
+      setConfigLoaded(true);
       $("config-text").value = data.content;
       $("config-text").disabled = false;
       $("config-path").textContent = data.path;
@@ -24,9 +30,9 @@ async function loadConfig() {
     }
   }
 
-async function saveConfig(restart) {
+export async function saveConfig(restart) {
     if (busy || !configLoaded) return;
-    busy = true;
+    setBusy(true);
     setConfigDirty();
     applyButtons(lastState);
     $("config-status").textContent = "сохранение…";
@@ -36,7 +42,7 @@ async function saveConfig(restart) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: $("config-text").value }),
       });
-      loadedContent = data.content;
+      setLoadedContent(data.content);
       $("config-meta").textContent = data.size + " Б · изменён " + fmtMtime(data.mtime);
       $("config-status").textContent = "сохранено, бэкап создан";
       log("Конфиг сохранён", "ok");
@@ -52,7 +58,7 @@ async function saveConfig(restart) {
       $("config-status").textContent = "ошибка: " + error.message;
       log("Конфиг: " + error.message, "err");
     } finally {
-      busy = false;
+      setBusy(false);
       setConfigDirty();
       applyButtons(lastState);
     }
@@ -60,21 +66,33 @@ async function saveConfig(restart) {
 
 // --- параметры конфига -----------------------------------------------
 
-let schemaData = null;
+export let schemaData = null;
 
-let schemaDraft = new Map();
+export let schemaDraft = new Map();
 
-let schemaGroup = null;
+export let schemaGroup = null;
 
-let schemaRaw = false;
+export let schemaRaw = false;
 
-let schemaBusy = false;
+export let schemaBusy = false;
 
-function schemaEnabled(param) {
+export function schemaEnabled(param) {
     return param.required ? true : param.active;
   }
 
-function changesFromDraft() {
+export function resetSchemaDraft() {
+    if (!schemaData) return false;
+    schemaDraft = new Map();
+    for (const param of schemaData.params) {
+      schemaDraft.set(param.name, {
+        value: param.value,
+        enabled: schemaEnabled(param),
+      });
+    }
+    return true;
+  }
+
+export function changesFromDraft() {
     const updates = {};
     if (!schemaData) return updates;
     for (const param of schemaData.params) {
@@ -87,7 +105,7 @@ function changesFromDraft() {
     return updates;
   }
 
-function updateSchemaStatus(extra) {
+export function updateSchemaStatus(extra) {
     const count = Object.keys(changesFromDraft()).length;
     $("schema-status").textContent =
       extra || (count ? "изменено параметров: " + count : "изменений нет");
@@ -95,7 +113,7 @@ function updateSchemaStatus(extra) {
     $("btn-schema-apply").disabled = schemaBusy || count === 0;
   }
 
-function schemaGroups() {
+export function schemaGroups() {
     if (!schemaData) return [];
     return schemaData.groups.filter(
       (group) =>
@@ -104,7 +122,7 @@ function schemaGroups() {
     );
   }
 
-function updateSchemaView() {
+export function updateSchemaView() {
     $("schema-raw").classList.toggle("hidden", !schemaRaw);
     $("schema-body").classList.toggle("hidden", schemaRaw);
     $("schema-actions").classList.toggle("hidden", schemaRaw);
@@ -112,13 +130,13 @@ function updateSchemaView() {
     if (!schemaRaw) renderSchemaBody();
   }
 
-function setSchemaRaw(value) {
+export function setSchemaRaw(value) {
     schemaRaw = value;
     if (value && !configLoaded) loadConfig();
     updateSchemaView();
   }
 
-function renderSchemaTabs() {
+export function renderSchemaTabs() {
     const tabs = $("schema-tabs");
     tabs.innerHTML = "";
     for (const group of schemaGroups()) {
@@ -141,14 +159,14 @@ function renderSchemaTabs() {
     tabs.append(rawTab);
   }
 
-function makeOption(select, value, label) {
+export function makeOption(select, value, label) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = label;
     select.append(option);
   }
 
-function renderSchemaParam(param) {
+export function renderSchemaParam(param) {
     const draft = schemaDraft.get(param.name);
     if (!draft) return document.createElement("div");
 
@@ -265,7 +283,7 @@ function renderSchemaParam(param) {
     return wrap;
   }
 
-function renderSchemaBody() {
+export function renderSchemaBody() {
     const body = $("schema-body");
     body.innerHTML = "";
     if (!schemaData) return;
@@ -277,7 +295,7 @@ function renderSchemaBody() {
     for (const param of params) body.append(renderSchemaParam(param));
   }
 
-async function loadSchema(keepGroup = false) {
+export async function loadSchema(keepGroup = false) {
     const previous = schemaGroup;
     const data = await api("/api/config/schema");
     schemaData = data;
@@ -301,7 +319,7 @@ async function loadSchema(keepGroup = false) {
     updateSchemaStatus();
   }
 
-async function openSchemaModal() {
+export async function openSchemaModal() {
     if (!(await canSwitchInlineView("schema-view"))) return;
     showInlineView("schema-view");
     schemaRaw = false;
@@ -315,7 +333,7 @@ async function openSchemaModal() {
     }
   }
 
-async function closeSchemaModal() {
+export async function closeSchemaModal() {
     if (
       configLoaded &&
       $("config-text").value !== loadedContent &&
@@ -338,14 +356,14 @@ async function closeSchemaModal() {
     $("schema-view").classList.add("hidden");
   }
 
-async function saveSchema(restart) {
+export async function saveSchema(restart) {
     if (schemaBusy || (restart && busy)) return;
     const updates = changesFromDraft();
     if (!Object.keys(updates).length) return;
     schemaBusy = true;
     if (restart) {
-      refreshSeq++;
-      busy = true;
+      invalidateRefresh();
+      setBusy(true);
       applyButtons(lastState);
     }
     $("schema-status").textContent = "сохранение…";
@@ -373,7 +391,7 @@ async function saveSchema(restart) {
     } finally {
       schemaBusy = false;
       if (restart) {
-        busy = false;
+        setBusy(false);
         applyButtons(lastState);
       }
       updateSchemaStatus(statusMessage);

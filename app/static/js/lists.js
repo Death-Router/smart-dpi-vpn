@@ -1,37 +1,48 @@
-// lists.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// lists.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- списки ----------------------------------------------------------
 
-let listData = { lists: [], data_root: "" };
+import {
+  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog,
+  invalidateRefresh, lastState, log, promptDialog, renderStatus, setBusy,
+  showInlineView,
+} from "./core.js";
+import { dangerIconButton, iconButton } from "./strategies.js";
 
-let listView = "list";
+export let listData = { lists: [], data_root: "" };
 
-let listFilter = "";
+export let listView = "list";
 
-let listBusy = false;
+export let listFilter = "";
 
-let listEditName = null;
+export function setListFilter(value) {
+    listFilter = value;
+  }
 
-let listEditOriginal = "";
+export let listBusy = false;
 
-let listEditMeta = null;
+export let listEditName = null;
 
-let listValidation = null;
+export let listEditOriginal = "";
 
-function setListStatus(text) {
+export let listEditMeta = null;
+
+export let listValidation = null;
+
+export function setListStatus(text) {
     $("list-status").textContent = text;
   }
 
-function setListToolbarStatus(text) {
+export function setListToolbarStatus(text) {
     $("list-toolbar-status").textContent = text;
   }
 
-function formatListSize(bytes) {
+export function formatListSize(bytes) {
     if (bytes < 1024) return bytes + " Б";
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " КБ";
     return (bytes / 1048576).toFixed(1) + " МБ";
   }
 
-function listTypeLabel(type) {
+export function listTypeLabel(type) {
     return (
       {
         hostlist: "домены",
@@ -42,20 +53,20 @@ function listTypeLabel(type) {
     );
   }
 
-function updateListHeader() {
+export function updateListHeader() {
     const count = listData.lists.length;
     $("list-subtitle").textContent =
       (listData.data_root || "") + " · " + count + " списков";
     $("list-count-badge").textContent = count ? "(" + count + ")" : "";
   }
 
-function listEditDirty() {
+export function listEditDirty() {
     if (listView !== "edit") return false;
     const textarea = $("list-content");
     return Boolean(textarea && textarea.value !== listEditOriginal);
   }
 
-function renderListValidation(validation) {
+export function renderListValidation(validation) {
     const box = $("list-validation");
     if (!box || !validation) return;
     const counts = validation.counts || {};
@@ -90,7 +101,7 @@ function renderListValidation(validation) {
     }
   }
 
-function renderListList() {
+export function renderListList() {
     const body = $("list-body");
     body.innerHTML = "";
     const query = listFilter.trim().toLowerCase();
@@ -146,7 +157,7 @@ function renderListList() {
     body.append(list);
   }
 
-function renderListEdit() {
+export function renderListEdit() {
     const body = $("list-body");
     body.innerHTML = "";
     if (!listEditName) {
@@ -250,14 +261,14 @@ function renderListEdit() {
     renderListValidation(listValidation);
   }
 
-function renderListModal() {
+export function renderListModal() {
     $("list-toolbar").style.display = listView === "edit" ? "none" : "";
     if (listView === "edit") renderListEdit();
     else renderListList();
     updateListHeader();
   }
 
-async function loadLists(nested = false) {
+export async function loadLists(nested = false) {
     if (!nested && listBusy) return;
     if (!nested) listBusy = true;
     $("list-body").textContent = "загрузка…";
@@ -279,14 +290,14 @@ async function loadLists(nested = false) {
     }
   }
 
-async function openListModal() {
+export async function openListModal() {
     if (!(await canSwitchInlineView("list-view"))) return;
     showInlineView("list-view");
     $("list-body").textContent = "загрузка…";
     await loadLists();
   }
 
-async function closeListModal() {
+export async function closeListModal() {
     if (
       listEditDirty() &&
       !(await confirmDialog("Закрыть без сохранения изменений?", {
@@ -299,7 +310,7 @@ async function closeListModal() {
     $("list-view").classList.add("hidden");
   }
 
-async function openListEdit(name, nested = false) {
+export async function openListEdit(name, nested = false) {
     if (!nested && listBusy) return;
     if (!nested) listBusy = true;
     setListStatus("загрузка…");
@@ -319,7 +330,7 @@ async function openListEdit(name, nested = false) {
     }
   }
 
-async function validateListEdit(preserveStatus = false) {
+export async function validateListEdit(preserveStatus = false) {
     const textarea = $("list-content");
     if (!textarea) return;
     if (!preserveStatus) setListStatus("проверка…");
@@ -343,7 +354,7 @@ async function validateListEdit(preserveStatus = false) {
     }
   }
 
-async function saveListEdit(restart) {
+export async function saveListEdit(restart) {
     if (listBusy || !listEditName || (restart && busy)) return;
     if (
       restart &&
@@ -359,8 +370,8 @@ async function saveListEdit(restart) {
     const savedName = listEditName;
     listBusy = true;
     if (restart) {
-      refreshSeq++;
-      busy = true;
+      invalidateRefresh();
+      setBusy(true);
       applyButtons(lastState);
     }
     setListStatus(restart ? "применение…" : "сохранение…");
@@ -400,13 +411,13 @@ async function saveListEdit(restart) {
     } finally {
       listBusy = false;
       if (restart) {
-        busy = false;
+        setBusy(false);
         applyButtons(lastState);
       }
     }
   }
 
-async function createList() {
+export async function createList() {
     const raw = await promptDialog("Имя нового списка", {
       title: "Новый список",
       defaultValue: "new-list.txt",
@@ -430,7 +441,7 @@ async function createList() {
     }
   }
 
-async function copyList(name) {
+export async function copyList(name) {
     const raw = await promptDialog("Новое имя списка", {
       title: "Копия списка",
       defaultValue: name,
@@ -454,7 +465,7 @@ async function copyList(name) {
     }
   }
 
-async function deleteList(name) {
+export async function deleteList(name) {
     if (listBusy) return;
     if (
       !(await confirmDialog(

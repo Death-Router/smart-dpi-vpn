@@ -1,7 +1,10 @@
-// upgrades.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// upgrades.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- версии движков (zapret2/AWG/VLESS) в шапке ------------------------
 
-async function loadAwgVersions() {
+import { $, api, confirmDialog, log, refresh, showToast } from "./core.js";
+import { loadVersion } from "./backups.js";
+
+export async function loadAwgVersions() {
     try {
       const data = await api("/api/awg/versions");
       const tools = data.tools || "—";
@@ -14,7 +17,7 @@ async function loadAwgVersions() {
     }
   }
 
-async function loadXrayVersions() {
+export async function loadXrayVersions() {
     const el = $("xray-versions");
     if (!el) return;
     try {
@@ -38,37 +41,37 @@ async function loadXrayVersions() {
 
 // --- единый центр обновлений: проект, zapret2, AWG, VLESS --------------
 
-let upgradesData = null;
+export let upgradesData = null;
 
-let upgradesTimer = null;
+export let upgradesTimer = null;
 
-let upgradesBusy = false;
+export let upgradesBusy = false;
 
-let upgradesChecking = false;
+export let upgradesChecking = false;
 
-let upgradesReloadTimer = null;
+export let upgradesReloadTimer = null;
 
-let upgradesQueuedCheck = false;
+export let upgradesQueuedCheck = false;
 
-let upgradesRetryTimer = null;
+export let upgradesRetryTimer = null;
 
 // Отметка последнего обработанного завершения: версии в шапке обновляем
 
 // один раз на каждое завершённое обновление, без перезагрузки страницы.
 
-let upgradesFinishedSeen = null;
+export let upgradesFinishedSeen = null;
 
-function upgradesInfo(text) {
+export function upgradesInfo(text) {
     const el = $("upgrades-info");
     if (el) el.textContent = text || "—";
   }
 
-function upgradesStatusText(text) {
+export function upgradesStatusText(text) {
     const el = $("upgrades-status");
     if (el) el.textContent = text || "";
   }
 
-function formatUpgradeLogLine(line) {
+export function formatUpgradeLogLine(line) {
     const text = String(line == null ? "" : line);
     const m = text.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+(.*)$/);
     if (!m) return text;
@@ -80,11 +83,11 @@ function formatUpgradeLogLine(line) {
       "  " + m[2];
   }
 
-function formatUpgradeLog(lines) {
+export function formatUpgradeLog(lines) {
     return (lines || []).map(formatUpgradeLogLine).join("\n");
   }
 
-async function refreshUpgradesLog() {
+export async function refreshUpgradesLog() {
     try {
       const state = await api("/api/upgrades/status");
       const log = $("upgrades-log");
@@ -99,14 +102,14 @@ async function refreshUpgradesLog() {
     }
   }
 
-function setUpgradesCheckBusy(busy) {
+export function setUpgradesCheckBusy(busy) {
     const btn = $("btn-upgrades-check");
     if (!btn) return;
     btn.disabled = busy;
     btn.textContent = busy ? "Проверяю…" : "Проверить";
   }
 
-function upgradesInfoText(data) {
+export function upgradesInfoText(data) {
     const ts = data.checked_at
       ? new Date(data.checked_at).toLocaleString("ru-RU", { hour12: false })
       : "—";
@@ -123,24 +126,24 @@ function upgradesInfoText(data) {
     return "проверено " + ts + " · доступно обновлений: " + count;
   }
 
-function upgradesChecks() {
+export function upgradesChecks() {
     return Array.from(document.querySelectorAll("#upgrades-list input[type=checkbox]"));
   }
 
-function updateUpgradesApply() {
+export function updateUpgradesApply() {
     const btn = $("btn-upgrades-apply");
     if (!btn) return;
     btn.disabled = upgradesBusy || !upgradesChecks().some((cb) => cb.checked);
   }
 
-function makeBadge(text, cls) {
+export function makeBadge(text, cls) {
     const badge = document.createElement("span");
     badge.className = "upg-badge " + cls;
     badge.textContent = text;
     return badge;
   }
 
-function renderUpgrades(live) {
+export function renderUpgrades(live) {
     const box = $("upgrades-list");
     if (!box) return;
     box.replaceChildren();
@@ -210,14 +213,14 @@ function renderUpgrades(live) {
     updateUpgradesApply();
   }
 
-function clearUpgradesRetry() {
+export function clearUpgradesRetry() {
     if (upgradesRetryTimer) {
       clearTimeout(upgradesRetryTimer);
       upgradesRetryTimer = null;
     }
   }
 
-function scheduleUpgradesRetry() {
+export function scheduleUpgradesRetry() {
     clearUpgradesRetry();
     const delay = Number((upgradesData && upgradesData.throttled && upgradesData.retry_after_sec) || 0);
     if (!delay || !upgradesData) return;
@@ -227,7 +230,7 @@ function scheduleUpgradesRetry() {
     }, (delay + 1) * 1000);
   }
 
-async function checkUpgrades(force = false) {
+export async function checkUpgrades(force = false) {
     if (upgradesBusy) return;
     if (upgradesChecking) {
       // Проверка уже идёт (открыли окно и сразу запустили обновление):
@@ -261,14 +264,14 @@ async function checkUpgrades(force = false) {
     }
   }
 
-function stopUpgradesPoll() {
+export function stopUpgradesPoll() {
     if (upgradesTimer) {
       clearInterval(upgradesTimer);
       upgradesTimer = null;
     }
   }
 
-function waitPanelReload() {
+export function waitPanelReload() {
     if (upgradesReloadTimer) return;
     const started = Date.now();
     upgradesReloadTimer = setInterval(async () => {
@@ -295,7 +298,7 @@ function waitPanelReload() {
     }, 3000);
   }
 
-async function loadUpgradesStatus() {
+export async function loadUpgradesStatus() {
     let state;
     try {
       state = await api("/api/upgrades/status");
@@ -341,7 +344,7 @@ async function loadUpgradesStatus() {
     }
   }
 
-async function refreshAfterUpgrade() {
+export async function refreshAfterUpgrade() {
     await Promise.allSettled([loadVersion(), loadAwgVersions(), loadXrayVersions()]);
     try {
       await refresh();
@@ -356,7 +359,7 @@ async function refreshAfterUpgrade() {
     scheduleUpgradesRetry();
   }
 
-async function applyUpgrades() {
+export async function applyUpgrades() {
     const ids = upgradesChecks()
       .filter((cb) => cb.checked)
       .map((cb) => cb.dataset.id);
@@ -397,7 +400,7 @@ async function applyUpgrades() {
     }
   }
 
-function openUpgrades() {
+export function openUpgrades() {
     $("upgrades-overlay").classList.remove("hidden");
     clearUpgradesRetry();
     upgradesQueuedCheck = false;
@@ -409,7 +412,7 @@ function openUpgrades() {
     checkUpgrades(true);
   }
 
-function closeUpgrades() {
+export function closeUpgrades() {
     $("upgrades-overlay").classList.add("hidden");
     clearUpgradesRetry();
     upgradesQueuedCheck = false;

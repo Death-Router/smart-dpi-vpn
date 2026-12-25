@@ -1,9 +1,18 @@
-// vpn-targets.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// vpn-targets.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- VPN-цели / безнадёжные (данные VPN-ядра) ---------------------------
 
-let vpnListsData = null;
+import { $, api, confirmDialog, log, showToast } from "./core.js";
+import { dangerIconButton } from "./strategies.js";
+import { loadServices } from "./system.js";
+import {
+  commonView, loadSplit, selectCommonView, selectSource, sourcePane,
+} from "./vpn-core.js";
+import { loadVpnRegistry } from "./vpn-servers.js";
+import { loadVpnSettings } from "./vpn-settings.js";
 
-function fmtVpnTtl(sec) {
+export let vpnListsData = null;
+
+export function fmtVpnTtl(sec) {
     const s = Math.max(0, Number(sec) || 0);
     if (s <= 0) return "истёк";
     if (s >= 3600) {
@@ -13,7 +22,7 @@ function fmtVpnTtl(sec) {
     return "осталось " + Math.max(1, Math.round(s / 60)) + " мин";
   }
 
-function vpnListItem(value, badgeText, badgeClass, hint, removeList) {
+export function vpnListItem(value, badgeText, badgeClass, hint, removeList) {
     const row = document.createElement("div");
     row.className = "split-item";
     const badge = document.createElement("span");
@@ -36,14 +45,14 @@ function vpnListItem(value, badgeText, badgeClass, hint, removeList) {
     return row;
   }
 
-function emptyNote(text) {
+export function emptyNote(text) {
     const el = document.createElement("div");
     el.className = "log-empty";
     el.textContent = text;
     return el;
   }
 
-function renderVpnLists(data) {
+export function renderVpnLists(data) {
     vpnListsData = data;
     const counts = data.counts || {};
     const targets = $("vpn-targets-list");
@@ -89,7 +98,7 @@ function renderVpnLists(data) {
     }
   }
 
-async function loadVpnLists() {
+export async function loadVpnLists() {
     try {
       const data = await api("/api/vpn/lists");
       renderVpnLists(data);
@@ -101,7 +110,7 @@ async function loadVpnLists() {
     }
   }
 
-async function removeVpnListEntry(listName, value) {
+export async function removeVpnListEntry(listName, value) {
     const names = { learned: "learned-домены", learned_ips: "learned-IP", hopeless: "безнадёжные" };
     const ok = await confirmDialog("Убрать «" + value + "» из списка " + (names[listName] || listName) + "?", {
       title: "Удаление из VPN-списка",
@@ -123,7 +132,7 @@ async function removeVpnListEntry(listName, value) {
     }
   }
 
-async function clearVpnHopeless() {
+export async function clearVpnHopeless() {
     const ok = await confirmDialog("Очистить все автоматические «безнадёжные» VPN-ядра?\n\nОни снова начнут проверяться relay.", {
       title: "Очистка безнадёжных",
       danger: true,
@@ -144,7 +153,7 @@ async function clearVpnHopeless() {
     }
   }
 
-async function clearVpnTargets() {
+export async function clearVpnTargets() {
     const ok = await confirmDialog("Очистить все автоматические VPN-цели (learned-домены и learned-IP)?\n\nRelay снова будет проверять их напрямую и учить заново при необходимости. Ручные списки не затрагиваются.", {
       title: "Очистка VPN-целей",
       danger: true,
@@ -171,7 +180,7 @@ async function clearVpnTargets() {
     }
   }
 
-async function saveVpnManual() {
+export async function saveVpnManual() {
     const btn = $("btn-vpn-manual-save");
     btn.disabled = true;
     if ($("vpn-manual-status")) $("vpn-manual-status").textContent = "сохраняю…";
@@ -196,7 +205,7 @@ async function saveVpnManual() {
     }
   }
 
-async function loadHopelessText() {
+export async function loadHopelessText() {
     try {
       const data = await api("/api/split/hopeless");
       $("split-hopeless-text").value = data.text;
@@ -206,7 +215,7 @@ async function loadHopelessText() {
     }
   }
 
-async function saveHopeless() {
+export async function saveHopeless() {
     const btn = $("btn-split-hopeless-save");
     btn.disabled = true;
     try {
@@ -227,7 +236,7 @@ async function saveHopeless() {
     }
   }
 
-function refreshSplitPane() {
+export function refreshSplitPane() {
     if (commonView) selectCommonView(commonView);
     else if (sourcePane === "servers") loadVpnRegistry();
     else if (sourcePane === "settings") loadVpnSettings();
@@ -235,5 +244,3 @@ function refreshSplitPane() {
   }
 
 // общие слушатели подвкладок Smart VPN и VPN-серверов
-
-const origShowTab = showTab;

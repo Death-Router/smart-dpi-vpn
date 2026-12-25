@@ -1,24 +1,33 @@
-// backups.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// backups.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- бэкапы ----------------------------------------------------------
 
-const BACKUP_TABS = [
+import { loadConfig, loadSchema, schemaData } from "./config.js";
+import {
+  $, api, applyButtons, busy, canSwitchInlineView, configLoaded, confirmDialog,
+  invalidateRefresh, lastState, log, promptDialog, renderStatus, setBusy,
+  setVersionData, showInlineView,
+} from "./core.js";
+import { formatListSize } from "./lists.js";
+import { iconButton } from "./strategies.js";
+
+export const BACKUP_TABS = [
     { id: "config", title: "Конфиг" },
     { id: "presets", title: "Пресеты" },
     { id: "lists", title: "Списки" },
     { id: "archives", title: "Архивы" },
   ];
 
-let backupData = null;
+export let backupData = null;
 
-let backupTab = "config";
+export let backupTab = "config";
 
-let backupBusy = false;
+export let backupBusy = false;
 
-function setBackupStatus(text) {
+export function setBackupStatus(text) {
     $("backup-status").textContent = text;
   }
 
-function backupCount(id, data) {
+export function backupCount(id, data) {
     if (!data) return 0;
     if (id === "config") return (data.config || []).length;
     if (id === "presets") return (data.preset_trash || []).length;
@@ -27,7 +36,7 @@ function backupCount(id, data) {
     return (data.data || []).length + (data.config_archives || []).length;
   }
 
-function updateBackupHeader() {
+export function updateBackupHeader() {
     const total = BACKUP_TABS.reduce(
       (sum, tab) => sum + backupCount(tab.id, backupData || {}),
       0
@@ -38,21 +47,21 @@ function updateBackupHeader() {
       : "—";
   }
 
-function emptyBlock(text) {
+export function emptyBlock(text) {
     const div = document.createElement("div");
     div.className = "strategy-empty";
     div.textContent = text;
     return div;
   }
 
-function backupSection(title) {
+export function backupSection(title) {
     const heading = document.createElement("div");
     heading.className = "hint backup-section-title";
     heading.textContent = title;
     return heading;
   }
 
-function backupRow(title, badges, actionTitle, action) {
+export function backupRow(title, badges, actionTitle, action) {
     const row = document.createElement("div");
     row.className = "strategy-row";
     const main = document.createElement("div");
@@ -76,7 +85,7 @@ function backupRow(title, badges, actionTitle, action) {
     return row;
   }
 
-function backupActionButton(label, handler) {
+export function backupActionButton(label, handler) {
     const button = document.createElement("button");
     button.className = "btn small";
     button.textContent = label;
@@ -84,7 +93,7 @@ function backupActionButton(label, handler) {
     return button;
   }
 
-function renderBackupTabs() {
+export function renderBackupTabs() {
     const tabs = $("backup-tabs");
     tabs.innerHTML = "";
     for (const tab of BACKUP_TABS) {
@@ -101,7 +110,7 @@ function renderBackupTabs() {
     }
   }
 
-function renderBackupBody() {
+export function renderBackupBody() {
     const body = $("backup-body");
     body.innerHTML = "";
     if (!backupData) {
@@ -218,7 +227,7 @@ function renderBackupBody() {
     }
   }
 
-async function loadBackups(nested = false) {
+export async function loadBackups(nested = false) {
     if (!nested && backupBusy) return;
     if (!nested) backupBusy = true;
     try {
@@ -235,18 +244,18 @@ async function loadBackups(nested = false) {
     }
   }
 
-async function openBackupModal() {
+export async function openBackupModal() {
     if (!(await canSwitchInlineView("backup-view"))) return;
     showInlineView("backup-view");
     $("backup-body").textContent = "загрузка…";
     await loadBackups();
   }
 
-function closeBackupModal() {
+export function closeBackupModal() {
     $("backup-view").classList.add("hidden");
   }
 
-async function createConfigBackup() {
+export async function createConfigBackup() {
     if (backupBusy) return;
     backupBusy = true;
     setBackupStatus("создание бэкапа…");
@@ -261,7 +270,7 @@ async function createConfigBackup() {
     }
   }
 
-async function restoreConfig(name, archive) {
+export async function restoreConfig(name, archive) {
     if (backupBusy || busy) return;
     if (
       !(await confirmDialog(
@@ -277,8 +286,8 @@ async function restoreConfig(name, archive) {
     }
     if (backupBusy || busy) return;
     backupBusy = true;
-    refreshSeq++;
-    busy = true;
+    invalidateRefresh();
+    setBusy(true);
     applyButtons(lastState);
     setBackupStatus("восстановление конфига…");
     try {
@@ -305,12 +314,12 @@ async function restoreConfig(name, archive) {
       log("Восстановление конфига: " + error.message, "err");
     } finally {
       backupBusy = false;
-      busy = false;
+      setBusy(false);
       applyButtons(lastState);
     }
   }
 
-async function restorePresetFromTrash(filename) {
+export async function restorePresetFromTrash(filename) {
     if (backupBusy) return;
     if (
       !(await confirmDialog("Восстановить пресет из корзины: " + filename + "?", {
@@ -336,7 +345,7 @@ async function restorePresetFromTrash(filename) {
     }
   }
 
-async function restoreListFromBackup(kind, filename) {
+export async function restoreListFromBackup(kind, filename) {
     if (backupBusy) return;
     if (
       !(await confirmDialog("Восстановить список: " + filename + "?", {
@@ -362,7 +371,7 @@ async function restoreListFromBackup(kind, filename) {
     }
   }
 
-async function createDataArchive() {
+export async function createDataArchive() {
     if (backupBusy) return;
     backupBusy = true;
     setBackupStatus("создание архива…");
@@ -377,7 +386,7 @@ async function createDataArchive() {
     }
   }
 
-async function restoreDataArchive(filename) {
+export async function restoreDataArchive(filename) {
     if (backupBusy || busy) return;
     if (
       !(await confirmDialog(
@@ -400,8 +409,8 @@ async function restoreDataArchive(filename) {
     }
     if (backupBusy || busy) return;
     backupBusy = true;
-    refreshSeq++;
-    busy = true;
+    invalidateRefresh();
+    setBusy(true);
     applyButtons(lastState);
     setBackupStatus("восстановление данных…");
     try {
@@ -422,15 +431,15 @@ async function restoreDataArchive(filename) {
       log("Восстановление данных: " + error.message, "err");
     } finally {
       backupBusy = false;
-      busy = false;
+      setBusy(false);
       applyButtons(lastState);
     }
   }
 
-async function loadVersion() {
+export async function loadVersion() {
     try {
       const data = await api("/api/version");
-      versionData = data;
+      setVersionData(data);
       const zapretVersion = data.version || "недоступно";
       $("zapret-version").textContent = zapretVersion;
       const revSuffix = data.web_revision ? " (" + data.web_revision + ")" : "";

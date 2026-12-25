@@ -1,9 +1,9 @@
-"""Runtime-smoke и юнит-тесты фронтенд-модулей (Node VM, classic-скрипты).
+"""Runtime-smoke и юнит-тесты ES-модулей фронтенда (Node, dynamic import).
 
-js_runtime_smoke.js: все 13 модулей грузятся по порядку — ловим
-ReferenceError/TDZ/SyntaxError при неверном порядке подключения.
+js_runtime_smoke.js: все 13 модулей импортируются как ES-модули — ловим
+SyntaxError/ошибки связывания import-export/ReferenceError/TDZ.
 js_unit_tests.js: поведенческие тесты чистых функций (fmt*, vpnServerSearchText,
-vpnSourceCaption, encodeBasicAuth) и renderStatus на DOM-заглушке.
+vpnSourceCaption, encodeBasicAuth) и рендеров на DOM-заглушке.
 В Python-тестах запускается только если в PATH есть node (в CI ubuntu — есть)."""
 from __future__ import annotations
 

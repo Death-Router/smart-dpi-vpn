@@ -31,41 +31,67 @@ def test_static_files_are_separate():
         assert (JS_DIR / name).is_file(), name
     assert STYLE_CSS.is_file(), "CSS должен лежать в отдельном файле"
     assert {p.name for p in JS_DIR.glob("*.js")} == set(JS_FILES)
+    # package.json (type=module) нужен Node-тестам и проверяет ESM-режим .js.
+    package = (JS_DIR / "package.json").read_text(encoding="utf-8")
+    assert '"type": "module"' in package
 
 
-def test_js_modules_do_not_redeclare_top_level_names():
-    """Classic-скрипты делят глобальный lexical scope — повторный top-level let/const/function
-    дал бы SyntaxError в браузере."""
-    seen: dict[str, str] = {}
-    duplicates: list[str] = []
+def test_js_modules_are_esm_with_resolved_imports():
+    """Фронтенд — ES-модули: import/export между файлами, все импорты разрешаются."""
+    exports: dict[str, set[str]] = {}
+    imports: dict[str, list[tuple[str, str]]] = {}
     for filename in JS_FILES:
-        src = (JS_DIR / filename).read_bytes()
-        root = PARSER.parse(src).root_node
-        for node in root.named_children:
-            names: list[str] = []
-            if node.type == "function_declaration":
-                name = node.child_by_field_name("name")
-                if name is not None:
-                    names.append(src[name.start_byte:name.end_byte].decode())
-            elif node.type in ("lexical_declaration", "variable_declaration"):
-                for child in node.named_children:
-                    if child.type != "variable_declarator":
-                        continue
-                    name = child.child_by_field_name("name")
-                    if name is not None and name.type == "identifier":
-                        names.append(src[name.start_byte:name.end_byte].decode())
-            for name in names:
-                if name in seen and seen[name] != filename:
-                    duplicates.append(f"{name} ({seen[name]} и {filename})")
-                seen[name] = filename
-    assert duplicates == [], duplicates
+        src = (JS_DIR / filename).read_text(encoding="utf-8")
+        exports[filename] = set(
+            re.findall(
+                r"^export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)",
+                src,
+                re.M,
+            )
+        )
+        found: list[tuple[str, str]] = []
+        for body, target in re.findall(
+            r"import\s*\{([^}]*)\}\s*from\s*[\"']\./([^\"']+)[\"']", src, re.S
+        ):
+            for raw in body.split(","):
+                item = raw.strip()
+                if not item:
+                    continue
+                orig = item.split(" as ")[0].strip()
+                found.append((orig, target))
+        imports[filename] = found
+        assert "import " in src, filename
+        if filename != "wire.js":
+            assert exports[filename], f"нет export в {filename}"
+
+    missing: list[str] = []
+    for filename, found in imports.items():
+        for orig, target in found:
+            if target not in exports:
+                missing.append(f"{filename}: нет модуля {target}")
+            elif orig not in exports[target]:
+                missing.append(f"{filename}: {orig} не экспортируется из {target}")
+    assert missing == [], missing
+
+    # Все модули должны быть достижимы из единственной точки входа wire.js.
+    seen: set[str] = set()
+    stack = ["wire.js"]
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(target for _, target in imports[current])
+    assert seen == set(JS_FILES), sorted(set(JS_FILES) - seen)
 
 
 def test_index_references_external_assets():
     html = INDEX.read_text(encoding="utf-8")
     assert '<link rel="stylesheet" href="/static/style.css?v={{APP_VERSION}}" />' in html
-    for name in JS_FILES:
-        assert f'<script src="/static/js/{name}?v={{{{APP_VERSION}}}}"></script>' in html
+    scripts = re.findall(r"<script[^>]*>", html)
+    assert scripts == [
+        '<script type="module" src="/static/js/wire.js?v={{APP_VERSION}}">'
+    ]
     assert "<style>" not in html
     # внутри <script> не должно быть тела (только src)
     for script in re.findall(r"<script[^>]*>(.*?)</script>", html, re.S):
@@ -77,8 +103,7 @@ def test_index_version_placeholder_is_replaced():
 
     html = main.index().body.decode("utf-8")
     assert "{{APP_VERSION}}" not in html
-    assert f"/static/js/core.js?v={main.app.version}" in html
-    assert f"/static/js/wire.js?v={main.app.version}" in html
+    assert f'<script type="module" src="/static/js/wire.js?v={main.app.version}">' in html
     assert f"/static/style.css?v={main.app.version}" in html
 
 
@@ -632,7 +657,7 @@ def test_vpn_server_text_filter_in_divider():
     for literal in ('"Подписка', '"Пинг', '" мс"'):
         assert literal not in block, literal
     assert "tokens.every((token) => hay.includes(token))" in script
-    assert "vpnServerSearch = input.value" in script
+    assert "setVpnServerSearch(input.value)" in script
     assert 'const input = $("vpn-server-search");' in script
     assert '.vpn-divider input' in css
     # поле занимает первую колонку той же сетки, что и плитки; подпись — по центру линии

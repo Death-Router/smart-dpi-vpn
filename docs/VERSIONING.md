@@ -184,5 +184,17 @@ auto-refresh, ping/speed, GeoIP), `app/upgrades.py` (check_* всех компо
 `tools/vpn-core`, `tools/retry-relay`, `tools/vpn-dns-proxy`,
 `packaging/scripts/vless-tool.py`); mypy — 0 ошибок, `docs/BACKLOG.md`
 обновлён (PATCH).
-Далее: UI/багфикс → `7.8.8`, новый функционал → `7.9.0`,
+`8.0.0` — фронтенд переведён на ES-модули (`type="module"` + `import`/`export`):
+все 13 файлов `app/static/js/*.js` получили явные экспорты и импорты, в
+`index.html` осталась одна точка входа `wire.js` как module-скрипт; общее
+изменяемое состояние (`busy`, `refreshSeq`, `configLoaded`, `loadedContent`,
+`authOverride`, `versionData`, `schemaDraft`, фильтры, `splitLoaded`)
+меняется через экспортируемые сеттеры/хелперы, а не присваиванием чужих
+глобальных переменных; обёртка `showTab` для Smart VPN вынесена в локальную
+функцию `wire.js`; добавлен `app/static/js/package.json` (`"type": "module"`)
+для Node-тестов; `tests/js_runtime_smoke.js` и `tests/js_unit_tests.js`
+переведены на dynamic import, `tests/test_frontend.py` проверяет module-скрипт,
+разрешение всех импортов и достижимость всех модулей из `wire.js`;
+`docs/BACKLOG.md` обновлён (MAJOR: смена архитектуры фронтенда).
+Далее: UI/багфикс → `8.0.1`, новый функционал → `8.1.0`,
 добавление/удаление модуля → `9.0.0`.

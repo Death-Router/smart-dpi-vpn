@@ -1,5 +1,55 @@
-// wire.js — DOM-обработчики и стартовая инициализация панели (загружается последним,
-// после всех модулей с функциями/состоянием; порядок как в исходном app.js).
+// wire.js — точка входа ES-модулей: DOM-обработчики и стартовая инициализация панели.
+// Подключается из index.html одним <script type="module"> и импортирует остальные модули.
+import {
+  $, INLINE_VIEWS, act, activeTab, api, applyButtons, confirmDialog,
+  inlineHost, loadLogs, rawEditor, rawHost, refresh, resolveDialog,
+  setAuthOverride, showTab as origShowTab, updateLogTimer,
+} from "./core.js";
+import {
+  closeBackupModal, loadBackups, loadVersion, openBackupModal,
+} from "./backups.js";
+import {
+  closeSchemaModal, loadConfig, openSchemaModal, renderSchemaBody,
+  resetSchemaDraft, saveConfig, saveSchema, setConfigDirty, updateSchemaStatus,
+} from "./config.js";
+import {
+  closeListModal, createList, listBusy, listEditDirty, listView, loadLists,
+  openListModal, renderListList, setListFilter,
+} from "./lists.js";
+import {
+  closeNetDialog, closePresetModal, importNetGithub, importNetZip, loadPresets,
+  openNetDialog, openPresetModal, presetBusy, presetEditDirty, presetView,
+  renderPresetList, setPresetFilter, updateNetOverwriteHint,
+} from "./presets.js";
+import {
+  closeStrategyModal, createStrategy, openStrategyModal, reloadStrategies,
+  renderStrategyList, saveStrategies, setStrategyFilter, setupStrategyDrop,
+  strategyView, uploadStrategyPreset,
+} from "./strategies.js";
+import {
+  closePasswordModal, loadServices, openPasswordModal, restoreInternet,
+  setPasswordVisibility, submitPasswordChange,
+} from "./system.js";
+import {
+  closeUpgrades, applyUpgrades, checkUpgrades, loadAwgVersions,
+  loadXrayVersions, openUpgrades, renderUpgrades, updateUpgradesApply,
+  upgradesData,
+} from "./upgrades.js";
+import {
+  fitCurrent, loadDnsMonitor, loadSplit, selectCommonView, selectSource,
+  showPane, splitCheck, updateSplitLogTimer,
+} from "./vpn-core.js";
+import {
+  addVpnSource, detectVpnCountries, importVpnAwgFile, loadVpnRegistry,
+  measureVpnSpeed, pingVpnServers, renderVpnRegistry, setVpnServerSearch,
+  toggleVpnFailover, vpnRegistryData, vpnServerSearch,
+} from "./vpn-servers.js";
+import { refreshGeoip, saveVpnSettings } from "./vpn-settings.js";
+import {
+  clearVpnHopeless, clearVpnTargets, loadVpnLists, refreshSplitPane,
+  saveHopeless, saveVpnManual,
+} from "./vpn-targets.js";
+
 $("dialog-ok").addEventListener("click", () => resolveDialog(true));
 
 $("dialog-cancel").addEventListener("click", () => resolveDialog(false));
@@ -25,9 +75,9 @@ if (rawEditor && rawHost) {
   }
 
 try {
-    authOverride = sessionStorage.getItem("z2w_auth");
+    setAuthOverride(sessionStorage.getItem("z2w_auth"));
   } catch (error) {
-    authOverride = null;
+    setAuthOverride(null);
   }
 
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -53,14 +103,7 @@ $("btn-open-schema").addEventListener("click", openSchemaModal);
 $("btn-schema-close").addEventListener("click", closeSchemaModal);
 
 $("btn-schema-reset").addEventListener("click", () => {
-    if (!schemaData) return;
-    schemaDraft = new Map();
-    for (const param of schemaData.params) {
-      schemaDraft.set(param.name, {
-        value: param.value,
-        enabled: schemaEnabled(param),
-      });
-    }
+    if (!resetSchemaDraft()) return;
     renderSchemaBody();
     updateSchemaStatus("изменения сброшены");
   });
@@ -95,7 +138,7 @@ $("strategy-file").addEventListener("change", (event) => {
   });
 
 $("strategy-search").addEventListener("input", (event) => {
-    strategyFilter = event.target.value;
+    setStrategyFilter(event.target.value);
     if (strategyView === "list") renderStrategyList();
   });
 
@@ -161,7 +204,7 @@ $("net-github-import").addEventListener("click", importNetGithub);
 updateNetOverwriteHint();
 
 $("preset-search").addEventListener("input", (event) => {
-    presetFilter = event.target.value;
+    setPresetFilter(event.target.value);
     if (presetView === "list") renderPresetList();
   });
 
@@ -192,7 +235,7 @@ $("btn-list-reload").addEventListener("click", async () => {
 $("btn-list-create").addEventListener("click", createList);
 
 $("list-search").addEventListener("input", (event) => {
-    listFilter = event.target.value;
+    setListFilter(event.target.value);
     if (listView === "list") renderListList();
   });
 
@@ -319,7 +362,7 @@ $("btn-vpn-servers-refresh").addEventListener("click", loadVpnRegistry);
 
 $("vpn-server-search")?.addEventListener("input", () => {
     const input = $("vpn-server-search");
-    vpnServerSearch = input.value;
+    setVpnServerSearch(input.value);
     input.classList.toggle("filtering", Boolean(vpnServerSearch.trim()));
     if (vpnRegistryData) renderVpnRegistry(vpnRegistryData);
   });
@@ -342,9 +385,9 @@ document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
 
 $("split-log-auto").addEventListener("change", updateSplitLogTimer);
 
-splitLoaded = false;
+let splitLoaded = false;
 
-showTab = function (name) {
+function showTab(name) {
     origShowTab(name);
     if (name === "split") {
       if (!splitLoaded) {
@@ -356,7 +399,7 @@ showTab = function (name) {
       }
     }
     updateSplitLogTimer();
-  };
+  }
 
 $("btn-upgrades").addEventListener("click", openUpgrades);
 

@@ -1,14 +1,17 @@
-// vpn-settings.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// vpn-settings.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- Настройки VPN-блока (подвкладка «Настройки» в Smart VPN) -----------
 
-let vpnSettingsData = null;
+import { $, api, log, showToast } from "./core.js";
+import { loadServices } from "./system.js";
 
-function setVpnSettingsResult(text) {
+export let vpnSettingsData = null;
+
+export function setVpnSettingsResult(text) {
     const el = $("vpn-settings-result");
     if (el) el.textContent = text || "";
   }
 
-function renderVpnSettingsSummary(core) {
+export function renderVpnSettingsSummary(core) {
     const box = $("vpn-settings-summary");
     const listsBox = $("vpn-settings-lists-info");
     if (!box) return;
@@ -31,7 +34,7 @@ function renderVpnSettingsSummary(core) {
     }
   }
 
-const VPN_SETTINGS_NUM = [
+export const VPN_SETTINGS_NUM = [
     ["set-relay-learn-n", "relay_learn_n", "learned: целое 1..5", 1, 5, true],
     ["set-relay-hopeless-n", "relay_hopeless_n", "hopeless: целое 1..5", 1, 5, true],
     ["set-relay-ok-n", "relay_ok_n", "возврат: целое 1..10", 1, 10, true],
@@ -69,18 +72,18 @@ const VPN_SETTINGS_NUM = [
     ["set-geoip-update-days", "geoip_update_days", "обновлять GeoIP 1..90 дн", 1, 90, true],
   ];
 
-const VPN_SETTINGS_BOOL = [
+export const VPN_SETTINGS_BOOL = [
     ["set-l4-enabled", "l4_enabled"],
     ["set-probe-returns", "probe_returns"],
   ];
 
-const VPN_SETTINGS_TEXT = [
+export const VPN_SETTINGS_TEXT = [
     ["set-health-url", "health_url"],
     ["set-skip-suffixes", "skip_suffixes"],
     ["set-skip-countries", "skip_countries"],
   ];
 
-async function loadVpnSettings(keepResult) {
+export async function loadVpnSettings(keepResult) {
     setVpnSettingsResult("загрузка…");
     try {
       const settings = await api("/api/vpn/settings");
@@ -136,7 +139,7 @@ async function loadVpnSettings(keepResult) {
     }
   }
 
-async function loadGeoStatus() {
+export async function loadGeoStatus() {
     const el = $("geoip-status");
     if (!el) return;
     try {
@@ -155,7 +158,7 @@ async function loadGeoStatus() {
     }
   }
 
-async function refreshGeoip() {
+export async function refreshGeoip() {
     const btn = $("btn-geoip-refresh");
     if (btn) btn.disabled = true;
     const el = $("geoip-status");
@@ -174,7 +177,7 @@ async function refreshGeoip() {
     }
   }
 
-async function saveVpnSettings() {
+export async function saveVpnSettings() {
     const btn = $("btn-vpn-settings-save");
     const failOpen = Boolean($("set-fail-open") && $("set-fail-open").checked);
     const dnsVpn = Boolean($("set-dns-vpn") && $("set-dns-vpn").checked);

@@ -1,20 +1,23 @@
-// vpn-core.js — часть фронтенда Smart DPI VPN (загружается до wire.js; общий глобальный контекст).
+// vpn-core.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- Smart VPN (split) ------------------------------------------------
 
-let splitLoaded = false;
+import { $, activeTab, api, log, showToast } from "./core.js";
+import { loadVpnRegistry } from "./vpn-servers.js";
+import { loadVpnSettings } from "./vpn-settings.js";
+import { loadHopelessText, loadVpnLists } from "./vpn-targets.js";
 
-let splitLogTimer = null;
+export let splitLogTimer = null;
 
-let splitCheckBusy = false;
+export let splitCheckBusy = false;
 
-function fmtBytes(n) {
+export function fmtBytes(n) {
     if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GiB";
     if (n >= 1048576) return (n / 1048576).toFixed(1) + " MiB";
     if (n >= 1024) return (n / 1024).toFixed(0) + " KiB";
     return n + " B";
   }
 
-async function loadSplit() {
+export async function loadSplit() {
     setSplitStatus("обновление…");
     try {
       const data = await api("/api/split/status");
@@ -26,7 +29,7 @@ async function loadSplit() {
     }
   }
 
-function renderSplit(data) {
+export function renderSplit(data) {
     const t = data.tunnel;
     const setText = (id, value) => {
       const el = $(id);
@@ -44,20 +47,20 @@ function renderSplit(data) {
 
 // settings | servers
 
-let sourcePane = "settings";
+export let sourcePane = "settings";
 
 // null | tspu | hopeless | log
 
-let commonView = null;
+export let commonView = null;
 
-function setSplitStatus(text) {
+export function setSplitStatus(text) {
     const el = $("split-status");
     if (el) el.textContent = text || "";
     const top = $("split-status-top");
     if (top) top.textContent = text || "";
   }
 
-async function splitCheck() {
+export async function splitCheck() {
     if (splitCheckBusy) return;
     splitCheckBusy = true;
     setSplitStatus("диагностика (до минуты)…");
@@ -102,16 +105,16 @@ async function splitCheck() {
   }
 
 // --- DNS-мониторинг (диагностика) ---------------------------------------
-let dnsMonitorBusy = false;
+export let dnsMonitorBusy = false;
 
-function dnsCell(tag, cls, text) {
+export function dnsCell(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
 }
 
-function dnsStatusText(status) {
+export function dnsStatusText(status) {
     const map = {
       ok: "OK", timeout: "таймаут", servfail: "SERVFAIL", nxdomain: "NXDOMAIN",
       refused: "REFUSED", nodata: "нет A", error: "ошибка",
@@ -119,7 +122,7 @@ function dnsStatusText(status) {
     return map[status] || String(status || "—");
 }
 
-function renderDnsMonitor(data) {
+export function renderDnsMonitor(data) {
     const summary = $("dns-summary");
     const susp = data.suspicious || [];
     const fails = susp.filter((s) => s.severity === "fail");
@@ -210,7 +213,7 @@ function renderDnsMonitor(data) {
     }
 }
 
-async function loadDnsMonitor(force = false) {
+export async function loadDnsMonitor(force = false) {
     if (dnsMonitorBusy) return;
     dnsMonitorBusy = true;
     const box = $("dns-resolvers");
@@ -231,7 +234,7 @@ async function loadDnsMonitor(force = false) {
     }
 }
 
-async function loadSplitLog() {
+export async function loadSplitLog() {
     try {
       const tag = "smart";
       const data = await api("/api/split/logs?tag=" + tag + "&lines=200");
@@ -244,7 +247,7 @@ async function loadSplitLog() {
     }
   }
 
-function updateSplitLogTimer() {
+export function updateSplitLogTimer() {
     const enabled = activeTab() === "split" && commonView === "log" && $("split-log-auto").checked;
     if (splitLogTimer) {
       clearInterval(splitLogTimer);
@@ -253,7 +256,7 @@ function updateSplitLogTimer() {
     if (enabled) splitLogTimer = setInterval(loadSplitLog, 5000);
   }
 
-function fitScrollView(id) {
+export function fitScrollView(id) {
     const view = $(id);
     if (!view || view.hidden) return;
     const top = view.getBoundingClientRect().top;
@@ -261,7 +264,7 @@ function fitScrollView(id) {
     view.style.overflow = "auto";
   }
 
-function fitHopeless() {
+export function fitHopeless() {
     const textarea = $("split-hopeless-text");
     const view = $("common-view") || $("split-view");
     if (!textarea || !view || view.hidden) return;
@@ -271,30 +274,30 @@ function fitHopeless() {
     textarea.style.maxHeight = (height - 120) + "px";
   }
 
-function fitSplitView() {
+export function fitSplitView() {
     fitScrollView("split-view");
     fitHopeless();
   }
 
-function fitCommonView() {
+export function fitCommonView() {
     fitScrollView("common-view");
     fitHopeless();
   }
 
-function fitCurrent() {
+export function fitCurrent() {
     if (commonView) fitCommonView();
     else if (sourcePane === "settings") fitScrollView("settings-view");
     else if (sourcePane === "servers") fitScrollView("servers-view");
     else fitSplitView();
   }
 
-function loadCommonView(name) {
+export function loadCommonView(name) {
     if (name === "tspu") loadVpnLists();
     if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }
     if (name === "log") loadSplitLog();
   }
 
-function showPane() {
+export function showPane() {
     const isCommon = Boolean(commonView);
     document.querySelectorAll("[data-vpn-level]").forEach((btn) => {
       btn.classList.toggle("active", !isCommon && btn.dataset.vpnLevel === sourcePane);
@@ -324,13 +327,13 @@ function showPane() {
     updateSplitLogTimer();
   }
 
-function selectSource(name) {
+export function selectSource(name) {
     sourcePane = name === "servers" ? "servers" : "settings";
     commonView = null;
     showPane();
   }
 
-function selectCommonView(name) {
+export function selectCommonView(name) {
     commonView = name;
     showPane();
   }

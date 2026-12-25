@@ -30,8 +30,9 @@
   зависимости, middleware, `include_router`); HTTP-эндпоинты — в
   `app/routers/*.py` по доменам: `system`, `split`, `updates`, `awg`,
   `vpn_settings`, `vpn_lists`, `vpn_servers`, `xray`, `config`, `presets`,
-  `lists`, `backups`. Фронтенд — `app/static/js/*.js` (12 доменных модулей +
-  `wire.js` с обработчиками/стартом).
+  `lists`, `backups`. Фронтенд — ES-модули `app/static/js/*.js` (12 доменных
+  модулей + `wire.js` — точка входа с обработчиками/стартом; подключён одним
+  `<script type="module">`).
 - **Amnezia Premium** удалена; legacy XRAY UI удалён. От `/api/xray/*` оставлены
   только `GET /api/xray/health`, `POST /api/xray/health` (флажок failover) и
   `GET /api/xray/versions`. Управление серверами/подписками —
