@@ -194,6 +194,9 @@ def test_tabs_are_disambiguated():
     assert services.index('class="services-head"') < services.index('id="services-groups"') \
         < services.index('class="log action-log"') < services.index('id="services-indicators"')
     assert 'id="panel-control"' not in html
+    assert 'id="btn-services-refresh"' not in html
+    assert "Обновить статус" not in html
+    assert "setInterval(loadServices, 8000);" in js_text()
     css = STYLE_CSS.read_text(encoding="utf-8")
     assert ".services .action-log" in css and "width: 100%" in css
     assert "box-sizing: border-box" in css

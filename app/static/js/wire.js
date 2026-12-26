@@ -318,8 +318,6 @@ loadVersion();
 
 setInterval(refresh, 3000);
 
-$("btn-services-refresh").addEventListener("click", loadServices);
-
 $("btn-restore-internet").addEventListener("click", restoreInternet);
 
 loadServices();
