@@ -380,6 +380,18 @@ def normalize_pin(raw: str) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def normalize_test_domain(value: str | None) -> str:
+    text = str(value or "").strip().rstrip(".")
+    if not text:
+        return "example.com"
+    host = _validate_host(text)
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    raise DnsConfigError("тестовый домен должен быть доменным именем, а не IP-адресом")
+
+
 def normalize_pins(
     values: list[str] | tuple[str, ...] | str | None,
     protocol: str,
@@ -744,12 +756,18 @@ def _dropin_content() -> str:
     )
 
 
-def _send_probe_query(host: str, port: int, timeout: float = 0.5) -> tuple[int, list[str], int] | None:
+def _send_probe_query(
+    host: str,
+    port: int,
+    timeout: float = 0.5,
+    *,
+    domain: str = "example.com",
+) -> tuple[int, list[str], int] | None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.settimeout(max(0.05, timeout))
         started = time.monotonic()
-        sock.sendto(_dns_query_packet("example.com"), (host, port))
+        sock.sendto(_dns_query_packet(domain), (host, port))
         data, _ = sock.recvfrom(4096)
         ms = int(round((time.monotonic() - started) * 1000))
         rcode, ips = _parse_dns_response(data)
@@ -805,8 +823,10 @@ def _probe_via_smartdns(
     *,
     host_ip: str = "",
     pins: list[str] | tuple[str, ...] = (),
+    test_host: str = "example.com",
 ) -> dict[str, Any]:
     """Проверить один сервер через временный экземпляр SmartDNS."""
+    test_host = normalize_test_domain(test_host)
     if not smartdns_installed():
         return {"status": "no_engine", "ms": None}
     port = _free_udp_port()
@@ -839,6 +859,7 @@ def _probe_via_smartdns(
                 "127.0.0.1",
                 port,
                 timeout=min(0.5, max(0.05, deadline - time.monotonic())),
+                domain=test_host,
             )
             if res is not None:
                 rcode, ips, ms = res
@@ -941,11 +962,14 @@ def probe_server(
     *,
     host_ip: str = "",
     pins: list[str] | tuple[str, ...] = (),
+    test_host: str = "example.com",
 ) -> dict[str, Any]:
     protocol = normalize_protocol(protocol)
     limit = PROBE_TIMEOUT if timeout is None else timeout
+    test_domain = normalize_test_domain(test_host)
     res = _probe_via_smartdns(
-        protocol, server, limit, host_ip=host_ip, pins=pins
+        protocol, server, limit, host_ip=host_ip, pins=pins,
+        test_host=test_domain,
     )
     return {
         "ip": server,
@@ -965,17 +989,20 @@ def probe_profile(
     *,
     host_ip: str = "",
     pins: list[str] | tuple[str, ...] | None = None,
+    test_host: str = "example.com",
 ) -> dict[str, Any]:
     protocol = normalize_protocol(protocol)
     servers = validate_endpoints(protocol, servers)
     host_ip = normalize_host_ip(host_ip, protocol)
     pin_list = normalize_pins(pins, protocol)
+    test_domain = normalize_test_domain(test_host)
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=max(1, min(4, len(servers)))
     ) as pool:
         results = list(pool.map(
             lambda s: probe_server(
-                protocol, s, timeout=timeout, host_ip=host_ip, pins=pin_list
+                protocol, s, timeout=timeout, host_ip=host_ip, pins=pin_list,
+                test_host=test_domain,
             ),
             servers,
         ))
@@ -987,6 +1014,7 @@ def probe_profile(
         "protocol_label": PROTOCOL_LABELS[protocol],
         "host_ip": host_ip,
         "pins": pin_list,
+        "test_host": test_domain,
         "ok": bool(results) and len(healthy) == len(results),
         "partial": bool(healthy) and len(healthy) < len(results),
         "ms": min(ms_values) if ms_values else None,
@@ -1458,19 +1486,344 @@ def add_profile(
     return payload
 
 
+# --- импорт списков DNS из сети (sdns:// stamps, YogaDNS / DNSCrypt) ---------
+
+STAMP_PROTOCOLS = {
+    0x00: ("udp", "UDP"),
+    0x01: ("dnscrypt", "DNSCrypt"),
+    0x02: ("doh", "DoH"),
+    0x03: ("dot", "DoT"),
+    0x04: ("doq", "DoQ"),
+    0x05: ("odoh", "ODoH"),
+    0x81: ("dnscrypt_relay", "DNSCrypt relay"),
+    0x85: ("odoh_relay", "ODoH relay"),
+}
+
+
+def _decode_stamp(text: str) -> bytes:
+    raw = str(text or "").strip()
+    if not raw.startswith("sdns://"):
+        raise DnsConfigError("DNS stamp должен начинаться с sdns://")
+    payload = raw[len("sdns://"):].strip()
+    if not payload:
+        raise DnsConfigError("пустой DNS stamp")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", payload):
+        raise DnsConfigError("некорректный base64url в DNS stamp")
+    padded = payload + "=" * (-len(payload) % 4)
+    try:
+        data = base64.urlsafe_b64decode(padded.encode("ascii"))
+    except Exception as exc:  # noqa: BLE001
+        raise DnsConfigError("не удалось декодировать DNS stamp") from exc
+    if len(data) < 9:
+        raise DnsConfigError("слишком короткий DNS stamp")
+    return data
+
+
+def _stamp_lp(data: bytes, pos: int, label: str) -> tuple[bytes, int]:
+    if pos >= len(data):
+        raise DnsConfigError(f"DNS stamp оборван ({label})")
+    length = data[pos]
+    pos += 1
+    if pos + length > len(data):
+        raise DnsConfigError(f"DNS stamp оборван ({label})")
+    return data[pos:pos + length], pos + length
+
+
+def _stamp_vlp(data: bytes, pos: int, label: str) -> tuple[list[bytes], int]:
+    values: list[bytes] = []
+    while True:
+        if pos >= len(data):
+            raise DnsConfigError(f"DNS stamp оборван ({label})")
+        marker = data[pos]
+        pos += 1
+        length = marker & 0x7F
+        if pos + length > len(data):
+            raise DnsConfigError(f"DNS stamp оборван ({label})")
+        if length:
+            values.append(data[pos:pos + length])
+        pos += length
+        if not (marker & 0x80):
+            break
+    return values, pos
+
+
+def _stamp_str(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise DnsConfigError("DNS stamp содержит некорректный UTF-8") from exc
+
+
+def parse_dns_stamp(text: str) -> dict[str, Any]:
+    data = _decode_stamp(text)
+    protocol_id = data[0]
+    props = int.from_bytes(data[1:9], "little")
+    pos = 9
+    out: dict[str, Any] = {
+        "protocol_id": protocol_id,
+        "props": props,
+        "dnssec": bool(props & 1),
+        "addr": "",
+        "hostname": "",
+        "path": "",
+        "hashes": [],
+        "bootstrap": [],
+    }
+    if protocol_id in (0x00, 0x81):
+        raw, pos = _stamp_lp(data, pos, "addr")
+        out["addr"] = _stamp_str(raw)
+    elif protocol_id == 0x01:
+        raw, pos = _stamp_lp(data, pos, "addr")
+        out["addr"] = _stamp_str(raw)
+        _stamp_lp(data, pos, "public_key")
+        # providerName — не нужен для отображения
+    elif protocol_id in (0x02, 0x03, 0x04, 0x85):
+        raw, pos = _stamp_lp(data, pos, "addr")
+        out["addr"] = _stamp_str(raw)
+        hashes, pos = _stamp_vlp(data, pos, "hashes")
+        out["hashes"] = [base64.b64encode(h).decode("ascii") for h in hashes if len(h) == 32]
+        raw, pos = _stamp_lp(data, pos, "hostname")
+        out["hostname"] = _stamp_str(raw)
+        if protocol_id in (0x02, 0x85):
+            raw, pos = _stamp_lp(data, pos, "path")
+            out["path"] = _stamp_str(raw)
+        if pos < len(data):
+            try:
+                bootstrap, pos = _stamp_vlp(data, pos, "bootstrap")
+                out["bootstrap"] = [_stamp_str(x) for x in bootstrap if x]
+            except DnsConfigError:
+                pass
+    elif protocol_id == 0x05:
+        raw, pos = _stamp_lp(data, pos, "hostname")
+        out["hostname"] = _stamp_str(raw)
+        raw, pos = _stamp_lp(data, pos, "path")
+        out["path"] = _stamp_str(raw)
+    return out
+
+
+def _stamp_candidate(name: str, parsed: dict[str, Any], source: str) -> dict[str, Any]:
+    protocol = ""
+    label = ""
+    proto_id = int(parsed.get("protocol_id", -1))
+    supported = False
+    reason = ""
+    servers: list[str] = []
+    host_ip = ""
+    address = ""
+    if proto_id in STAMP_PROTOCOLS:
+        protocol, label = STAMP_PROTOCOLS[proto_id]
+    else:
+        label = f"protocol 0x{proto_id:02x}"
+    try:
+        if proto_id == 0x00:
+            addr = str(parsed.get("addr") or "").strip()
+            if not addr:
+                raise DnsConfigError("в stamp не указан адрес")
+            servers = validate_endpoints("udp", [addr])
+            address = servers[0]
+            supported = True
+        elif proto_id == 0x02:
+            hostname = str(parsed.get("hostname") or "").strip()
+            addr = str(parsed.get("addr") or "").strip()
+            path = str(parsed.get("path") or "/dns-query").strip() or "/dns-query"
+            if not path.startswith("/"):
+                path = "/" + path
+            if hostname:
+                url = f"https://{hostname}{path}"
+                servers = validate_endpoints("doh", [url])
+                host_ip = normalize_host_ip(addr, "doh") if addr else ""
+            elif addr:
+                ip_port = normalize_host_ip(addr, "doh")
+                servers = validate_endpoints("doh", [f"https://{ip_port}{path}"])
+            else:
+                raise DnsConfigError("в DoH stamp нет hostname/addr")
+            address = servers[0]
+            supported = True
+        elif proto_id in (0x03, 0x04):
+            proto = "dot" if proto_id == 0x03 else "doq"
+            hostname = str(parsed.get("hostname") or "").strip()
+            addr = str(parsed.get("addr") or "").strip()
+            if hostname:
+                servers = validate_endpoints(proto, [hostname])
+                host_ip = normalize_host_ip(addr, proto) if addr else ""
+            elif addr:
+                servers = validate_endpoints(proto, [addr])
+            else:
+                raise DnsConfigError("в stamp нет hostname/addr")
+            address = servers[0]
+            supported = True
+        elif proto_id in (0x01, 0x05, 0x81, 0x85):
+            if proto_id == 0x01:
+                reason = "DNSCrypt не поддерживается SmartDNS"
+                address = str(parsed.get("addr") or "")
+            elif proto_id == 0x05:
+                reason = "ODoH не поддерживается SmartDNS"
+                address = str(parsed.get("hostname") or "") + str(parsed.get("path") or "")
+            elif proto_id == 0x81:
+                reason = "DNSCrypt relay не поддерживается SmartDNS"
+                address = str(parsed.get("addr") or "")
+            else:
+                reason = "ODoH relay не поддерживается SmartDNS"
+                address = str(parsed.get("hostname") or "") or str(parsed.get("addr") or "")
+        else:
+            reason = f"неизвестный протокол stamp 0x{proto_id:02x}"
+    except DnsConfigError as exc:
+        supported = False
+        reason = str(exc)
+        if not address:
+            address = str(parsed.get("hostname") or "") or str(parsed.get("addr") or "")
+    return {
+        "name": name,
+        "protocol": protocol,
+        "protocol_label": label or (PROTOCOL_LABELS.get(protocol, "") if protocol else ""),
+        "servers": servers,
+        "host_ip": host_ip,
+        "pins": [],
+        "dnssec": bool(parsed.get("dnssec")),
+        "address": address,
+        "source": source,
+        "supported": supported,
+        "reason": reason,
+    }
+
+
+def parse_resolvers_md(text: str, source: str = "") -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    current_name = ""
+    for line in text.splitlines():
+        stripped = line.strip().lstrip("\ufeff").strip()
+        if stripped.startswith("## "):
+            current_name = stripped[3:].strip()
+            continue
+        if not stripped.startswith("sdns://"):
+            continue
+        stamp = stripped.split()[0]
+        name = current_name or f"DNS #{len(items) + 1}"
+        current_name = ""
+        try:
+            parsed = parse_dns_stamp(stamp)
+        except DnsConfigError as exc:
+            items.append({
+                "name": name,
+                "protocol": "",
+                "protocol_label": "?",
+                "servers": [],
+                "host_ip": "",
+                "pins": [],
+                "dnssec": False,
+                "address": stamp[:64],
+                "source": source,
+                "supported": False,
+                "reason": str(exc),
+            })
+            continue
+        items.append(_stamp_candidate(name, parsed, source))
+    return items
+
+
+def _fetch_text(url: str, timeout: float = 30.0) -> str:
+    text = str(url or "").strip()
+    parsed = urllib.parse.urlsplit(text)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise DnsConfigError(f"некорректный URL списка DNS: {url!r}")
+    base = [
+        "curl", "-fsSL", "--proto", "=https,http",
+        "--connect-timeout", "6", "--max-time", str(int(timeout)),
+        "--max-filesize", str(2 * 1024 * 1024),
+    ]
+    proc = _run([*base, text], timeout=timeout + 5.0)
+    if proc.returncode != 0:
+        proc = _run(
+            [*base, "--socks5-hostname", "127.0.0.1:10809", text],
+            timeout=timeout + 5.0,
+        )
+    if proc.returncode != 0:
+        detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-200:]
+        raise DnsConfigError(f"не удалось скачать {text}: {detail or proc.returncode}")
+    out = proc.stdout or ""
+    if len(out.encode("utf-8", "replace")) > 2 * 1024 * 1024:
+        raise DnsConfigError(f"список слишком большой: {text}")
+    return out
+
+
+def fetch_dns_lists(urls: list[str]) -> dict[str, Any]:
+    clean_urls: list[str] = []
+    for raw in urls or []:
+        url = str(raw or "").strip()
+        if not url:
+            continue
+        if len(url) > 2048:
+            raise DnsConfigError("слишком длинный URL списка DNS")
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise DnsConfigError(f"некорректный URL списка DNS: {url!r}")
+        if url not in clean_urls:
+            clean_urls.append(url)
+    if not clean_urls:
+        raise DnsConfigError("укажите хотя бы один URL списка DNS")
+    if len(clean_urls) > 10:
+        raise DnsConfigError("слишком много URL (максимум 10)")
+    items: list[dict[str, Any]] = []
+    seen: set[tuple] = set()
+    sources: list[dict[str, Any]] = []
+    for url in clean_urls:
+        source_info: dict[str, Any] = {
+            "url": url, "ok": False, "error": "", "total": 0,
+            "supported": 0, "unsupported": 0,
+        }
+        try:
+            text = _fetch_text(url)
+            parsed_items = parse_resolvers_md(text, url)
+            if not parsed_items:
+                raise DnsConfigError("в списке не найдено записей sdns://")
+        except DnsConfigError as exc:
+            source_info["error"] = str(exc)
+            sources.append(source_info)
+            continue
+        for item in parsed_items:
+            key = (
+                item.get("name"), item.get("protocol"),
+                tuple(item.get("servers") or []), item.get("host_ip"),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(item)
+        source_info.update({
+            "ok": True,
+            "total": len(parsed_items),
+            "supported": sum(1 for x in parsed_items if x.get("supported")),
+            "unsupported": sum(1 for x in parsed_items if not x.get("supported")),
+        })
+        sources.append(source_info)
+    return {
+        "ok": True,
+        "items": items,
+        "sources": sources,
+        "totals": {
+            "total": len(items),
+            "supported": sum(1 for x in items if x.get("supported")),
+            "unsupported": sum(1 for x in items if not x.get("supported")),
+        },
+    }
+
+
 def probe_draft(
     protocol: str,
     values: list[str],
     *,
     host_ip: str = "",
     pins: list[str] | None = None,
+    test_host: str = "example.com",
 ) -> dict[str, Any]:
     """Проверить черновик DNS-сервера (кнопка «Проверить» в форме добавления)."""
     proto = normalize_protocol(protocol)
     servers = validate_endpoints(proto, values)
     host_ip = normalize_host_ip(host_ip, proto)
     pin_list = normalize_pins(pins, proto)
-    check = probe_profile(proto, servers, host_ip=host_ip, pins=pin_list)
+    check = probe_profile(
+        proto, servers, host_ip=host_ip, pins=pin_list, test_host=test_host
+    )
     return {"ok": True, "check": check}
 
 
@@ -1565,8 +1918,12 @@ def main(argv: list[str] | None = None) -> int:
     probe_parser.add_argument("--host-ip", default="", help="IP-адрес сервера (и порт)")
     probe_parser.add_argument("--pin", action="append", default=[],
                               help="SPKI pin SHA-256 (можно несколько)")
+    probe_parser.add_argument("--test-domain", default="example.com",
+                              help="домен для проверочного запроса (по умолчанию example.com)")
     probe_parser.add_argument("protocol")
     probe_parser.add_argument("servers", nargs="+")
+    fetch_parser = sub.add_parser("fetch-list", help="загрузить список DNS из сети")
+    fetch_parser.add_argument("urls", nargs="+")
     for action in ("activate", "delete", "check"):
         act_parser = sub.add_parser(action, help=f"действие «{action}» с DNS-сервером")
         act_parser.add_argument("id")
@@ -1592,7 +1949,10 @@ def main(argv: list[str] | None = None) -> int:
             data = probe_draft(
                 args.protocol, args.servers,
                 host_ip=args.host_ip, pins=args.pin,
+                test_host=args.test_domain,
             )
+        elif args.cmd == "fetch-list":
+            data = fetch_dns_lists(args.urls)
         else:
             data = action_profile(args.cmd, args.id)
     except DnsConfigError as exc:

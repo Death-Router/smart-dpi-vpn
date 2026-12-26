@@ -139,6 +139,107 @@ def test_smartdns_config_lines_for_all_protocols():
     assert "server-quic dns.adguard-dns.com -host-ip 94.140.14.14" in quic
 
 
+def test_parse_dns_stamps_and_lists():
+    dc = load_module()
+    text = (
+        "## Google Plain\n"
+        "sdns://AAEAAAAAAAAABzguOC44Ljg\n\n"
+        "## Google DoH\n"
+        "sdns://AgEAAAAAAAAABzguOC44LjgACmRucy5nb29nbGUKL2Rucy1xdWVyeQ\n\n"
+        "## Google DoT\n"
+        "sdns://AwAAAAAAAAAABzguOC44LjgAAA\n\n"
+        "## a-and-a\n"
+        "sdns://AgcAAAAAAAAADTIxNy4xNjkuMjAuMjKgjFAzlz_-T_HvCqkphPyTKBunqSeO-L9kEia4mNENTnSgNp0c-FjjCcAqooJMN2PhLAWXXgMpG_8rtGJWe8vpPyEgMu27Ecwlj74zws0koUknDwvm9Eb1cmSzvRwluYUzJy4NZG5zLmFhLm5ldC51awovZG5zLXF1ZXJ5\n"
+    )
+    items = dc.parse_resolvers_md(text, "test")
+    by_name = {item["name"]: item for item in items}
+    assert len(items) == 4
+    assert by_name["Google Plain"]["protocol"] == "udp"
+    assert by_name["Google Plain"]["servers"] == ["8.8.8.8"]
+    assert by_name["Google Plain"]["supported"] is True
+    assert by_name["Google DoH"]["protocol"] == "doh"
+    assert by_name["Google DoH"]["servers"] == ["https://dns.google/dns-query"]
+    assert by_name["Google DoH"]["host_ip"] == "8.8.8.8"
+    assert by_name["Google DoH"]["dnssec"] is True
+    assert by_name["Google DoT"]["protocol"] == "dot"
+    assert by_name["Google DoT"]["servers"] == ["8.8.8.8"]
+    assert by_name["Google DoT"]["dnssec"] is False
+    assert by_name["a-and-a"]["servers"] == ["https://dns.aa.net.uk/dns-query"]
+    assert by_name["a-and-a"]["host_ip"] == "217.169.20.22"
+    assert by_name["a-and-a"]["pins"] == []
+
+    # Неподдерживаемые SmartDNS протоколы DNSCrypt/relay/ODoH попадают в список,
+    # но помечаются supported=False с причиной.
+    def stamp(proto: int, props: int, *parts: str) -> str:
+        import base64 as _b64
+        data = bytes([proto]) + props.to_bytes(8, "little")
+        for part in parts:
+            raw = part.encode("utf-8")
+            data += bytes([len(raw)]) + raw
+        return "sdns://" + _b64.urlsafe_b64encode(data).decode().rstrip("=")
+
+    md = (
+        "## AdGuard DNSCrypt\n" + stamp(0x01, 1, "94.140.14.14:5443", "k" * 32,
+                                        "2.dnscrypt-cert.example") + "\n\n"
+        "## Relay\n" + stamp(0x81, 0, "1.2.3.4:443") + "\n\n"
+        "## ODoH\n" + stamp(0x05, 0, "odoh.example.com", "/dns-query") + "\n\n"
+        "## Bad stamp\nsdns://AAAA\n"
+    )
+    bad_items = dc.parse_resolvers_md(md, "test2")
+    assert all(not item["supported"] for item in bad_items)
+    reasons = {item["name"]: item["reason"] for item in bad_items}
+    assert "DNSCrypt" in reasons["AdGuard DNSCrypt"]
+    assert "relay" in reasons["Relay"]
+    assert "ODoH" in reasons["ODoH"]
+    assert "Bad stamp" in reasons
+    assert bad_items[0]["dnssec"] is True
+    assert bad_items[0]["protocol_label"] == "DNSCrypt"
+
+    with pytest.raises(dc.DnsConfigError):
+        dc.parse_dns_stamp("https://not-a-stamp")
+    assert dc.normalize_test_domain("") == "example.com"
+    assert dc.normalize_test_domain("iana.org") == "iana.org"
+    with pytest.raises(dc.DnsConfigError):
+        dc.normalize_test_domain("127.0.0.1")
+
+
+def test_fetch_dns_lists_sources_dedupe_and_errors(monkeypatch):
+    dc = load_module()
+    md = (
+        "## Google DoH\n"
+        "sdns://AgEAAAAAAAAABzguOC44LjgACmRucy5nb29nbGUKL2Rucy1xdWVyeQ\n"
+    )
+
+    def fake_fetch(url, timeout=30.0):
+        if url.endswith("ok.md"):
+            return md
+        if url.endswith("empty.md"):
+            return "no stamps here\n"
+        raise dc.DnsConfigError("сеть недоступна")
+
+    monkeypatch.setattr(dc, "_fetch_text", fake_fetch)
+    out = dc.fetch_dns_lists([
+        "https://example.test/ok.md",
+        "https://example.test/ok.md",
+        "https://example.test/empty.md",
+        "https://example.test/down.md",
+    ])
+    assert out["ok"] is True
+    assert out["totals"] == {"total": 1, "supported": 1, "unsupported": 0}
+    assert len(out["items"]) == 1
+    assert out["items"][0]["name"] == "Google DoH"
+    assert out["items"][0]["source"] == "https://example.test/ok.md"
+    sources = {s["url"]: s for s in out["sources"]}
+    assert sources["https://example.test/ok.md"]["ok"] is True
+    assert sources["https://example.test/empty.md"]["ok"] is False
+    assert "sdns" in sources["https://example.test/empty.md"]["error"]
+    assert sources["https://example.test/down.md"]["error"] == "сеть недоступна"
+    with pytest.raises(dc.DnsConfigError):
+        dc.fetch_dns_lists(["ftp://bad/list.md"])
+    with pytest.raises(dc.DnsConfigError):
+        dc.fetch_dns_lists([])
+
+
 # --- host-скрипт: fake-окружение --------------------------------------------
 
 def _fake_policy_env(
@@ -609,13 +710,30 @@ def test_dns_servers_api_list_add_and_validation(client, monkeypatch):
 
     tested = client.post("/api/dns/servers/test", headers=h, json={
         "protocol": "doh", "servers": ["https://dns.comss.one/dns-query"],
-        "host_ip": "83.220.169.155", "pins": [pin],
+        "host_ip": "83.220.169.155", "pins": [pin], "test_host": "iana.org",
     })
     assert tested.status_code == 200
     assert seen[-1][1] == [
         "/usr/local/sbin/dns-config.py", "probe", "--host-ip", "83.220.169.155",
-        "--pin", pin, "doh", "https://dns.comss.one/dns-query",
+        "--pin", pin, "--test-domain", "iana.org", "doh",
+        "https://dns.comss.one/dns-query",
     ]
+
+    fetched = client.post("/api/dns/servers/fetch-list", headers=h, json={
+        "urls": ["https://yogadns.com/resolvers/resolvers.md"],
+    })
+    assert fetched.status_code == 200
+    assert seen[-1][1] == [
+        "/usr/local/sbin/dns-config.py", "fetch-list",
+        "https://yogadns.com/resolvers/resolvers.md",
+    ]
+    for bad_fetch in ({"urls": []}, {"urls": ["ftp://x/y"]},
+                      {"urls": ["https://x/y"] * 11}):
+        assert client.post("/api/dns/servers/fetch-list", json=bad_fetch,
+                           headers=h).status_code == 400
+    assert client.post("/api/dns/servers/test", headers=h, json={
+        "protocol": "udp", "servers": ["1.1.1.1"], "test_host": "bad host",
+    }).status_code == 400
 
 
 def test_dns_servers_api_host_validation_error_is_400(client, monkeypatch):

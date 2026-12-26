@@ -784,6 +784,15 @@ def test_dns_servers_ui_and_api_present():
     wire_js = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
     for ident in ("panel-dns", "dns-view", "dns-servers-count",
                   "dns-servers-info", "dns-servers-list", "btn-dns-add",
+                  "btn-dns-import", "dns-import-overlay", "dns-import-urls",
+                  "dns-import-test-domain", "dns-import-concurrency",
+                  "dns-import-load", "dns-import-reset", "dns-import-cancel",
+                  "dns-import-settings-pane", "dns-import-results-pane",
+                  "dns-import-info", "dns-import-list", "dns-import-mark-all",
+                  "dns-import-result-status", "dns-import-apply",
+                  "dns-import-reload", "dns-import-check",
+                  "dns-import-check-all", "dns-import-settings-btn",
+                  "dns-import-close",
                   "btn-dns-servers-refresh", "dns-monitor-info",
                   "dns-add-overlay", "dns-add-form", "dns-add-name",
                   "dns-add-protocol", "dns-add-servers", "dns-add-hint",
@@ -808,12 +817,20 @@ def test_dns_servers_ui_and_api_present():
                "export function openAddDnsServer()",
                "export function syncDnsAddHint()",
                "export async function checkDraftDnsServer()",
+               "export function openDnsImport()",
+               "export async function loadDnsImportList()",
+               "export async function checkDnsImportEntries(",
+               "export async function importDnsMarked()",
+               "export function toggleDnsImportMarkAll()",
+               "DNS_IMPORT_DEFAULT_URLS", "yogadns.com/resolvers/resolvers.md",
+               "raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers",
                "export async function dnsServerAction(",
                "DNS_PROTO_LABELS", "doh3", "DoH3", "SmartDNS",
                "dns-add-host-ip", "dns-add-pins", "dns-add-dnssec",
                "dns-add-check-result", "host_ip", "pins", "dnssec",
                'api("/api/dns/servers"',
                'api("/api/dns/servers/test"',
+               'api("/api/dns/servers/fetch-list"',
                'api("/api/dns/servers/action"',
                "UDP/53", "DoT", "мониторинг:", "policy routing"):
         assert fn in vpn_core_js, fn
@@ -821,7 +838,9 @@ def test_dns_servers_ui_and_api_present():
     assert 'data-vpn-level="dns"' not in html
     for wire in ('btn-dns-add', 'dns-add-form', 'dns-add-protocol',
                  'dns-add-overlay', 'btn-dns-servers-refresh',
-                 'dns-add-check'):
+                 'dns-add-check', 'btn-dns-import', 'dns-import-overlay',
+                 'dns-import-load', 'dns-import-apply',
+                 'dns-import-check', 'dns-import-check-all'):
         assert wire in wire_js, wire
     show_tab = wire_js[wire_js.index("function showTab(name) {"):]
     assert 'if (name === "dns")' in show_tab[:800]

@@ -1,7 +1,7 @@
 # Текущее состояние проекта — smart-dpi-vpn 7.x
 
 **Снимок:** 26.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 8.6.1) · формат версий — [VERSIONING.md](VERSIONING.md).
+(на момент — 8.7.0) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений от 20–22.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
@@ -72,7 +72,15 @@
   сохранением имени/SNI из URL), Hashes — SPKI pin SHA-256 (`pins` → `-spki-pin`,
   base64 или 64 hex), флаг «DNSSEC Supported» (`dnssec`, пока метаданные
   профиля — SmartDNS не валидирует DNSSEC локально) и кнопка «Проверить»
-  черновика (`POST /api/dns/servers/test`). Активный профиль
+  черновика (`POST /api/dns/servers/test`).
+  Кнопка **«Из сети»** в DNS: импорт списков `sdns://`-штампов (формат YogaDNS /
+  DNSCrypt `resolvers.md`, URL по умолчанию — yogadns.com/resolvers/resolvers.md
+  и DNSCrypt v3/public-resolvers.md) с тестовым доменом и числом параллельных
+  проверок; поддерживаемые UDP/DoT/DoH/DoQ-записи отмечаются и проверяются
+  (`/api/dns/servers/fetch-list`, `/api/dns/servers/test`), DNSCrypt/relay/ODoH
+  показываются как «не поддерживаются» (SmartDNS их не умеет). Hashes из
+  DNS-stamp (TBS-сертификат) не переносятся в SPKI pin SmartDNS.
+  Активный профиль
   применяется движком **SmartDNS** (`smart-dns.service`, 127.0.0.1:5300,
   статический Release48.5 в `/opt/smartdns/smartdns`, конфиг
   `/etc/smart-dns/smartdns.conf`), systemd-resolved переключается на него

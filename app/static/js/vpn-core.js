@@ -498,6 +498,334 @@ export async function addDnsServer(event) {
     }
   }
 
+// --- импорт DNS-серверов из сети (YogaDNS / DNSCrypt-списки) ---------------
+
+const DNS_IMPORT_DEFAULT_URLS = [
+  "https://yogadns.com/resolvers/resolvers.md",
+  "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md",
+];
+
+let dnsImportItems = [];
+let dnsImportBusy = false;
+
+function dnsImportUrls() {
+  return ($("dns-import-urls")?.value || "")
+    .split(/\s+/).map((part) => part.trim()).filter(Boolean);
+}
+
+function updateDnsImportControls() {
+  const busy = dnsImportBusy;
+  for (const id of ["dns-import-load", "dns-import-apply", "dns-import-reload",
+                    "dns-import-check", "dns-import-check-all",
+                    "dns-import-settings-btn", "dns-import-close",
+                    "dns-import-cancel"]) {
+    const el = $(id);
+    if (el) el.disabled = busy;
+  }
+  const markAll = $("dns-import-mark-all");
+  if (markAll) {
+    const supported = dnsImportItems.filter((item) => item.supported);
+    markAll.disabled = busy || !supported.length;
+  }
+}
+
+function updateDnsImportMarkAll() {
+  const markAll = $("dns-import-mark-all");
+  if (!markAll) return;
+  const supported = dnsImportItems.filter((item) => item.supported);
+  const selected = supported.filter((item) => item._checked).length;
+  markAll.checked = supported.length > 0 && selected === supported.length;
+  markAll.indeterminate = selected > 0 && selected < supported.length;
+}
+
+function updateDnsImportRowStatus(item) {
+  const el = document.querySelector(
+    '#dns-import-list [data-status-idx="' + item._index + '"]'
+  );
+  if (!el) return;
+  el.textContent = item._status || (item.supported ? "не проверено" : item.reason || "не поддерживается");
+  el.className = "dns-imp-status" + (item._ok === true ? " ok" : item._ok === false ? " err" : "");
+  el.title = el.textContent;
+}
+
+function renderDnsImportList() {
+  const box = $("dns-import-list");
+  if (!box) return;
+  box.replaceChildren();
+  if (!dnsImportItems.length) {
+    box.append(emptyNote("В списках не найдено DNS-серверов"));
+    updateDnsImportMarkAll();
+    return;
+  }
+  for (const item of dnsImportItems) {
+    const row = document.createElement("div");
+    row.className = "dns-import-row-item" + (item.supported ? "" : " unsupported");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.disabled = dnsImportBusy || !item.supported;
+    cb.checked = Boolean(item._checked);
+    cb.dataset.importIdx = String(item._index);
+    cb.title = item.supported ? "Отметить для импорта" : (item.reason || "не поддерживается");
+    cb.addEventListener("change", () => {
+      item._checked = cb.checked;
+      updateDnsImportMarkAll();
+    });
+    const name = document.createElement("span");
+    name.className = "dns-imp-name";
+    name.textContent = item.name || "DNS";
+    name.title = item.name || "";
+    const proto = document.createElement("span");
+    proto.className = "dns-imp-proto";
+    proto.textContent = item.protocol_label || item.protocol || "—";
+    const addr = document.createElement("span");
+    addr.className = "dns-imp-addr";
+    addr.textContent = item.address || (item.servers || []).join(", ") || "—";
+    addr.title = addr.textContent;
+    const status = document.createElement("span");
+    status.className = "dns-imp-status";
+    status.dataset.statusIdx = String(item._index);
+    row.append(cb, name, proto, addr, status);
+    box.append(row);
+    updateDnsImportRowStatus(item);
+  }
+  updateDnsImportMarkAll();
+}
+
+export function openDnsImport() {
+  const overlay = $("dns-import-overlay");
+  if (!overlay) return;
+  if (!($("dns-import-urls")?.value || "").trim()) {
+    $("dns-import-urls").value = DNS_IMPORT_DEFAULT_URLS.join("\n");
+  }
+  if (!($("dns-import-test-domain")?.value || "").trim()) {
+    $("dns-import-test-domain").value = "iana.org";
+  }
+  if ($("dns-import-concurrency") && !$("dns-import-concurrency").value) {
+    $("dns-import-concurrency").value = "15";
+  }
+  dnsImportBusy = false;
+  dnsImportItems = [];
+  if ($("dns-import-settings-pane")) $("dns-import-settings-pane").hidden = false;
+  if ($("dns-import-results-pane")) $("dns-import-results-pane").hidden = true;
+  if ($("dns-import-status")) $("dns-import-status").textContent = "";
+  if ($("dns-import-result-status")) $("dns-import-result-status").textContent = "";
+  updateDnsImportControls();
+  overlay.classList.remove("hidden");
+}
+
+export function closeDnsImport() {
+  if (dnsImportBusy) return;
+  $("dns-import-overlay")?.classList.add("hidden");
+}
+
+export function resetDnsImportDefaults() {
+  if ($("dns-import-urls")) $("dns-import-urls").value = DNS_IMPORT_DEFAULT_URLS.join("\n");
+  if ($("dns-import-test-domain")) $("dns-import-test-domain").value = "iana.org";
+  if ($("dns-import-concurrency")) $("dns-import-concurrency").value = "15";
+  if ($("dns-import-status")) $("dns-import-status").textContent = "Настройки сброшены";
+}
+
+export function showDnsImportSettings() {
+  if (dnsImportBusy) return;
+  if ($("dns-import-results-pane")) $("dns-import-results-pane").hidden = true;
+  if ($("dns-import-settings-pane")) $("dns-import-settings-pane").hidden = false;
+}
+
+export async function loadDnsImportList() {
+  if (dnsImportBusy) return;
+  const urls = dnsImportUrls();
+  const status = $("dns-import-status");
+  if (!urls.length) {
+    if (status) status.textContent = "Укажите хотя бы один URL списка DNS";
+    return;
+  }
+  dnsImportBusy = true;
+  updateDnsImportControls();
+  if (status) status.textContent = "Загружаю списки DNS из сети…";
+  try {
+    const data = await api("/api/dns/servers/fetch-list", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls }),
+    });
+    dnsImportBusy = false;
+    dnsImportItems = (data.items || []).map((item, index) => ({
+      ...item,
+      _index: index,
+      _checked: false,
+      _ok: null,
+      _status: "",
+    }));
+    const totals = data.totals || {};
+    const errors = (data.sources || [])
+      .filter((source) => !source.ok)
+      .map((source) => source.url + ": " + source.error);
+    if ($("dns-import-info")) {
+      $("dns-import-info").textContent =
+        "Найдено: " + (totals.total || 0) +
+        " · поддерживаются: " + (totals.supported || 0) +
+        " · не поддерживаются: " + (totals.unsupported || 0) +
+        (errors.length ? " · ошибки загрузки: " + errors.join("; ") : "");
+    }
+    if ($("dns-import-result-status")) $("dns-import-result-status").textContent = "";
+    if ($("dns-import-settings-pane")) $("dns-import-settings-pane").hidden = true;
+    if ($("dns-import-results-pane")) $("dns-import-results-pane").hidden = false;
+    renderDnsImportList();
+    updateDnsImportControls();
+  } catch (error) {
+    dnsImportBusy = false;
+    updateDnsImportControls();
+    if (status) status.textContent = "Ошибка загрузки: " + error.message;
+  }
+}
+
+export function toggleDnsImportMarkAll() {
+  if (dnsImportBusy) return;
+  const checked = Boolean($("dns-import-mark-all")?.checked);
+  for (const item of dnsImportItems) {
+    if (item.supported) item._checked = checked;
+  }
+  renderDnsImportList();
+}
+
+export async function checkDnsImportEntries(all = false) {
+  if (dnsImportBusy) return;
+  const targets = dnsImportItems.filter((item) =>
+    item.supported && (all || item._checked)
+  );
+  if (!targets.length) {
+    showToast(all ? "Нет поддерживаемых серверов" : "Отметьте серверы для проверки", "err");
+    return;
+  }
+  const testHost = ($("dns-import-test-domain")?.value || "").trim() || "iana.org";
+  let concurrency = parseInt($("dns-import-concurrency")?.value || "15", 10);
+  if (!Number.isFinite(concurrency) || concurrency < 1) concurrency = 15;
+  concurrency = Math.min(32, concurrency);
+  for (const item of targets) { item._ok = null; item._status = "ожидает"; }
+  dnsImportBusy = true;
+  updateDnsImportControls();
+  renderDnsImportList();
+  const resultStatus = $("dns-import-result-status");
+  let next = 0;
+  let done = 0;
+  let okCount = 0;
+  let failCount = 0;
+  const progress = () => {
+    if (!resultStatus) return;
+    resultStatus.textContent =
+      "Проверка (" + testHost + "): " + done + "/" + targets.length +
+      " · OK: " + okCount + " · ошибок: " + failCount;
+  };
+  progress();
+  async function worker() {
+    while (next < targets.length) {
+      const item = targets[next++];
+      item._status = "Проверяю…";
+      updateDnsImportRowStatus(item);
+      try {
+        const data = await api("/api/dns/servers/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: item.name || "",
+            protocol: item.protocol,
+            servers: item.servers || [],
+            host_ip: item.host_ip || "",
+            pins: item.pins || [],
+            dnssec: Boolean(item.dnssec),
+            test_host: testHost,
+          }),
+        });
+        const check = data.check || {};
+        item._ok = Boolean(check.ok && !check.partial);
+        item._status = dnsCheckSummary(check, item.protocol);
+      } catch (error) {
+        item._ok = false;
+        item._status = "ошибка: " + error.message;
+      }
+      if (item._ok) okCount += 1;
+      else failCount += 1;
+      done += 1;
+      updateDnsImportRowStatus(item);
+      progress();
+    }
+  }
+  try {
+    await Promise.all(Array.from(
+      { length: Math.min(concurrency, targets.length) }, () => worker()
+    ));
+  } finally {
+    dnsImportBusy = false;
+    updateDnsImportControls();
+    updateDnsImportMarkAll();
+    if (resultStatus) {
+      resultStatus.textContent =
+        "Проверено: " + targets.length + " · OK: " + okCount +
+        " · ошибок: " + failCount + " · домен: " + testHost;
+    }
+  }
+}
+
+export async function importDnsMarked() {
+  if (dnsImportBusy) return;
+  const chosen = dnsImportItems.filter((item) => item.supported && item._checked);
+  if (!chosen.length) {
+    showToast("Отметьте серверы для импорта", "err");
+    return;
+  }
+  dnsImportBusy = true;
+  updateDnsImportControls();
+  const resultStatus = $("dns-import-result-status");
+  let added = 0;
+  let lastPayload = null;
+  const errors = [];
+  try {
+    for (let i = 0; i < chosen.length; i += 1) {
+      const item = chosen[i];
+      if (resultStatus) {
+        resultStatus.textContent = "Импорт: " + (i + 1) + "/" + chosen.length + "…";
+      }
+      try {
+        const data = await api("/api/dns/servers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: item.name || "",
+            protocol: item.protocol,
+            servers: item.servers || [],
+            host_ip: item.host_ip || "",
+            pins: item.pins || [],
+            dnssec: Boolean(item.dnssec),
+          }),
+        });
+        added += 1;
+        lastPayload = data;
+        item._imported = true;
+      } catch (error) {
+        errors.push((item.name || "DNS") + ": " + error.message);
+      }
+    }
+  } finally {
+    dnsImportBusy = false;
+    updateDnsImportControls();
+  }
+  if (lastPayload) renderDnsServers(lastPayload);
+  if (added > 0) {
+    const summary = "Импортировано: " + added +
+      (errors.length ? " · пропущено: " + errors.length : "");
+    showToast(summary, errors.length ? "info" : "ok");
+    log("DNS импорт: " + summary, errors.length ? "err" : "ok");
+    closeDnsImport();
+    await loadDnsServers();
+  } else if (resultStatus) {
+    resultStatus.textContent = "Ничего не импортировано: " +
+      (errors.length ? errors.slice(0, 3).join("; ") : "ошибка");
+  }
+  if (errors.length) {
+    showToast(errors[0], "err");
+  }
+}
+
 export async function dnsServerAction(id, action, btn) {
     if (dnsServersBusy) return;
     const srv = dnsServersData && (dnsServersData.servers || []).find((s) => s.id === id);

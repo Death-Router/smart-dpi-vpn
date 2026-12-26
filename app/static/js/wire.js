@@ -37,9 +37,11 @@ import {
   upgradesData,
 } from "./upgrades.js";
 import {
-  addDnsServer, checkDraftDnsServer, closeAddDnsServer, fitCurrent, loadDnsServers,
-  loadSplit, openAddDnsServer, selectCommonView, selectSource, showPane, splitCheck,
-  syncDnsAddHint, updateSplitLogTimer,
+  addDnsServer, checkDraftDnsServer, checkDnsImportEntries, closeAddDnsServer,
+  closeDnsImport, fitCurrent, importDnsMarked, loadDnsImportList, loadDnsServers,
+  loadSplit, openAddDnsServer, openDnsImport, resetDnsImportDefaults,
+  selectCommonView, selectSource, showDnsImportSettings, showPane, splitCheck,
+  syncDnsAddHint, toggleDnsImportMarkAll, updateSplitLogTimer,
 } from "./vpn-core.js";
 import {
   addVpnSource, detectVpnCountries, importVpnAwgFile, loadVpnRegistry,
@@ -349,7 +351,33 @@ $("btn-dns-add")?.addEventListener("click", openAddDnsServer);
 
 $("btn-dns-servers-refresh")?.addEventListener("click", loadDnsServers);
 
+$("btn-dns-import")?.addEventListener("click", openDnsImport);
+
 $("dns-add-cancel")?.addEventListener("click", closeAddDnsServer);
+
+$("dns-import-cancel")?.addEventListener("click", closeDnsImport);
+
+$("dns-import-close")?.addEventListener("click", closeDnsImport);
+
+$("dns-import-load")?.addEventListener("click", loadDnsImportList);
+
+$("dns-import-reload")?.addEventListener("click", loadDnsImportList);
+
+$("dns-import-reset")?.addEventListener("click", resetDnsImportDefaults);
+
+$("dns-import-settings-btn")?.addEventListener("click", showDnsImportSettings);
+
+$("dns-import-mark-all")?.addEventListener("change", toggleDnsImportMarkAll);
+
+$("dns-import-apply")?.addEventListener("click", importDnsMarked);
+
+$("dns-import-check")?.addEventListener("click", () => checkDnsImportEntries(false));
+
+$("dns-import-check-all")?.addEventListener("click", () => checkDnsImportEntries(true));
+
+$("dns-import-overlay")?.addEventListener("click", (event) => {
+    if (event.target === $("dns-import-overlay")) closeDnsImport();
+  });
 
 $("dns-add-form")?.addEventListener("submit", addDnsServer);
 

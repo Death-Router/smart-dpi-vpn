@@ -1661,6 +1661,50 @@
 .dns-add-card #dns-add-check-result { min-height: 16px; }
 .dns-add-card #dns-add-check-result.ok { color: var(--green); }
 .dns-add-card #dns-add-check-result.err { color: var(--red); }
+.dns-import-card { width: min(1040px, 94vw); max-width: none; }
+.dns-import-card textarea, .dns-import-card input[type="text"], .dns-import-card input[type="number"] {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.dns-import-card textarea { min-height: 84px; resize: vertical; line-height: 1.35; }
+.dns-import-card input:focus, .dns-import-card textarea:focus { outline: none; border-color: var(--blue); }
+.dns-import-inputs { display: flex; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.dns-import-inputs .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); flex: 1 1 220px; }
+.dns-import-inputs .field:last-child { flex: 0 1 180px; }
+.dns-import-head, .dns-import-row-item {
+  display: grid;
+  grid-template-columns: 24px minmax(120px, 1.2fr) 86px minmax(190px, 1.7fr) minmax(130px, 1.1fr);
+  gap: 8px;
+  align-items: center;
+}
+.dns-import-head { margin-top: 10px; padding: 0 6px; color: var(--muted); font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; }
+.dns-import-list { max-height: 44vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; margin-top: 4px; }
+.dns-import-row-item { padding: 5px 6px; border-bottom: 1px solid rgba(255,255,255,.05); font-size: 11.5px; }
+.dns-import-row-item:last-child { border-bottom: 0; }
+.dns-import-row-item.unsupported { color: var(--muted); opacity: .78; }
+.dns-import-row-item .dns-imp-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-import-row-item .dns-imp-proto, .dns-import-row-item .dns-imp-addr, .dns-import-row-item .dns-imp-status {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dns-import-row-item .dns-imp-status.ok { color: var(--green); }
+.dns-import-row-item .dns-imp-status.err { color: var(--amber); }
+.dns-import-mark-all { margin-top: 8px; font-size: 12px; }
+.dns-import-actions { flex-wrap: wrap; gap: 6px; }
+@media (max-width: 760px) {
+  .dns-import-head { display: none; }
+  .dns-import-row-item { grid-template-columns: 24px 1fr; }
+  .dns-import-row-item .dns-imp-proto, .dns-import-row-item .dns-imp-addr, .dns-import-row-item .dns-imp-status {
+    grid-column: 2;
+  }
+}
 .dns-tile .vpn-tile-meta { white-space: normal; }
 /* Кнопки прижаты к нижней границе плитки: плитки в строке одной высоты,
    а текст мониторинга у серверов разной длины. */

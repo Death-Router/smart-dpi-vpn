@@ -310,5 +310,15 @@ IP-адреса и порта (`host_ip` → SmartDNS `-host-ip`; для DoH/DoH
 `mv -f`), чтобы не получить ETXTBSY при обновлении запущенного `smart-dns`;
 проверено на роутере: при недоступности GitHub напрямую скачивание релиза
 идёт через socks VLESS, sha256 сверяется с digest GitHub API (PATCH).
-Далее: UI/багфикс → `8.6.2`, новый функционал → `8.7.0`,
+`8.7.0` - импорт DNS-списков из сети в стиле YogaDNS: кнопка «Из сети» в
+вкладке DNS, модалка с URLs списков (yogadns resolvers.md + DNSCrypt
+v3/public-resolvers.md), тестовым доменом и «серверов одновременно»;
+`dns-config.py fetch-list` скачивает через curl + socks-фолбэк, парсит
+`sdns://` stamps (UDP/DoT/DoH/DoQ) с DNSSEC-флагом, помечает неподдерживаемые
+DNSCrypt/relay/ODoH; UI показывает таблицу с отметками, «проверить
+отмеченные/все» (через `probe --test-domain`), «импортировать отмеченные»;
+API `/api/dns/servers/fetch-list`. Hashes stamp не подменяют SPKI pin
+SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
+функционал).
+Далее: UI/багфикс → `8.7.1`, новый функционал → `8.8.0`,
 добавление/удаление модуля → `9.0.0`.

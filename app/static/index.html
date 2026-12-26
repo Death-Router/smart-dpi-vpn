@@ -87,7 +87,8 @@
   <section class="panel" id="panel-dns">
     <section class="split-view" id="dns-view">
       <div class="sv-panel-head">DNS-серверы <span class="hint" id="dns-servers-count">—</span>
-        <button class="btn small apply" id="btn-dns-add" style="margin-left:auto">Добавить</button>
+        <button class="btn small" id="btn-dns-import" style="margin-left:auto">Из сети</button>
+        <button class="btn small apply" id="btn-dns-add">Добавить</button>
         <button class="btn small" id="btn-dns-servers-refresh">Обновить</button>
       </div>
       <div class="view-actions">
@@ -612,6 +613,47 @@
     </div>
     <div class="hint" id="dns-add-check-result"></div>
   </form>
+</div>
+
+<div class="overlay hidden" id="dns-import-overlay" role="dialog" aria-modal="true" aria-labelledby="dns-import-title">
+  <div class="dialog-card dns-import-card">
+    <h2 class="dialog-title" id="dns-import-title">Импорт DNS-серверов из сети</h2>
+    <div id="dns-import-settings-pane">
+      <div class="dialog-message">URLs со списками DNS-серверов (sdns:// stamps, формат YogaDNS / DNSCrypt):</div>
+      <textarea id="dns-import-urls" rows="4" spellcheck="false"></textarea>
+      <div class="dns-import-inputs">
+        <label class="field">Тестовый домен
+          <input type="text" id="dns-import-test-domain" value="iana.org" spellcheck="false" />
+        </label>
+        <label class="field">Серверов одновременно
+          <input type="number" id="dns-import-concurrency" value="15" min="1" max="32" step="1" />
+        </label>
+      </div>
+      <div class="hint" id="dns-import-status"></div>
+      <div class="dialog-actions">
+        <button class="btn apply" id="dns-import-load" type="button">Загрузить</button>
+        <button class="btn" id="dns-import-reset" type="button">Сбросить настройки</button>
+        <button class="btn" id="dns-import-cancel" type="button">Отмена</button>
+      </div>
+    </div>
+    <div id="dns-import-results-pane" hidden>
+      <div class="hint" id="dns-import-info">—</div>
+      <div class="dns-import-head">
+        <span></span><span>Имя</span><span>Протокол</span><span>Адрес или URL</span><span>Статус</span>
+      </div>
+      <div class="dns-import-list" id="dns-import-list"></div>
+      <label class="check dns-import-mark-all"><input type="checkbox" id="dns-import-mark-all" /> Отметить все</label>
+      <div class="hint" id="dns-import-result-status"></div>
+      <div class="dialog-actions dns-import-actions">
+        <button class="btn apply" id="dns-import-apply" type="button">Импортировать отмеченные</button>
+        <button class="btn" id="dns-import-reload" type="button">Перезагрузить</button>
+        <button class="btn" id="dns-import-check" type="button">Проверить отмеченные</button>
+        <button class="btn" id="dns-import-check-all" type="button">Проверить все</button>
+        <button class="btn" id="dns-import-settings-btn" type="button">Настройки</button>
+        <button class="btn" id="dns-import-close" type="button">Закрыть</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div class="overlay hidden" id="upgrades-overlay" role="dialog" aria-modal="true" aria-labelledby="upgrades-title">

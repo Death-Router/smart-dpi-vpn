@@ -100,6 +100,11 @@ class DnsServerCreate(BaseModel):
     host_ip: str = ""
     pins: list[str] = Field(default_factory=list)
     dnssec: bool = False
+    test_host: str = ""
+
+
+class DnsFetchList(BaseModel):
+    urls: list[str] = Field(default_factory=list)
 
 
 class DnsServerAction(BaseModel):
@@ -196,12 +201,15 @@ def _dns_probe_args(
     servers: list[str],
     host_ip: str,
     pins: list[str],
+    test_host: str = "",
 ) -> list[str]:
     args = ["probe"]
     if host_ip:
         args += ["--host-ip", host_ip]
     for pin in pins:
         args += ["--pin", pin]
+    if test_host:
+        args += ["--test-domain", test_host]
     args += [protocol, *servers]
     return args
 
@@ -233,9 +241,25 @@ def dns_servers_test(payload: DnsServerCreate) -> dict:
         _name, protocol, servers, host_ip, pins, _dnssec = _parse_dns_server_create(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    test_host = (payload.test_host or "").strip()
+    if test_host and not re.fullmatch(r"[A-Za-z0-9._-]{1,253}", test_host):
+        raise HTTPException(status_code=400, detail="некорректный тестовый домен")
     return _dns_config_call(
-        _dns_probe_args(protocol, servers, host_ip, pins), timeout=60.0
+        _dns_probe_args(protocol, servers, host_ip, pins, test_host), timeout=60.0
     )
+
+
+@router.post("/api/dns/servers/fetch-list")
+def dns_fetch_list(payload: DnsFetchList) -> dict:
+    urls = [str(u).strip() for u in (payload.urls or []) if str(u).strip()]
+    if not urls:
+        raise HTTPException(status_code=400, detail="укажите хотя бы один URL списка DNS")
+    if len(urls) > 10:
+        raise HTTPException(status_code=400, detail="слишком много URL (максимум 10)")
+    for url in urls:
+        if len(url) > 2048 or not re.match(r"^https?://", url, re.IGNORECASE):
+            raise HTTPException(status_code=400, detail=f"некорректный URL списка DNS: {url[:80]}")
+    return _dns_config_call(["fetch-list", *urls], timeout=120.0)
 
 
 @router.post("/api/dns/servers/action")
