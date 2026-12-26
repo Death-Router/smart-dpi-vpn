@@ -182,8 +182,23 @@ def test_operation_modal_markup_present():
 
 def test_tabs_are_disambiguated():
     html = INDEX.read_text(encoding="utf-8")
-    assert "Действия" in html
+    # Вкладка «Действия» убрана: лента действий перенесена в панель статуса.
+    assert 'data-panel="control"' not in html
+    assert ">Действия<" not in html
+    assert "Журнал действий" in html
     assert "Журнал службы" in html
+    services = html[html.index('id="services-panel"'):html.index('id="split-meta-holder"')]
+    assert 'class="services-head"' in services
+    assert 'class="log action-log"' in services
+    assert 'id="log"' in services and 'id="btn-clear"' in services
+    assert services.index('class="services-head"') < services.index('class="log action-log"') \
+        < services.index('id="services-groups"')
+    assert 'id="panel-control"' not in html
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    assert ".services .action-log" in css and "width: 100%" in css
+    assert "box-sizing: border-box" in css
+    script = js_text()
+    assert "loadDnsServers(true);" in script
 
 
 def test_password_change_ui_present():
@@ -371,11 +386,14 @@ def test_confirm_dialog_hides_extra_button():
 
 def test_menu_order_zapret2_second_and_vpn_settings_tab():
     html = INDEX.read_text(encoding="utf-8")
-    # Главные вкладки: Действия, DNS, Zapret2, Smart VPN, ...
+    # Главные вкладки: DNS, Zapret2, Smart VPN, ... (вкладки «Действия» нет)
     nav = html.split('<nav class="tabs"', 1)[1].split("</nav>", 1)[0]
     assert 'data-panel="dns"' in nav and ">DNS<" in nav
-    assert nav.index('data-panel="control"') < nav.index('data-panel="dns"') \
-        < nav.index('data-panel="config"') < nav.index('data-panel="split"')
+    assert 'class="tab active" data-panel="dns"' in nav
+    assert 'data-panel="control"' not in nav
+    assert nav.index('data-panel="dns"') < nav.index('data-panel="config"') \
+        < nav.index('data-panel="split"')
+    assert '<section class="panel active" id="panel-dns">' in html
     # Smart VPN: первой кнопкой идёт «Настройки»; DNS вынесен в главное меню
     topbar = html.split('id="split-topbar"', 1)[1].split("</div>", 1)[0]
     first = re.search(r'class="[^"]*toolbar-tab[^"]*"[^>]*data-vpn-level="([^"]+)"', topbar)

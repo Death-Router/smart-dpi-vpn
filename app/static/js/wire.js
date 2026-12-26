@@ -330,6 +330,8 @@ loadSplit();
 
 setInterval(loadSplit, 15000);
 
+loadDnsServers(true);
+
 window.addEventListener("resize", fitCurrent);
 
 document.querySelectorAll("[data-split-view]").forEach((btn) => {
@@ -343,7 +345,6 @@ $("btn-global-refresh").addEventListener("click", () => {
     else if (tab === "diagnostics") splitCheck();
     else if (tab === "logs") loadLogs();
     else if (tab === "config") loadConfig();
-    else if (tab === "control") loadServices();
   });
 
 $("btn-split-hopeless-save").addEventListener("click", saveHopeless);

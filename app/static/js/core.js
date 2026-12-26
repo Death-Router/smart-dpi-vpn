@@ -669,7 +669,9 @@ export async function act(action) {
 
 export function activeTab() {
     const tab = document.querySelector(".tab.active");
-    return tab ? tab.dataset.panel : "control";
+    if (tab) return tab.dataset.panel;
+    const first = document.querySelector(".tab");
+    return first ? first.dataset.panel : "dns";
   }
 
 export function updateLogTimer() {
