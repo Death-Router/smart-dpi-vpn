@@ -375,5 +375,9 @@ SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 { min-height: 0; height: auto; }` (убрано пустое место от общего
 `.split-view { min-height: 320px; }`); max-height/скролл при многих плитках
 сохранён. Тест `test_frontend.py` (PATCH).
-Далее: UI/багфикс → `8.7.12`, новый функционал → `8.8.0`,
+`8.7.12` - шапка: кнопка обновлений подписана `Update`, кнопка пароля —
+только значок `🔑` (`title`/`aria-label`), строка версий компонентов
+перенесена в `.brand-title-row` сразу после кнопки Update, всё в одну строку
+(`flex-wrap: nowrap`, subtitle с ellipsis). Тест `test_frontend.py` (PATCH).
+Далее: UI/багфикс → `8.7.13`, новый функционал → `8.8.0`,
 добавление/удаление модуля → `9.0.0`.

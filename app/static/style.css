@@ -1513,18 +1513,24 @@
   .awg-status-row .btn.small { padding: 3px 8px; font-size: 11px; }
   .awg-status-row .awg-log { flex-basis: 100%; max-height: 160px; overflow: auto; }
 
-  /* Название проекта и кнопка обновлений — в одной строке */
+  /* Название проекта, кнопка Update и строка версий — в одной строке */
   .brand-title-row {
-    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    display: flex; align-items: center; gap: 12px; flex-wrap: nowrap;
+    min-width: 0;
   }
-  .brand-title-row h1 { margin: 0; }
+  .brand-title-row h1 { margin: 0; white-space: nowrap; flex: none; }
   /* Кнопка обновлений не должна сжиматься/обрезаться рядом с заголовком */
   #btn-upgrades {
     white-space: nowrap;
     flex: 0 0 auto;
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: 14px;
+    padding-right: 14px;
   }
+  .brand-title-row .subtitle {
+    margin: 0; flex-wrap: nowrap; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  #btn-open-password { padding-left: 9px; padding-right: 9px; }
 
   /* Модалка единого центра обновлений */
   /* Модалка обновлений ниже диалогов подтверждения (#dialog-overlay: 90),

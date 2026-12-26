@@ -212,7 +212,16 @@ def test_password_change_ui_present():
     script = js_text()
     assert 'id="password-overlay"' in html
     assert 'id="btn-open-password"' in html
-    assert 'minlength="12"' in html
+    assert "🔑 Пароль" not in html
+    assert 'aria-label="Сменить пароль"' in html
+    assert 'id="btn-upgrades" title="Обновления всех компонентов проекта">Update</button>' in html
+    assert "Обновления всех компонентов проекта<" not in html
+    assert html.index('id="btn-upgrades"') < html.index('id="web-version"')
+    assert 'class="brand-title-row"' in html
+    brand_row = html[html.index('class="brand-title-row"'):html.index("</header>")]
+    assert brand_row.index('id="btn-upgrades"') < brand_row.index('id="web-version"')
+    assert brand_row.count('class="subtitle"') == 1
+    assert "minlength=\"12\"" in html
     assert 'maxlength="128"' in html
     assert "function openPasswordModal(" in script
     assert "async function submitPasswordChange(" in script
