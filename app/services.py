@@ -371,21 +371,66 @@ class ServicesMonitor:
                        else f"шлюз {wan_gw} недоступен"),
         }
 
+    def _dns_state(self) -> dict:
+        """Состояние DNS: активный профиль SmartDNS или legacy resolved/DoT."""
+        proc = self._run("systemctl", ["is-active", "smart-dns"])
+        smart_active = bool(
+            proc is not None
+            and proc.returncode == 0
+            and (proc.stdout or "").strip() == "active"
+        )
+        labels = {"udp": "UDP", "tcp": "TCP", "dot": "DoT",
+                  "doh": "DoH", "doq": "DoQ", "doh3": "DoH3"}
+        encrypted = {"dot", "doh", "doq", "doh3"}
+        if smart_active:
+            registry = self._read_host_json("/var/lib/amnezia/vpn/dns-servers.json")
+            active_id = registry.get("active_id") if isinstance(registry, dict) else None
+            servers = registry.get("servers") if isinstance(registry, dict) else None
+            protocol = ""
+            name = ""
+            if isinstance(servers, list) and isinstance(active_id, str):
+                for entry in servers:
+                    if isinstance(entry, dict) and entry.get("id") == active_id:
+                        protocol = str(entry.get("protocol") or "dot").lower()
+                        name = str(entry.get("name") or "")
+                        break
+            if protocol:
+                label = labels.get(protocol, protocol.upper())
+                detail = f"{label} · {name}" if name else label
+                ok = protocol in encrypted
+            else:
+                detail = "SmartDNS активен"
+                ok = True
+            return {
+                "engine": "smartdns", "ok": ok, "protocol": protocol,
+                "label": labels.get(protocol, protocol.upper()), "name": name,
+                "detail": detail, "encrypted": ok,
+            }
+        proc = self._run("resolvectl", ["status"])
+        text = (proc.stdout or "") if proc is not None else ""
+        legacy_dot = "+DNSOverTLS" in text
+        return {
+            "engine": "resolved", "ok": legacy_dot, "protocol": "dot" if legacy_dot else "",
+            "label": "DoT" if legacy_dot else "",
+            "detail": "DoT вкл (resolved)" if legacy_dot else "DoT не активен",
+            "encrypted": legacy_dot,
+        }
+
     def _bottom_indicators(self) -> list[dict]:
         settings = self._read_host_json("/var/lib/amnezia/vpn/settings.json")
         dns_mode = settings.get("dns_mode")
         if dns_mode not in ("direct", "vpn_for_targets"):
             dns_mode = "direct"
-        dot = self._dot_indicator()
-        dot_on = bool(dot.get("ok"))
+        dns_state = self._dns_state()
+        dns_on = bool(dns_state.get("ok"))
         domains = [x for x in self._read_host_text("/var/lib/amnezia/vpn/domains.txt").splitlines() if x.strip()]
         if dns_mode == "vpn_for_targets":
-            dns_detail = ("DoT вкл" if dot_on else "DoT не активен") + (
+            dns_detail = dns_state["detail"] + (
                 f" · через VPN: {len(domains)} дом." if domains else " · через VPN (список пуст)"
             )
         else:
-            dns_detail = ("DoT вкл" if dot_on else "DoT не активен") + " · напрямую"
-        dns_item = {"key": "dns", "label": "DNS", "ok": dot_on, "detail": dns_detail}
+            dns_detail = dns_state["detail"] + " · напрямую"
+        dns_item = {"key": "dns", "label": "DNS", "ok": dns_on, "detail": dns_detail}
 
         policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
         fail_policy = settings.get("fail_policy")
@@ -562,14 +607,12 @@ class ServicesMonitor:
         }
 
     def _dot_indicator(self) -> dict:
-        proc = self._run("resolvectl", ["status"])
-        text = (proc.stdout or "") if proc is not None else ""
-        ok = "+DNSOverTLS" in text
+        state = self._dns_state()
         return {
             "key": "dot",
             "label": "DNS-over-TLS",
-            "ok": ok,
-            "detail": "включён" if ok else "не активен",
+            "ok": bool(state.get("ok")),
+            "detail": state.get("detail") or ("включён" if state.get("ok") else "не активен"),
         }
 
     # --- действия ---------------------------------------------------------

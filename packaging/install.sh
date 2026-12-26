@@ -512,7 +512,8 @@ do_stop() {
 do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
-    systemctl start smart-dns vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
+    systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
+    systemctl start smart-dns 2>/dev/null || true
     if [ "$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
         systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
     else

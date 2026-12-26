@@ -390,18 +390,28 @@ def test_vless_tunnel_indicator_down_without_link():
 class _V2Host:
     """Хост для проверки нового payload /api/services."""
 
-    def __init__(self, settings=None, state=None, policy=None, domains=""):
+    def __init__(self, settings=None, state=None, policy=None, domains="",
+                 smart_dns_active=False, dns_servers=None):
         self.settings = settings or {"fail_policy": "closed", "dns_mode": "direct"}
         self.state = state or {"learned": {"a.example": {}, "b.example": {}},
                                "learned_ips": {"203.0.113.1": {}},
                                "hopeless": {"dead.example": 1}}
         self.policy = policy or {"hold": False, "healthy": True}
         self.domains = domains
+        self.smart_dns_active = smart_dns_active
+        self.dns_servers = dns_servers
         self.calls = []
 
     def __call__(self, tool, args, timeout=None):
         import json
         self.calls.append((tool, list(args)))
+        if tool == "systemctl" and args and args[0] == "is-active":
+            if args[-1] == "smart-dns":
+                return completed(
+                    "active\n" if self.smart_dns_active else "inactive\n",
+                    returncode=0 if self.smart_dns_active else 3,
+                )
+            return completed("active\n")
         if tool == "systemctl" and args and args[0] == "show":
             unit = args[-1]
             states = {
@@ -433,6 +443,9 @@ class _V2Host:
                     "auto_off": 0, "action": "ok",
                 }),
                 "/etc/amnezia/split.env": "WAN_IF=enp2s0\nWAN_GW=192.168.1.1\nLAN_IF=enp3s0\n",
+                "/var/lib/amnezia/vpn/dns-servers.json": (
+                    json.dumps(self.dns_servers) if self.dns_servers is not None else ""
+                ),
             }
             return completed(data.get(path, ""))
         if tool == "nft":
@@ -507,6 +520,28 @@ def test_v2_bottom_indicators_dns_hold_wan_panel():
     assert "fail-closed" in ind["hold"]["detail"]
     assert ind["wan"]["ok"] is True and "доступен" in ind["wan"]["detail"]
     assert ind["panel"]["ok"] is True
+
+
+def test_v2_dns_indicator_uses_active_smartdns_profile():
+    def ind(protocol):
+        host = _V2Host(
+            settings={"fail_policy": "closed", "dns_mode": "direct"},
+            smart_dns_active=True,
+            dns_servers={"active_id": "d1", "servers": [
+                {"id": "d1", "name": "Google DNS", "protocol": protocol},
+            ]},
+        )
+        return {i["key"]: i for i in ServicesMonitor(
+            host, xray_status=_v2_xray
+        ).status()["bottom_indicators"]}["dns"]
+
+    dot = ind("dot")
+    assert dot["ok"] is True
+    assert dot["detail"] == "DoT · Google DNS · напрямую"
+    assert ind("doh")["ok"] is True and "DoH" in ind("doh")["detail"]
+    assert ind("doh3")["ok"] is True and "DoH3" in ind("doh3")["detail"]
+    plain = ind("udp")
+    assert plain["ok"] is False and "UDP" in plain["detail"]
 
 
 def test_v2_hold_indicator_when_holding_and_open():

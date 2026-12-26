@@ -282,5 +282,11 @@ DoT с сохранением id); добавление через модаль�
 Новый `smart-dns.service`, `install-smartdns.sh` (пиннутый релиз + sha256,
 `socks5` fallback), обновлены install.sh (установка/удаление/check),
 API `/api/dns/servers*`, фронтенд и тесты (MINOR: новый функционал).
-Далее: UI/багфикс → `8.4.1`, новый функционал → `8.5.0`,
+`8.4.1` - индикатор DNS в шапке панели (`app/services.py`): учитывает
+активный профиль SmartDNS и его протокол (DoT/DoH/DoQ/DoH3 — ok, UDP/TCP —
+без шифрования), а не только флаг `+DNSOverTLS` у systemd-resolved (который
+теперь выключен, т.к. шифрование делает SmartDNS). `_dot_indicator` и нижний
+индикатор DNS используют общий `_dns_state`; legacy-fallback на resolved/DoT
+сохранён; тесты `test_services.py` (PATCH).
+Далее: UI/багфикс → `8.4.2`, новый функционал → `8.5.0`,
 добавление/удаление модуля → `9.0.0`.
