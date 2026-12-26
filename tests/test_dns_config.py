@@ -571,6 +571,34 @@ def test_apply_errors_without_smartdns(tmp_path, monkeypatch):
         dc.apply_profile({"protocol": "udp", "servers": ["1.1.1.1"]})
 
 
+def test_check_unchecked_profiles_only_missing(tmp_path, monkeypatch):
+    dc = load_module()
+    dc, _state = _fake_policy_env(dc, tmp_path, monkeypatch)
+    data = dc._load_servers()
+    data["servers"][0]["last_check"] = {"at": 1, "ok": True, "partial": False, "ms": 5}
+    dc._save_servers(data)
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_probe(protocol, servers, timeout=None, **kwargs):
+        calls.append((protocol, list(servers)))
+        return {"at": 42, "protocol": protocol, "protocol_label": "DoT",
+                "ok": True, "partial": False, "ms": 7, "results": []}
+
+    monkeypatch.setattr(dc, "probe_profile", fake_probe)
+    out = dc.check_unchecked_profiles()
+    assert out["checked"] == 3
+    assert len(calls) == 3
+    assert all("Yandex" not in servers for _, servers in calls)
+    tiles = {s["name"]: s for s in out["servers"]}
+    assert tiles["Яндекс DNS"]["last_check"]["at"] == 1
+    assert tiles["Cloudflare DNS"]["last_check"]["at"] == 42
+    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    assert all(s["last_check"] for s in saved["servers"])
+    calls.clear()
+    again = dc.check_unchecked_profiles()
+    assert again["checked"] == 0 and calls == []
+
+
 def test_probe_profile_aggregates_and_check_stores_result(tmp_path, monkeypatch):
     dc = load_module()
     dc, _state = _fake_policy_env(dc, tmp_path, monkeypatch)
@@ -718,6 +746,11 @@ def test_dns_servers_api_list_add_and_validation(client, monkeypatch):
         "--pin", pin, "--test-domain", "iana.org", "doh",
         "https://dns.comss.one/dns-query",
     ]
+
+    unchecked = client.post("/api/dns/servers/check-unchecked", headers=h)
+    assert unchecked.status_code == 200
+    assert seen[-1][1] == ["/usr/local/sbin/dns-config.py", "check-unchecked"]
+    assert seen[-1][2] == 240.0
 
     fetched = client.post("/api/dns/servers/fetch-list", headers=h, json={
         "urls": ["https://yogadns.com/resolvers/resolvers.md"],

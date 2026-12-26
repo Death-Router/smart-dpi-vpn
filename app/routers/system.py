@@ -262,6 +262,11 @@ def dns_fetch_list(payload: DnsFetchList) -> dict:
     return _dns_config_call(["fetch-list", *urls], timeout=120.0)
 
 
+@router.post("/api/dns/servers/check-unchecked")
+def dns_servers_check_unchecked() -> dict:
+    return _dns_config_call(["check-unchecked"], timeout=240.0)
+
+
 @router.post("/api/dns/servers/action")
 def dns_servers_action(payload: DnsServerAction) -> dict:
     action = (payload.action or "").strip().lower()

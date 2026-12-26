@@ -1878,6 +1878,35 @@ def action_profile(action: str, profile_id: str) -> dict[str, Any]:
     raise DnsConfigError(f"неизвестное действие: {action}")
 
 
+def check_unchecked_profiles() -> dict[str, Any]:
+    """Проверить только профили без last_check (автопроверка при входе в DNS)."""
+    data = _load_servers()
+    entries = list(data.get("servers") or [])
+    missing = [entry for entry in entries if not entry.get("last_check")]
+    if missing:
+        def run_one(entry: dict[str, Any]) -> None:
+            protocol = normalize_protocol(entry.get("protocol") or "dot")
+            entry["last_check"] = probe_profile(
+                protocol,
+                list(entry.get("servers") or []),
+                host_ip=str(entry.get("host_ip") or ""),
+                pins=list(entry.get("pins") or []),
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(4, len(missing))
+        ) as pool:
+            list(pool.map(run_one, missing))
+        _save_servers(data)
+    payload = _payload(data)
+    payload["checked"] = len(missing)
+    payload["message"] = (
+        f"Автопроверка DNS: проверено {len(missing)}"
+        if missing else "Автопроверка DNS: непроверенных нет"
+    )
+    return payload
+
+
 def init_engine() -> dict[str, Any]:
     data = _load_servers()
     entry = _resolve_active_entry(data)
@@ -1899,6 +1928,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status", help="состояние policy routing и SmartDNS")
     sub.add_parser("init", help="инициализировать SmartDNS активным профилем")
     sub.add_parser("list", help="список DNS-серверов (плитки)")
+    sub.add_parser("check-unchecked",
+                   help="проверить только профили без результата проверки")
     set_parser = sub.add_parser("set", help="применить DNS-серверы без записи в реестр")
     set_parser.add_argument("protocol")
     set_parser.add_argument("servers", nargs="+")
@@ -1935,6 +1966,8 @@ def main(argv: list[str] | None = None) -> int:
             data = init_engine()
         elif args.cmd == "list":
             data = list_profiles()
+        elif args.cmd == "check-unchecked":
+            data = check_unchecked_profiles()
         elif args.cmd == "set":
             data = apply_servers(
                 args.protocol, args.servers,

@@ -38,10 +38,11 @@ import {
 } from "./upgrades.js";
 import {
   addDnsServer, checkDraftDnsServer, checkDnsImportEntries, closeAddDnsServer,
-  closeDnsImport, fitCurrent, importDnsMarked, loadDnsImportList, loadDnsServers,
-  loadSplit, openAddDnsServer, openDnsImport, resetDnsImportDefaults,
-  selectCommonView, selectSource, showDnsImportSettings, showPane, splitCheck,
-  syncDnsAddHint, toggleDnsImportMarkAll, updateSplitLogTimer,
+  closeDnsImport, closeDnsLog, fitCurrent, importDnsMarked, loadDnsImportList,
+  loadDnsServers, loadSplit, openAddDnsServer, openDnsImport,
+  resetDnsImportDefaults, selectCommonView, selectSource, showDnsImportSettings,
+  showPane, splitCheck, syncDnsAddHint, toggleDnsImportMarkAll,
+  updateSplitLogTimer,
 } from "./vpn-core.js";
 import {
   addVpnSource, detectVpnCountries, importVpnAwgFile, loadVpnRegistry,
@@ -349,11 +350,17 @@ $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
 
 $("btn-dns-add")?.addEventListener("click", openAddDnsServer);
 
-$("btn-dns-servers-refresh")?.addEventListener("click", loadDnsServers);
+$("btn-dns-servers-refresh")?.addEventListener("click", () => loadDnsServers(false));
 
 $("btn-dns-import")?.addEventListener("click", openDnsImport);
 
 $("dns-add-cancel")?.addEventListener("click", closeAddDnsServer);
+
+$("dns-log-close")?.addEventListener("click", closeDnsLog);
+
+$("dns-log-overlay")?.addEventListener("click", (event) => {
+    if (event.target === $("dns-log-overlay")) closeDnsLog();
+  });
 
 $("dns-import-cancel")?.addEventListener("click", closeDnsImport);
 
@@ -442,7 +449,7 @@ function showTab(name) {
       loadPresets();
     }
     if (name === "dns") {
-      loadDnsServers();
+      loadDnsServers(true);
     }
     if (name === "split") {
       if (!splitLoaded) {

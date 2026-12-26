@@ -113,6 +113,10 @@ export let dnsServersData = null;
 
 let dnsServersBusy = false;
 
+let dnsUncheckedPending = null;
+
+let dnsAutoChecking = false;
+
 const DNS_VERDICT_TEXT = {
     ok: "норма", warn: "подозрительно", info: "другой IP", down: "недоступен",
   };
@@ -230,7 +234,7 @@ function dnsMonitorRowsFor(ips) {
     }
     if (!rows.length) return null;
     const box = document.createElement("div");
-    box.className = "dns-tile-monitor";
+    box.className = "dns-log-monitor";
     for (const [ip, r] of rows) {
       const line = document.createElement("div");
       const verdict = r.verdict || "ok";
@@ -333,10 +337,16 @@ export function renderDnsServers(data) {
       const stats = document.createElement("div");
       stats.className = "vpn-tile-stats";
       const checkEl = document.createElement("span");
-      checkEl.className = "vpn-tile-ping " + dnsCheckClass(s.last_check);
-      checkEl.textContent = s.last_check
-        ? dnsCheckSummary(s.last_check, protocol)
-        : "Проверка: не выполнялась";
+      let checkText = "Проверка: не выполнялась";
+      let checkClass = "";
+      if (s.last_check) {
+        checkText = dnsCheckSummary(s.last_check, protocol);
+        checkClass = dnsCheckClass(s.last_check);
+      } else if (dnsAutoChecking) {
+        checkText = "Проверка: выполняется…";
+      }
+      checkEl.className = "vpn-tile-ping " + checkClass;
+      checkEl.textContent = checkText;
       stats.append(checkEl);
 
       const meta = document.createElement("div");
@@ -344,8 +354,6 @@ export function renderDnsServers(data) {
       meta.textContent = s.last_check && s.last_check.at
         ? "проверен " + new Date(Number(s.last_check.at) * 1000).toLocaleString("ru-RU")
         : "SmartDNS · " + protoLabel;
-
-      const mon = dnsMonitorRowsFor(s.ips || endpoints);
 
       const acts = document.createElement("div");
       acts.className = "vpn-tile-actions";
@@ -361,6 +369,12 @@ export function renderDnsServers(data) {
       checkBtn.textContent = "Проверить";
       checkBtn.addEventListener("click", () => dnsServerAction(s.id, "check", checkBtn));
       acts.append(checkBtn);
+      const logBtn = document.createElement("button");
+      logBtn.className = "btn small";
+      logBtn.textContent = "Лог";
+      logBtn.title = "Лог проверки и мониторинга DNS-сервера";
+      logBtn.addEventListener("click", () => openDnsLog(s.id));
+      acts.append(logBtn);
       if (!active) {
         const del = document.createElement("button");
         del.className = "btn small stop";
@@ -368,18 +382,136 @@ export function renderDnsServers(data) {
         del.addEventListener("click", () => dnsServerAction(s.id, "delete", del));
         acts.append(del);
       }
-      tile.append(head, sub, stats, meta);
-      if (mon) tile.append(mon);
-      tile.append(acts);
+      tile.append(head, sub, stats, meta, acts);
       box.append(tile);
     }
   }
 
-export async function loadDnsServers() {
+function dnsLogResultRow(res) {
+    const line = document.createElement("div");
+    line.className = "dns-log-result-row";
+    const target = res.server || res.ip || "—";
+    let verdict;
+    if (res.ok) {
+      verdict = "OK" + (res.ms != null ? " · " + res.ms + " мс" : "");
+    } else {
+      verdict = DNS_STATUS_TEXT[res.status] || res.status || "ошибка";
+      if (res.ms != null) verdict += " · " + res.ms + " мс";
+    }
+    if (res.dot_ok != null) {
+      verdict += " · DoT " + (res.dot_ok
+        ? "✓" + (res.dot_ms != null ? " " + res.dot_ms + " мс" : "")
+        : "✗");
+    }
+    line.textContent = target + " · " + verdict;
+    return line;
+  }
+
+export function openDnsLog(id) {
+    const srv = dnsServersData && (dnsServersData.servers || []).find((s) => s.id === id);
+    if (!srv) return;
+    const overlay = $("dns-log-overlay");
+    const body = $("dns-log-body");
+    if (!overlay || !body) return;
+    const proto = srv.protocol || "dot";
+    if ($("dns-log-title")) {
+      $("dns-log-title").textContent = "Лог проверки — " + (srv.name || id);
+    }
+    if ($("dns-log-subtitle")) {
+      const endpoints = srv.servers || srv.ips || [];
+      let sub = dnsProtoLabel(proto) + " · " + endpoints.join(", ");
+      if (srv.host_ip) sub += " · IP " + srv.host_ip;
+      $("dns-log-subtitle").textContent = sub;
+    }
+    body.replaceChildren();
+
+    const checkTitle = document.createElement("div");
+    checkTitle.className = "dns-log-section";
+    checkTitle.textContent = "Проверка профиля";
+    body.append(checkTitle);
+    const check = srv.last_check;
+    if (!check) {
+      const empty = document.createElement("div");
+      empty.className = "dns-log-empty";
+      empty.textContent = "Проверка ещё не выполнялась";
+      body.append(empty);
+    } else {
+      const summary = document.createElement("div");
+      summary.className = "dns-log-summary " + dnsCheckClass(check);
+      summary.textContent = dnsCheckSummary(check, proto) +
+        (check.at ? " · " + new Date(Number(check.at) * 1000).toLocaleString("ru-RU") : "");
+      body.append(summary);
+      for (const res of (check.results || [])) {
+        body.append(dnsLogResultRow(res));
+      }
+    }
+
+    const monTitle = document.createElement("div");
+    monTitle.className = "dns-log-section";
+    monTitle.textContent = "Мониторинг резолверов";
+    body.append(monTitle);
+    if (!dnsMonitorData) {
+      const empty = document.createElement("div");
+      empty.className = "dns-log-empty";
+      empty.textContent = "Данные мониторинга ещё не загружены";
+      body.append(empty);
+    } else {
+      const when = dnsMonitorData.checked_at
+        ? new Date(dnsMonitorData.checked_at).toLocaleString("ru-RU")
+        : "—";
+      const meta = document.createElement("div");
+      meta.className = "dns-log-result-row";
+      meta.textContent = "мониторинг от " + when +
+        (dnsMonitorData.cached ? " (кэш)" : "");
+      body.append(meta);
+      const mon = dnsMonitorRowsFor(srv.ips || srv.servers || []);
+      if (mon) {
+        body.append(mon);
+      } else {
+        const empty = document.createElement("div");
+        empty.className = "dns-log-empty";
+        empty.textContent = "Для IP этого сервера нет данных в контрольном списке мониторинга";
+        body.append(empty);
+      }
+    }
+    overlay.classList.remove("hidden");
+  }
+
+export function closeDnsLog() {
+    $("dns-log-overlay")?.classList.add("hidden");
+  }
+
+async function autoCheckUncheckedDnsServers() {
+    if (dnsUncheckedPending) return dnsUncheckedPending;
+    const servers = (dnsServersData && dnsServersData.servers) || [];
+    if (!servers.some((s) => !s.last_check)) return null;
+    dnsAutoChecking = true;
+    renderDnsServers(dnsServersData);
+    dnsUncheckedPending = api("/api/dns/servers/check-unchecked", { method: "POST" })
+      .then((data) => {
+        dnsAutoChecking = false;
+        if (data && data.servers) renderDnsServers(data);
+        return data;
+      })
+      .catch((error) => {
+        dnsAutoChecking = false;
+        if (dnsServersData) renderDnsServers(dnsServersData);
+        log("DNS автопроверка: " + error.message, "err");
+        return null;
+      })
+      .finally(() => {
+        dnsAutoChecking = false;
+        dnsUncheckedPending = null;
+      });
+    return dnsUncheckedPending;
+  }
+
+export async function loadDnsServers(autoCheck = false) {
     try {
       const data = await api("/api/dns/servers");
       renderDnsServers(data);
       await refreshDnsMonitor(false);
+      if (autoCheck) await autoCheckUncheckedDnsServers();
     } catch (error) {
       if ($("dns-servers-list")) {
         $("dns-servers-list").replaceChildren(emptyNote("ошибка: " + error.message));

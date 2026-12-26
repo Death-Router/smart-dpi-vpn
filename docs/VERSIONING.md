@@ -325,5 +325,12 @@ SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 `smartdns -v`, статус `smart-dns`; `loadSmartdnsVersion` в `upgrades.js`,
 обновляется после апгрейдов); `#smartdns-versions`. Тесты
 `test_dns_config.py`, `test_frontend.py`, `test_routers.py` (PATCH).
-Далее: UI/багфикс → `8.7.2`, новый функционал → `8.8.0`,
+`8.7.2` - причёсывание DNS-вкладки: при входе на вкладку DNS
+автоматически проверяются только плитки без `last_check`
+(`POST /api/dns/servers/check-unchecked` → `dns-config.py check-unchecked`,
+параллельно до 4 профилей; уже проверенные не трогаются); лог мониторинга
+(`8.8.8.8 · UDP/53 9/9 …`) убран из плиток — добавлена кнопка «Лог» с
+модалкой (проверка профиля по endpoint'ам + мониторинг резолверов).
+Тесты `test_dns_config.py`, `test_frontend.py`, `test_routers.py` (PATCH).
+Далее: UI/багфикс → `8.7.3`, новый функционал → `8.8.0`,
 добавление/удаление модуля → `9.0.0`.

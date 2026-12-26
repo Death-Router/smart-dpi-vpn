@@ -774,7 +774,8 @@ def test_dns_monitor_tables_removed_and_folded_into_tiles():
     assert 'api("/api/dns/status"' in vpn_core_js
     assert 'api("/api/dns/check"' in vpn_core_js
     assert "function dnsMonitorRowsFor(ips)" in vpn_core_js
-    assert "dns-tile-monitor" in vpn_core_js
+    assert "dns-log-monitor" in vpn_core_js
+    assert "if (mon) tile.append(mon)" not in vpn_core_js
     # Диагностика оставляет только проверку Smart VPN; DNS — отдельная вкладка.
     diag = html[html.index('id="panel-diagnostics"'):html.index('id="panel-logs"')]
     assert 'id="split-check-result"' in diag
@@ -803,7 +804,9 @@ def test_dns_servers_ui_and_api_present():
                   "dns-add-protocol", "dns-add-servers", "dns-add-hint",
                   "dns-add-cancel", "dns-add-ok", "dns-add-host-ip",
                   "dns-add-pins", "dns-add-dnssec", "dns-add-crypto",
-                  "dns-add-check", "dns-add-check-result"):
+                  "dns-add-check", "dns-add-check-result",
+                  "dns-log-overlay", "dns-log-title", "dns-log-subtitle",
+                  "dns-log-body", "dns-log-close"):
         assert f'id="{ident}"' in html, ident
     assert 'id="level-dns"' not in html and 'id="btn-lvl-dns"' not in html
     dns_pane = html[html.index('id="panel-dns"'):html.index('id="panel-split"')]
@@ -813,11 +816,19 @@ def test_dns_servers_ui_and_api_present():
     for proto in ('value="udp"', 'value="tcp"', 'value="dot"', 'value="doh"',
                   'value="doq"', 'value="doh3"'):
         assert proto in add_modal, proto
-    assert ".dns-tile-monitor" in css and ".dns-mon-row" in css
+    assert ".dns-log-monitor" in css and ".dns-mon-row" in css
+    assert ".dns-log-card" in css
     assert ".dns-tile .vpn-tile-actions { margin-top: auto; }" in css
     assert ".dns-add-card textarea" in css
     for fn in ("export function renderDnsServers(data)",
-               "export async function loadDnsServers()",
+               "export async function loadDnsServers(autoCheck = false)",
+               'api("/api/dns/servers/check-unchecked"',
+               "async function autoCheckUncheckedDnsServers()",
+               "dnsAutoChecking", "Проверка: выполняется…",
+               "export function openDnsLog(id)",
+               "export function closeDnsLog()",
+               '"Лог"', "tile.append(head, sub, stats, meta, acts)",
+               '"dns-log-monitor"',
                "export async function addDnsServer(",
                "export function openAddDnsServer()",
                "export function syncDnsAddHint()",
@@ -845,11 +856,13 @@ def test_dns_servers_ui_and_api_present():
                  'dns-add-overlay', 'btn-dns-servers-refresh',
                  'dns-add-check', 'btn-dns-import', 'dns-import-overlay',
                  'dns-import-load', 'dns-import-apply',
-                 'dns-import-check', 'dns-import-check-all'):
+                 'dns-import-check', 'dns-import-check-all',
+                 'dns-log-close', 'dns-log-overlay'):
         assert wire in wire_js, wire
+    assert 'const prevPanel = activeTab();' in wire_js
     show_tab = wire_js[wire_js.index("function showTab(name) {"):]
     assert 'if (name === "dns")' in show_tab[:800]
-    assert "loadDnsServers();" in show_tab[:800]
+    assert "loadDnsServers(true);" in show_tab[:800]
     refresh = wire_js[wire_js.index('$("btn-global-refresh")'):]
     assert 'tab === "dns"' in refresh[:600]
     assert "https://cloudflare-dns.com/dns-query" in vpn_core_js
