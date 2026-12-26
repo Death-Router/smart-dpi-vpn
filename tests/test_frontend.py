@@ -849,8 +849,8 @@ def test_dns_servers_ui_and_api_present():
     assert "dns-head-actions" in dns_pane
     actions_pos = dns_pane.index('class="dns-head-actions"')
     assert actions_pos < dns_pane.index('class="dns-head-title"')
-    assert dns_pane.index('id="btn-dns-add"') < dns_pane.index('id="btn-dns-servers-refresh"') \
-        < dns_pane.index('id="btn-dns-import"') < dns_pane.index('class="dns-head-title"')
+    assert dns_pane.index('id="btn-dns-add"') < dns_pane.index('id="btn-dns-import"') \
+        < dns_pane.index('id="btn-dns-servers-refresh"') < dns_pane.index('class="dns-head-title"')
     assert "dns-mon-count.ok" in css and "dns-mon-count.info" in css
     assert "dns-mon-count.warn" in css and "dns-mon-count.down" in css
     assert ".dns-log-monitor" in css and ".dns-mon-row" in css
