@@ -344,5 +344,9 @@ SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 первой вкладкой главного меню и вкладкой по умолчанию стала DNS
 (`panel-dns active`, `activeTab()` fallback, загрузка `loadDnsServers(true)`
 на старте). Тесты `test_frontend.py` (PATCH).
-Далее: UI/багфикс → `8.7.5`, новый функционал → `8.8.0`,
+`8.7.5` - журнал действий в панели статуса перенесён под список служб
+(`services-head → services-groups → action-log → services-indicators`),
+ширина 100% по строке статуса, `min-height:64px` / `max-height:120px`;
+тест `test_frontend.py` (PATCH).
+Далее: UI/багфикс → `8.7.6`, новый функционал → `8.8.0`,
 добавление/удаление модуля → `9.0.0`.

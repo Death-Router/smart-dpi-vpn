@@ -191,12 +191,13 @@ def test_tabs_are_disambiguated():
     assert 'class="services-head"' in services
     assert 'class="log action-log"' in services
     assert 'id="log"' in services and 'id="btn-clear"' in services
-    assert services.index('class="services-head"') < services.index('class="log action-log"') \
-        < services.index('id="services-groups"')
+    assert services.index('class="services-head"') < services.index('id="services-groups"') \
+        < services.index('class="log action-log"') < services.index('id="services-indicators"')
     assert 'id="panel-control"' not in html
     css = STYLE_CSS.read_text(encoding="utf-8")
     assert ".services .action-log" in css and "width: 100%" in css
     assert "box-sizing: border-box" in css
+    assert "min-height: 64px" in css and "max-height: 120px" in css
     script = js_text()
     assert "loadDnsServers(true);" in script
 

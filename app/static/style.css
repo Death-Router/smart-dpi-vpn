@@ -121,15 +121,20 @@
   }
   .services-head .hint { margin-left: auto; }
   .services-groups { margin: 0; }
-  /* Лента действий: фрэйм в панели статуса под строкой статуса/кнопок,
-     по ширине равен этой строке (левая и правая границы совпадают). */
+  /* Лента действий: фрэйм в панели статуса под списком служб, до индикаторов;
+     по ширине равен строке статуса/кнопок, выровнен по её левому краю. */
   .services .action-log {
-    margin: 0 0 10px;
+    margin: 8px 0 0;
     width: 100%;
     box-sizing: border-box;
   }
   .services .action-log .log-head { padding: 6px 10px; font-size: 11px; }
-  .services .action-log .log-body { max-height: 96px; padding: 6px 10px; font-size: 12px; }
+  .services .action-log .log-body {
+    min-height: 64px;
+    max-height: 120px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
   /* Таблица статуса: слева служба, в середине её метаданные, справа сеть/DNS */
   .svc-grid {
     display: grid;
