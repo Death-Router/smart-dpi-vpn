@@ -20,7 +20,7 @@ import {
 import {
   closeNetDialog, closePresetModal, importNetGithub, importNetZip, loadPresets,
   openNetDialog, openPresetModal, presetBusy, presetEditDirty, presetView,
-  renderPresetList, setPresetFilter, updateNetOverwriteHint,
+  renderPresetList, setPresetFilter, togglePresetDuplicates, updateNetOverwriteHint,
 } from "./presets.js";
 import {
   closeStrategyModal, createStrategy, openStrategyModal, reloadStrategies,
@@ -212,6 +212,8 @@ $("preset-search").addEventListener("input", (event) => {
     setPresetFilter(event.target.value);
     if (presetView === "list") renderPresetList();
   });
+
+$("btn-preset-duplicates").addEventListener("click", togglePresetDuplicates);
 
 $("preset-view").addEventListener("click", (event) => {
     if (event.target === $("preset-view")) closePresetModal();

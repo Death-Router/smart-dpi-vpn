@@ -389,5 +389,14 @@ SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 `systemd-resolved`; UI-подсказка `dns_mode=direct` упоминает SmartDNS вместо
 DoT, «TSPU-детектор» заменён на «VPN-ядро», «XRAY» — на VLESS/Smart VPN.
 Тесты `test_services.py`, `test_frontend.py` (PATCH).
-Далее: UI/багфикс → `8.7.15`, новый функционал → `8.8.0`,
+`8.8.0` - определение дублей пресетов zapret2 из разных источников:
+нормализованный SHA-256 содержимого (`preset_content_hash` — убирает
+комментарии/пустые строки и хвостовые пробелы, заменяет ссылки
+`lua/bin/lists` на SHA-256 содержимого ассета, поэтому обычный путь и
+`_presets/<hash>/` считаются одинаковыми), поля `content_hash`,
+`duplicate_count`, `duplicate_ids` в `/api/presets` (считаются по всем
+наборам), бейдж «дубль ×N» на плитке, счётчик/фильтр «Дубликаты: N» в
+панели пресетов. Тесты `test_presets.py`, `test_frontend.py`,
+`js_unit_tests.js` (MINOR: новый функционал API/UI).
+Далее: UI/багфикс → `8.8.1`, новый функционал → `8.9.0`,
 добавление/удаление модуля → `9.0.0`.

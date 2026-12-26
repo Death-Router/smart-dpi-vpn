@@ -757,6 +757,64 @@ test('renderPresetList / renderPresetPreview / renderPresetEdit', async () => {
   eq(elements['preset-status'].textContent, 'не хватает файлов: hostlist.txt');
 });
 
+test('preset duplicates: counter, filter and badge', async () => {
+  const PRESETS_DUP_FIXTURE = {
+    data_root: '/var/lib/zapret2/presets',
+    active: null,
+    sources: [],
+    sets: [
+      { id: 'local', title: 'Локальные', count: 1 },
+      { id: 'zui', title: 'ZUI', count: 3 },
+    ],
+    presets: [
+      { id: 'local/A', name: 'A', set: 'local', strategies: 1, active: false,
+        missing: [], mtime: '2026-12-25T10:00:00', content_hash: 'h1',
+        duplicate_count: 2, duplicate_ids: ['zui/B', 'zui/C'] },
+      { id: 'zui/B', name: 'B', set: 'zui', strategies: 1, active: false,
+        missing: [], mtime: '2026-12-25T10:01:00', content_hash: 'h1',
+        duplicate_count: 2, duplicate_ids: ['local/A', 'zui/C'] },
+      { id: 'zui/C', name: 'C', set: 'zui', strategies: 1, active: false,
+        missing: [], mtime: '2026-12-25T10:02:00', content_hash: 'h1',
+        duplicate_count: 2, duplicate_ids: ['local/A', 'zui/B'] },
+      { id: 'zui/Uniq', name: 'Uniq', set: 'zui', strategies: 1, active: false,
+        missing: [], mtime: '2026-12-25T10:03:00', content_hash: 'h2',
+        duplicate_count: 0, duplicate_ids: [] },
+    ],
+  };
+  await withFetch((url) => {
+    if (url === '/api/presets') return jsonResponse(PRESETS_DUP_FIXTURE);
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadPresets();
+  });
+  const btn = elements['btn-preset-duplicates'];
+  eq(btn.textContent, 'Дубликаты: 3');
+  eq(btn.disabled, false);
+  eq(btn.getAttribute('aria-pressed'), 'false');
+  ok(btn.title.includes('3 шт. в 1 группах (лишних копий: 2)'));
+  eq(byClass(elements['preset-body'], 'strategy-row').length, 4);
+  const dupPills = byClass(elements['preset-body'], 'pill')
+    .filter((p) => p.className.includes('amber'));
+  eq(dupPills.map((p) => p.textContent).join('|'),
+    'дубль ×3|дубль ×3|дубль ×3');
+  ok(dupPills[0].title.includes('zui/B'));
+
+  btn.click();
+  eq(btn.getAttribute('aria-pressed'), 'true');
+  ok(btn.className.includes('apply'));
+  eq(byClass(elements['preset-body'], 'strategy-row').length, 3);
+  eq(byClass(elements['preset-body'], 'strategy-name').map((n) => n.textContent).join('|'),
+    'A|B|C');
+
+  byTag(elements['preset-tabs'], 'BUTTON')[2].click();
+  eq(byClass(elements['preset-body'], 'strategy-name').map((n) => n.textContent).join('|'),
+    'B|C');
+  btn.click();
+  eq(btn.getAttribute('aria-pressed'), 'false');
+  eq(byClass(elements['preset-body'], 'strategy-name').map((n) => n.textContent).join('|'),
+    'B|C|Uniq');
+});
+
 test('renderStrategyList / renderStrategyImport', async () => {
   const STRATEGIES_FIXTURE = {
     path: '/var/lib/zapret2/strategies',

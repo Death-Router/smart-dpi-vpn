@@ -610,3 +610,76 @@ def test_check_assets_and_details_do_not_probe_outside_data_root():
         assert details and details[0]["exists"] is False
     finally:
         outside.unlink(missing_ok=True)
+
+
+def test_preset_content_hash_normalizes_comments_and_asset_paths(tmp_path, monkeypatch):
+    data_root = tmp_path / "data"
+    (data_root / "lua").mkdir(parents=True)
+    (data_root / "lists").mkdir(parents=True)
+    (data_root / "lua" / "common.lua").write_text("-- same lua\n", encoding="utf-8")
+    conflict_dir = data_root / "lua" / "_presets" / "0123456789abcdef"
+    conflict_dir.mkdir(parents=True)
+    conflict_lua = conflict_dir / "common.lua"
+    conflict_lua.write_text("-- same lua\n", encoding="utf-8")
+    hosts = data_root / "lists" / "hosts.txt"
+    hosts.write_text("example.com\n", encoding="utf-8")
+    monkeypatch.setattr(presets, "DATA_ROOT", data_root)
+
+    first = (
+        "# Preset: One\n# BuiltinVersion: 1.0\n\n"
+        f"--lua-init=@{data_root / 'lua' / 'common.lua'}\n"
+        f"--hostlist={hosts}\n--name=same\n"
+    )
+    second = (
+        "# Preset: Two\n# Modified: 2026-01-01T00:00:00\n"
+        f"--lua-init=@{conflict_lua}\r\n"
+        f"--hostlist=lists/hosts.txt\r\n--name=same\r\n"
+    )
+    assert presets.preset_content_hash(first) == presets.preset_content_hash(second)
+
+    # Содержимое ассета входит в хеш: другой lua уже не дубль.
+    conflict_lua.write_text("-- changed lua content\n", encoding="utf-8")
+    assert presets.preset_content_hash(first) != presets.preset_content_hash(second)
+
+
+def test_list_presets_marks_duplicates_across_sets(tmp_path, monkeypatch):
+    data_root = tmp_path / "data"
+    presets_dir = data_root / "presets"
+    local_dir = presets_dir / "local"
+    zui_dir = presets_dir / "zui"
+    local_dir.mkdir(parents=True)
+    zui_dir.mkdir(parents=True)
+    (data_root / "lua").mkdir()
+    (data_root / "lua" / "same.lua").write_text("-- lua\n", encoding="utf-8")
+
+    monkeypatch.setattr(presets, "DATA_ROOT", data_root)
+    monkeypatch.setattr(presets, "PRESETS_DIR", presets_dir)
+    monkeypatch.setattr(presets, "MANAGED_DIR", data_root / "managed")
+    monkeypatch.setattr(presets, "STATE_FILE", data_root / "managed" / "state.json")
+    presets._LAYOUT_READY.discard(str(presets_dir))
+
+    lua_path = data_root / "lua" / "same.lua"
+    (local_dir / "Same A.txt").write_text(
+        f"# source: local\n--lua-init=@{lua_path}\n--name=same\n", encoding="utf-8"
+    )
+    (zui_dir / "Same B.txt").write_text(
+        f"# source: zui\n\n--lua-init=@{lua_path}\n--name=same\n", encoding="utf-8"
+    )
+    (zui_dir / "Unique.txt").write_text("--name=unique\n", encoding="utf-8")
+
+    items = {item["id"]: item for item in presets.list_presets()}
+    a = items["local/Same A"]
+    b = items["zui/Same B"]
+    unique = items["zui/Unique"]
+    assert a["content_hash"] == b["content_hash"]
+    assert a["duplicate_count"] == 1
+    assert a["duplicate_ids"] == ["zui/Same B"]
+    assert b["duplicate_count"] == 1
+    assert b["duplicate_ids"] == ["local/Same A"]
+    assert unique["duplicate_count"] == 0
+    assert unique["duplicate_ids"] == []
+
+    # Фильтр по набору не теряет сведения о дублях из других наборов.
+    filtered = {item["id"]: item for item in presets.list_presets("zui")}
+    assert set(filtered) == {"zui/Same B", "zui/Unique"}
+    assert filtered["zui/Same B"]["duplicate_ids"] == ["local/Same A"]

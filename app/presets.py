@@ -439,6 +439,65 @@ def _safe_asset_target(
     return candidate
 
 
+def _asset_content_digest(path: Path) -> str | None:
+    """SHA-256 содержимого ассета с кэшем по (mtime_ns, size)."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = str(path)
+    cached = _ASSET_HASH_CACHE.get(key)
+    if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        return cached[2]
+    try:
+        digest = _sha256(path.read_bytes())
+    except OSError:
+        return None
+    _ASSET_HASH_CACHE[key] = (stat.st_mtime_ns, stat.st_size, digest)
+    return digest
+
+
+def _normalized_preset_text(text: str) -> str:
+    """Канонический текст пресета для поиска дублей.
+
+    Убирает комментарии и пустые строки, нормализует переводы строк и
+    пробелы по краям строк, а ссылки на ассеты заменяет на тип + SHA-256
+    содержимого файла. Так одинаковые пресеты из разных источников
+    совпадают, даже если ассет лежит по обычному пути или в
+    ``_presets/<digest>/`` (конфликт имён при импорте).
+    """
+    replacements: dict[str, str] = {}
+    for ref in asset_refs(text):
+        raw = ref["raw"]
+        kind = ref["kind"]
+        rel = ref["rel"]
+        if kind == "windivert":
+            token = f"windivert:{rel}"
+        else:
+            try:
+                target = _safe_asset_target(kind, rel)
+            except PresetError:
+                target = None
+            digest = _asset_content_digest(target) if target is not None else None
+            token = f"{kind}:{digest}" if digest else f"{kind}:missing:{rel}"
+        replacements[raw] = token
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    for raw, token in replacements.items():
+        normalized = _replace_ref(normalized, raw, token)
+    lines: list[str] = []
+    for line in normalized.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lines.append(stripped)
+    return "\n".join(lines)
+
+
+def preset_content_hash(text: str) -> str:
+    """Нормализованный SHA-256 пресета (для определения дублей)."""
+    return _sha256(_normalized_preset_text(text).encode("utf-8"))
+
+
 @functools.lru_cache(maxsize=4096)
 def _split_ref(raw: str, default_kind: str) -> tuple[str, str] | None:
     value = raw.strip().strip('"').replace("\\", "/")
@@ -679,11 +738,12 @@ def convert_preset(data: bytes, filename: str) -> dict:
 
 _PRESET_LIST_LOCK = threading.Lock()
 _LAYOUT_READY: set[str] = set()
+_ASSET_HASH_CACHE: dict[str, tuple[int, int, str]] = {}
 _PRESET_LIST_CACHE: dict[
     str,
     tuple[
         tuple[int, int, int],
-        tuple[tuple[tuple[str, str, str], ...], int, str | None],
+        tuple[tuple[tuple[str, str, str], ...], int, str | None, str],
     ],
 ] = {}
 
@@ -692,10 +752,8 @@ def list_presets(set_id: str | None = None) -> list[dict]:
     ensure_layout()
     active = get_active()
     items: list[dict] = []
+    target_set = normalize_set(set_id) if set_id is not None else None
     sets = list_sets()
-    if set_id is not None:
-        target_set = normalize_set(set_id)
-        sets = [item for item in sets if item["id"] == target_set]
     if not PRESETS_DIR.exists():
         return items
 
@@ -739,7 +797,7 @@ def list_presets(set_id: str | None = None) -> list[dict]:
                 with _PRESET_LIST_LOCK:
                     cached = _PRESET_LIST_CACHE.get(entry.path)
                 if cached and cached[0] == key:
-                    req_assets, strategies, imported_at = cached[1]
+                    req_assets, strategies, imported_at, content_hash = cached[1]
                 else:
                     text = Path(entry.path).read_text(encoding="utf-8")
                     refs = asset_refs(text)
@@ -753,10 +811,11 @@ def list_presets(set_id: str | None = None) -> list[dict]:
                     imported_at = _read_meta(name, current["id"]).get(
                         "imported_at"
                     )
+                    content_hash = preset_content_hash(text)
                     with _PRESET_LIST_LOCK:
                         _PRESET_LIST_CACHE[entry.path] = (
                             key,
-                            (req_assets, strategies, imported_at),
+                            (req_assets, strategies, imported_at, content_hash),
                         )
 
                 missing: list[str] = []
@@ -797,6 +856,7 @@ def list_presets(set_id: str | None = None) -> list[dict]:
                         "size": stat.st_size,
                         "active": preset_id == active,
                         "imported_at": imported_at,
+                        "content_hash": content_hash,
                     }
                 )
             except (OSError, UnicodeDecodeError):
@@ -806,6 +866,24 @@ def list_presets(set_id: str | None = None) -> list[dict]:
         stale = [k for k in _PRESET_LIST_CACHE if k not in seen_paths]
         for k in stale:
             _PRESET_LIST_CACHE.pop(k, None)
+
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        groups.setdefault(item["content_hash"], []).append(item)
+    for group in groups.values():
+        if len(group) < 2:
+            item = group[0]
+            item["duplicate_count"] = 0
+            item["duplicate_ids"] = []
+            continue
+        ids = [item["id"] for item in group]
+        for item in group:
+            others = [preset_id for preset_id in ids if preset_id != item["id"]]
+            item["duplicate_count"] = len(others)
+            item["duplicate_ids"] = others
+
+    if target_set is not None:
+        items = [item for item in items if item["set"] == target_set]
     return items
 
 
