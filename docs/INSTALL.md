@@ -20,8 +20,10 @@ x86_64 или arm64, systemd, root-доступ. Для туннеля нуже�
  [LAN-интерфейс] 192.168.x.1/24  ← клиенты получают DNS = адрес роутера
 ```
 
-**Доступ к интернету на машине** — нужен только для скачивания пакетов,
-zapret2 и конфигов стран. Дальше всё работает локально.
+**Доступ к интернету на машине** — нужен для скачивания пакетов, zapret2,
+релизов SmartDNS/sing-box и конфигов стран (при блокировке GitHub — через
+socks активного VLESS или заранее скачанные архивы/`--file`). Дальше всё
+работает локально.
 
 ## 1. Скопировать проект
 
@@ -102,18 +104,57 @@ sudo packaging/scripts/install-amneziawg.sh
 `install.sh install` сам вызовет этот скрипт, если после раскладки бандла
 `awg`/`amneziawg-go` всё ещё отсутствуют.
 
-### Обновление AmneziaWG из панели
+### Обновление AmneziaWG и других компонентов из панели
 
-В панели на вкладке «Действия» есть карточка **AmneziaWG**: текущие версии
-`awg` и `amneziawg-go`, кнопка «Проверить обновления» (сравнение с тегами
-GitHub) и «Обновить». Обновление выполняет host-скрипт
+В панели обновления всех компонентов собраны в окне **«Обновления компонентов»**
+(кнопка **`Update`** в шапке): проект, zapret2, **AmneziaWG** (`awg` +
+`amneziawg-go`), VLESS (sing-box) и SmartDNS. Для каждого пункта показываются
+текущая и доступная версии, кнопка **«Проверить»** (сравнение с GitHub API) и
+**«Обновить выбранные»**. Обновление AmneziaWG выполняет host-скрипт
 `/usr/local/sbin/awg-update.sh`: качает `ubuntu-22.04-amneziawg-tools.zip`
 (сверяет sha256), собирает `amneziawg-go` из исходников нужного тега
 (Go 1.25 скачивается при необходимости), делает бэкап бинарников в
 `/var/backups/amnezia-split/awg-bin-*`, перезапускает `amneziawg` и
-проверяет handshake; при ошибке — откат. Журнал: `/var/lib/zapret2/awg-update.log`.
+проверяет handshake; при ошибке — откат. Журнал: `/var/lib/zapret2/awg-update.log`,
+состояние заданий — `/var/lib/zapret2/upgrades.json`.
 
 `apt upgrade` эти бинарники не обновляет — они не пакеты.
+
+## 4.6. SmartDNS (DNS-ядро)
+
+DNS-движок панели — статический релиз SmartDNS (`pymumu/smartdns`) в
+`/opt/smartdns/smartdns`. Он не ставится из apt; `install.sh install` (§7)
+вызывает `packaging/scripts/install-smartdns.sh` автоматически, если
+бинарника ещё нет. Отдельно:
+
+```bash
+sudo packaging/scripts/install-smartdns.sh                  # пиннутый Release48.5
+sudo packaging/scripts/install-smartdns.sh --ref latest     # свежий релиз GitHub
+sudo packaging/scripts/install-smartdns.sh --file ./smartdns --sha256 <64 hex>
+```
+
+Скрипт скачивает ассет `smartdns-x86_64` с GitHub Releases (сверяет sha256 из
+digest GitHub API или `--sha256`; при блокировке — через socks активного
+VLESS `127.0.0.1:10809`), атомарно кладёт бинарник в `/opt/smartdns` и пишет
+`/opt/smartdns/VERSION`. Активный профиль из реестра DNS применяет
+`/usr/local/sbin/dns-config.py` (`/etc/smart-dns/smartdns.conf`,
+`smart-dns.service`, 127.0.0.1:5300); `systemd-resolved` переключается на
+`127.0.0.1:5300` с `DNSOverTLS=no` — шифрование выполняет SmartDNS, а DNS для
+LAN по-прежнему отдаёт `dnsmasq → resolved`. При недоступности SmartDNS
+остаётся резервная цепочка `dnsmasq → resolved → DoT:853`.
+
+Протоколы профилей: UDP/TCP/DoT/DoH/DoQ/DoH3. DNSCrypt/ODoH/anonymized relay
+не поддерживаются (в импорте `sdns://` помечаются как неподдерживаемые);
+проверка и переключение профиля идут через временный SmartDNS с откатом при
+ошибке и восстановлением policy routing (`ip rule pref 100 fwmark
+0x100/0x100 lookup 100`, `table 100 default dev <TUN>`). Обновление SmartDNS —
+в окне «Обновления компонентов» (кнопка `Update` в шапке панели).
+
+> **Только x86_64:** `install-smartdns.sh` ставит ассет `smartdns-x86_64` и на
+> другой архитектуре (arm64) завершается ошибкой. В этом случае DNS остаётся
+> на резервной цепочке `dnsmasq → resolved → DoT:853` (или нужен свой
+> совместимый бинарник SmartDNS и правка скрипта).
+
 ## 5. Docker и панель управления
 
 ```bash
@@ -234,10 +275,11 @@ tombstone снимается, и при повторном появлении с
 наборы `awg_split`.
 
 ```bash
-sudo packaging/install.sh check      # ожидаем PASS=20 FAIL=0
+sudo packaging/install.sh check      # нужен FAIL=0 (VLESS: PASS=21, AWG: PASS=24)
 sudo packaging/install.sh status
 journalctl -u retry-relay -n 20
 journalctl -u vpn-core -n 20
+journalctl -u smart-dns -n 20
 ```
 
 ## 6.5. VLESS-транспорт (альтернатива AmneziaWG)
@@ -314,20 +356,24 @@ sudo packaging/install.sh install
   чтобы таблица `awg_split` загружалась при старте, а не только из хука;
 - на nft >= 1.0.7 ставит `destroy table inet awg_split` в начало файла —
   `reload nftables` не дублирует правила; на старом nft — предупреждение;
-- настроит DNS-цепочку **DoT** (`dnsmasq → systemd-resolved → TLS:853`);
+- настроит DNS-цепочку `dnsmasq → systemd-resolved → SmartDNS` (резерв без
+  SmartDNS — `resolved → DoT:853`): поставит SmartDNS (`/opt/smartdns`,
+  Release48.5), создаст `smart-dns.service`, конфиг
+  `/etc/smart-dns/smartdns.conf` из активного профиля реестра DNS, переключит
+  resolved на `127.0.0.1:5300` (`DNSOverTLS=no`) и проверит policy routing;
 - добавит `IPSET_HOOK` в zapret2 (endpoint и Telegram вне дурения);
 - поставит `zapret2-excludes.sh` в `ExecStartPost`, потому что в nft-бэкенде
   `IPSET_HOOK` не вызывается, если сет `nozapret` уже существует,
   и наполнит его исключения заново после каждого старта zapret2;
 - подготовит каталоги состояния `/var/lib/amnezia/vpn` и
   `/var/lib/amnezia/vless`;
-- включит `vpn-core.timer` (цикл 10 с), `retry-relay` и
-  `retry-relay-watchdog.timer`.
+- включит `vpn-core.timer` (цикл 10 с), `retry-relay`,
+  `retry-relay-watchdog.timer` и `smart-dns`.
 
 Итоговая проверка:
 
 ```bash
-sudo packaging/install.sh check     # ожидаем PASS=20 FAIL=0
+sudo packaging/install.sh check     # нужен FAIL=0 (VLESS: PASS=21, AWG: PASS=24)
 sudo packaging/install.sh status
 ```
 
@@ -425,13 +471,16 @@ sudo update-project.sh --sha <sha> \
 
 ```bash
 sudo packaging/install.sh uninstall            # полное удаление
-sudo packaging/install.sh uninstall --keep-dns # оставить DoT-DNS
+sudo packaging/install.sh uninstall --keep-dns # флаг оставлен для совместимости
 ```
 
 Ключи, конфиги туннеля и состояние VLESS/старых Premium-файлов переносятся
 в `/var/backups/amnezia-split/` (`vless.*`, `premium.*`, `amneziawg.keys.*`,
 не удаляются автоматически). Реестр серверов `/var/lib/amnezia/vpn/`
-остаётся на месте. DNS возвращается к доустановочному состоянию по снапшоту.
+остаётся на месте. SmartDNS при удалении снимается (юнит `smart-dns.service`
+и `/etc/smart-dns`), поэтому DNS всегда возвращается к доустановочному
+состоянию по снапшоту; `--keep-dns` сейчас этот возврат не отключает
+(бинарник `/opt/smartdns` при необходимости удалите вручную).
 
 Панель снимается отдельно — `uninstall` её не трогает:
 
@@ -445,7 +494,7 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 |---|---|
 | `check` падает на `handshake` | `awg show awg0`; `journalctl -u amneziawg -n 50`; активный AWG-конфиг в панели → Серверы |
 | туннель поднят, но сайты не идут | `awg show awg0 transfer`; firewall/NAT: `nft list table inet awg_split` |
-| нет DNS у клиентов | `dig @127.0.0.1 google.com`; `resolvectl status` (+DNSOverTLS) |
+| нет DNS у клиентов | `dig @127.0.0.1 google.com`; `dig @127.0.0.1 -p 5300 example.com`; `systemctl status smart-dns`; `resolvectl status` (DNS `127.0.0.1:5300`, `DNSOverTLS=no`) |
 | LAN-клиенты не ходят через VPN, masq-счётчик 0 | правило LAN→awg0 в **основной** FORWARD (`ensure-main-forward.sh`) |
 | `nozapret` пуст после перезагрузки/reload | в `/etc/nftables.conf` не должно быть `flush ruleset`; установщик добавляет `zapret2` → `After=nftables.service` |
 | после `systemctl reload nftables` растут правила `awg_split` | на nft >= 1.0.7 установщик ставит `destroy table` (идемпотентно); на старом nft — `sudo awg-split-reload.sh` |
@@ -469,9 +518,12 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
 | `packaging/scripts/install-vless.sh` | sing-box в `/opt/sing-box` с проверкой sha256 |
+| `packaging/scripts/install-smartdns.sh` | статический SmartDNS в `/opt/smartdns` (GitHub Releases, digest sha256, socks-fallback) |
+| `packaging/scripts/dns-config.py` | реестр/конфиг/проверка/переключение профилей SmartDNS |
+| `packaging/scripts/dns-monitor.py` | DNS-мониторинг резолверов (UDP/53 + DoT, сравнение IP) |
 | `packaging/scripts/awg-update.sh` | обновление amneziawg-tools/go с проверкой sha256 |
 | `packaging/scripts/vless-switch.sh`, `vless-off.sh`, `vless-tool.py` | ручной выбор VLESS/Hysteria2 и возврат на AWG |
 | `packaging/scripts/update-project.sh` | обновление проекта по ветке/коммиту (с retention бэкапов) |
 | `packaging/scripts/panel-guard.sh` | блокировка порта панели на WAN-интерфейсе (nftables, `inet sddpi_guard`; `apply/check/remove`) |
 | `packaging/scripts/vpn-policy-ctl.sh` | fail-closed/open политика и удержание |
-| `packaging/install.sh` | роутерная часть: nft, DNS, туннель, `vpn-core`, `retry-relay` |
+| `packaging/install.sh` | роутерная часть: nft, SmartDNS/DNS, туннель, `vpn-core`, `retry-relay` |

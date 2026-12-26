@@ -5,21 +5,28 @@
 
 > **Актуальное состояние (26.12.2026, v8.7.13):** см.
 > **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)** — актуальная карта:
-> сервисы, списки, реестр серверов, API, настройки.
+> сервисы, списки, реестры VPN и DNS, API, настройки.
 >
 > Кратко: **zapret2** — первый контур; **retry-relay + watchdog** прозрачно
 > повторяют LAN TCP 80/443 через туннель, если direct/zapret не дал ответа;
 > **vpn-core** ведёт learned/hopeless-списки, L4-детектор UDP/QUIC, fail-closed
 > удержание и DNS-режим; **реестр VPN-серверов** (`servers.json`/`sources.json`)
 > управляет подписками, ручными ссылками, AWG и Clash/Mihomo YAML (VLESS,
-> Hysteria2): плитки, фильтры/поиск, пинги/скорость/страны, автопереключение.
+> Hysteria2): плитки, фильтры/поиск, пинги/скорость/страны, автопереключение;
+> **DNS-ядро SmartDNS** (`127.0.0.1:5300`) применяет активный DNS-профиль из
+> вкладки DNS (первая вкладка и открывается по умолчанию): плитки, протоколы
+> UDP/TCP/DoT/DoH/DoQ/DoH3, проверка/мониторинг, импорт `sdns://`-списков.
+> Вкладка «Действия» удалена: журнал действий — в панели «Статус служб»,
+> обновления всех компонентов — кнопка `Update` в шапке.
 > **Amnezia Premium удалена**; legacy XRAY UI удалён, от `/api/xray/*` остались
 > только health и versions. HTTP-роутеры — `app/routers/*`, фронтенд —
 > `app/static/js/*`.
 >
 > Документы [`docs/CURRENT-STATE.md`](docs/CURRENT-STATE.md) и
 > [`docs/DEVELOPMENT-SUMMARY.md`](docs/DEVELOPMENT-SUMMARY.md) — исторические
-> снимки (v1.1.0 и ранее). Версия и правила — [docs/VERSIONING.md](docs/VERSIONING.md).
+> снимки (v1.1.0 и ранее); [`docs/presentation.html`](docs/presentation.html) —
+> презентация-снимок от 24.12.2026 (часть схем — до SmartDNS и новой вкладки
+> DNS). Версия и правила — [docs/VERSIONING.md](docs/VERSIONING.md).
 >
 Идея: **в VPN уходит только то, что не открывается напрямую** (дурение
 бессильно или ответа нет), всё остальное — напрямую с реальным IP.
@@ -47,13 +54,40 @@
   hopeless (24 ч), L4-детектор UDP/QUIC, лимиты и skip_suffixes,
   GeoIP-исключения (RU/BY/KZ), fail_policy closed/open и удержание, DNS-режим;
 - настройки VPN-блока, таймаутов, L4, пингов и failover — в панели и
-  `settings.json`; пинги/скорость/страны; автопереключение VLESS;
-- DNS: dnsmasq → systemd-resolved → SmartDNS (`127.0.0.1:5300`) → выбранный
-  в отдельной вкладке DNS сервер по протоколу UDP/TCP/DoT/DoH/DoQ/DoH3
-  (либо socks-прокси `vpn-dns-proxy` на 127.0.0.1:5354 для целей VPN).
+  `settings.json`; пинги/скорость/страны; автопереключение VLESS.
+
+### DNS (SmartDNS)
+- DNS-цепочка: `dnsmasq → systemd-resolved → SmartDNS (127.0.0.1:5300)` →
+  выбранный профиль по UDP/TCP/DoT/DoH/DoQ/DoH3 (шифрование делает SmartDNS;
+  `DNSOverTLS=no` у resolved); `vpn-dns-proxy` (`127.0.0.1:5354`) — DNS через
+  SOCKS VLESS для `dns_mode=vpn_for_targets`;
+- вкладка **DNS** — первая в главном меню и открывается по умолчанию:
+  Яндекс/Cloudflare/Google/Quad9 и свои профили, добавление (включая
+  `host_ip`/порт как `-host-ip`, SPKI pin SHA-256 как `-spki-pin`, флаг
+  DNSSEC — метаданные), проверка черновика, подключение/удаление (активный не
+  удаляется), импорт `sdns://`-списков из сети («Из сети»);
+- плитки DNS: `✓` — проверить, `⟳` — перепроверить, `☰` — лог проверки и
+  мониторинга в модалке, `✕` — удалить; строка «проверен …» и счётчики
+  мониторинга красятся по статусу (`ok` зелёный, `info` другой IP синий,
+  `warn` подозрительно янтарный, `down` ошибка красный); при входе на вкладку
+  автопроверка только плиток без `last_check`;
+- SmartDNS — статический `Release48.5` в `/opt/smartdns/smartdns` (не apt),
+  конфиг `/etc/smart-dns/smartdns.conf`, реестр DNS
+  `/var/lib/amnezia/vpn/dns-servers.json`; обновления — в «Обновлениях
+  компонентов» (GitHub release + digest sha256, socks-fallback, атомарная
+  замена бинарника);
+- SmartDNS без DNSCrypt/ODoH/anonymized relay и локальной валидации DNSSEC;
+  при необходимости `dnscrypt-proxy` добавляется отдельным upstream-адаптером.
 
 ### Общее
 - одна авторизация, один интерфейс, единая диагностика (PASS/FAIL);
+- вкладки главного меню: **DNS** (по умолчанию), Zapret2, Smart VPN,
+  Диагностика, Журнал службы; в шапке — кнопка **Update** (окно «Обновления
+  компонентов»: проект, zapret2, AmneziaWG, VLESS/sing-box, SmartDNS), иконка
+  смены пароля `🔑` и строка версий компонентов в одной строке с заголовком;
+- панель «Статус служб» обновляется автоматически (службы — каждые 8 с,
+  общий статус — каждые 3 с), журнал действий — отдельная правая колонка под
+  строкой статуса/кнопки «Восстановить штатный интернет»;
 - проверка обновлений использует GitHub API с кэшем результата (10 минут),
   кнопка «Проверить» обновляет его не чаще раза в 30 секунд; при исчерпании
   анонимного лимита (60 запросов/час) показывается время сброса. Для лимита
@@ -67,10 +101,12 @@
 
 Текущее состояние — **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)**.
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
-Презентация проекта со схемами — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
+Презентация-снимок проекта со схемами (24.12.2026; часть схем — до SmartDNS и
+вкладки DNS) — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
 Историческая выжимка по архитектуре и урокам — **[docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md)**.
 Архитектура VPN-блока — **[docs/VPN-BLOCK-ARCHITECTURE.md](docs/VPN-BLOCK-ARCHITECTURE.md)**,
-**[docs/RETRY-RELAY.md](docs/RETRY-RELAY.md)**, **[docs/VPN-CORE.md](docs/VPN-CORE.md)**.
+**[docs/RETRY-RELAY.md](docs/RETRY-RELAY.md)**, **[docs/VPN-CORE.md](docs/VPN-CORE.md)**
+(статус и актуальные детали — в каждом документе вверху).
 Исторический план совместной работы AmneziaWG и XRAY —
 **[docs/DUAL-TRANSPORT-PLAN.md](docs/DUAL-TRANSPORT-PLAN.md)**.
 Короткий путь на чистой машине:
@@ -90,15 +126,20 @@ sudo packaging/install.sh check             # PASS/FAIL
 Порядок важен: `install.sh install` создаёт `/etc/amnezia/split.env`, из
 которого панель берёт LAN-адрес для привязки. Панель умеет определить его и
 сама, но тогда она предупредит в выводе; надёжнее ставить её после роутерной
-части или задать `--bind <LAN-IP>`.
+части или задать `--bind <LAN-IP>`. `install.sh install` также ставит движок
+SmartDNS (`install-smartdns.sh`, Release48.5 с проверкой sha256; при
+недоступности GitHub — socks-fallback и предупреждение, DNS остаётся на
+резервной цепочке `dnsmasq → resolved → DoT`).
 
-`install.sh` также понимает: `doctor`, `deps`, `zapret2`, `docker`,
-`panel`, `stop`, `start`, `status`, `uninstall`.
+`install.sh` также понимает: `doctor`, `deps`, `zapret2`, `amneziawg`,
+`vless`, `docker`, `panel`, `stop`, `start`, `status`, `check`, `uninstall`.
 
 Роутерная часть требует: Ubuntu 22.04+, zapret2 в `/opt/zapret2`,
 `nftables`, `conntrack`, `dnsmasq`, `systemd-resolved`, `curl`, `dig`.
 Бинарники AmneziaWG (`awg`, `awg-quick`, `amneziawg-go`) — в
-`packaging/bin/` для установки без интернета.
+`packaging/bin/` для установки без интернета. Движок SmartDNS ставится из
+GitHub-релиза только под x86_64 (на другой архитектуре DNS остаётся на
+резервной цепочке `resolved → DoT`).
 
 Секреты хранятся только на роутере (`/var/lib/amnezia/vpn/*.json`, YAML-подписки — 0600);
 в git секретов нет.
@@ -110,8 +151,12 @@ sudo packaging/install.sh stop|start|status
 sudo packaging/install.sh uninstall [--keep-dns]
 ```
 
+`uninstall` снимает SmartDNS (юнит и конфиг) и возвращает DNS к
+доустановочному состоянию по снапшоту; `--keep-dns` оставлен для совместимости
+и сейчас не отключает этот возврат (подробнее — [docs/INSTALL.md](docs/INSTALL.md)).
+
 Журналы: `journalctl -u retry-relay -f`, `journalctl -u vpn-core -f`,
-`journalctl -u zapret2 -f`.
+`journalctl -u smart-dns -f`, `journalctl -u zapret2 -f`.
 
 ## Версионирование
 
@@ -123,16 +168,19 @@ sudo packaging/install.sh uninstall [--keep-dns]
 ## Структура
 
 ```
-app/                FastAPI + статика панели (zapret2 + Smart VPN)
+app/                FastAPI + статика панели (zapret2 + Smart VPN + DNS)
   split.py          монитор/управление Smart VPN
   main.py           bootstrap: настройки, зависимости, middleware, include_router
   routers/          HTTP-роутеры по доменам (system, split, vpn_*, config, presets, lists, backups, updates, awg, xray)
   static/           интерфейс (index.html, style.css)
   static/js/        JS-модули по разделам (core, config, strategies, presets, lists, backups, system, vpn-*, upgrades, wire)
-packaging/          роутерная часть (install.sh, vpn-core/retry-relay, nft-шаблон, юниты)
-  scripts/          установка зависимостей, zapret2, docker, панели
+packaging/          роутерная часть (install.sh, nft-шаблон, юниты, dns-config.py/dns-monitor.py)
+  files/            systemd-юниты (включая smart-dns.service), nft-шаблон, дефолтные списки
+  scripts/          установка зависимостей, zapret2, docker, панели, SmartDNS, VLESS, AWG
+tools/              vpn-core, retry-relay, vpn-dns-proxy, конвертер пресетов
 docs/INSTALL.md     подробная инструкция установки
-docs/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (публичная выжимка)
+docs/CURRENT-STATE-7.md  актуальная карта проекта
+docs/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (историческая выжимка)
 scripts/            сборка/деплой образа
 tests/              pytest (API, парсеры, валидация, фронтенд-гарды)
 ```

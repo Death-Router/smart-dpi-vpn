@@ -1,9 +1,9 @@
-# Текущее состояние проекта — smart-dpi-vpn 7.x
+# Текущее состояние проекта — smart-dpi-vpn 8.x
 
 **Снимок:** 26.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
 (на момент — 8.7.13) · формат версий — [VERSIONING.md](VERSIONING.md).
 
-Это актуальная карта проекта после серии изменений от 20–22.12.2026.
+Это актуальная карта проекта после серии изменений 20–26.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
 исторический — [CURRENT-STATE.md](CURRENT-STATE.md); ещё более старые описания —
 [DEVELOPMENT-SUMMARY.md](DEVELOPMENT-SUMMARY.md).
@@ -23,9 +23,10 @@
   подписки, ручные VLESS-ссылки, AmneziaWG `.conf`, Clash/Mihomo YAML
   (VLESS + Hysteria2), загрузка YAML-файла; плитки, фильтры и поиск; избранное;
   статусы active/reserve/missing; скрытое состояние missing — 14 дней (★ — бессрочно).
-- **Транспорт** — один активный: `transport=vless` (sing-box 1.14.10, TUN
-  `vless0`, VLESS/REALITY, WS, **Hysteria2**) или `transport=awg` (`amneziawg`,
-  TUN `awg0`). Переключение — через реестр серверов: «Подключить» / «Отключить».
+- **Транспорт** — один активный: `transport=vless` (sing-box 1.14.11 на
+  роутере; обновляется через `Update`, TUN `vless0`, VLESS/REALITY, WS,
+  **Hysteria2**) или `transport=awg` (`amneziawg`, TUN `awg0`). Переключение —
+  через реестр серверов: «Подключить» / «Отключить».
 - **Панель** — FastAPI: `app/main.py` — только bootstrap (настройки,
   зависимости, middleware, `include_router`); HTTP-эндпоинты — в
   `app/routers/*.py` по доменам: `system`, `split`, `updates`, `awg`,
@@ -37,6 +38,15 @@
   в кэше браузера). Длительные API-операции (>1 с) показывают компактную
   модалку с журналом команд (заголовок `X-Operation-Id`, опрос
   `/api/operations/{id}`).
+  Главные вкладки: **DNS** (первая и открывается по умолчанию), Zapret2,
+  Smart VPN, Диагностика, Журнал службы. Вкладка «Действия» удалена: журнал
+  действий — отдельная правая колонка в панели «Статус служб» под строкой
+  «обновлено … / Восстановить штатный интернет». Статус служб обновляется
+  автоматически каждые 8 с, общий статус — каждые 3 с (кнопка ручного
+  обновления статуса убрана). В шапке — кнопка `Update` (окно «Обновления
+  компонентов»: проект, zapret2, AmneziaWG, VLESS/sing-box, SmartDNS), иконка
+  смены пароля `🔑` и строка версий компонентов в одной строке с заголовком и
+  `Update`.
 - **Amnezia Premium** удалена; legacy XRAY UI удалён. От `/api/xray/*` оставлены
   только `GET /api/xray/health`, `POST /api/xray/health` (флажок failover) и
   `GET /api/xray/versions`. Управление серверами/подписками —
@@ -57,15 +67,20 @@
   подписки напрямую — скачивание через socks активного VLESS.
 - HWID-подписки: `--hwid`/User-Agent при обновлении и активации VLESS/Hysteria2,
   авто-HWID для подписок из панели, автоназвание из `Profile-Title`.
-- DNS-мониторинг (8 резолверов × 9 доменов, UDP/53 + DoT, сравнение IP) в панели
-  и `/usr/local/sbin/dns-monitor.py`.
-  Ставится не из apt, а статическим релизом с GitHub в `/opt/smartdns`;
-  обновления SmartDNS проверяются и ставятся из «Обновления компонентов»
-  (`check_smartdns`, `install-smartdns.sh --ref ... --sha256 <digest из
-  GitHub API>`, затем рестарт `smart-dns`).
-- Вкладка **DNS** в главном меню (между «Действия» и «Zapret2»; плитки
-  DNS-серверов как VPN-серверы): Яндекс/Cloudflare/Google/Quad9 и свои
-  серверы, добавление/подключение/проверка/удаление (активный не удаляется).
+- DNS-мониторинг (8 резолверов × 9 доменов, UDP/53 + DoT, сравнение IP) —
+  `/usr/local/sbin/dns-monitor.py`; результат показывается в плитках DNS и в
+  модалке «Лог» (кнопка `☰`). Строка мониторинга в шапке выводит количество
+  плиток по статусам цветами строки «проверен»:
+  `мониторинг: ЧЧ:ММ:СС · N / N / N` (порядок зелёный/синий/янтарный/красный,
+  нули опускаются, `(кэш)` при кэше).
+  SmartDNS ставится не из apt, а статическим релизом с GitHub в `/opt/smartdns`;
+  обновления SmartDNS — из окна «Обновления компонентов» (кнопка `Update`):
+  `check_smartdns`, `install-smartdns.sh --ref ... --sha256 <digest из GitHub
+  API>`, атомарная замена бинарника и рестарт `smart-dns`.
+- Вкладка **DNS** в главном меню — первая и открывается по умолчанию (вкладка
+  «Действия» удалена); плитки DNS-серверов как VPN-серверы: Яндекс/Cloudflare/
+  Google/Quad9 и свои серверы, добавление/подключение/проверка/удаление
+  (активный не удаляется).
   Поддерживаются протоколы **UDP/TCP/DoT/DoH/DoQ/DoH3**; в форме добавления
   доступны дополнительные параметры как в YogaDNS: отдельный IP-адрес и
   необязательный порт (`host_ip` → SmartDNS `-host-ip`, для DoH/DoH3 с
@@ -88,8 +103,19 @@
   лог запросов. Проверка профиля идёт через временный SmartDNS с выбранным
   протоколом, смена — с проверкой готовности и откатом; policy routing
   (`fwmark 0x100 → table 100`) контролируется и восстанавливается.
-  Результаты мониторинга (UDP/53, DoT/853, вердикт, аномалии) встроены в
-  соответствующие плитки — отдельных таблиц и матрицы мониторинга нет.
+  SmartDNS не поддерживает DNSCrypt/ODoH/anonymized relay и локальную
+  валидацию DNSSEC; при необходимости `dnscrypt-proxy` добавляется отдельным
+  upstream-адаптером.
+  Результаты мониторинга (UDP/53, DoT/853, вердикт, аномалии) — в модалке «Лог»
+  по кнопке `☰` на плитке; отдельных таблиц и матрицы мониторинга нет.
+  Кнопки плиток — иконки `✓` (проверить), `⟳` (перепроверить), `☰` (лог), `✕`
+  (удалить); строка «проверен …» красится по статусу (`ok` зелёный, `info`
+  другой IP синий, `warn` подозрительно янтарный, `down` ошибка красный).
+  Автопроверка при входе на вкладку — только плитки без `last_check`
+  (`POST /api/dns/servers/check-unchecked`, параллельно до 4 профилей).
+  Шапка DNS в одну строку: кнопки `Добавить → Из сети → Обновить` в начале
+  строки, затем счётчик, SmartDNS-инфо и мониторинг; высота фрэйма — по
+  плиткам (без пустого `min-height`), при многих плитках — прокрутка.
   Реестр `/var/lib/amnezia/vpn/dns-servers.json` (старый формат `ips`
   мигрирует в DoT с сохранением id), `/usr/local/sbin/dns-config.py`.
   Вкладка **Диагностика** — только проверка Smart VPN.
@@ -99,14 +125,18 @@
 - Версионирование по SemVer: [VERSIONING.md](VERSIONING.md), скрипт
   `scripts/bump_version.py`.
 - CI: `ruff check app tests`, `pytest -q`, регрессионный тест конвертера пресетов.
-  На 22.12.2026 CI зелёный.
+  На 26.12.2026 CI зелёный.
 
-## Состояние на роутере (пример на 22.12.2026)
+## Состояние на роутере (проверено 26.12.2026, версия панели 8.7.13)
 
-- Активен транспорт **vless**; выбран сервер `🇵🇱 Hysteria 2 | Польша`
-  (`eu34.cdn77.icu:8444`, Hysteria2/QUIC) — проверялся реальный HTTP-ответ.
+- Активен транспорт **vless** (sing-box 1.14.11, TUN `vless0`); конкретный
+  сервер выбирается на вкладке Smart VPN → Серверы и может меняться.
 - `vless-client`, `retry-relay`, `vpn-core.timer`, `vpn-dns-proxy`,
-  `retry-relay-watchdog.timer` — active; `amneziawg` выключен (не выбран).
+  `retry-relay-watchdog.timer`, `smart-dns`, `dnsmasq`, `zapret2` — active;
+  `amneziawg` не выбран/выключен.
+- SmartDNS — Release48.5, активный профиль из реестра DNS; `install.sh check` —
+  PASS=21 FAIL=0 (в VLESS-режиме; в AWG — PASS=24 FAIL=0); панель в Docker —
+  `running healthy`.
 - Проверка списков/серверов: `/api/vpn/lists`, `/api/vpn/servers`; состояние
   learned/hopeless/счётчики — динамические, смотрите в панели.
 
@@ -117,11 +147,14 @@
 | Настройки VPN-блока | `/var/lib/amnezia/vpn/settings.json` |
 | Состояние ядра + lock | `/var/lib/amnezia/vpn/state.json`, `state.json.lock` |
 | Реестр и источники | `/var/lib/amnezia/vpn/servers.json`, `sources.json` |
+| Реестр DNS-серверов | `/var/lib/amnezia/vpn/dns-servers.json` |
 | Загруженные YAML | `/var/lib/amnezia/vpn/subscriptions/*.yaml` (0600) |
 | Списки для relay | `domains.txt`, `hopeless.txt`, `manual-*.txt` |
 | Ядро | `tools/vpn-core/vpn_core.py` |
 | Relay | `tools/retry-relay/retry_relay.py`, `packaging/files/retry-relay.service` |
 | DNS-прокси | `tools/vpn-dns-proxy/vpn_dns_proxy.py` (127.0.0.1:5354) |
+| SmartDNS | `/opt/smartdns/smartdns` (`VERSION`), `/etc/smart-dns/smartdns.conf`, `smart-dns.service` |
+| DNS-скрипты | `/usr/local/sbin/dns-config.py`, `dns-monitor.py`, `install-smartdns.sh` |
 | Роутерные скрипты | `packaging/scripts/*.sh`, `packaging/install.sh` |
 
 ## Ссылки

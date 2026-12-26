@@ -79,12 +79,14 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 
 ## Ограничения / что не входит
 
-- UI панели под новые настройки/списки — после решения по компоновке (пользователь думает);
-  API настроек уже есть: `GET/PUT /api/vpn/settings` (`fail_policy`, `dns_mode`).
-- Пороги TTL/лимита — константы (env `VPN_CORE_*` для отладки), не в settings.
-- L7-события relay (`direct_fail`/`tunnel_ok`) питают ядро; L4/QUIC-детектор перенесён в ядро (см. ниже).
-- Amnezia Premium UI ещё не вычищен (API за freeze); панель — после решения
-  по интерфейсу.
+- Настройки VPN-блока и ручные списки доступны в панели (вкладка Smart VPN:
+  настройки VPN-блока / «VPN-цели»); API: `GET/PUT /api/vpn/settings`
+  (`fail_policy`, `dns_mode`, TTL/лимиты, L4, skip_suffixes, пинги, failover).
+- Пороги TTL/лимита по умолчанию — константы (env `VPN_CORE_*` для отладки),
+  переопределяются настройками панели.
+- L7-события relay (`direct_fail`/`tunnel_ok`) питают ядро; L4/QUIC-детектор
+  перенесён в ядро (см. ниже).
+- Amnezia Premium и legacy XRAY UI удалены (см. `CURRENT-STATE-7.md`).
 
 ## L4-детектор перенесён в ядро; старый vpn-smart выведен
 
@@ -98,8 +100,8 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 - **pure IP** (без домена): после 5 циклов → `learned_ips` (TTL 1 ч);
 - **возврат/безнадёжные L4-доменов**: пробы direct/VPN раз в 30 с; 3 direct ok →
   снять домен и его IP; 3 VPN-fail → hopeless (24 ч);
-- **health/failover**: VLESS — watchdog XRAY панели (`health.json`); при
-  необходимости AWG-адаптер добавится в ядро;
+- **health/failover**: VLESS — watchdog панели/активного транспорта (`health.json`);
+  при необходимости AWG-адаптер добавится в ядро;
 - **GW-канарейка**: заменена индикатором WAN в панели + fail-closed удержанием
   (`vpn_hold`); отдельного ping-цикла нет.
 
@@ -117,16 +119,14 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 
 ### fail_policy (по умолчанию `closed` → fail-closed)
 
-- `vpn-policy-ctl.sh apply` (вызывается `vpn-core` каждые 10 с и `vpn-smart`):
-  смотрит `fail_policy` и здоровье активного туннеля (есть `default dev` в
-  table 100 и интерфейс UP);
+- `vpn-policy-ctl.sh apply` (вызывается `vpn-core` каждые 10 с и панелью при
+  сохранении настроек): смотрит `fail_policy` и здоровье активного туннеля
+  (есть `default dev` в table 100 и интерфейс UP);
 - **closed + туннель мёртв** → создаётся таблица `inet vpn_hold`
   (`prerouting/output priority dstnat - 4`: `meta mark & 0x100 != 0 drop`) —
   помеченный VPN-трафик удерживается, утечки в WAN нет; состояния/списки
-  сохраняются;
+  сохраняются (старый `vpn-smart` и `dst_vpn` выведены);
 - **open** (или туннель здоров) → `vpn_hold` снимается;
-- `vpn-smart.sh` при `fail_policy=closed` больше НЕ снимает `dst_vpn` при
-  падении туннеля/шлюза (раньше был `_revert_all`); при `open` — как раньше;
 - relay: при `fail_policy=open` для learned-домена с мёртвым туннелем делает
   fallback direct (`fallback_direct_ok`); при `closed` — закрывает соединение
   (`both_fail`), в direct не пускает;
@@ -134,7 +134,10 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 
 ### dns_mode (по умолчанию `direct`)
 
-- `direct` — как сейчас: `dnsmasq → systemd-resolved → DoT`, DNS мимо VPN;
+- `direct` — DNS мимо VPN: `dnsmasq → systemd-resolved → SmartDNS
+  (127.0.0.1:5300) → выбранный профиль` (UDP/TCP/DoT/DoH/DoQ/DoH3; см.
+  `CURRENT-STATE-7.md`); без SmartDNS — резервная цепочка
+  `dnsmasq → resolved → DoT:853`;
 - `vpn_for_targets` — для доменов из `domains.txt` (learned + ручные) ядро
   добавляет в `/etc/dnsmasq.conf` блок `server=/domain/127.0.0.1#5354`
   (маркеры `# >>> vpn-core dns >>>`) и перезагружает dnsmasq;
@@ -146,3 +149,4 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 
 - **DNS-журнал для L4:** `dnsmasq` раньше не логировал запросы, поэтому маппинг IP→домен не работал. Теперь `install.sh` ставит drop-in `/etc/dnsmasq.d/zz-vpn-core-l4.conf` (`log-queries`, `log-facility=/var/log/dnsmasq-queries.log`); `vpn-core` читает последние 512 КБ этого файла (fallback — `journalctl -u dnsmasq`). Проверено вживую: UDP/QUIC 443 к `telegram.org` → через 2 цикла проба (direct fail, VPN ok) → `learned` (`source=l4`), IP в `learned_ips`/`domains.txt`/nft `vpn_learned_ip`.
 - Журнал `/var/log/dnsmasq-queries.log` пока без ротации (добавить logrotate при необходимости).
+- `vpn-smart.service/.timer` и `dst_vpn` удалены из установки; L4-детектор и policy-удержание целиком в `vpn-core`/`vpn-policy-ctl.sh`.

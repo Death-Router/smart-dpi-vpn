@@ -1,8 +1,10 @@
 # Retry-relay (этап 1): прозрачный TCP retry для схемы «zapret → VPN»
 
-**Статус:** прототип. Устанавливается **выключенным**; nft-перехват не
-включён, боевой трафик не затронут. Включать после проверки на тестовых
-доменах/портах.
+**Статус:** реализовано и работает в составе проекта; `install.sh install`
+ставит и включает `retry-relay`, `vpn-core.timer`, `vpn-dns-proxy` и watchdog.
+Перехват LAN TCP 80/443 включается отдельно `retry-relay-nft.sh enable`
+(желаемое состояние `intercept.enabled`); подробности ниже. Актуальная карта —
+[`CURRENT-STATE-7.md`](CURRENT-STATE-7.md).
 
 См. общую архитектуру: [`VPN-BLOCK-ARCHITECTURE.md`](VPN-BLOCK-ARCHITECTURE.md),
 §6.5.
@@ -166,13 +168,16 @@ cat /tmp/rr-status.json; cat /tmp/rr-events.jsonl
 - Только новые TCP-соединения на перехваченных портах (80/443); уже открытые
   потоки, UDP/QUIC и прочие порты не ретраятся — для них VPN-IP/домен-списки
   и L4-датчик.
-- Списки/события теперь ведёт `vpn-core` (learned, TTL, возврат, hopeless,
-  endpoint'ы); см. `docs/VPN-CORE.md`. Ручные списки — файлами
-  `manual-domains.txt`/`manual-ips.txt` (UI позже).
-- `fail_policy` (fail-closed) пока не реализован в relay: при мёртвом
-  туннеле retry не удастся, соединение закроется (fail-closed для relay
-  получается естественно); для не-relay трафика blackhole — этап VPN-ядра.
-- DNS-режим (`direct|vpn_for_targets`) — задел на будущее, в relay не входит.
+- Списки/события ведёт `vpn-core` (learned, TTL, возврат, hopeless,
+  endpoint'ы); см. `docs/VPN-CORE.md`. Ручные списки —
+  `manual-domains.txt`/`manual-ips.txt`, доступны в панели (Smart VPN →
+  «VPN-цели»).
+- `fail_policy` (fail-closed/open) реализован в `vpn-core`/`vpn-policy-ctl.sh`
+  (см. `docs/VPN-CORE.md`): при мёртвом туннеле retry не удастся, соединение
+  закроется; для не-relay трафика действует удержание `vpn_hold`.
+- DNS-режим (`direct|vpn_for_targets`) реализован в `vpn-core`
+  (`vpn-dns-proxy` 127.0.0.1:5354), DNS-ядро SmartDNS — в
+  `CURRENT-STATE-7.md`; в сам relay DNS-запросы не входят.
 - Производительность userspace-relay не измерялась на боевом трафике; после
   включения — замерить CPU/задержку; при необходимости переписать на Go/Rust.
 - Прямой поток relay идёт от роутера через WAN и NFQUEUE zapret: на этапе

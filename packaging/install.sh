@@ -12,7 +12,8 @@
 #   install.sh docker      — установить Docker + Compose v2
 #   install.sh panel       — развернуть панель в Docker
 #   install.sh install     — установить/обновить роутерную часть
-#   install.sh uninstall   — удалить всё (--keep-dns — не откатывать DNS)
+#   install.sh uninstall   — удалить всё (SmartDNS снимается, DNS возвращается
+#                             из снапшота; --keep-dns оставлен для совместимости)
 #   install.sh stop        — остановить (туннель и таймеры, конфиги на месте)
 #   install.sh start       — запустить обратно
 #   install.sh status      — состояние
