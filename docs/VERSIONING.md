@@ -361,5 +361,9 @@ SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 (нулевые не выводятся, порядок ok/info/warn/down, tooltip с расшифровкой,
 `(кэш)` сохраняется); `dnsMonitorStatusCounts`/`dnsTileLogStatus`, CSS
 `.dns-mon-count.*`. Тесты `test_frontend.py` (PATCH).
-Далее: UI/багфикс → `8.7.8`, новый функционал → `8.8.0`,
+`8.7.8` - шапка DNS-вкладки в одну строку: заголовок+счётчик, SmartDNS-инфо
+(`dns-servers-info`), строка мониторинга и кнопки «Из сети/Добавить/Обновить»
+в одном flex-ряду `.sv-panel-head.dns-panel-head` (`flex-wrap: nowrap`,
+инфо сжимается с ellipsis, кнопки compact). Тест `test_frontend.py` (PATCH).
+Далее: UI/багфикс → `8.7.9`, новый функционал → `8.8.0`,
 добавление/удаление модуля → `9.0.0`.

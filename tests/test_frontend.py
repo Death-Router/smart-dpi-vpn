@@ -843,6 +843,12 @@ def test_dns_servers_ui_and_api_present():
     for proto in ('value="udp"', 'value="tcp"', 'value="dot"', 'value="doh"',
                   'value="doq"', 'value="doh3"'):
         assert proto in add_modal, proto
+    assert ".dns-panel-head" not in css or ".sv-panel-head.dns-panel-head" in css
+    assert ".sv-panel-head.dns-panel-head" in css
+    assert "flex-wrap: nowrap" in css and "white-space: nowrap" in css
+    assert "dns-head-actions" in dns_pane
+    assert "dns-mon-count.ok" in css and "dns-mon-count.info" in css
+    assert "dns-mon-count.warn" in css and "dns-mon-count.down" in css
     assert ".dns-log-monitor" in css and ".dns-mon-row" in css
     assert ".dns-mon-row.ok" in css and ".dns-mon-row.down" in css
     assert ".dns-tile .vpn-tile-meta.ok" in css and ".dns-tile .vpn-tile-meta.info" in css

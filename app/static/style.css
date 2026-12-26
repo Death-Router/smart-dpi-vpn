@@ -352,6 +352,28 @@
     font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
     color: var(--muted); font-weight: 700; margin-bottom: 10px;
   }
+  /* DNS: заголовок, SmartDNS-инфо, мониторинг и кнопки в одну строку. */
+  .sv-panel-head.dns-panel-head {
+    display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+    white-space: nowrap; min-width: 0; overflow: hidden;
+  }
+  .dns-panel-head .dns-head-title { flex: none; }
+  .dns-panel-head .dns-head-title .hint {
+    text-transform: inherit; letter-spacing: inherit; font-weight: inherit;
+  }
+  .dns-panel-head .hint {
+    text-transform: none; letter-spacing: normal; font-weight: 400;
+    font-size: 12px;
+  }
+  .dns-panel-head #dns-servers-info {
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dns-panel-head #dns-monitor-info { flex: none; }
+  .dns-panel-head .sep { flex: none; opacity: .55; }
+  .dns-panel-head .dns-head-actions {
+    display: flex; align-items: center; gap: 6px; flex: none;
+  }
+  .dns-panel-head .dns-head-actions .btn.small { padding: 5px 10px; font-size: 11.5px; }
   #sv-panel-hopeless .editor {
     height: calc(100vh - 470px); min-height: 180px; max-height: 520px;
   }
