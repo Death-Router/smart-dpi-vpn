@@ -297,5 +297,14 @@ IP-адреса и порта (`host_ip` → SmartDNS `-host-ip`; для DoH/DoH
 сохраняются в реестре и участвуют в генерации SmartDNS-конфига; плитки
 показывают IP-переопределение/SPKI/DNSSEC. Тесты `test_dns_config.py`,
 `test_frontend.py` (MINOR: новый функционал).
-Далее: UI/багфикс → `8.5.1`, новый функционал → `8.6.0`,
+`8.6.0` - SmartDNS добавлен в «Обновления компонентов»: `check_smartdns`
+(GitHub `pymumu/smartdns` releases/latest, версия из `/opt/smartdns/VERSION`),
+`UpgradeRunner` скачивает/ставит релиз через `install-smartdns.sh --ref ...
+--sha256 <digest из GitHub API>` (fallback из исходников) и перезапускает
+`smart-dns`; `install-smartdns.sh` научился `--ref latest|ReleaseXX` и
+`--sha256`, берёт digest ассета из GitHub API (socks fallback сохранён).
+Стандартный apt пакет smartdns (46.1) не подходит: в нём нет DoQ/DoH3;
+наш бинарник apt не обновляет. Тесты `test_upgrades.py`,
+`test_coverage_round2.py` (MINOR: новый функционал).
+Далее: UI/багфикс → `8.6.1`, новый функционал → `8.7.0`,
 добавление/удаление модуля → `9.0.0`.

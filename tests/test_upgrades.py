@@ -156,14 +156,38 @@ def test_check_vless(monkeypatch):
     assert up.check_vless(FakeXray(version="1.14.9"))["update_available"] is False
 
 
-def test_check_all_returns_four_components(monkeypatch):
+def test_check_smartdns(monkeypatch):
+    monkeypatch.setattr(up, "_latest_smartdns", lambda: {
+        "tag": "Release48.5", "digest": "a" * 64, "url": "u",
+    })
+    control = FakeControl(results={"cat": (0, "Release48.5\n", "")})
+    item = up.check_smartdns(control)
+    assert item["current"] == "Release48.5" and item["latest"] == "Release48.5"
+    assert item["update_available"] is False
+    assert item["detail"] == "DNS-ядро SmartDNS"
+
+    monkeypatch.setattr(up, "_latest_smartdns", lambda: {
+        "tag": "Release49.0", "digest": "b" * 64, "url": "u",
+    })
+    item = up.check_smartdns(FakeControl(results={"cat": (1, "", "no file")}))
+    assert item["current"] == "не установлен" and item["update_available"] is True
+    assert item["detail"] == "не установлен"
+    item = up.check_smartdns(FakeControl(results={"cat": (0, "Release48.5\n", "")}))
+    assert item["update_available"] is True
+    monkeypatch.setattr(up, "_latest_smartdns",
+                        lambda: (_ for _ in ()).throw(up.UpgradeError("gh")))
+    assert up.check_smartdns(control)["error"] == "gh"
+
+
+def test_check_all_returns_components(monkeypatch):
     monkeypatch.setattr(up, "check_project", lambda: {"id": "project"})
     monkeypatch.setattr(up, "check_zapret2", lambda c: {"id": "zapret2"})
     monkeypatch.setattr(up, "check_awg", lambda c: {"id": "awg"})
     monkeypatch.setattr(up, "check_vless", lambda x: {"id": "vless"})
+    monkeypatch.setattr(up, "check_smartdns", lambda c: {"id": "smartdns"})
     data = up.check_all(FakeControl(), FakeXray())
     assert [item["id"] for item in data["items"]] == [
-        "project", "zapret2", "awg", "vless"
+        "project", "zapret2", "awg", "vless", "smartdns"
     ]
     assert data["checked_at"]
 
@@ -312,6 +336,37 @@ class SeqControl(FakeControl):
         self.calls.append((tool, list(args)))
         code, out, err = self._seq.pop(0) if self._seq else (0, "", "")
         return subprocess.CompletedProcess([tool, *args], code, out, err)
+
+
+def test_runner_smartdns_updates_and_restarts_service(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "_latest_smartdns", lambda: {
+        "tag": "Release49.0", "digest": "c" * 64, "url": "u",
+    })
+    control = FakeControl(results={"cat": (0, "Release48.5\n", "")})
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["smartdns"])
+    runner._thread.join(timeout=10)
+    comp = runner.status()["components"][0]
+    assert comp["state"] == "done" and comp["detail"] == "SmartDNS Release49.0"
+    assert ("bash", [up.SMARTDNS_INSTALL, "--ref", "Release49.0",
+                     "--sha256", "c" * 64]) in control.calls
+    assert ("systemctl", ["restart", "smart-dns"]) in control.calls
+
+    control = FakeControl(results={"cat": (0, "Release49.0\n", "")})
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["smartdns"])
+    runner._thread.join(timeout=10)
+    assert not any(tool in ("bash", "systemctl") for tool, _ in control.calls)
+    assert runner.status()["components"][0]["state"] == "skipped"
+
+    monkeypatch.setattr(up, "_latest_smartdns", lambda: {
+        "tag": "Release49.0", "digest": "", "url": "u",
+    })
+    control = FakeControl(results={"cat": (0, "Release48.5\n", "")})
+    runner = make_runner(tmp_path, monkeypatch, control=control)
+    runner.start(["smartdns"], force=True)
+    runner._thread.join(timeout=10)
+    assert runner.status()["components"][0]["state"] == "error"
 
 
 def test_runner_vless_falls_back_to_source_installer(tmp_path, monkeypatch):

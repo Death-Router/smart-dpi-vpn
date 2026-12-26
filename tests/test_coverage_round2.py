@@ -641,12 +641,28 @@ def test_upgrades_checks(monkeypatch):
     item = upg.check_vless(FakeXray(version="1.15.0"))
     assert item["update_available"] is False
 
+    # check_smartdns
+    monkeypatch.setattr(upg, "_latest_smartdns", lambda: {
+        "tag": "Release49.0", "digest": "d" * 64, "url": "u",
+    })
+    monkeypatch.setattr(upg, "_installed_smartdns_version", lambda control: "Release48.5")
+    item = upg.check_smartdns(GoodControl())
+    assert item["update_available"] is True and item["current"] == "Release48.5"
+    monkeypatch.setattr(upg, "_installed_smartdns_version", lambda control: "Release49.0")
+    assert upg.check_smartdns(GoodControl())["update_available"] is False
+    monkeypatch.setattr(upg, "_installed_smartdns_version", lambda control: "")
+    item = upg.check_smartdns(GoodControl())
+    assert item["current"] == "не установлен" and item["detail"] == "не установлен"
+
     monkeypatch.setattr(upg, "check_project", lambda: {"id": "project"})
     monkeypatch.setattr(upg, "check_zapret2", lambda control: {"id": "zapret2"})
     monkeypatch.setattr(upg, "check_awg", lambda control: {"id": "awg"})
     monkeypatch.setattr(upg, "check_vless", lambda xray: {"id": "vless"})
+    monkeypatch.setattr(upg, "check_smartdns", lambda control: {"id": "smartdns"})
     all_items = upg.check_all(GoodControl(), FakeXray())
-    assert [i["id"] for i in all_items["items"]] == ["project", "zapret2", "awg", "vless"]
+    assert [i["id"] for i in all_items["items"]] == [
+        "project", "zapret2", "awg", "vless", "smartdns"
+    ]
 
 
 def test_upgrades_runner_state_and_component_branches(tmp_path, monkeypatch):
@@ -753,16 +769,24 @@ def test_upgrades_runner_state_and_component_branches(tmp_path, monkeypatch):
     assert runner._run_component("vless")[0] == "skipped"
     calls = []
 
+    monkeypatch.setattr(upg, "_latest_singbox", lambda: "1.16.0")
+    monkeypatch.setattr(upg, "_latest_smartdns", lambda: {
+        "tag": "Release49.0", "digest": "e" * 64, "url": "u",
+    })
+    monkeypatch.setattr(upg, "_installed_smartdns_version", lambda control: "Release48.5")
+
     def run_host(tool, args, timeout=None):
         calls.append((tool, list(args)))
-        if "SINGBOX_INSTALL" in args[0] if args else False:
-            pass
+        if tool == "bash" and args[0] == upg.SMARTDNS_INSTALL:
+            return completed("No such file or directory", 1)
+        if tool == "bash" and args[0] == upg.SMARTDNS_INSTALL_SRC:
+            return completed("installed", 0)
+        if tool == "systemctl":
+            return completed("ok", 0)
         if tool == "bash" and args[0] == upg.SINGBOX_INSTALL:
             return completed("No such file or directory", 1)
         if tool == "bash" and args[0] == upg.SINGBOX_INSTALL_SRC:
             return completed("installed", 0)
-        if tool == "systemctl":
-            return completed("ok", 0)
         return completed()
 
     control = FakeHostControl()
@@ -771,6 +795,11 @@ def test_upgrades_runner_state_and_component_branches(tmp_path, monkeypatch):
     monkeypatch.setattr(upg, "_latest_singbox", lambda: "1.15.0")
     assert runner._run_component("vless", force=True)[0] == "done"
     assert len(calls) == 3  # основной скрипт + запасной + restart
+    res = runner._run_component("smartdns", force=True)
+    assert res == ("done", "SmartDNS Release49.0")
+    assert ("bash", [upg.SMARTDNS_INSTALL_SRC, "--ref", "Release49.0",
+                     "--sha256", "e" * 64]) in calls
+    assert ("systemctl", ["restart", upg.SMARTDNS_UNIT]) in calls
     control.run_host = FakeHostControl(responses={
         ("bash", (upg.SINGBOX_INSTALL,)): completed("boom last", 1)}).run_host
     with pytest.raises(upg.UpgradeError, match="boom last"):

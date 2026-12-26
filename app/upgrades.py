@@ -1,4 +1,4 @@
-"""Единый центр обновлений: проект, zapret2, AmneziaWG и VLESS (sing-box).
+"""Единый центр обновлений: проект, zapret2, AmneziaWG, VLESS (sing-box) и SmartDNS.
 
 Проверки идут напрямую к GitHub из контейнера панели (там уже работает
 обновление zapret2). Само обновление выполняет фоновый поток:
@@ -27,13 +27,19 @@ from app.github import request_json as _github_request
 
 GITHUB_PROJECT = "Death-Router/smart-dpi-vpn"
 GITHUB_SINGBOX = "SagerNet/sing-box"
+GITHUB_SMARTDNS = "pymumu/smartdns"
+SMARTDNS_ASSET = "smartdns-x86_64"
 USER_AGENT = "smart-dpi-vpn-panel/1"
 STATE_PATH = Path(os.getenv("UPGRADES_STATE", "/var/lib/zapret2/upgrades.json"))
 PROJECT_SCRIPT = "/usr/local/sbin/update-project.sh"
 SINGBOX_INSTALL = "/usr/local/sbin/install-vless.sh"
 # запасной путь: скрипт лежит в исходниках, если install.sh ещё не переустанавливали
 SINGBOX_INSTALL_SRC = "/opt/smart-dpi-vpn.src/packaging/scripts/install-vless.sh"
+SMARTDNS_INSTALL = "/usr/local/sbin/install-smartdns.sh"
+SMARTDNS_INSTALL_SRC = "/opt/smart-dpi-vpn.src/packaging/scripts/install-smartdns.sh"
+SMARTDNS_VERSION_FILE = "/opt/smartdns/VERSION"
 VLESS_UNIT = "vless-client"
+SMARTDNS_UNIT = "smart-dns"
 PROJECT_UNIT = "smart-dpi-project-update"
 MAX_LOG = 120
 
@@ -42,8 +48,9 @@ COMPONENTS = {
     "zapret2": "zapret2",
     "awg": "AmneziaWG (awg + amneziawg-go)",
     "vless": "VLESS (sing-box)",
+    "smartdns": "SmartDNS (DNS-ядро)",
 }
-RUN_ORDER = ("zapret2", "awg", "vless", "project")
+RUN_ORDER = ("zapret2", "awg", "vless", "smartdns", "project")
 
 
 class UpgradeError(RuntimeError):
@@ -79,6 +86,35 @@ def _latest_singbox() -> str:
     if not tag:
         raise UpgradeError("GitHub не вернул тег sing-box")
     return tag.lstrip("v")
+
+
+def _latest_smartdns() -> dict:
+    data = _get_json(
+        f"https://api.github.com/repos/{GITHUB_SMARTDNS}/releases/latest"
+    )
+    tag = str(data.get("tag_name") or "").strip()
+    if not tag:
+        raise UpgradeError("GitHub не вернул тег SmartDNS")
+    digest = ""
+    url = ""
+    for asset in data.get("assets") or []:
+        if isinstance(asset, dict) and asset.get("name") == SMARTDNS_ASSET:
+            raw = str(asset.get("digest") or "").strip().lower()
+            if raw.startswith("sha256:"):
+                digest = raw.split(":", 1)[1]
+            url = str(asset.get("browser_download_url") or "")
+            break
+    return {"tag": tag, "digest": digest, "url": url}
+
+
+def _installed_smartdns_version(control: Any) -> str:
+    try:
+        proc = control.run_host("cat", [SMARTDNS_VERSION_FILE], timeout=10)
+    except Exception:  # noqa: BLE001 - нет файла/доступа
+        return ""
+    if proc is None or proc.returncode != 0:
+        return ""
+    return (proc.stdout or "").strip().splitlines()[0].strip() if proc.stdout else ""
 
 
 def _latest_project_commit() -> dict:
@@ -204,12 +240,39 @@ def check_vless(xray: Any) -> dict:
     return item
 
 
+def check_smartdns(control: Any) -> dict:
+    item = {
+        "id": "smartdns",
+        "label": COMPONENTS["smartdns"],
+        "current": "",
+        "latest": None,
+        "update_available": False,
+        "detail": "",
+        "error": None,
+    }
+    current = _installed_smartdns_version(control)
+    item["current"] = current or "не установлен"
+    try:
+        info = _latest_smartdns()
+    except UpgradeError as exc:
+        item["error"] = str(exc)
+        return item
+    latest = str(info.get("tag") or "")
+    item["latest"] = latest or None
+    item["update_available"] = bool(latest) and (
+        not current or _version_tuple(latest) > _version_tuple(current)
+    )
+    item["detail"] = "DNS-ядро SmartDNS" if current else "не установлен"
+    return item
+
+
 def check_all(control: Any, xray: Any) -> dict:
     items = [
         check_project(),
         check_zapret2(control),
         check_awg(control),
         check_vless(xray),
+        check_smartdns(control),
     ]
     return {"items": items, "checked_at": _now()}
 
@@ -472,6 +535,35 @@ class UpgradeRunner:
             except Exception:  # noqa: BLE001 - сервис мог не быть запущен
                 pass
             return ("done", f"sing-box {latest}")
+        if comp_id == "smartdns":
+            info = _latest_smartdns()
+            latest = str(info.get("tag") or "")
+            current = _installed_smartdns_version(self.control)
+            if not force and current and latest and _version_tuple(latest) <= _version_tuple(current):
+                return ("skipped", f"версия {current} актуальна")
+            digest = str(info.get("digest") or "")
+            if not digest:
+                raise UpgradeError("GitHub не вернул sha256 для SmartDNS")
+            args = ["--ref", latest, "--sha256", digest]
+            proc = self.control.run_host(
+                "bash", [SMARTDNS_INSTALL, *args], timeout=900
+            )
+            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            if proc.returncode != 0 and "No such file" in out:
+                proc = self.control.run_host(
+                    "bash", [SMARTDNS_INSTALL_SRC, *args], timeout=900
+                )
+                out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            if proc.returncode != 0:
+                detail = out.splitlines()[-1] if out else f"код {proc.returncode}"
+                raise UpgradeError(detail)
+            try:
+                self.control.run_host(
+                    "systemctl", ["restart", SMARTDNS_UNIT], timeout=60
+                )
+            except Exception:  # noqa: BLE001 - сервис мог не быть запущен
+                pass
+            return ("done", f"SmartDNS {latest}")
         raise UpgradeError(f"неизвестный компонент: {comp_id}")
 
     # --- обновление с трансляцией лога в модалку --------------------------
