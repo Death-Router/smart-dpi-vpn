@@ -130,9 +130,14 @@ if [ "$actual" != "$expected_lc" ]; then
 fi
 echo "[*] sha256 ок"
 mkdir -p "$DIR" || exit 1
-install -m 0755 "$BIN" "$DIR/smartdns" || exit 1
-if "$DIR/smartdns" -v >/dev/null 2>&1; then
-    echo "[*] установлен: $("$DIR/smartdns" -v | head -1)"
+TARGET="$DIR/smartdns"
+TMP_TARGET="$DIR/.smartdns.new.$$"
+install -m 0755 "$BIN" "$TMP_TARGET" || { rm -f "$TMP_TARGET"; exit 1; }
+# Атомарная замена: на Linux не перезаписывает исполняемый файл работающего
+# сервиса на месте (иначе возможен ETXTBSY); старый inode остаётся у процесса.
+mv -f "$TMP_TARGET" "$TARGET" || { rm -f "$TMP_TARGET"; exit 1; }
+if "$TARGET" -v >/dev/null 2>&1; then
+    echo "[*] установлен: $("$TARGET" -v | head -1)"
 else
     echo "ошибка: SmartDNS не запускается на этой системе" >&2
     exit 1
