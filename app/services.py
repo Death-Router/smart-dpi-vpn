@@ -1,9 +1,9 @@
 """Статус служб и инфраструктурных индикаторов smart-dpi-vpn.
 
 Один запрос отдаёт состояние всех служб, которыми управляет проект:
-zapret2 (обход DPI), amneziawg + vpn-smart.timer (Smart VPN),
-dnsmasq / systemd-resolved / nftables (зависимости), плюс производные
-индикаторы: туннель, nft-таблица, DoT, сама панель.
+zapret2 (обход DPI), amneziawg / vless-client / vpn-core.timer (Smart VPN),
+smart-dns / dnsmasq / systemd-resolved / nftables (сеть и DNS), плюс
+производные индикаторы: туннель, nft-таблица, DNS, сама панель.
 """
 
 from __future__ import annotations
@@ -35,13 +35,6 @@ UNITS: tuple[dict, ...] = (
         "actions": ALLOWED_ACTIONS,
     },
     {
-        "unit": "vpn-smart.timer",
-        "label": "TSPU-детектор",
-        "group": "Smart VPN",
-        "desc": "таймер, цикл 30 с",
-        "actions": ALLOWED_ACTIONS,
-    },
-    {
         "unit": "vless-client",
         "label": "VLESS",
         "group": "Smart VPN",
@@ -52,14 +45,21 @@ UNITS: tuple[dict, ...] = (
         "unit": "dnsmasq",
         "label": "dnsmasq",
         "group": "Сеть и DNS",
-        "desc": "DNS для LAN",
+        "desc": "DNS для LAN (→ resolved)",
         "actions": ("restart",),
     },
     {
         "unit": "systemd-resolved",
         "label": "systemd-resolved",
         "group": "Сеть и DNS",
-        "desc": "DoT-клиент (TLS:853)",
+        "desc": "DNS stub → SmartDNS",
+        "actions": ("restart",),
+    },
+    {
+        "unit": "smart-dns",
+        "label": "SmartDNS",
+        "group": "Сеть и DNS",
+        "desc": "DNS-ядро (127.0.0.1:5300)",
         "actions": ("restart",),
     },
     {

@@ -383,5 +383,11 @@ SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 статус обновляется автоматически (`setInterval(loadServices, 8000)`),
 в шапке остались метка «обновлено …» и «Восстановить штатный интернет».
 Тест `test_frontend.py` (PATCH).
-Далее: UI/багфикс → `8.7.14`, новый функционал → `8.8.0`,
+`8.7.14` - актуализированы службы и подписи панели: из `UNITS` убран
+удалённый `vpn-smart.timer` («TSPU-детектор»), добавлена `smart-dns`
+(«SmartDNS · DNS-ядро 127.0.0.1:5300»), уточнены описания `dnsmasq` и
+`systemd-resolved`; UI-подсказка `dns_mode=direct` упоминает SmartDNS вместо
+DoT, «TSPU-детектор» заменён на «VPN-ядро», «XRAY» — на VLESS/Smart VPN.
+Тесты `test_services.py`, `test_frontend.py` (PATCH).
+Далее: UI/багфикс → `8.7.15`, новый функционал → `8.8.0`,
 добавление/удаление модуля → `9.0.0`.

@@ -46,12 +46,13 @@ def test_status_groups_and_items():
     assert units == [
         "zapret2",
         "amneziawg",
-        "vpn-smart.timer",
         "vless-client",
         "dnsmasq",
         "systemd-resolved",
+        "smart-dns",
         "nftables",
     ]
+    assert "vpn-smart.timer" not in units
     first = data["groups"][0]["items"][0]
     assert first["state"] == "active"
     assert first["state_label"] == "работает"
@@ -63,8 +64,13 @@ def test_status_groups_and_items():
         for group in data["groups"]
         for item in group["items"]
     }
-    for unit in ("zapret2", "amneziawg", "vpn-smart.timer", "vless-client"):
+    for unit in ("zapret2", "amneziawg", "vless-client"):
         assert by_unit[unit]["actions"] == ["start", "stop", "restart"]
+    assert by_unit["smart-dns"]["label"] == "SmartDNS"
+    assert by_unit["smart-dns"]["desc"] == "DNS-ядро (127.0.0.1:5300)"
+    assert by_unit["smart-dns"]["actions"] == ["restart"]
+    assert by_unit["dnsmasq"]["desc"] == "DNS для LAN (→ resolved)"
+    assert by_unit["systemd-resolved"]["desc"] == "DNS stub → SmartDNS"
 
 
 def test_status_failed_unit():
@@ -267,6 +273,8 @@ def test_xray_indicator_survives_provider_error():
 def test_action_rejects_unknown_unit():
     with pytest.raises(ServicesError, match="не под управлением"):
         make().action("docker", "restart")
+    with pytest.raises(ServicesError, match="не под управлением"):
+        make().action("vpn-smart.timer", "restart")
 
 
 def test_action_rejects_bad_action():
@@ -289,12 +297,17 @@ def test_action_success_and_state():
 
 
 def test_action_allows_start_stop_for_smart_units():
-    # «Старт/Стоп» и «Перезапуск» доступны всем службам верхней панели
-    for unit in ("vpn-smart.timer", "vless-client"):
+    # «Старт/Стоп» и «Перезапуск» доступны службам верхней панели
+    for unit in ("vless-client",):
         for action in ("start", "stop", "restart"):
             data = make({("systemctl", "show"): show_output()}).action(unit, action)
             assert data["ok"] is True
             assert data["action"] == action
+    # SmartDNS в группе «Сеть и DNS» управляется только перезапуском
+    with pytest.raises(ServicesError, match="недоступно"):
+        make().action("smart-dns", "stop")
+    assert make({("systemctl", "show"): show_output()}).action(
+        "smart-dns", "restart")["ok"] is True
 
 
 def test_action_allows_new_panel_units():
@@ -420,9 +433,9 @@ class _V2Host:
                 "amneziawg": ("inactive", "dead"),
                 "retry-relay": ("active", "running"),
                 "vpn-core.timer": ("active", "waiting"),
-                "vpn-smart.timer": ("active", "waiting"),
                 "dnsmasq": ("active", "running"),
                 "systemd-resolved": ("active", "running"),
+                "smart-dns": ("active", "running"),
                 "nftables": ("active", "exited"),
             }
             st, sub = states.get(unit, ("inactive", "dead"))

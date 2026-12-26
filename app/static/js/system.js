@@ -318,7 +318,7 @@ export async function serviceAction(unit, action) {
       let message = "Остановить " + unit + "?";
       if (unit === "vless-client") {
         message += "\n\nVLESS-транспорт оборвётся; вернуть — кнопкой «Старт» " +
-          "или выбором сервера в XRAY.";
+          "или выбором сервера в Smart VPN → Серверы.";
       } else if (unit === "amneziawg") {
         message += "\n\nAmnezia (AmneziaWG) и маршрут через awg0 перестанут работать.";
       } else if (unit === "zapret2") {
