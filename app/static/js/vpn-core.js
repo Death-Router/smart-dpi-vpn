@@ -226,7 +226,45 @@ function dnsCheckClass(check) {
     return check.ok && !check.partial ? "ok" : "warn";
   }
 
-function dnsMonitorRowsFor(ips) {
+function dnsTileLogStatus(srv) {
+    const order = { ok: 0, info: 1, warn: 2, down: 3 };
+    let worst = "";
+    const consider = (value) => {
+      if (!value) return;
+      if (!worst || order[value] > order[worst]) worst = value;
+    };
+    if (srv.last_check) {
+      if (srv.last_check.ok && !srv.last_check.partial) consider("ok");
+      else if (srv.last_check.partial) consider("warn");
+      else consider("down");
+    }
+    for (const ip of (srv.ips || [])) {
+      const r = dnsMonitorResolver(ip);
+      if (!r) continue;
+      const verdict = r.verdict || "ok";
+      if (verdict === "down") consider("down");
+      else if (verdict === "warn") consider("warn");
+      else if (verdict === "info") consider("info");
+      else consider("ok");
+    }
+    return worst;
+  }
+
+function dnsIconButton(icon, title, handler, extraClass = "") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon-btn mini" + (extraClass ? " " + extraClass : "");
+    button.textContent = icon;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      handler();
+    });
+    return button;
+  }
+
+  function dnsMonitorRowsFor(ips) {
     const rows = [];
     for (const ip of (ips || [])) {
       const r = dnsMonitorResolver(ip);
@@ -239,8 +277,9 @@ function dnsMonitorRowsFor(ips) {
       const line = document.createElement("div");
       const verdict = r.verdict || "ok";
       line.className = "dns-mon-row" +
-        (verdict === "warn" || verdict === "down" ? " warn"
-          : (verdict === "info" ? " info" : ""));
+        (verdict === "down" ? " down"
+          : verdict === "warn" ? " warn"
+            : (verdict === "info" ? " info" : " ok"));
       const dot = r.dot || {};
       const total = r.total != null ? r.total : 0;
       const okCount = r.ok != null ? r.ok : 0;
@@ -350,7 +389,17 @@ export function renderDnsServers(data) {
       stats.append(checkEl);
 
       const meta = document.createElement("div");
-      meta.className = "vpn-tile-meta";
+      const metaStatus = dnsTileLogStatus(s);
+      meta.className = "vpn-tile-meta" + (metaStatus ? " " + metaStatus : "");
+      if (metaStatus) {
+        const statusText = {
+          ok: "норма",
+          info: "другой IP",
+          warn: "подозрительно",
+          down: "недоступен / ошибка",
+        }[metaStatus] || metaStatus;
+        meta.title = "Статус проверки: " + statusText;
+      }
       meta.textContent = s.last_check && s.last_check.at
         ? "проверен " + new Date(Number(s.last_check.at) * 1000).toLocaleString("ru-RU")
         : "SmartDNS · " + protoLabel;
@@ -358,28 +407,27 @@ export function renderDnsServers(data) {
       const acts = document.createElement("div");
       acts.className = "vpn-tile-actions";
       if (!active) {
-        const go = document.createElement("button");
-        go.className = "btn small apply";
-        go.textContent = "Подключить";
-        go.addEventListener("click", () => dnsServerAction(s.id, "activate", go));
+        const go = dnsIconButton(
+          "✓", "Подключить",
+          () => dnsServerAction(s.id, "activate", go), "connect",
+        );
         acts.append(go);
       }
-      const checkBtn = document.createElement("button");
-      checkBtn.className = "btn small";
-      checkBtn.textContent = "Проверить";
-      checkBtn.addEventListener("click", () => dnsServerAction(s.id, "check", checkBtn));
+      const checkBtn = dnsIconButton(
+        "⟳", "Проверить DNS",
+        () => dnsServerAction(s.id, "check", checkBtn),
+      );
       acts.append(checkBtn);
-      const logBtn = document.createElement("button");
-      logBtn.className = "btn small";
-      logBtn.textContent = "Лог";
-      logBtn.title = "Лог проверки и мониторинга DNS-сервера";
-      logBtn.addEventListener("click", () => openDnsLog(s.id));
+      const logBtn = dnsIconButton(
+        "☰", "Лог проверки и мониторинга",
+        () => openDnsLog(s.id),
+      );
       acts.append(logBtn);
       if (!active) {
-        const del = document.createElement("button");
-        del.className = "btn small stop";
-        del.textContent = "Удалить";
-        del.addEventListener("click", () => dnsServerAction(s.id, "delete", del));
+        const del = dnsIconButton(
+          "✕", "Удалить DNS-сервер",
+          () => dnsServerAction(s.id, "delete", del), "danger",
+        );
         acts.append(del);
       }
       tile.append(head, sub, stats, meta, acts);
@@ -977,10 +1025,11 @@ export async function dnsServerAction(id, action, btn) {
       if (!ok) return;
     }
     dnsServersBusy = true;
-    const oldText = btn ? btn.textContent : "";
+    const oldTitle = btn ? btn.title : "";
     if (btn) {
       btn.disabled = true;
-      btn.textContent = action === "check" ? "Проверяю…" : "Выполняю…";
+      btn.classList.add("busy");
+      btn.title = action === "check" ? "Проверяю…" : "Выполняю…";
     }
     try {
       const data = await api("/api/dns/servers/action", {
@@ -1008,7 +1057,11 @@ export async function dnsServerAction(id, action, btn) {
       await loadDnsServers();
     } finally {
       dnsServersBusy = false;
-      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove("busy");
+        btn.title = oldTitle;
+      }
     }
   }
 

@@ -817,6 +817,10 @@ def test_dns_servers_ui_and_api_present():
                   'value="doq"', 'value="doh3"'):
         assert proto in add_modal, proto
     assert ".dns-log-monitor" in css and ".dns-mon-row" in css
+    assert ".dns-mon-row.ok" in css and ".dns-mon-row.down" in css
+    assert ".dns-tile .vpn-tile-meta.ok" in css and ".dns-tile .vpn-tile-meta.info" in css
+    assert ".dns-tile .vpn-tile-meta.warn" in css and ".dns-tile .vpn-tile-meta.down" in css
+    assert ".dns-tile .icon-btn.mini" in css
     assert ".dns-log-card" in css
     assert ".dns-tile .vpn-tile-actions { margin-top: auto; }" in css
     assert ".dns-add-card textarea" in css
@@ -827,7 +831,14 @@ def test_dns_servers_ui_and_api_present():
                "dnsAutoChecking", "Проверка: выполняется…",
                "export function openDnsLog(id)",
                "export function closeDnsLog()",
-               '"Лог"', "tile.append(head, sub, stats, meta, acts)",
+               "function dnsTileLogStatus(srv)",
+               "function dnsIconButton(icon, title, handler",
+               'dnsIconButton(\n          "✓", "Подключить"',
+               '"⟳", "Проверить DNS"',
+               '"☰", "Лог проверки и мониторинга"',
+               '"✕", "Удалить DNS-сервер"',
+               "metaStatus", "vpn-tile-meta\" + (metaStatus",
+               "tile.append(head, sub, stats, meta, acts)",
                '"dns-log-monitor"',
                "export async function addDnsServer(",
                "export function openAddDnsServer()",

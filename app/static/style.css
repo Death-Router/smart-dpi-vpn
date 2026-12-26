@@ -1726,12 +1726,23 @@
   }
 }
 .dns-tile .vpn-tile-meta { white-space: normal; }
+.dns-tile .vpn-tile-meta.ok { color: var(--green); }
+.dns-tile .vpn-tile-meta.info { color: var(--blue); }
+.dns-tile .vpn-tile-meta.warn { color: var(--amber); }
+.dns-tile .vpn-tile-meta.down { color: var(--red); }
+.dns-tile .icon-btn.mini { width: 26px; height: 26px; font-size: 13px; border-radius: 7px; flex: none; }
+.dns-tile .icon-btn.connect { color: var(--green); border-color: rgba(63,185,80,.45); }
+.dns-tile .icon-btn.connect:hover { color: #7ee787; border-color: var(--green); background: rgba(63,185,80,.10); }
+.dns-tile .icon-btn.busy { opacity: .55; cursor: progress; }
+.dns-mon-row.ok { color: var(--green); }
+.vpn-tile-actions .icon-btn { padding: 0; line-height: 1; }
 /* Кнопки прижаты к нижней границе плитки: плитки в строке одной высоты,
    а текст мониторинга у серверов разной длины. */
 .dns-tile .vpn-tile-actions { margin-top: auto; }
 .dns-mon-row { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: normal; }
 .dns-mon-row.warn { color: var(--amber); }
 .dns-mon-row.info { color: var(--blue); }
+.dns-mon-row.down { color: var(--red); }
 .dns-mon-anom { margin-top: 1px; font-size: 10.5px; color: var(--amber); }
 .dns-mon-anom.diff { color: var(--blue); }
 .vpn-server-toolbar input { flex: 1 1 280px; min-width: 0; }
