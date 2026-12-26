@@ -198,6 +198,11 @@ def test_tabs_are_disambiguated():
     assert ".services .action-log" in css and "width: 100%" in css
     assert "box-sizing: border-box" in css
     assert "min-height: 64px" in css and "max-height: 120px" in css
+    assert 'class="services-head-right"' in services
+    assert ".services-head { display: contents; }" in css
+    assert "grid-template-columns: minmax(0, 1fr) max-content" in css
+    assert "contain: inline-size" in css
+    assert "grid-column: 2; grid-row: 2;" in css
     script = js_text()
     assert "loadDnsServers(true);" in script
 
