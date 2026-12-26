@@ -322,7 +322,13 @@ export function renderDnsServers(data) {
 
       const sub = document.createElement("div");
       sub.className = "vpn-tile-sub";
-      sub.textContent = protoLabel + " · " + endpoints.join(", ");
+      let subText = protoLabel + " · " + endpoints.join(", ");
+      if (s.host_ip) subText += " · IP " + s.host_ip;
+      const flags = [];
+      if (s.pins && s.pins.length) flags.push("SPKI pin");
+      if (s.dnssec) flags.push("DNSSEC");
+      if (flags.length) subText += " · " + flags.join(" · ");
+      sub.textContent = subText;
 
       const stats = document.createElement("div");
       stats.className = "vpn-tile-stats";
@@ -383,13 +389,29 @@ export async function loadDnsServers() {
     }
   }
 
+function dnsAddDraft() {
+    const name = ($("dns-add-name")?.value || "").trim();
+    const protocol = $("dns-add-protocol")?.value || "dot";
+    const raw = $("dns-add-servers")?.value || "";
+    const servers = raw.split(/[\s,]+/).map((part) => part.trim()).filter(Boolean);
+    const hostIp = ($("dns-add-host-ip")?.value || "").trim();
+    const rawPins = $("dns-add-pins")?.value || "";
+    const pins = rawPins.split(/[\s,]+/).map((part) => part.trim()).filter(Boolean);
+    const dnssec = Boolean($("dns-add-dnssec")?.checked);
+    return { name, protocol, servers, host_ip: hostIp, pins, dnssec };
+  }
+
 export function syncDnsAddHint() {
     const proto = $("dns-add-protocol")?.value || "dot";
     const conf = DNS_ADD_HINTS[proto] || DNS_ADD_HINTS.dot;
     const input = $("dns-add-servers");
     const hint = $("dns-add-hint");
+    const crypto = $("dns-add-crypto");
     if (input) input.placeholder = conf.placeholder;
     if (hint) hint.textContent = conf.hint;
+    if (crypto) crypto.hidden = proto === "udp" || proto === "tcp";
+    const result = $("dns-add-check-result");
+    if (result) { result.textContent = ""; result.className = "hint"; }
   }
 
 export function openAddDnsServer() {
@@ -397,7 +419,14 @@ export function openAddDnsServer() {
     if (!overlay) return;
     if ($("dns-add-name")) $("dns-add-name").value = "";
     if ($("dns-add-servers")) $("dns-add-servers").value = "";
+    if ($("dns-add-host-ip")) $("dns-add-host-ip").value = "";
+    if ($("dns-add-pins")) $("dns-add-pins").value = "";
+    if ($("dns-add-dnssec")) $("dns-add-dnssec").checked = false;
     if ($("dns-add-protocol")) $("dns-add-protocol").value = "dot";
+    if ($("dns-add-check-result")) {
+      $("dns-add-check-result").textContent = "";
+      $("dns-add-check-result").className = "hint";
+    }
     syncDnsAddHint();
     overlay.classList.remove("hidden");
     $("dns-add-name")?.focus();
@@ -407,13 +436,46 @@ export function closeAddDnsServer() {
     $("dns-add-overlay")?.classList.add("hidden");
   }
 
+export async function checkDraftDnsServer() {
+    const draft = dnsAddDraft();
+    if (!draft.servers.length) {
+      showToast("Укажите хотя бы один DNS-сервер", "err");
+      return;
+    }
+    const btn = $("dns-add-check");
+    const output = $("dns-add-check-result");
+    if (btn) btn.disabled = true;
+    if (output) {
+      output.textContent = "Проверяю…";
+      output.className = "hint";
+    }
+    try {
+      const data = await api("/api/dns/servers/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(draft),
+      });
+      const check = data.check || {};
+      const summary = dnsCheckSummary(check, draft.protocol);
+      if (output) {
+        output.textContent = summary;
+        output.className = "hint " + (check.ok && !check.partial ? "ok" : "err");
+      }
+    } catch (error) {
+      if (output) {
+        output.textContent = "Ошибка: " + error.message;
+        output.className = "hint err";
+      }
+      showToast(error.message, "err");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
 export async function addDnsServer(event) {
     if (event) event.preventDefault();
-    const name = ($("dns-add-name")?.value || "").trim();
-    const protocol = $("dns-add-protocol")?.value || "dot";
-    const raw = $("dns-add-servers")?.value || "";
-    const servers = raw.split(/[\s,]+/).map((part) => part.trim()).filter(Boolean);
-    if (!servers.length) {
+    const draft = dnsAddDraft();
+    if (!draft.servers.length) {
       showToast("Укажите хотя бы один DNS-сервер", "err");
       return;
     }
@@ -423,11 +485,11 @@ export async function addDnsServer(event) {
       const data = await api("/api/dns/servers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, protocol, servers }),
+        body: JSON.stringify(draft),
       });
       renderDnsServers(data);
       closeAddDnsServer();
-      const label = dnsProtoLabel(protocol);
+      const label = dnsProtoLabel(draft.protocol);
       showToast("DNS-сервер добавлен (" + label + ") — нажмите «Подключить»", "ok");
     } catch (error) {
       showToast(error.message, "err");

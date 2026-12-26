@@ -288,5 +288,14 @@ API `/api/dns/servers*`, фронтенд и тесты (MINOR: новый фу�
 теперь выключен, т.к. шифрование делает SmartDNS). `_dot_indicator` и нижний
 индикатор DNS используют общий `_dns_state`; legacy-fallback на resolved/DoT
 сохранён; тесты `test_services.py` (PATCH).
-Далее: UI/багфикс → `8.4.2`, новый функционал → `8.5.0`,
+`8.5.0` - форма добавления DNS-сервера как в YogaDNS: отдельное поле
+IP-адреса и порта (`host_ip` → SmartDNS `-host-ip`; для DoH/DoH3 порт
+переносится в URL, имя/SNI остаётся из URL), поле Hashes — SPKI pin SHA-256
+(base64 или 64 hex → `pins`/`-spki-pin`, можно несколько), флаг
+«DNSSEC Supported» (`dnssec`, метаданные профиля), кнопка «Проверить» для
+черновика (`dns-config.py probe`, `POST /api/dns/servers/test`). Поля
+сохраняются в реестре и участвуют в генерации SmartDNS-конфига; плитки
+показывают IP-переопределение/SPKI/DNSSEC. Тесты `test_dns_config.py`,
+`test_frontend.py` (MINOR: новый функционал).
+Далее: UI/багфикс → `8.5.1`, новый функционал → `8.6.0`,
 добавление/удаление модуля → `9.0.0`.

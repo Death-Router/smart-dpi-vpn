@@ -787,7 +787,9 @@ def test_dns_servers_ui_and_api_present():
                   "btn-dns-servers-refresh", "dns-monitor-info",
                   "dns-add-overlay", "dns-add-form", "dns-add-name",
                   "dns-add-protocol", "dns-add-servers", "dns-add-hint",
-                  "dns-add-cancel", "dns-add-ok"):
+                  "dns-add-cancel", "dns-add-ok", "dns-add-host-ip",
+                  "dns-add-pins", "dns-add-dnssec", "dns-add-crypto",
+                  "dns-add-check", "dns-add-check-result"):
         assert f'id="{ident}"' in html, ident
     assert 'id="level-dns"' not in html and 'id="btn-lvl-dns"' not in html
     dns_pane = html[html.index('id="panel-dns"'):html.index('id="panel-split"')]
@@ -805,16 +807,21 @@ def test_dns_servers_ui_and_api_present():
                "export async function addDnsServer(",
                "export function openAddDnsServer()",
                "export function syncDnsAddHint()",
+               "export async function checkDraftDnsServer()",
                "export async function dnsServerAction(",
                "DNS_PROTO_LABELS", "doh3", "DoH3", "SmartDNS",
+               "dns-add-host-ip", "dns-add-pins", "dns-add-dnssec",
+               "dns-add-check-result", "host_ip", "pins", "dnssec",
                'api("/api/dns/servers"',
+               'api("/api/dns/servers/test"',
                'api("/api/dns/servers/action"',
                "UDP/53", "DoT", "мониторинг:", "policy routing"):
         assert fn in vpn_core_js, fn
     assert 'sourcePane === "dns"' not in vpn_core_js
     assert 'data-vpn-level="dns"' not in html
     for wire in ('btn-dns-add', 'dns-add-form', 'dns-add-protocol',
-                 'dns-add-overlay', 'btn-dns-servers-refresh'):
+                 'dns-add-overlay', 'btn-dns-servers-refresh',
+                 'dns-add-check'):
         assert wire in wire_js, wire
     show_tab = wire_js[wire_js.index("function showTab(name) {"):]
     assert 'if (name === "dns")' in show_tab[:800]

@@ -1657,6 +1657,10 @@
   outline: none; border-color: var(--blue);
 }
 .dns-add-card .hint { margin-top: 8px; line-height: 1.35; }
+.dns-add-card .dns-add-dnssec { margin-top: 8px; font-size: 12px; display: flex; align-items: center; gap: 6px; color: var(--text); }
+.dns-add-card #dns-add-check-result { min-height: 16px; }
+.dns-add-card #dns-add-check-result.ok { color: var(--green); }
+.dns-add-card #dns-add-check-result.err { color: var(--red); }
 .dns-tile .vpn-tile-meta { white-space: normal; }
 /* Кнопки прижаты к нижней границе плитки: плитки в строке одной высоты,
    а текст мониторинга у серверов разной длины. */

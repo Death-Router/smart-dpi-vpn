@@ -591,13 +591,26 @@
       </select>
     </label>
     <label class="field">Серверы (по одному в строке или через запятую)
-      <textarea id="dns-add-servers" rows="4" spellcheck="false" placeholder="1.1.1.1, 1.0.0.1"></textarea>
+      <textarea id="dns-add-servers" rows="3" spellcheck="false" placeholder="1.1.1.1, 1.0.0.1"></textarea>
     </label>
+    <div id="dns-add-crypto">
+      <label class="field">IP-адрес и необязательный порт (переопределить адрес сервера)
+        <input type="text" id="dns-add-host-ip" placeholder="например, 94.140.14.14 или 94.140.14.14:443" spellcheck="false" />
+      </label>
+      <label class="field">Hashes — SPKI pin SHA-256 (необязательно, по одному в строке)
+        <textarea id="dns-add-pins" rows="2" spellcheck="false" placeholder="base64 (44 символа) или 64 hex-символа"></textarea>
+      </label>
+      <label class="check dns-add-dnssec" title="Сервер поддерживает DNSSEC; флаг профиля (локальная проверка DNSSEC в SmartDNS пока не выполняется)">
+        <input type="checkbox" id="dns-add-dnssec" /> DNSSEC Supported — сервер поддерживает DNSSEC
+      </label>
+    </div>
     <div class="hint" id="dns-add-hint">IP-адреса, например: 1.1.1.1, 1.0.0.1 (можно указать порт: 1.1.1.1:853)</div>
     <div class="dialog-actions">
       <button class="btn" id="dns-add-cancel" type="button">Отмена</button>
+      <button class="btn" id="dns-add-check" type="button">Проверить</button>
       <button class="btn apply" id="dns-add-ok" type="submit">Добавить</button>
     </div>
+    <div class="hint" id="dns-add-check-result"></div>
   </form>
 </div>
 

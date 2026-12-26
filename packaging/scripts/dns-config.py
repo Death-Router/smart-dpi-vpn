@@ -25,6 +25,7 @@ dnsmasq остаётся DNS-сервером LAN, systemd-resolved (глоба�
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import hashlib
 import ipaddress
@@ -333,6 +334,78 @@ def validate_servers(values: list[str]) -> list[str]:
     return validate_endpoints("udp", values)
 
 
+def normalize_host_ip(raw: str | None, protocol: str) -> str:
+    """IP-адрес (и необязательный порт) для подключения к URL/hostname серверу."""
+    protocol = normalize_protocol(protocol)
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if protocol in ("udp", "tcp"):
+        raise DnsConfigError(
+            f"для {PROTOCOL_LABELS[protocol]} IP и порт указываются прямо в адресе сервера"
+        )
+    if "://" in text or any(ch.isspace() for ch in text):
+        raise DnsConfigError(f"IP-адрес сервера без схемы и пробелов: {raw!r}")
+    host_text, port = _parse_hostport(text, 0, "IP-адрес")
+    ip = _validate_ip(host_text)
+    if port == 0:
+        return ip
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+
+
+def normalize_pin(raw: str) -> str:
+    """Нормализовать SPKI pin (SHA-256) в base64 для SmartDNS -spki-pin."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if text.lower().startswith("sha256:"):
+        text = text[7:].strip()
+    if re.fullmatch(r"[0-9a-fA-F]{64}", text):
+        data = bytes.fromhex(text)
+    else:
+        candidate = text.replace("-", "+").replace("_", "/")
+        candidate += "=" * (-len(candidate) % 4)
+        if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", candidate):
+            raise DnsConfigError(
+                "некорректный хеш SPKI: нужен SHA-256 в base64 или 64 hex-символа"
+            )
+        try:
+            data = base64.b64decode(candidate, validate=True)
+        except Exception as exc:  # noqa: BLE001 - любая ошибка base64
+            raise DnsConfigError(
+                "некорректный хеш SPKI: нужен SHA-256 в base64 или 64 hex-символа"
+            ) from exc
+        if len(data) != 32:
+            raise DnsConfigError("некорректный хеш SPKI: SHA-256 должен быть 32 байта")
+    return base64.b64encode(data).decode("ascii")
+
+
+def normalize_pins(
+    values: list[str] | tuple[str, ...] | str | None,
+    protocol: str,
+) -> list[str]:
+    proto = normalize_protocol(protocol)
+    if values is None:
+        return []
+    if isinstance(values, str):
+        raw_list = re.split(r"[\s,;]+", values.strip()) if values.strip() else []
+    else:
+        raw_list = [str(v) for v in values]
+    result: list[str] = []
+    for raw in raw_list:
+        pin = normalize_pin(raw)
+        if pin and pin not in result:
+            result.append(pin)
+    if result and proto in ("udp", "tcp"):
+        raise DnsConfigError(
+            "SPKI (Hashes) применим только к шифрованным протоколам "
+            f"(DoT/DoH/DoQ/DoH3), не к {PROTOCOL_LABELS[proto]}"
+        )
+    if len(result) > 8:
+        raise DnsConfigError("слишком много хешей SPKI (максимум 8)")
+    return result
+
+
 def _endpoint_hostport(endpoint: str, protocol: str) -> tuple[str, int]:
     if protocol in ("doh", "doh3"):
         parsed = urllib.parse.urlsplit(endpoint)
@@ -346,32 +419,66 @@ def _endpoint_host(endpoint: str, protocol: str) -> str:
     return host
 
 
-def _endpoint_config_line(protocol: str, endpoint: str) -> str:
+def _endpoint_config_line(
+    protocol: str,
+    endpoint: str,
+    *,
+    host_ip: str = "",
+    pins: list[str] | tuple[str, ...] = (),
+) -> str:
     protocol = normalize_protocol(protocol)
+    ip_override = ""
     if protocol in ("doh", "doh3"):
+        target = endpoint
+        if host_ip:
+            ip_text, ip_port = _parse_hostport(host_ip, 0, "IP-адрес")
+            ip_override = ip_text
+            parsed = urllib.parse.urlsplit(endpoint)
+            port = ip_port or int(parsed.port or 443)
+            netloc = _format_host(str(parsed.hostname or ""))
+            if port != 443:
+                netloc += f":{port}"
+            target = urllib.parse.urlunsplit((
+                "https", netloc, parsed.path or "/dns-query", parsed.query, "",
+            ))
         cmd = "server-https" if protocol == "doh" else "server-http3"
-        return f"{cmd} {endpoint}"
-    host, port = _endpoint_hostport(endpoint, protocol)
-    target = _format_hostport(protocol, host, port)
-    cmd = {
-        "udp": "server",
-        "tcp": "server-tcp",
-        "dot": "server-tls",
-        "doq": "server-quic",
-    }[protocol]
-    return f"{cmd} {target}"
+        line = f"{cmd} {target}"
+    else:
+        host, port = _endpoint_hostport(endpoint, protocol)
+        if host_ip:
+            ip_text, ip_port = _parse_hostport(host_ip, 0, "IP-адрес")
+            ip_override = ip_text
+            if ip_port:
+                port = ip_port
+        target = _format_hostport(protocol, host, port)
+        cmd = {
+            "udp": "server",
+            "tcp": "server-tcp",
+            "dot": "server-tls",
+            "doq": "server-quic",
+        }[protocol]
+        line = f"{cmd} {target}"
+    if ip_override:
+        line += f" -host-ip {ip_override}"
+    for pin in pins:
+        line += f" -spki-pin {pin}"
+    return line
 
 
 def render_smartdns_config(
     protocol: str,
     servers: list[str],
     *,
+    host_ip: str = "",
+    pins: list[str] | tuple[str, ...] = (),
     bind_host: str = SMARTDNS_LISTEN_HOST,
     bind_port: int = SMARTDNS_LISTEN_PORT,
     bootstrap: tuple[str, ...] = SMARTDNS_BOOTSTRAP,
     header: bool = True,
 ) -> str:
     protocol = normalize_protocol(protocol)
+    host_ip = normalize_host_ip(host_ip, protocol)
+    pin_list = normalize_pins(list(pins), protocol)
     lines: list[str] = []
     if header:
         lines.append("# Сгенерировано smart-dpi-vpn dns-config.py — не редактировать вручную")
@@ -391,7 +498,9 @@ def render_smartdns_config(
     for item in bootstrap:
         lines.append(f"server {item} -bootstrap-dns -exclude-default-group")
     for server in servers:
-        lines.append(_endpoint_config_line(protocol, server))
+        lines.append(
+            _endpoint_config_line(protocol, server, host_ip=host_ip, pins=pin_list)
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -689,7 +798,14 @@ def _free_udp_port() -> int:
         sock.close()
 
 
-def _probe_via_smartdns(protocol: str, server: str, timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
+def _probe_via_smartdns(
+    protocol: str,
+    server: str,
+    timeout: float = PROBE_TIMEOUT,
+    *,
+    host_ip: str = "",
+    pins: list[str] | tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Проверить один сервер через временный экземпляр SmartDNS."""
     if not smartdns_installed():
         return {"status": "no_engine", "ms": None}
@@ -697,6 +813,8 @@ def _probe_via_smartdns(protocol: str, server: str, timeout: float = PROBE_TIMEO
     cfg = render_smartdns_config(
         protocol,
         [server],
+        host_ip=host_ip,
+        pins=list(pins),
         bind_host="127.0.0.1",
         bind_port=port,
         header=False,
@@ -816,10 +934,19 @@ def _parse_dns_answer(data: bytes) -> tuple[int, int]:
     return rcode, len(ips)
 
 
-def probe_server(protocol: str, server: str, timeout: float | None = None) -> dict[str, Any]:
+def probe_server(
+    protocol: str,
+    server: str,
+    timeout: float | None = None,
+    *,
+    host_ip: str = "",
+    pins: list[str] | tuple[str, ...] = (),
+) -> dict[str, Any]:
     protocol = normalize_protocol(protocol)
     limit = PROBE_TIMEOUT if timeout is None else timeout
-    res = _probe_via_smartdns(protocol, server, limit)
+    res = _probe_via_smartdns(
+        protocol, server, limit, host_ip=host_ip, pins=pins
+    )
     return {
         "ip": server,
         "server": server,
@@ -835,19 +962,31 @@ def probe_profile(
     protocol: str,
     servers: list[str],
     timeout: float | None = None,
+    *,
+    host_ip: str = "",
+    pins: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     protocol = normalize_protocol(protocol)
     servers = validate_endpoints(protocol, servers)
+    host_ip = normalize_host_ip(host_ip, protocol)
+    pin_list = normalize_pins(pins, protocol)
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=max(1, min(4, len(servers)))
     ) as pool:
-        results = list(pool.map(lambda s: probe_server(protocol, s, timeout), servers))
+        results = list(pool.map(
+            lambda s: probe_server(
+                protocol, s, timeout=timeout, host_ip=host_ip, pins=pin_list
+            ),
+            servers,
+        ))
     healthy = [r for r in results if r.get("ok")]
     ms_values = [int(r["ms"]) for r in results if isinstance(r.get("ms"), int)]
     return {
         "at": int(time.time()),
         "protocol": protocol,
         "protocol_label": PROTOCOL_LABELS[protocol],
+        "host_ip": host_ip,
+        "pins": pin_list,
         "ok": bool(results) and len(healthy) == len(results),
         "partial": bool(healthy) and len(healthy) < len(results),
         "ms": min(ms_values) if ms_values else None,
@@ -857,8 +996,17 @@ def probe_profile(
 
 # --- реестр DNS-серверов ----------------------------------------------------
 
-def _profile_id(protocol: str, servers: list[str]) -> str:
+def _profile_id(
+    protocol: str,
+    servers: list[str],
+    host_ip: str = "",
+    pins: list[str] | tuple[str, ...] = (),
+) -> str:
     payload = protocol + "|" + ",".join(sorted(servers))
+    if host_ip:
+        payload += "|ip=" + host_ip
+    if pins:
+        payload += "|pin=" + ",".join(sorted(pins))
     digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()[:10]
     return f"dns-{digest}"
 
@@ -880,8 +1028,18 @@ def _normalize_stored_entry(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_servers, list) or not raw_servers:
         raw_servers = raw.get("ips") or []
     servers = validate_endpoints(protocol, [str(x) for x in raw_servers])
+    host_ip = normalize_host_ip(raw.get("host_ip") or raw.get("ip"), protocol)
+    raw_pins = raw.get("pins")
+    if raw_pins is None:
+        raw_pins = raw.get("hashes")
+    pins = normalize_pins(raw_pins, protocol)
+    cert_ok = raw.get("dnssec")
+    dnssec = bool(cert_ok) if isinstance(cert_ok, bool) else False
     kind = raw.get("id")
-    entry_id = str(kind) if isinstance(kind, str) and kind else _profile_id(protocol, servers)
+    entry_id = (
+        str(kind) if isinstance(kind, str) and kind
+        else _profile_id(protocol, servers, host_ip, pins)
+    )
     name_raw = raw.get("name")
     name = str(name_raw).strip() if isinstance(name_raw, str) else ""
     if not name:
@@ -892,6 +1050,9 @@ def _normalize_stored_entry(raw: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "protocol": protocol,
         "servers": servers,
+        "host_ip": host_ip,
+        "pins": pins,
+        "dnssec": dnssec,
         "created_at": int(raw.get("created_at") or 0),
         "last_check": last_check if isinstance(last_check, dict) else None,
     }
@@ -930,6 +1091,9 @@ def _load_servers() -> dict[str, Any]:
                 "name": name,
                 "protocol": "dot",
                 "servers": norm,
+                "host_ip": "",
+                "pins": [],
+                "dnssec": False,
                 "created_at": now,
                 "last_check": None,
             })
@@ -963,6 +1127,9 @@ def _entry_from_legacy_ips(values: list[str]) -> dict[str, Any] | None:
         "name": _guess_name("dot", servers),
         "protocol": "dot",
         "servers": servers,
+        "host_ip": "",
+        "pins": [],
+        "dnssec": False,
         "created_at": int(time.time()),
         "last_check": None,
     }
@@ -1031,6 +1198,8 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
     """Применить профиль (протокол + серверы) через SmartDNS и resolved."""
     protocol = normalize_protocol(entry.get("protocol"))
     servers = validate_endpoints(protocol, list(entry.get("servers") or []))
+    host_ip = normalize_host_ip(entry.get("host_ip"), protocol)
+    pins = normalize_pins(entry.get("pins"), protocol)
     if not smartdns_installed():
         raise DnsConfigError(
             f"SmartDNS не установлен: нет {SMARTDNS_BIN} "
@@ -1042,7 +1211,9 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
     wan = detect_wan()
     transport = read_transport()
     old_conf = _read_text(SMARTDNS_CONF)
-    desired_conf = render_smartdns_config(protocol, servers)
+    desired_conf = render_smartdns_config(
+        protocol, servers, host_ip=host_ip, pins=pins
+    )
     old_dropin = _read_text(SMARTDNS_DROPIN)
     old_configured = netplan_get_dns(wan)
     old_dot = _resolved_dot()
@@ -1139,6 +1310,8 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
         "servers": servers,
         "protocol": protocol,
         "protocol_label": label,
+        "host_ip": host_ip,
+        "pins": pins,
         "wan_if": wan,
         "transport": transport,
         "backup": backup,
@@ -1150,14 +1323,24 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def apply_servers(protocol: str, values: list[str]) -> dict[str, Any]:
+def apply_servers(
+    protocol: str,
+    values: list[str],
+    *,
+    host_ip: str = "",
+    pins: list[str] | None = None,
+) -> dict[str, Any]:
     protocol = normalize_protocol(protocol)
     servers = validate_endpoints(protocol, values)
+    host_ip = normalize_host_ip(host_ip, protocol)
+    pin_list = normalize_pins(pins, protocol)
     entry = {
-        "id": _profile_id(protocol, servers),
+        "id": _profile_id(protocol, servers, host_ip, pin_list),
         "name": _guess_name(protocol, servers),
         "protocol": protocol,
         "servers": servers,
+        "host_ip": host_ip,
+        "pins": pin_list,
     }
     return apply_profile(entry)
 
@@ -1199,6 +1382,9 @@ def _payload(data: dict[str, Any] | None = None) -> dict[str, Any]:
             "protocol": protocol,
             "protocol_label": PROTOCOL_LABELS[protocol],
             "servers": servers,
+            "host_ip": entry.get("host_ip") or "",
+            "pins": list(entry.get("pins") or []),
+            "dnssec": bool(entry.get("dnssec")),
             "ips": _ip_literals(protocol, servers),
             "active": active,
             "created_at": int(entry.get("created_at") or 0),
@@ -1227,21 +1413,39 @@ def list_profiles() -> dict[str, Any]:
     return _payload()
 
 
-def add_profile(name: str, protocol: str, values: list[str]) -> dict[str, Any]:
+def add_profile(
+    name: str,
+    protocol: str,
+    values: list[str],
+    *,
+    host_ip: str = "",
+    pins: list[str] | None = None,
+    dnssec: bool = False,
+) -> dict[str, Any]:
     proto = normalize_protocol(protocol)
     servers = validate_endpoints(proto, values)
+    host_ip = normalize_host_ip(host_ip, proto)
+    pin_list = normalize_pins(pins, proto)
     clean_name = " ".join(str(name or "").split())[:64].strip(" -")
     if not clean_name:
         clean_name = _guess_name(proto, servers)
     data = _load_servers()
     for s in data.get("servers") or []:
-        if s.get("protocol") == proto and sorted(s.get("servers") or []) == sorted(servers):
+        if (
+            s.get("protocol") == proto
+            and sorted(s.get("servers") or []) == sorted(servers)
+            and (s.get("host_ip") or "") == host_ip
+            and sorted(s.get("pins") or []) == sorted(pin_list)
+        ):
             raise DnsConfigError("DNS с такими адресами уже добавлен")
     entry = {
-        "id": _profile_id(proto, servers),
+        "id": _profile_id(proto, servers, host_ip, pin_list),
         "name": clean_name,
         "protocol": proto,
         "servers": servers,
+        "host_ip": host_ip,
+        "pins": pin_list,
+        "dnssec": bool(dnssec),
         "created_at": int(time.time()),
         "last_check": None,
     }
@@ -1254,9 +1458,26 @@ def add_profile(name: str, protocol: str, values: list[str]) -> dict[str, Any]:
     return payload
 
 
+def probe_draft(
+    protocol: str,
+    values: list[str],
+    *,
+    host_ip: str = "",
+    pins: list[str] | None = None,
+) -> dict[str, Any]:
+    """Проверить черновик DNS-сервера (кнопка «Проверить» в форме добавления)."""
+    proto = normalize_protocol(protocol)
+    servers = validate_endpoints(proto, values)
+    host_ip = normalize_host_ip(host_ip, proto)
+    pin_list = normalize_pins(pins, proto)
+    check = probe_profile(proto, servers, host_ip=host_ip, pins=pin_list)
+    return {"ok": True, "check": check}
+
+
 def _merge_apply_result(payload: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     for key in ("message", "policy", "policy_restored", "policy_actions",
-                "warnings", "backup"):
+                "warnings", "backup", "host_ip", "pins", "protocol",
+                "protocol_label"):
         if key in result:
             payload[key] = result[key]
     return payload
@@ -1283,7 +1504,12 @@ def action_profile(action: str, profile_id: str) -> dict[str, Any]:
         payload["message"] = f"DNS-сервер «{entry.get('name') or profile_id}» удалён"
         return payload
     if action == "check":
-        check = probe_profile(str(entry.get("protocol") or "dot"), list(entry.get("servers") or []))
+        check = probe_profile(
+            str(entry.get("protocol") or "dot"),
+            list(entry.get("servers") or []),
+            host_ip=str(entry.get("host_ip") or ""),
+            pins=list(entry.get("pins") or []),
+        )
         entry["last_check"] = check
         _save_servers(data)
         payload = _payload(data)
@@ -1323,10 +1549,24 @@ def main(argv: list[str] | None = None) -> int:
     set_parser = sub.add_parser("set", help="применить DNS-серверы без записи в реестр")
     set_parser.add_argument("protocol")
     set_parser.add_argument("servers", nargs="+")
+    set_parser.add_argument("--host-ip", default="", help="IP-адрес сервера (и порт)")
+    set_parser.add_argument("--pin", action="append", default=[],
+                            help="SPKI pin SHA-256 (можно несколько)")
     add_parser = sub.add_parser("add", help="добавить DNS-сервер в реестр")
     add_parser.add_argument("name")
     add_parser.add_argument("protocol")
     add_parser.add_argument("servers", nargs="+")
+    add_parser.add_argument("--host-ip", default="", help="IP-адрес сервера (и порт)")
+    add_parser.add_argument("--pin", action="append", default=[],
+                            help="SPKI pin SHA-256 (можно несколько)")
+    add_parser.add_argument("--dnssec", action="store_true",
+                            help="сервер поддерживает DNSSEC (флаг профиля)")
+    probe_parser = sub.add_parser("probe", help="проверить DNS-сервер без добавления")
+    probe_parser.add_argument("--host-ip", default="", help="IP-адрес сервера (и порт)")
+    probe_parser.add_argument("--pin", action="append", default=[],
+                              help="SPKI pin SHA-256 (можно несколько)")
+    probe_parser.add_argument("protocol")
+    probe_parser.add_argument("servers", nargs="+")
     for action in ("activate", "delete", "check"):
         act_parser = sub.add_parser(action, help=f"действие «{action}» с DNS-сервером")
         act_parser.add_argument("id")
@@ -1339,9 +1579,20 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "list":
             data = list_profiles()
         elif args.cmd == "set":
-            data = apply_servers(args.protocol, args.servers)
+            data = apply_servers(
+                args.protocol, args.servers,
+                host_ip=args.host_ip, pins=args.pin,
+            )
         elif args.cmd == "add":
-            data = add_profile(args.name, args.protocol, args.servers)
+            data = add_profile(
+                args.name, args.protocol, args.servers,
+                host_ip=args.host_ip, pins=args.pin, dnssec=args.dnssec,
+            )
+        elif args.cmd == "probe":
+            data = probe_draft(
+                args.protocol, args.servers,
+                host_ip=args.host_ip, pins=args.pin,
+            )
         else:
             data = action_profile(args.cmd, args.id)
     except DnsConfigError as exc:

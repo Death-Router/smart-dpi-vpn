@@ -78,6 +78,26 @@ def test_validate_servers_and_protocol_endpoints():
         with pytest.raises(dc.DnsConfigError):
             dc.validate_endpoints(protocol, values)
 
+    assert dc.normalize_host_ip("83.220.169.155", "doh") == "83.220.169.155"
+    assert dc.normalize_host_ip("83.220.169.155:8443", "doq") == "83.220.169.155:8443"
+    assert dc.normalize_host_ip("2001:db8::1", "doq") == "2001:db8::1"
+    for proto, bad in (("udp", "1.1.1.1"), ("doh", "localhost"), ("doh", "1.1.1.1:0"),
+                       ("doh", "https://1.1.1.1"), ("dot", "127.0.0.1")):
+        with pytest.raises(dc.DnsConfigError):
+            dc.normalize_host_ip(bad, proto)
+
+    pin_b64 = "0yqjdswiDyQQf2IxjbDiPbB9t60QakfbJQye6KSipt0="
+    pin_hex = dc.normalize_pin(
+        __import__("base64").b64decode(pin_b64).hex()
+    )
+    assert pin_b64 == pin_hex == dc.normalize_pin(pin_b64)
+    assert dc.normalize_pins([pin_b64, pin_b64], "doh") == [pin_b64]
+    with pytest.raises(dc.DnsConfigError):
+        dc.normalize_pins([pin_b64], "udp")
+    for bad in ("abc", "0" * 63, "z" * 44):
+        with pytest.raises(dc.DnsConfigError):
+            dc.normalize_pin(bad)
+
 
 def test_smartdns_config_lines_for_all_protocols():
     dc = load_module()
@@ -102,6 +122,21 @@ def test_smartdns_config_lines_for_all_protocols():
         assert expected in text, (protocol, text)
     v6 = dc.render_smartdns_config("udp", dc.validate_endpoints("udp", ["2001:4860:4860::8888"]))
     assert "server [2001:4860:4860::8888]:53" in v6
+    pin = "0yqjdswiDyQQf2IxjbDiPbB9t60QakfbJQye6KSipt0="
+    adv = dc.render_smartdns_config(
+        "doh", ["https://dns.adguard-dns.com/dns-query"],
+        host_ip="94.140.14.14:8443", pins=[pin],
+    )
+    assert (
+        "server-https https://dns.adguard-dns.com:8443/dns-query "
+        "-host-ip 94.140.14.14 -spki-pin " + pin
+    ) in adv
+    dot = dc.render_smartdns_config(
+        "dot", ["dns.google"], host_ip="8.8.8.8:8853", pins=[pin],
+    )
+    assert "server-tls dns.google:8853 -host-ip 8.8.8.8 -spki-pin " + pin in dot
+    quic = dc.render_smartdns_config("doq", ["dns.adguard-dns.com"], host_ip="94.140.14.14")
+    assert "server-quic dns.adguard-dns.com -host-ip 94.140.14.14" in quic
 
 
 # --- host-скрипт: fake-окружение --------------------------------------------
@@ -336,6 +371,54 @@ def test_init_and_activate_apply_smartdns_and_resolved(tmp_path, monkeypatch):
     assert res["policy"]["ok"] is True
 
 
+def test_profile_host_ip_pins_dnssec_are_stored_and_applied(tmp_path, monkeypatch):
+    dc = load_module()
+    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch,
+                                 old_configured=["1.1.1.1", "1.0.0.1"])
+    pin = "0yqjdswiDyQQf2IxjbDiPbB9t60QakfbJQye6KSipt0="
+    added = dc.add_profile(
+        "AdGuard DoH", "doh", ["https://dns.adguard-dns.com/dns-query"],
+        host_ip="94.140.14.14:8443", pins=[pin], dnssec=True,
+    )
+    tile = next(s for s in added["servers"] if s["name"] == "AdGuard DoH")
+    assert tile["host_ip"] == "94.140.14.14:8443"
+    assert tile["pins"] == [pin]
+    assert tile["dnssec"] is True
+    assert tile["ips"] == []
+    with pytest.raises(dc.DnsConfigError, match="уже добавлен"):
+        dc.add_profile("Дубль", "doh", ["https://dns.adguard-dns.com/dns-query"],
+                       host_ip="94.140.14.14:8443", pins=[pin])
+    res = dc.action_profile("activate", tile["id"])
+    assert res["active_id"] == tile["id"]
+    assert res["host_ip"] == "94.140.14.14:8443" and res["pins"] == [pin]
+    conf = Path(dc.SMARTDNS_CONF).read_text(encoding="utf-8")
+    assert (
+        "server-https https://dns.adguard-dns.com:8443/dns-query "
+        "-host-ip 94.140.14.14 -spki-pin " + pin
+    ) in conf
+    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    entry = next(s for s in saved["servers"] if s["id"] == tile["id"])
+    assert entry["host_ip"] == "94.140.14.14:8443"
+    assert entry["pins"] == [pin] and entry["dnssec"] is True
+
+    seen = {}
+
+    def fake_probe(protocol, servers, timeout=None, **kwargs):
+        seen.update({"protocol": protocol, "servers": servers, **kwargs})
+        return {"at": 1, "protocol": protocol, "ok": True, "partial": False,
+                "ms": 10, "results": []}
+
+    monkeypatch.setattr(dc, "probe_profile", fake_probe)
+    draft = dc.probe_draft(
+        "doh", ["https://dns.adguard-dns.com/dns-query"],
+        host_ip="94.140.14.14:8443", pins=[pin],
+    )
+    assert draft["ok"] is True and draft["check"]["ok"] is True
+    assert seen["protocol"] == "doh"
+    assert seen["host_ip"] == "94.140.14.14:8443"
+    assert seen["pins"] == [pin]
+
+
 def test_activate_rolls_back_when_smartdns_not_ready(tmp_path, monkeypatch):
     dc = load_module()
     old_conf = "old config\n"
@@ -392,7 +475,7 @@ def test_probe_profile_aggregates_and_check_stores_result(tmp_path, monkeypatch)
     dc, _state = _fake_policy_env(dc, tmp_path, monkeypatch)
     seen: list[tuple[str, str]] = []
 
-    def fake_probe(protocol, server, timeout=None):
+    def fake_probe(protocol, server, timeout=None, **_kwargs):
         seen.append((protocol, server))
         ok = server != "https://dns.example/second"
         return {
@@ -416,7 +499,7 @@ def test_probe_profile_aggregates_and_check_stores_result(tmp_path, monkeypatch)
 
     added = dc.add_profile("OpenDNS test", "dot", ["208.67.222.222"])
     google = next(s for s in added["servers"] if s["name"] == "OpenDNS test")
-    monkeypatch.setattr(dc, "probe_profile", lambda protocol, servers, timeout=None: {
+    monkeypatch.setattr(dc, "probe_profile", lambda protocol, servers, timeout=None, **_kw: {
         "at": 123, "protocol": protocol, "protocol_label": "DoT",
         "ok": True, "partial": False, "ms": 20,
         "results": [{"server": s, "protocol": protocol, "ok": True,
@@ -436,7 +519,7 @@ def test_probe_server_uses_smartdns_driver(tmp_path, monkeypatch):
     dc, _state = _fake_policy_env(dc, tmp_path, monkeypatch)
     seen: list[tuple[str, str, float]] = []
 
-    def fake_via(protocol, server, timeout):
+    def fake_via(protocol, server, timeout, **_kwargs):
         seen.append((protocol, server, timeout))
         return {"status": "ok", "ms": 33}
 
@@ -445,6 +528,11 @@ def test_probe_server_uses_smartdns_driver(tmp_path, monkeypatch):
     assert res["ok"] is True and res["ms"] == 33
     assert res["protocol_label"] == "DoH3"
     assert seen == [("doh3", "https://dns.google/dns-query", 4.0)]
+    dc.probe_server(
+        "doh", "https://dns.adguard-dns.com/dns-query", 5.0,
+        host_ip="94.140.14.14", pins=["pin"],
+    )
+    assert seen[-1] == ("doh", "https://dns.adguard-dns.com/dns-query", 5.0)
 
 
 # --- HTTP API ---------------------------------------------------------------
@@ -500,9 +588,34 @@ def test_dns_servers_api_list_add_and_validation(client, monkeypatch):
                            "udp", "1.1.1.1", "1.0.0.1"]
 
     for bad in ({}, {"servers": []}, {"servers": ["1.1.1.1"] * 5},
-                {"servers": ["1.1.1.1"], "protocol": "bad protocol"}):
+                {"servers": ["1.1.1.1"], "protocol": "bad protocol"},
+                {"servers": ["1.1.1.1"], "host_ip": "1.1.1.1 2"},
+                {"servers": ["1.1.1.1"], "pins": ["x"] * 9}):
         r = client.post("/api/dns/servers", json=bad, headers=h)
         assert r.status_code == 400, bad
+
+    pin = "0yqjdswiDyQQf2IxjbDiPbB9t60QakfbJQye6KSipt0="
+    adv = client.post("/api/dns/servers", headers=h, json={
+        "name": "Comss.one DNS", "protocol": "doh",
+        "servers": ["https://dns.comss.one/dns-query"],
+        "host_ip": "83.220.169.155", "pins": [pin], "dnssec": True,
+    })
+    assert adv.status_code == 200
+    assert seen[-1][1] == [
+        "/usr/local/sbin/dns-config.py", "add", "Comss.one DNS", "doh",
+        "https://dns.comss.one/dns-query", "--host-ip", "83.220.169.155",
+        "--pin", pin, "--dnssec",
+    ]
+
+    tested = client.post("/api/dns/servers/test", headers=h, json={
+        "protocol": "doh", "servers": ["https://dns.comss.one/dns-query"],
+        "host_ip": "83.220.169.155", "pins": [pin],
+    })
+    assert tested.status_code == 200
+    assert seen[-1][1] == [
+        "/usr/local/sbin/dns-config.py", "probe", "--host-ip", "83.220.169.155",
+        "--pin", pin, "doh", "https://dns.comss.one/dns-query",
+    ]
 
 
 def test_dns_servers_api_host_validation_error_is_400(client, monkeypatch):

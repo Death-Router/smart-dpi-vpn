@@ -97,6 +97,9 @@ class DnsServerCreate(BaseModel):
     name: str = ""
     protocol: str = ""
     servers: list[str] = Field(default_factory=list)
+    host_ip: str = ""
+    pins: list[str] = Field(default_factory=list)
+    dnssec: bool = False
 
 
 class DnsServerAction(BaseModel):
@@ -136,7 +139,9 @@ def _dns_config_call(args: list[str], timeout: float) -> dict:
     return data
 
 
-def _parse_dns_server_create(payload: DnsServerCreate) -> tuple[str, str, list[str]]:
+def _parse_dns_server_create(
+    payload: DnsServerCreate,
+) -> tuple[str, str, list[str], str, list[str], bool]:
     raw = (payload.address or "").strip()
     name = (payload.name or "").strip()
     servers = [str(x).strip() for x in (payload.servers or []) if str(x).strip()]
@@ -155,8 +160,50 @@ def _parse_dns_server_create(payload: DnsServerCreate) -> tuple[str, str, list[s
     protocol = (payload.protocol or "dot").strip().lower()
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", protocol):
         raise ValueError(f"некорректный протокол DNS: {protocol!r}")
+    host_ip = (payload.host_ip or "").strip()
+    if len(host_ip) > 256 or any(ch.isspace() for ch in host_ip):
+        raise ValueError("некорректный IP-адрес сервера")
+    pins = [str(p).strip() for p in (payload.pins or []) if str(p).strip()]
+    if len(pins) > 8:
+        raise ValueError("слишком много хешей SPKI (максимум 8)")
+    for pin in pins:
+        if len(pin) > 256 or any(ch.isspace() for ch in pin):
+            raise ValueError("некорректный хеш SPKI")
     name = " ".join(name.split())[:64].lstrip("- ").strip()
-    return name, protocol, servers
+    return name, protocol, servers, host_ip, pins, bool(payload.dnssec)
+
+
+def _dns_draft_args(
+    name: str,
+    protocol: str,
+    servers: list[str],
+    host_ip: str,
+    pins: list[str],
+    dnssec: bool,
+) -> list[str]:
+    args = ["add", name, protocol, *servers]
+    if host_ip:
+        args += ["--host-ip", host_ip]
+    for pin in pins:
+        args += ["--pin", pin]
+    if dnssec:
+        args.append("--dnssec")
+    return args
+
+
+def _dns_probe_args(
+    protocol: str,
+    servers: list[str],
+    host_ip: str,
+    pins: list[str],
+) -> list[str]:
+    args = ["probe"]
+    if host_ip:
+        args += ["--host-ip", host_ip]
+    for pin in pins:
+        args += ["--pin", pin]
+    args += [protocol, *servers]
+    return args
 
 
 @router.get("/api/dns/servers")
@@ -167,14 +214,28 @@ def dns_servers_list() -> dict:
 @router.post("/api/dns/servers")
 def dns_servers_add(payload: DnsServerCreate) -> dict:
     try:
-        name, protocol, servers = _parse_dns_server_create(payload)
+        name, protocol, servers, host_ip, pins, dnssec = _parse_dns_server_create(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    data = _dns_config_call(["add", name, protocol, *servers], timeout=20.0)
+    data = _dns_config_call(
+        _dns_draft_args(name, protocol, servers, host_ip, pins, dnssec),
+        timeout=20.0,
+    )
     m.logger.info(
         "DNS-сервер добавлен через UI: %s (%s)", ", ".join(servers), protocol
     )
     return data
+
+
+@router.post("/api/dns/servers/test")
+def dns_servers_test(payload: DnsServerCreate) -> dict:
+    try:
+        _name, protocol, servers, host_ip, pins, _dnssec = _parse_dns_server_create(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _dns_config_call(
+        _dns_probe_args(protocol, servers, host_ip, pins), timeout=60.0
+    )
 
 
 @router.post("/api/dns/servers/action")

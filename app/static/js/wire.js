@@ -37,8 +37,8 @@ import {
   upgradesData,
 } from "./upgrades.js";
 import {
-  addDnsServer, closeAddDnsServer, fitCurrent, loadDnsServers, loadSplit,
-  openAddDnsServer, selectCommonView, selectSource, showPane, splitCheck,
+  addDnsServer, checkDraftDnsServer, closeAddDnsServer, fitCurrent, loadDnsServers,
+  loadSplit, openAddDnsServer, selectCommonView, selectSource, showPane, splitCheck,
   syncDnsAddHint, updateSplitLogTimer,
 } from "./vpn-core.js";
 import {
@@ -352,6 +352,8 @@ $("btn-dns-servers-refresh")?.addEventListener("click", loadDnsServers);
 $("dns-add-cancel")?.addEventListener("click", closeAddDnsServer);
 
 $("dns-add-form")?.addEventListener("submit", addDnsServer);
+
+$("dns-add-check")?.addEventListener("click", checkDraftDnsServer);
 
 $("dns-add-protocol")?.addEventListener("change", syncDnsAddHint);
 
