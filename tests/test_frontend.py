@@ -859,6 +859,7 @@ def test_dns_servers_ui_and_api_present():
     assert ".dns-tile .vpn-tile-meta.warn" in css and ".dns-tile .vpn-tile-meta.down" in css
     assert ".dns-tile .icon-btn.mini" in css
     assert ".dns-log-card" in css
+    assert "#dns-view { min-height: 0; height: auto; }" in css
     assert ".dns-tile .vpn-tile-actions { margin-top: auto; }" in css
     assert ".dns-add-card textarea" in css
     for fn in ("export function renderDnsServers(data)",

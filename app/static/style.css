@@ -1705,6 +1705,9 @@
 .vpn-setting textarea:focus, .vpn-setting input[type="text"]:focus { outline: none; border-color: var(--blue); }
 .vpn-setting-options input[type="checkbox"] { accent-color: var(--blue); }
 .dns-tile .vpn-tile-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: normal; }
+/* DNS-вкладка: фрэйм по высоте ровно под плитки, без пустого min-height
+   от общего .split-view (320px). При большом числе плиток работает max-height. */
+#dns-view { min-height: 0; height: auto; }
 .dns-add-card .field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--muted); }
 .dns-add-card input, .dns-add-card select, .dns-add-card textarea {
   width: 100%;
