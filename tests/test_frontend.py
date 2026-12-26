@@ -297,15 +297,6 @@ def test_preset_tabs_split_sets():
     assert "count > 0" not in script
     assert '?set=' in script
     assert 'form.append("set", "local")' in script
-    # Дубли пресетов: счётчик, фильтр и бейдж на плитке.
-    assert 'id="btn-preset-duplicates"' in html
-    assert "function presetDuplicateStats(" in script
-    assert "function updatePresetDuplicatesButton(" in script
-    assert "function togglePresetDuplicates(" in script
-    assert "presetDuplicatesOnly" in script
-    assert "duplicate_count" in script and "duplicate_ids" in script
-    assert '"Дубликаты: "' in script and '"дубль ×"' in script
-    assert "togglePresetDuplicates" in script
 
 
 def test_presets_compact_grid_and_zapret2_tab_opens_presets():

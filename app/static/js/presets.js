@@ -21,8 +21,6 @@ export function setPresetFilter(value) {
 
 export let presetSetFilter = null;
 
-export let presetDuplicatesOnly = false;
-
 export let presetBusy = false;
 
 export let presetPreview = null;
@@ -60,41 +58,6 @@ export function updatePresetHeader() {
       " пресетов" +
       (presetData.active ? " · активный: " + presetData.active : "");
     $("preset-count-badge").textContent = count ? "(" + count + ")" : "";
-  }
-
-export function presetDuplicateStats() {
-    const byHash = new Map();
-    let presets = 0;
-    for (const preset of (presetData.presets || [])) {
-      if ((preset.duplicate_count || 0) <= 0) continue;
-      presets += 1;
-      const key =
-        preset.content_hash || preset.id || (setOfPreset(preset) + "/" + preset.name);
-      byHash.set(key, (byHash.get(key) || 0) + 1);
-    }
-    let extra = 0;
-    for (const count of byHash.values()) extra += Math.max(0, count - 1);
-    return { presets, groups: byHash.size, extra };
-  }
-
-export function updatePresetDuplicatesButton() {
-    const button = $("btn-preset-duplicates");
-    if (!button) return;
-    const stats = presetDuplicateStats();
-    button.textContent = "Дубликаты: " + stats.presets;
-    button.classList.toggle("apply", presetDuplicatesOnly);
-    button.setAttribute("aria-pressed", presetDuplicatesOnly ? "true" : "false");
-    button.disabled = stats.presets === 0 && !presetDuplicatesOnly;
-    button.title = stats.presets
-      ? "Показать только пресеты с дублями: " + stats.presets +
-        " шт. в " + stats.groups + " группах (лишних копий: " + stats.extra + ")"
-      : "Дубликатов пресетов нет";
-  }
-
-export function togglePresetDuplicates() {
-    presetDuplicatesOnly = !presetDuplicatesOnly;
-    if (presetView !== "list") presetView = "list";
-    renderPresetModal();
   }
 
 export function renderPresetTabs() {
@@ -147,7 +110,6 @@ export function renderPresetList() {
     const visible = presetData.presets.filter(
       (preset) =>
         (!presetSetFilter || setOfPreset(preset) === presetSetFilter) &&
-        (!presetDuplicatesOnly || (preset.duplicate_count || 0) > 0) &&
         (!query || preset.name.toLowerCase().includes(query))
     );
     if (!visible.length) {
@@ -170,9 +132,7 @@ export function renderPresetList() {
           empty.append(hint);
         }
       } else {
-        empty.textContent = query
-          ? "Ничего не найдено"
-          : (presetDuplicatesOnly ? "Дубликатов нет" : "Пресетов пока нет");
+        empty.textContent = query ? "Ничего не найдено" : "Пресетов пока нет";
       }
       body.append(empty);
       return;
@@ -192,24 +152,14 @@ export function renderPresetList() {
       name.textContent = preset.name;
       const badges = document.createElement("div");
       badges.className = "strategy-badges";
-      const add = (text, cls, title) => {
+      const add = (text, cls) => {
         const span = document.createElement("span");
         span.className = "pill" + (cls ? " " + cls : "");
         span.textContent = text;
-        if (title) span.title = title;
         badges.append(span);
       };
       if (!presetSetFilter) add(setOfPreset(preset), "blue");
       add(preset.strategies + " стратегий");
-      const dupCount = Number(preset.duplicate_count || 0);
-      if (dupCount > 0) {
-        const otherIds = (preset.duplicate_ids || []).join(", ");
-        add(
-          "дубль ×" + (dupCount + 1),
-          "amber",
-          otherIds ? "Тот же пресет: " + otherIds : "Дубликат пресета"
-        );
-      }
       if (preset.active) add("активен", "green");
       if (preset.missing.length) add("нет " + preset.missing.length + " файлов", "red");
       else add("ассеты OK", "green");
@@ -405,7 +355,6 @@ export function renderPresetModal() {
     else if (presetView === "edit") renderPresetEdit();
     else renderPresetList();
     updatePresetHeader();
-    updatePresetDuplicatesButton();
   }
 
 export async function loadPresets(nested = false) {
@@ -429,7 +378,6 @@ export async function loadPresets(nested = false) {
       presetPreview = null;
       presetEditName = null;
       presetFilter = "";
-      presetDuplicatesOnly = false;
       $("preset-search").value = "";
       renderPresetModal();
       setPresetStatus("готово");
