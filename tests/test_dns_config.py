@@ -780,6 +780,45 @@ def test_dns_servers_api_action_calls_and_cache(client, monkeypatch):
                        json={"id": "", "action": "delete"}, headers=h).status_code == 400
 
 
+def test_smartdns_versions_api(client, monkeypatch):
+    from app import main
+
+    h = _auth_header()
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if tool == "cat":
+            return cp(0, "Release48.5\n")
+        if tool == "systemctl":
+            return cp(0, "active\n")
+        return cp(1, "", "")
+
+    monkeypatch.setattr(main.control, "run_host", fake)
+    r = client.get("/api/smartdns/versions", headers=h)
+    assert r.status_code == 200
+    assert r.json() == {
+        "installed": True, "version": "Release48.5",
+        "active": True, "error": None,
+    }
+    assert ("cat", ["/opt/smartdns/VERSION"]) in calls
+    assert ("systemctl", ["is-active", "smart-dns"]) in calls
+
+    def fake_fallback(tool, args, timeout=None):
+        if tool == "/opt/smartdns/smartdns":
+            return cp(0, "smartdns 1.2026.11.20-0147 (Release48.5)\n")
+        if tool == "systemctl":
+            return cp(3, "inactive\n")
+        return cp(1, "", "no file")
+
+    monkeypatch.setattr(main.control, "run_host", fake_fallback)
+    r = client.get("/api/smartdns/versions", headers=h)
+    assert r.json() == {
+        "installed": True, "version": "Release48.5",
+        "active": False, "error": None,
+    }
+
+
 def test_dns_servers_api_host_errors(client, monkeypatch):
     from app import main
 

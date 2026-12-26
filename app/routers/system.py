@@ -278,6 +278,48 @@ def dns_servers_action(payload: DnsServerAction) -> dict:
     return data
 
 
+@router.get("/api/smartdns/versions")
+def smartdns_versions() -> dict:
+    """Версия установленного SmartDNS и статус smart-dns (для шапки панели)."""
+    version = ""
+    error: str | None = None
+    try:
+        proc = m.control.run_host("cat", ["/opt/smartdns/VERSION"], timeout=10)
+        if proc.returncode == 0:
+            lines = (proc.stdout or "").strip().splitlines()
+            if lines:
+                version = lines[0].strip()
+    except Exception as exc:  # noqa: BLE001 - версия не должна ломать панель
+        error = str(exc)
+    if not version and not error:
+        try:
+            proc = m.control.run_host("/opt/smartdns/smartdns", ["-v"], timeout=10)
+            if proc.returncode == 0:
+                out = (proc.stdout or proc.stderr or "").strip()
+                match = re.search(r"\((Release[^)]+)\)", out)
+                if match:
+                    version = match.group(1)
+                elif out:
+                    version = out.splitlines()[0].strip()
+            else:
+                error = ((proc.stderr or proc.stdout or "").strip() or
+                         "SmartDNS не установлен")
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc)
+    active = False
+    try:
+        proc = m.control.run_host("systemctl", ["is-active", "smart-dns"], timeout=10)
+        active = proc.returncode == 0 and (proc.stdout or "").strip() == "active"
+    except Exception:  # noqa: BLE001
+        active = False
+    return {
+        "installed": bool(version),
+        "version": version,
+        "active": active,
+        "error": error,
+    }
+
+
 @router.get("/api/status")
 def status() -> dict:
     try:

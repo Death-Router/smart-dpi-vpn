@@ -334,7 +334,8 @@ def test_upgrade_finish_refreshes_versions():
     script = js_text()
     assert "function refreshAfterUpgrade()" in script
     assert "upgradesFinishedSeen" in script
-    assert "Promise.allSettled([loadVersion(), loadAwgVersions(), loadXrayVersions()])" in script
+    assert ("Promise.allSettled([\n      loadVersion(), loadAwgVersions(), "
+            "loadXrayVersions(), loadSmartdnsVersion(),\n    ])") in script
     assert "refreshAfterUpgrade();" in script
 
 
@@ -507,6 +508,10 @@ def test_legacy_xray_ui_removed_and_shared_listeners_intact():
         assert listener in script, listener
     # версии движков (нужны шапке/обновлениям) остались
     assert "async function loadXrayVersions(" in script
+    assert "async function loadSmartdnsVersion(" in script
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'id="smartdns-versions"' in html
+    assert "loadSmartdnsVersion();" in script
 
 
 def test_restore_internet_button_and_script():

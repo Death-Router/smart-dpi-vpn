@@ -45,11 +45,12 @@ def test_all_domains_have_routers_and_app_includes_them():
                  "/api/xray/health", "/api/upgrades/check", "/api/split/status",
                  "/api/awg/versions", "/api/strategies", "/api/dns/status",
                  "/api/dns/servers", "/api/dns/servers/action",
+                 "/api/dns/servers/test", "/api/dns/servers/fetch-list",
+                 "/api/smartdns/versions",
                  "/api/operations/{op_id}"):
         assert path in paths, path
-    # 8 удалённых legacy /api/xray/* + /api/dns/servers + /api/dns/servers/action
-    # + /api/operations/{op_id}
-    assert len(paths) == 78
+    # legacy /api/xray/* удалены; добавлены DNS/SmartDNS-эндпоинты
+    assert len(paths) == 81
     for removed in ("/api/xray/status", "/api/xray/subscription", "/api/xray/refresh",
                     "/api/xray/switch", "/api/xray/import", "/api/xray/off",
                     "/api/xray/speed", "/api/xray/geo"):

@@ -1,5 +1,5 @@
 // upgrades.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
-// --- версии движков (zapret2/AWG/VLESS) в шапке ------------------------
+// --- версии движков (zapret2/AWG/VLESS/SmartDNS) в шапке ----------------
 
 import { $, api, confirmDialog, log, refresh, showToast } from "./core.js";
 import { loadVersion } from "./backups.js";
@@ -14,6 +14,25 @@ export async function loadAwgVersions() {
     } catch (error) {
       $("awg-versions").textContent = "версии недоступны";
       $("awg-versions").title = error.message;
+    }
+  }
+
+export async function loadSmartdnsVersion() {
+    const el = $("smartdns-versions");
+    if (!el) return;
+    try {
+      const data = await api("/api/smartdns/versions");
+      if (!data.installed) {
+        el.textContent = "SmartDNS не установлен";
+        el.title = data.error || "Движок DNS SmartDNS не установлен";
+        return;
+      }
+      el.textContent = "SmartDNS " + (data.version || "—");
+      el.title = "DNS-ядро SmartDNS; smart-dns " +
+        (data.active ? "активен" : "не активен");
+    } catch (error) {
+      el.textContent = "SmartDNS версия недоступна";
+      el.title = error.message;
     }
   }
 
@@ -345,7 +364,9 @@ export async function loadUpgradesStatus() {
   }
 
 export async function refreshAfterUpgrade() {
-    await Promise.allSettled([loadVersion(), loadAwgVersions(), loadXrayVersions()]);
+    await Promise.allSettled([
+      loadVersion(), loadAwgVersions(), loadXrayVersions(), loadSmartdnsVersion(),
+    ]);
     try {
       await refresh();
     } catch (error) {

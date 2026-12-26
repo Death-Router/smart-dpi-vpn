@@ -33,8 +33,8 @@ import {
 } from "./system.js";
 import {
   closeUpgrades, applyUpgrades, checkUpgrades, loadAwgVersions,
-  loadXrayVersions, openUpgrades, renderUpgrades, updateUpgradesApply,
-  upgradesData,
+  loadSmartdnsVersion, loadXrayVersions, openUpgrades, renderUpgrades,
+  updateUpgradesApply, upgradesData,
 } from "./upgrades.js";
 import {
   addDnsServer, checkDraftDnsServer, checkDnsImportEntries, closeAddDnsServer,
@@ -499,3 +499,5 @@ $("upgrades-list").addEventListener("change", (event) => {
 loadAwgVersions();
 
 loadXrayVersions();
+
+loadSmartdnsVersion();

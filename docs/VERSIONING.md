@@ -320,5 +320,10 @@ DNSCrypt/relay/ODoH; UI показывает таблицу с отметкам�
 API `/api/dns/servers/fetch-list`. Hashes stamp не подменяют SPKI pin
 SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 функционал).
-Далее: UI/багфикс → `8.7.1`, новый функционал → `8.8.0`,
+`8.7.1` - в строку версий в шапке панели добавлен SmartDNS
+(`GET /api/smartdns/versions`: версия из `/opt/smartdns/VERSION`, fallback
+`smartdns -v`, статус `smart-dns`; `loadSmartdnsVersion` в `upgrades.js`,
+обновляется после апгрейдов); `#smartdns-versions`. Тесты
+`test_dns_config.py`, `test_frontend.py`, `test_routers.py` (PATCH).
+Далее: UI/багфикс → `8.7.2`, новый функционал → `8.8.0`,
 добавление/удаление модуля → `9.0.0`.
