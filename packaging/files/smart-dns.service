@@ -1,0 +1,17 @@
+[Unit]
+Description=SmartDNS forwarder for smart-dpi-vpn DNS tab
+Documentation=file:/opt/smart-dpi-vpn.src/docs/INSTALL.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/opt/smartdns/smartdns -f -c /etc/smart-dns/smartdns.conf -p -
+Restart=always
+RestartSec=2
+LimitNOFILE=8192
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

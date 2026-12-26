@@ -1,4 +1,4 @@
-"""Тесты DNS-серверов: host-скрипт dns-config.py (реестр/проверка/policy) и HTTP API."""
+"""Тесты DNS-серверов: dns-config.py (SmartDNS/протоколы/реестр) и HTTP API."""
 from __future__ import annotations
 
 import base64
@@ -32,12 +32,12 @@ def _auth_header() -> dict[str, str]:
     return {"Authorization": f"Basic {token}"}
 
 
-# --- host-скрипт ------------------------------------------------------------
+# --- host-скрипт: валидация и конфиг SmartDNS --------------------------------
 
-def test_validate_servers_normalizes_and_rejects_bad():
+def test_validate_servers_and_protocol_endpoints():
     dc = load_module()
     assert dc.validate_servers(["77.88.8.8", "77.88.8.1", "77.88.8.8"]) == [
-        "77.88.8.8", "77.88.8.1"
+        "77.88.8.8", "77.88.8.1",
     ]
     assert dc.validate_servers([" 2001:4860:4860::8888 "]) == ["2001:4860:4860::8888"]
     for bad in ([], ["not-ip"], ["127.0.0.1"], ["0.0.0.0"], ["fe80::1"], ["224.0.0.1"],
@@ -45,11 +45,83 @@ def test_validate_servers_normalizes_and_rejects_bad():
         with pytest.raises(dc.DnsConfigError):
             dc.validate_servers(bad)
 
+    assert dc.validate_endpoints("tcp", ["8.8.8.8:53"]) == ["8.8.8.8"]
+    assert dc.validate_endpoints("tcp", ["8.8.8.8:5353"]) == ["8.8.8.8:5353"]
+    assert dc.validate_endpoints("dot", ["tls://dns.google:853"]) == ["dns.google"]
+    assert dc.validate_endpoints("dot", ["1.1.1.1:853"]) == ["1.1.1.1"]
+    assert dc.validate_endpoints("doq", ["quic://dns.adguard-dns.com"]) == ["dns.adguard-dns.com"]
+    assert dc.validate_endpoints("doh", ["dns.google"]) == ["https://dns.google/dns-query"]
+    assert dc.validate_endpoints("doh", ["https://dns.google"]) == ["https://dns.google/dns-query"]
+    assert dc.validate_endpoints(
+        "doh", ["https://doh.example:8443/custom?x=1"]
+    ) == ["https://doh.example:8443/custom?x=1"]
+    assert dc.validate_endpoints("doh3", ["h3://dns.google/dns-query"]) == [
+        "https://dns.google/dns-query"
+    ]
+    assert dc.normalize_protocol("tls") == "dot"
+    assert dc.normalize_protocol("HTTPS") == "doh"
+    assert dc.normalize_protocol("h3") == "doh3"
+    assert dc.normalize_protocol("quic") == "doq"
+    with pytest.raises(dc.DnsConfigError):
+        dc.normalize_protocol("dnscrypt")
 
-def _fake_policy_env(dc, tmp_path, monkeypatch, *, rule: bool, route: bool,
-                     vless_up: bool = True):
+    for protocol, values in (
+        ("udp", ["dns.google"]),
+        ("doh", ["http://dns.google/dns-query"]),
+        ("doh", ["https://localhost/dns-query"]),
+        ("doh", ["https://user:pass@dns.google/dns-query"]),
+        ("doh", ["https://dns.google/dns-query#frag"]),
+        ("dot", ["https://dns.google"]),
+        ("udp", ["tcp://1.1.1.1"]),
+        ("doq", ["quic://127.0.0.1"]),
+    ):
+        with pytest.raises(dc.DnsConfigError):
+            dc.validate_endpoints(protocol, values)
+
+
+def test_smartdns_config_lines_for_all_protocols():
+    dc = load_module()
+    cases = {
+        "udp": (["1.1.1.1"], "server 1.1.1.1"),
+        "tcp": (["8.8.8.8"], "server-tcp 8.8.8.8"),
+        "dot": (["dns.google"], "server-tls dns.google"),
+        "doh": (["https://cloudflare-dns.com/dns-query"],
+                "server-https https://cloudflare-dns.com/dns-query"),
+        "doq": (["dns.adguard-dns.com"], "server-quic dns.adguard-dns.com"),
+        "doh3": (["https://dns.google/dns-query"],
+                 "server-http3 https://dns.google/dns-query"),
+    }
+    for protocol, (servers, expected) in cases.items():
+        text = dc.render_smartdns_config(protocol, servers)
+        assert "bind 127.0.0.1:5300" in text
+        assert "bind-tcp 127.0.0.1:5300" in text
+        assert "speed-check-mode none" in text
+        assert "cache-size 0" in text
+        assert "server 1.1.1.1 -bootstrap-dns -exclude-default-group" in text
+        assert "server 8.8.8.8 -bootstrap-dns -exclude-default-group" in text
+        assert expected in text, (protocol, text)
+    v6 = dc.render_smartdns_config("udp", dc.validate_endpoints("udp", ["2001:4860:4860::8888"]))
+    assert "server [2001:4860:4860::8888]:53" in v6
+
+
+# --- host-скрипт: fake-окружение --------------------------------------------
+
+def _fake_policy_env(
+    dc,
+    tmp_path,
+    monkeypatch,
+    *,
+    rule: bool = True,
+    route: bool = True,
+    vless_up: bool = True,
+    ready: bool = True,
+    smartdns: bool = True,
+    old_conf: str | None = None,
+    old_configured: list[str] | None = None,
+    old_dropin: str | None = None,
+):
     split = tmp_path / "split.env"
-    split.write_text("WAN_IF=wan0\n", encoding="utf-8")
+    split.write_text("WAN_IF=wan0\nLAN_IF=lan0\n", encoding="utf-8")
     transport = tmp_path / "transport"
     transport.write_text("vless\n", encoding="utf-8")
     resolv = tmp_path / "resolv.conf"
@@ -57,29 +129,49 @@ def _fake_policy_env(dc, tmp_path, monkeypatch, *, rule: bool, route: bool,
     netplan_dir = tmp_path / "netplan"
     netplan_dir.mkdir()
     (netplan_dir / "50-cloud-init.yaml").write_text("network: {}\n", encoding="utf-8")
+    bin_path = tmp_path / "smartdns"
+    if smartdns:
+        bin_path.write_text("fake smartdns\n", encoding="utf-8")
+    conf_path = tmp_path / "smartdns.conf"
+    if old_conf is not None:
+        conf_path.write_text(old_conf, encoding="utf-8")
+    dropin = tmp_path / "resolved.conf.d" / "90-smart-dns.conf"
+    if old_dropin is not None:
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text(old_dropin, encoding="utf-8")
     for attr, value in (
         ("SPLIT_ENV", split), ("TRANSPORT_FILE", transport), ("RESOLV_RUN", resolv),
         ("NETPLAN_DIR", netplan_dir), ("BACKUP_DIR", tmp_path / "backups"),
         ("SERVERS_FILE", tmp_path / "dns-servers.json"),
-        ("VLESS_ROUTE_UP", str(tmp_path / "vless-route-up.sh") if vless_up else str(tmp_path / "nope")),
+        ("VLESS_ROUTE_UP", str(tmp_path / "vless-route-up.sh") if vless_up
+         else str(tmp_path / "nope")),
+        ("SMARTDNS_BIN", bin_path), ("SMARTDNS_CONF", conf_path),
+        ("SMARTDNS_DROPIN", dropin), ("SMARTDNS_SERVICE", "smart-dns"),
+        ("SMARTDNS_READY_TIMEOUT", 0.1),
     ):
         monkeypatch.setattr(dc, attr, value)
     if vless_up:
         Path(dc.VLESS_ROUTE_UP).write_text("#!/bin/bash\n", encoding="utf-8")
     monkeypatch.setattr(dc, "_is_root", lambda: True)
     monkeypatch.setattr(dc, "_resolved_dot", lambda: "yes")
+    monkeypatch.setattr(dc, "_wait_smartdns_ready", lambda timeout=None: ready)
 
     state: dict[str, Any] = {
-        "netplan": ["1.1.1.1", "1.0.0.1"],
-        "runtime": ["1.1.1.1", "1.0.0.1"],
+        "netplan": list(old_configured if old_configured is not None
+                        else ["1.1.1.1", "1.0.0.1"]),
+        "runtime": list(old_configured if old_configured is not None
+                        else ["1.1.1.1", "1.0.0.1"]),
+        "dot_runtime": "yes",
         "rule": rule,
         "route": route,
+        "smartdns_active": smartdns,
         "calls": [],
         "fail_rule_add": False,
     }
 
     def fake_run(cmd, timeout=20.0):
-        state["calls"].append(list(cmd))
+        cmd = [str(c) for c in cmd]
+        state["calls"].append(cmd)
         if cmd[:2] == [dc.NETPLAN_BIN, "get"]:
             return cp(0, "".join(f"- {ip}\n" for ip in state["netplan"]))
         if cmd[:2] == [dc.NETPLAN_BIN, "set"]:
@@ -94,6 +186,27 @@ def _fake_policy_env(dc, tmp_path, monkeypatch, *, rule: bool, route: bool,
         if cmd[:2] == [dc.RESOLVECTL_BIN, "dns"]:
             state["runtime"] = list(cmd[3:])
             return cp(0)
+        if cmd[:2] == [dc.RESOLVECTL_BIN, "dnsovertls"]:
+            if len(cmd) > 3:
+                state["dot_runtime"] = cmd[3]
+            return cp(0)
+        if cmd[:2] == [dc.RESOLVECTL_BIN, "flush-caches"]:
+            return cp(0)
+        if cmd[:2] == [dc.RESOLVECTL_BIN, "revert"]:
+            state["runtime"] = []
+            return cp(0)
+        if cmd[:2] == [dc.SYSTEMCTL_BIN, "is-active"]:
+            return cp(0, "active\n" if state["smartdns_active"] else "inactive\n")
+        if cmd[:2] == [dc.SYSTEMCTL_BIN, "restart"] and cmd[2] == dc.SMARTDNS_SERVICE:
+            state["smartdns_active"] = True
+            return cp(0)
+        if cmd[:2] == [dc.SYSTEMCTL_BIN, "stop"] and cmd[2] == dc.SMARTDNS_SERVICE:
+            state["smartdns_active"] = False
+            return cp(0)
+        if cmd[:2] == [dc.SYSTEMCTL_BIN, "restart"]:
+            return cp(0)
+        if cmd == [str(dc.SMARTDNS_BIN), "-v"]:
+            return cp(0, "smartdns 1.2026.11.20-0147 (Release48.5)\n")
         if cmd == [dc.IP_BIN, "rule", "show"]:
             return cp(0, "100:\tfrom all fwmark 0x100/0x100 lookup 100\n"
                       if state["rule"] else "")
@@ -121,107 +234,47 @@ def _fake_policy_env(dc, tmp_path, monkeypatch, *, rule: bool, route: bool,
     return dc, state
 
 
-def test_status_reports_upstream_netplan_and_policy(tmp_path, monkeypatch):
+def test_status_reports_policy_engine_and_legacy_fields(tmp_path, monkeypatch):
     dc = load_module()
-    split = tmp_path / "split.env"
-    split.write_text("WAN_IF=wan0\nLAN_IF=lan0\n", encoding="utf-8")
-    transport = tmp_path / "transport"
-    transport.write_text("vless\n", encoding="utf-8")
-    resolv = tmp_path / "resolv.conf"
-    resolv.write_text("nameserver 77.88.8.8\nnameserver 77.88.8.1\n", encoding="utf-8")
-    for attr, value in (("SPLIT_ENV", split), ("TRANSPORT_FILE", transport),
-                        ("RESOLV_RUN", resolv)):
-        monkeypatch.setattr(dc, attr, value)
-
-    def fake_run(cmd, timeout=20.0):
-        if cmd[:2] == [dc.NETPLAN_BIN, "get"]:
-            return cp(0, "- 77.88.8.8\n- 77.88.8.1\n")
-        if cmd == [dc.IP_BIN, "rule", "show"]:
-            return cp(0, "100:\tfrom all fwmark 0x100/0x100 lookup 100\n")
-        if cmd == [dc.IP_BIN, "link", "show", "vless0"]:
-            return cp(0, "vless0\n")
-        if cmd == [dc.IP_BIN, "route", "show", "table", "100"]:
-            return cp(0, "default dev vless0 scope link\n")
-        return cp(0, "")
-
-    monkeypatch.setattr(dc, "_run", fake_run)
-    monkeypatch.setattr(dc, "_resolved_dot", lambda: "yes")
+    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch)
     out = dc.get_status()
     assert out["ok"] is True
     assert out["wan_if"] == "wan0" and out["transport"] == "vless"
-    assert out["upstream"] == ["77.88.8.8", "77.88.8.1"]
-    assert out["configured"] == ["77.88.8.8", "77.88.8.1"]
+    assert out["upstream"] == ["1.1.1.1"]
+    assert out["configured"] == ["1.1.1.1", "1.0.0.1"]
     assert out["dns_over_tls"] == "yes"
-    assert out["policy"] == {
-        "rule_ok": True, "route_ok": True, "iface": "vless0",
-        "iface_ok": True, "ok": True,
-    }
-
-
-def test_set_servers_restores_policy_side_effect(tmp_path, monkeypatch):
-    dc = load_module()
-    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch, rule=False, route=False)
-    out = dc.set_servers(["77.88.8.8", "77.88.8.1"])
-    assert out["ok"] is True
-    assert out["servers"] == ["77.88.8.8", "77.88.8.1"]
-    assert out["configured"] == ["77.88.8.8", "77.88.8.1"]
     assert out["policy"]["ok"] is True
-    assert out["policy_restored"] is True
-    assert "vless-route-up" in out["policy_actions"]
-    assert state["runtime"] == ["77.88.8.8", "77.88.8.1"]
-    assert [dc.RESOLVECTL_BIN, "dns", "wan0", "77.88.8.8", "77.88.8.1"] in state["calls"]
-    assert any(call[:2] == [dc.SYSTEMCTL_BIN, "restart"] for call in state["calls"])
-    assert not any(call[:2] == [dc.NETPLAN_BIN, "apply"] for call in state["calls"])
-    backup = Path(out["backup"])
-    assert backup.is_dir() and (backup / "50-cloud-init.yaml").is_file()
+    assert out["engine"]["name"] == "smartdns"
+    assert out["engine"]["installed"] is True
+    assert out["engine"]["active"] is True
+    assert out["engine"]["listen"] == "127.0.0.1:5300"
 
 
-def test_set_servers_falls_back_to_ip_rule_and_route(tmp_path, monkeypatch):
+def test_registry_seeds_migrates_adds_deletes_with_active_guard(tmp_path, monkeypatch):
     dc = load_module()
-    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch, rule=False, route=False,
-                                 vless_up=False)
-    out = dc.set_servers(["77.88.8.8", "77.88.8.1"])
-    assert out["policy"]["ok"] is True
-    assert out["policy_actions"] == ["rule-add", "route-replace"]
-    assert any(call[:3] == [dc.IP_BIN, "rule", "add"] for call in state["calls"])
-
-
-def test_set_servers_rolls_back_when_policy_cannot_be_restored(tmp_path, monkeypatch):
-    dc = load_module()
-    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch, rule=False, route=False,
-                                 vless_up=False)
-    state["fail_rule_add"] = True
-    monkeypatch.setattr(dc, "ensure_policy", lambda transport: {
-        "policy": {"rule_ok": False, "route_ok": False, "iface": "vless0",
-                   "iface_ok": True, "ok": False},
-        "actions": [], "restored": False,
-    })
-    with pytest.raises(dc.DnsConfigError, match="policy routing"):
-        dc.set_servers(["77.88.8.8", "77.88.8.1"])
-    assert state["netplan"] == ["1.1.1.1", "1.0.0.1"]
-    assert state["runtime"] == ["1.1.1.1", "1.0.0.1"]
-    assert any(call[:2] == [dc.SYSTEMCTL_BIN, "restart"] for call in state["calls"])
-
-
-def test_registry_lists_seeds_adds_deletes_with_active_guard(tmp_path, monkeypatch):
-    dc = load_module()
-    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch, rule=True, route=True)
+    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch,
+                                 old_configured=["77.88.8.8", "77.88.8.1"])
     state["netplan"] = ["77.88.8.8", "77.88.8.1"]
-    state["runtime"] = ["77.88.8.8", "77.88.8.1"]
     out = dc.list_profiles()
-    names = [s["name"] for s in out["servers"]]
-    assert names[:4] == ["Яндекс DNS", "Cloudflare DNS", "Google DNS", "Quad9"]
+    assert [s["name"] for s in out["servers"][:4]] == [
+        "Яндекс DNS", "Cloudflare DNS", "Google DNS", "Quad9",
+    ]
+    assert all(s["protocol"] == "dot" for s in out["servers"])
     active = [s for s in out["servers"] if s["active"]]
     assert len(active) == 1 and active[0]["name"] == "Яндекс DNS"
     assert out["counts"] == {"total": 4, "active": 1, "reserve": 3}
+    assert out["engine"]["installed"] is True
     yandex_id = active[0]["id"]
 
-    added = dc.add_profile("Мой DNS", ["208.67.222.222", "208.67.220.220"])
-    mine = next(s for s in added["servers"] if s["name"] == "Мой DNS")
-    assert mine["active"] is False and mine["ips"] == ["208.67.222.222", "208.67.220.220"]
+    added = dc.add_profile("Мой DoH", "doh", ["https://dns.google/dns-query"])
+    mine = next(s for s in added["servers"] if s["name"] == "Мой DoH")
+    assert mine["protocol"] == "doh" and mine["protocol_label"] == "DoH"
+    assert mine["servers"] == ["https://dns.google/dns-query"]
+    assert mine["ips"] == []
+    assert mine["active"] is False
     assert added["counts"]["total"] == 5
     with pytest.raises(dc.DnsConfigError, match="уже добавлен"):
-        dc.add_profile("Дубль", ["8.8.8.8", "8.8.4.4"])
+        dc.add_profile("Дубль", "doh", ["https://dns.google/dns-query"])
     with pytest.raises(dc.DnsConfigError, match="нельзя удалить активный"):
         dc.action_profile("delete", yandex_id)
 
@@ -229,52 +282,169 @@ def test_registry_lists_seeds_adds_deletes_with_active_guard(tmp_path, monkeypat
     assert all(s["id"] != mine["id"] for s in after["servers"])
     assert after["counts"]["total"] == 4
 
+    # Миграция старого формата (ips без protocol) сохраняет id и даёт DoT.
+    old = {
+        "version": 1,
+        "servers": [
+            {"id": "dns-old1", "name": "Старый", "ips": ["208.67.222.222", "208.67.220.220"],
+             "created_at": 1, "last_check": None},
+        ],
+    }
+    Path(dc.SERVERS_FILE).write_text(json.dumps(old), encoding="utf-8")
+    migrated = dc.list_profiles()
+    entry = migrated["servers"][0]
+    assert entry["id"] == "dns-old1"
+    assert entry["protocol"] == "dot"
+    assert entry["servers"] == ["208.67.222.222", "208.67.220.220"]
+    assert entry["ips"] == ["208.67.222.222", "208.67.220.220"]
 
-def test_registry_activate_applies_dns_and_check_stores_result(tmp_path, monkeypatch):
+
+def test_init_and_activate_apply_smartdns_and_resolved(tmp_path, monkeypatch):
     dc = load_module()
-    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch, rule=True, route=True)
-    state["netplan"] = ["77.88.8.8", "77.88.8.1"]
-    state["runtime"] = ["77.88.8.8", "77.88.8.1"]
-    before = dc.list_profiles()
-    google = next(s for s in before["servers"] if s["name"] == "Google DNS")
-    out = dc.action_profile("activate", google["id"])
-    assert out["active_id"] == google["id"]
-    assert next(s for s in out["servers"] if s["id"] == google["id"])["active"] is True
-    assert state["netplan"] == ["8.8.8.8", "8.8.4.4"]
-    assert state["runtime"] == ["8.8.8.8", "8.8.4.4"]
-    assert out["policy"]["ok"] is True
+    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch, old_configured=["1.1.1.1", "1.0.0.1"])
+    state["netplan"] = ["1.1.1.1", "1.0.0.1"]
+    state["runtime"] = ["1.1.1.1", "1.0.0.1"]
+    out = dc.init_engine()
+    assert out["active_id"]
+    active = next(s for s in out["servers"] if s["active"])
+    assert active["name"] == "Cloudflare DNS"
+    assert active["protocol"] == "dot"
+    assert active["servers"] == ["1.1.1.1", "1.0.0.1"]
+    conf = Path(dc.SMARTDNS_CONF).read_text(encoding="utf-8")
+    assert "bind 127.0.0.1:5300" in conf
+    assert "server-tls 1.1.1.1" in conf
+    assert "server-tls 1.0.0.1" in conf
+    dropin = Path(dc.SMARTDNS_DROPIN).read_text(encoding="utf-8")
+    assert "DNS=127.0.0.1:5300" in dropin and "DNSOverTLS=no" in dropin
+    assert state["netplan"] == []
+    assert state["runtime"] == ["127.0.0.1:5300"]
+    assert state["dot_runtime"] == "no"
+    assert any(c[:3] == [dc.SYSTEMCTL_BIN, "restart", "dnsmasq"] for c in state["calls"])
+    assert out["policy"]["ok"] is True and out["policy_restored"] is False
+    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    assert saved["active_id"] == active["id"]
 
-    seen: list[list[str]] = []
+    added = dc.add_profile("DoH Cloudflare", "doh",
+                           ["https://cloudflare-dns.com/dns-query"])
+    doh = next(s for s in added["servers"] if s["name"] == "DoH Cloudflare")
+    res = dc.action_profile("activate", doh["id"])
+    assert res["active_id"] == doh["id"]
+    conf = Path(dc.SMARTDNS_CONF).read_text(encoding="utf-8")
+    assert "server-https https://cloudflare-dns.com/dns-query" in conf
+    assert "server-tls 1.1.1.1" not in conf
+    assert any(c[:3] == [dc.SYSTEMCTL_BIN, "restart", "smart-dns"] for c in state["calls"])
+    assert res["policy"]["ok"] is True
 
-    def fake_probe(ips):
-        seen.append(list(ips))
-        return {"at": 123, "ok": True, "partial": False, "dot_ok": True,
-                "ms": 20, "dot_ms": 30,
-                "results": [{"ip": ips[0], "ok": True, "ms": 20, "dot_ok": True}]}
 
-    monkeypatch.setattr(dc, "probe_profile", fake_probe)
+def test_activate_rolls_back_when_smartdns_not_ready(tmp_path, monkeypatch):
+    dc = load_module()
+    old_conf = "old config\n"
+    dc, state = _fake_policy_env(
+        dc, tmp_path, monkeypatch, ready=False, old_conf=old_conf,
+        old_configured=["1.1.1.1", "1.0.0.1"],
+    )
+    state["netplan"] = ["1.1.1.1", "1.0.0.1"]
+    state["runtime"] = ["1.1.1.1", "1.0.0.1"]
+    added = dc.add_profile("Мой DoH", "doh", ["https://dns.google/dns-query"])
+    mine = next(s for s in added["servers"] if s["name"] == "Мой DoH")
+    with pytest.raises(dc.DnsConfigError, match="не отвечает"):
+        dc.action_profile("activate", mine["id"])
+    assert Path(dc.SMARTDNS_CONF).read_text(encoding="utf-8") == old_conf
+    assert not Path(dc.SMARTDNS_DROPIN).exists()
+    assert state["netplan"] == ["1.1.1.1", "1.0.0.1"]
+    assert state["runtime"] == ["1.1.1.1", "1.0.0.1"]
+    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    assert saved.get("active_id") != mine["id"]
+
+
+def test_apply_rolls_back_when_policy_cannot_be_restored(tmp_path, monkeypatch):
+    dc = load_module()
+    dc, state = _fake_policy_env(dc, tmp_path, monkeypatch,
+                                 old_configured=["1.1.1.1", "1.0.0.1"])
+    monkeypatch.setattr(dc, "ensure_policy", lambda transport: {
+        "policy": {"rule_ok": False, "route_ok": False, "iface": "vless0",
+                   "iface_ok": True, "ok": False},
+        "actions": [], "restored": False,
+    })
+    entry = {
+        "id": "dns-x", "name": "Test", "protocol": "dot",
+        "servers": ["8.8.8.8", "8.8.4.4"],
+    }
+    with pytest.raises(dc.DnsConfigError, match="policy routing"):
+        dc.apply_profile(entry)
+    assert not Path(dc.SMARTDNS_CONF).exists()
+    assert state["smartdns_active"] is False
+    assert not Path(dc.SMARTDNS_DROPIN).exists()
+    assert state["netplan"] == ["1.1.1.1", "1.0.0.1"]
+    assert state["runtime"] == ["1.1.1.1", "1.0.0.1"]
+    assert state["dot_runtime"] == "yes"
+
+
+def test_apply_errors_without_smartdns(tmp_path, monkeypatch):
+    dc = load_module()
+    dc, _state = _fake_policy_env(dc, tmp_path, monkeypatch, smartdns=False)
+    with pytest.raises(dc.DnsConfigError, match="SmartDNS не установлен|нужен root"):
+        dc.apply_profile({"protocol": "udp", "servers": ["1.1.1.1"]})
+
+
+def test_probe_profile_aggregates_and_check_stores_result(tmp_path, monkeypatch):
+    dc = load_module()
+    dc, _state = _fake_policy_env(dc, tmp_path, monkeypatch)
+    seen: list[tuple[str, str]] = []
+
+    def fake_probe(protocol, server, timeout=None):
+        seen.append((protocol, server))
+        ok = server != "https://dns.example/second"
+        return {
+            "ip": server, "server": server, "protocol": protocol,
+            "protocol_label": dc.PROTOCOL_LABELS[protocol],
+            "ok": ok, "status": "ok" if ok else "timeout",
+            "ms": 20 if ok else None,
+        }
+
+    monkeypatch.setattr(dc, "probe_server", fake_probe)
+    out = dc.probe_profile("doh", [
+        "https://dns.example/first", "https://dns.example/second",
+    ])
+    assert out["ok"] is False and out["partial"] is True
+    assert out["protocol"] == "doh" and out["protocol_label"] == "DoH"
+    assert out["ms"] == 20 and len(out["results"]) == 2
+    assert seen == [("doh", "https://dns.example/first"),
+                    ("doh", "https://dns.example/second")]
+    full = dc.probe_profile("udp", ["1.1.1.1"])
+    assert full["ok"] is True and full["partial"] is False
+
+    added = dc.add_profile("OpenDNS test", "dot", ["208.67.222.222"])
+    google = next(s for s in added["servers"] if s["name"] == "OpenDNS test")
+    monkeypatch.setattr(dc, "probe_profile", lambda protocol, servers, timeout=None: {
+        "at": 123, "protocol": protocol, "protocol_label": "DoT",
+        "ok": True, "partial": False, "ms": 20,
+        "results": [{"server": s, "protocol": protocol, "ok": True,
+                     "status": "ok", "ms": 20} for s in servers],
+    })
     checked = dc.action_profile("check", google["id"])
-    assert seen == [["8.8.8.8", "8.8.4.4"]]
     tile = next(s for s in checked["servers"] if s["id"] == google["id"])
     assert tile["last_check"]["at"] == 123 and tile["last_check"]["ok"] is True
-    assert checked["message"] == "Проверка DNS: OK"
+    assert checked["message"] == "Проверка DNS (DoT): OK"
     saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
     saved_tile = next(s for s in saved["servers"] if s["id"] == google["id"])
     assert saved_tile["last_check"]["ms"] == 20
 
 
-def test_probe_profile_aggregates_servers(monkeypatch):
+def test_probe_server_uses_smartdns_driver(tmp_path, monkeypatch):
     dc = load_module()
-    monkeypatch.setattr(dc, "probe_server", lambda ip: {
-        "ip": ip, "ok": ip != "1.0.0.1", "status": "ok" if ip != "1.0.0.1" else "timeout",
-        "ms": 20 if ip != "1.0.0.1" else None,
-        "dot_ok": ip != "1.0.0.1", "dot_ms": 30 if ip != "1.0.0.1" else None,
-    })
-    out = dc.probe_profile(["1.1.1.1", "1.0.0.1"])
-    assert out["ok"] is True and out["partial"] is True
-    assert out["dot_ok"] is True and out["ms"] == 20 and len(out["results"]) == 2
-    bad = dc.probe_profile(["1.0.0.1"])
-    assert bad["ok"] is False and bad["partial"] is False
+    dc, _state = _fake_policy_env(dc, tmp_path, monkeypatch)
+    seen: list[tuple[str, str, float]] = []
+
+    def fake_via(protocol, server, timeout):
+        seen.append((protocol, server, timeout))
+        return {"status": "ok", "ms": 33}
+
+    monkeypatch.setattr(dc, "_probe_via_smartdns", fake_via)
+    res = dc.probe_server("doh3", "https://dns.google/dns-query", 4.0)
+    assert res["ok"] is True and res["ms"] == 33
+    assert res["protocol_label"] == "DoH3"
+    assert seen == [("doh3", "https://dns.google/dns-query", 4.0)]
 
 
 # --- HTTP API ---------------------------------------------------------------
@@ -296,7 +466,8 @@ def test_dns_servers_api_list_add_and_validation(client, monkeypatch):
         seen.append((tool, list(args), float(timeout or 0)))
         return cp(0, json.dumps({
             "ok": True, "servers": [], "active_id": None,
-            "counts": {"total": 0, "active": 0, "reserve": 0}, "policy": {"ok": True},
+            "counts": {"total": 0, "active": 0, "reserve": 0},
+            "policy": {"ok": True}, "engine": {"installed": True, "active": True},
         }))
 
     monkeypatch.setattr(main.control, "run_host", fake_run_host)
@@ -304,23 +475,49 @@ def test_dns_servers_api_list_add_and_validation(client, monkeypatch):
     res = client.get("/api/dns/servers", headers=h)
     assert res.status_code == 200 and seen[-1][1] == ["/usr/local/sbin/dns-config.py", "list"]
 
-    added = client.post("/api/dns/servers",
-                        json={"address": "Мой DNS; 77.88.8.8, 77.88.8.1"}, headers=h)
+    added = client.post("/api/dns/servers", headers=h, json={
+        "name": "Мой DoH", "protocol": "doh",
+        "servers": ["https://dns.google/dns-query"],
+    })
     assert added.status_code == 200
-    assert seen[-1][1] == ["/usr/local/sbin/dns-config.py", "add", "Мой DNS",
-                           "77.88.8.8", "77.88.8.1"]
+    assert seen[-1][1] == [
+        "/usr/local/sbin/dns-config.py", "add", "Мой DoH", "doh",
+        "https://dns.google/dns-query",
+    ]
     assert seen[-1][2] == 20.0
 
-    unnamed = client.post("/api/dns/servers",
-                          json={"address": "1.1.1.1 1.0.0.1"}, headers=h)
-    assert unnamed.status_code == 200
-    assert seen[-1][1][2] == "" and seen[-1][1][3:] == ["1.1.1.1", "1.0.0.1"]
+    legacy = client.post("/api/dns/servers",
+                         json={"address": "Мой DNS; 77.88.8.8, 77.88.8.1"}, headers=h)
+    assert legacy.status_code == 200
+    assert seen[-1][1] == ["/usr/local/sbin/dns-config.py", "add", "Мой DNS",
+                           "dot", "77.88.8.8", "77.88.8.1"]
 
-    for bad in ({}, {"address": "not-an-ip"}, {"address": "127.0.0.1"},
-                {"address": "1.1.1.1, 1.0.0.1, 8.8.8.8, 8.8.4.4, 9.9.9.9"},
-                {"address": "77.88.8.8; ;"}, {"servers": []}):
+    unnamed = client.post("/api/dns/servers",
+                          json={"address": "1.1.1.1 1.0.0.1", "protocol": "udp"},
+                          headers=h)
+    assert unnamed.status_code == 200
+    assert seen[-1][1] == ["/usr/local/sbin/dns-config.py", "add", "",
+                           "udp", "1.1.1.1", "1.0.0.1"]
+
+    for bad in ({}, {"servers": []}, {"servers": ["1.1.1.1"] * 5},
+                {"servers": ["1.1.1.1"], "protocol": "bad protocol"}):
         r = client.post("/api/dns/servers", json=bad, headers=h)
         assert r.status_code == 400, bad
+
+
+def test_dns_servers_api_host_validation_error_is_400(client, monkeypatch):
+    from app import main
+
+    def bad_add(tool, args, timeout=None):
+        return cp(1, json.dumps({
+            "ok": False, "error": "недопустимый DNS-адрес: 127.0.0.1", "kind": "bad",
+        }))
+
+    monkeypatch.setattr(main.control, "run_host", bad_add)
+    r = client.post("/api/dns/servers",
+                    json={"protocol": "udp", "servers": ["127.0.0.1"]},
+                    headers=_auth_header())
+    assert r.status_code == 400 and "127.0.0.1" in r.json()["detail"]
 
 
 def test_dns_servers_api_action_calls_and_cache(client, monkeypatch):
@@ -379,4 +576,5 @@ def test_dns_servers_api_host_errors(client, monkeypatch):
 
     monkeypatch.setattr(main.control, "run_host", boom)
     assert client.post("/api/dns/servers",
-                       json={"address": "77.88.8.8"}, headers=h).status_code == 502
+                       json={"protocol": "udp", "servers": ["77.88.8.8"]},
+                       headers=h).status_code == 502

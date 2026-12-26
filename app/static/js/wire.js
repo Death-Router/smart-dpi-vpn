@@ -37,8 +37,9 @@ import {
   upgradesData,
 } from "./upgrades.js";
 import {
-  addDnsServer, fitCurrent, loadDnsServers, loadSplit,
-  selectCommonView, selectSource, showPane, splitCheck, updateSplitLogTimer,
+  addDnsServer, closeAddDnsServer, fitCurrent, loadDnsServers, loadSplit,
+  openAddDnsServer, selectCommonView, selectSource, showPane, splitCheck,
+  syncDnsAddHint, updateSplitLogTimer,
 } from "./vpn-core.js";
 import {
   addVpnSource, detectVpnCountries, importVpnAwgFile, loadVpnRegistry,
@@ -335,6 +336,7 @@ document.querySelectorAll("[data-split-view]").forEach((btn) => {
 $("btn-global-refresh").addEventListener("click", () => {
     const tab = activeTab();
     if (tab === "split") refreshSplitPane();
+    else if (tab === "dns") loadDnsServers();
     else if (tab === "diagnostics") splitCheck();
     else if (tab === "logs") loadLogs();
     else if (tab === "config") loadConfig();
@@ -343,9 +345,19 @@ $("btn-global-refresh").addEventListener("click", () => {
 
 $("btn-split-hopeless-save").addEventListener("click", saveHopeless);
 
-$("btn-dns-add")?.addEventListener("click", addDnsServer);
+$("btn-dns-add")?.addEventListener("click", openAddDnsServer);
 
 $("btn-dns-servers-refresh")?.addEventListener("click", loadDnsServers);
+
+$("dns-add-cancel")?.addEventListener("click", closeAddDnsServer);
+
+$("dns-add-form")?.addEventListener("submit", addDnsServer);
+
+$("dns-add-protocol")?.addEventListener("change", syncDnsAddHint);
+
+$("dns-add-overlay")?.addEventListener("click", (event) => {
+    if (event.target === $("dns-add-overlay")) closeAddDnsServer();
+  });
 
 $("btn-vpn-targets-refresh").addEventListener("click", loadVpnLists);
 
@@ -398,6 +410,9 @@ function showTab(name) {
     if (name === "config" && prevPanel !== "config") {
       showInlineView("preset-view");
       loadPresets();
+    }
+    if (name === "dns") {
+      loadDnsServers();
     }
     if (name === "split") {
       if (!splitLoaded) {

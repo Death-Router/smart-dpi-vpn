@@ -1,7 +1,7 @@
 // vpn-core.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- Smart VPN (split) ------------------------------------------------
 
-import { $, activeTab, api, confirmDialog, log, promptDialog, showToast } from "./core.js";
+import { $, activeTab, api, confirmDialog, log, showToast } from "./core.js";
 import { loadVpnRegistry } from "./vpn-servers.js";
 import { loadVpnSettings } from "./vpn-settings.js";
 import { emptyNote, loadHopelessText, loadVpnLists } from "./vpn-targets.js";
@@ -122,6 +122,41 @@ const DNS_STATUS_TEXT = {
     refused: "REFUSED", nodata: "нет A", error: "ошибка",
   };
 
+const DNS_PROTO_LABELS = {
+    udp: "UDP", tcp: "TCP", dot: "DoT", doh: "DoH", doq: "DoQ", doh3: "DoH3",
+  };
+
+const DNS_ADD_HINTS = {
+    udp: {
+      placeholder: "1.1.1.1, 1.0.0.1",
+      hint: "UDP/53 — обычный DNS. IP-адреса через запятую; можно указать порт: 1.1.1.1:53.",
+    },
+    tcp: {
+      placeholder: "8.8.8.8, 8.8.4.4",
+      hint: "TCP/53 — обычный DNS поверх TCP. IP-адреса; можно указать порт: 8.8.8.8:53.",
+    },
+    dot: {
+      placeholder: "1.1.1.1, dns.google или tls://dns.google",
+      hint: "DoT/853 — шифрованный DNS. IP, hostname или tls://hostname[:port]; несколько серверов — через запятую или с новой строки.",
+    },
+    doh: {
+      placeholder: "https://cloudflare-dns.com/dns-query",
+      hint: "DoH — DNS over HTTPS. Укажите https://хост[:порт]/путь; если путь не указан, добавится /dns-query.",
+    },
+    doq: {
+      placeholder: "quic://dns.adguard-dns.com или 1.1.1.1",
+      hint: "DoQ/853 — DNS over QUIC. quic://хост[:порт], hostname или IP-адрес.",
+    },
+    doh3: {
+      placeholder: "https://dns.google/dns-query",
+      hint: "DoH3 — DNS over HTTP/3. Укажите https://хост[:порт]/путь; транспорт выбирается по протоколу DoH3.",
+    },
+  };
+
+function dnsProtoLabel(protocol) {
+    return DNS_PROTO_LABELS[protocol] || String(protocol || "DNS").toUpperCase();
+}
+
 function dnsMonitorResolver(ip) {
     return (dnsMonitorData && (dnsMonitorData.resolvers || [])
       .find((r) => r.ip === ip)) || null;
@@ -171,15 +206,15 @@ async function refreshDnsMonitor(force = false) {
     return dnsMonitorPending;
   }
 
-function dnsCheckSummary(check) {
+function dnsCheckSummary(check, protocol) {
     if (!check) return "";
+    const label = dnsProtoLabel(check.protocol || protocol);
     if (check.ok && !check.partial) {
       const ms = check.ms != null ? " · " + check.ms + " мс" : "";
-      const dot = check.dot_ok ? " · DoT ✓" : " · DoT ✗";
-      return "Проверка: OK" + ms + dot;
+      return "Проверка: OK" + ms + (label ? " · " + label + " ✓" : "");
     }
-    if (check.partial) return "Проверка: частично";
-    return "Проверка: ошибка";
+    if (check.partial) return "Проверка: частично" + (label ? " · " + label : "");
+    return "Проверка: ошибка" + (label ? " · " + label : "");
   }
 
 function dnsCheckClass(check) {
@@ -240,13 +275,24 @@ export function renderDnsServers(data) {
         " · резерв " + (counts.reserve || 0) + ")";
     }
     if ($("dns-servers-info")) {
-      const upstream = (data.upstream || []).join(", ") || "—";
-      const configured = (data.configured || []).join(", ") || "—";
       const policy = data.policy || {};
-      $("dns-servers-info").textContent =
-        "upstream: " + upstream + " · netplan: " + configured +
-        " · DoT: " + (data.dns_over_tls || "?") +
-        " · policy routing: " + (policy.ok ? "OK" : "требует восстановления");
+      const engine = data.engine || {};
+      const active = (data.servers || []).find((s) => s.active);
+      const parts = [];
+      if (engine.installed) {
+        const ver = engine.version ? " " + engine.version : "";
+        parts.push("SmartDNS" + ver + (engine.active ? " активен" : " не активен"));
+      } else {
+        parts.push("SmartDNS не установлен");
+      }
+      if (active) {
+        parts.push("активный: " + (active.name || active.id) +
+          " (" + dnsProtoLabel(active.protocol) + ")");
+      } else {
+        parts.push("активный: —");
+      }
+      parts.push("policy routing: " + (policy.ok ? "OK" : "требует восстановления"));
+      $("dns-servers-info").textContent = parts.join(" · ");
     }
     renderDnsMonitorInfo();
     const box = $("dns-servers-list");
@@ -258,9 +304,12 @@ export function renderDnsServers(data) {
     }
     for (const s of list) {
       const active = Boolean(s.active);
+      const protocol = s.protocol || "dot";
+      const protoLabel = dnsProtoLabel(protocol);
+      const endpoints = s.servers || s.ips || [];
       const tile = document.createElement("div");
       tile.className = "vpn-tile dns-tile state-" + (active ? "active" : "reserve");
-      tile.title = (s.name || "") + " — " + (s.ips || []).join(", ");
+      tile.title = (s.name || "") + " — " + protoLabel + " · " + endpoints.join(", ");
       const head = document.createElement("div");
       head.className = "vpn-tile-head";
       const name = document.createElement("span");
@@ -273,14 +322,14 @@ export function renderDnsServers(data) {
 
       const sub = document.createElement("div");
       sub.className = "vpn-tile-sub";
-      sub.textContent = (s.ips || []).join(", ");
+      sub.textContent = protoLabel + " · " + endpoints.join(", ");
 
       const stats = document.createElement("div");
       stats.className = "vpn-tile-stats";
       const checkEl = document.createElement("span");
       checkEl.className = "vpn-tile-ping " + dnsCheckClass(s.last_check);
       checkEl.textContent = s.last_check
-        ? dnsCheckSummary(s.last_check)
+        ? dnsCheckSummary(s.last_check, protocol)
         : "Проверка: не выполнялась";
       stats.append(checkEl);
 
@@ -288,9 +337,9 @@ export function renderDnsServers(data) {
       meta.className = "vpn-tile-meta";
       meta.textContent = s.last_check && s.last_check.at
         ? "проверен " + new Date(Number(s.last_check.at) * 1000).toLocaleString("ru-RU")
-        : "systemd-resolved / DoT";
+        : "SmartDNS · " + protoLabel;
 
-      const mon = dnsMonitorRowsFor(s.ips);
+      const mon = dnsMonitorRowsFor(s.ips || endpoints);
 
       const acts = document.createElement("div");
       acts.className = "vpn-tile-actions";
@@ -334,27 +383,52 @@ export async function loadDnsServers() {
     }
   }
 
-export async function addDnsServer() {
-    const raw = await promptDialog(
-      "Вставьте DNS-серверы: IP через запятую. Можно указать название через «;» — например: Яндекс DNS; 77.88.8.8, 77.88.8.1",
-      { title: "Добавить DNS-сервер", placeholder: "77.88.8.8, 77.88.8.1", okLabel: "Добавить" }
-    );
-    if (raw === null) return;
-    const address = raw.trim();
-    if (!address) {
-      showToast("Пустой адрес", "err");
+export function syncDnsAddHint() {
+    const proto = $("dns-add-protocol")?.value || "dot";
+    const conf = DNS_ADD_HINTS[proto] || DNS_ADD_HINTS.dot;
+    const input = $("dns-add-servers");
+    const hint = $("dns-add-hint");
+    if (input) input.placeholder = conf.placeholder;
+    if (hint) hint.textContent = conf.hint;
+  }
+
+export function openAddDnsServer() {
+    const overlay = $("dns-add-overlay");
+    if (!overlay) return;
+    if ($("dns-add-name")) $("dns-add-name").value = "";
+    if ($("dns-add-servers")) $("dns-add-servers").value = "";
+    if ($("dns-add-protocol")) $("dns-add-protocol").value = "dot";
+    syncDnsAddHint();
+    overlay.classList.remove("hidden");
+    $("dns-add-name")?.focus();
+  }
+
+export function closeAddDnsServer() {
+    $("dns-add-overlay")?.classList.add("hidden");
+  }
+
+export async function addDnsServer(event) {
+    if (event) event.preventDefault();
+    const name = ($("dns-add-name")?.value || "").trim();
+    const protocol = $("dns-add-protocol")?.value || "dot";
+    const raw = $("dns-add-servers")?.value || "";
+    const servers = raw.split(/[\s,]+/).map((part) => part.trim()).filter(Boolean);
+    if (!servers.length) {
+      showToast("Укажите хотя бы один DNS-сервер", "err");
       return;
     }
-    const btn = $("btn-dns-add");
+    const btn = $("dns-add-ok");
     if (btn) btn.disabled = true;
     try {
       const data = await api("/api/dns/servers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address }),
+        body: JSON.stringify({ name, protocol, servers }),
       });
       renderDnsServers(data);
-      showToast("DNS-сервер добавлен — нажмите «Подключить»", "ok");
+      closeAddDnsServer();
+      const label = dnsProtoLabel(protocol);
+      showToast("DNS-сервер добавлен (" + label + ") — нажмите «Подключить»", "ok");
     } catch (error) {
       showToast(error.message, "err");
     } finally {
@@ -367,8 +441,9 @@ export async function dnsServerAction(id, action, btn) {
     const srv = dnsServersData && (dnsServersData.servers || []).find((s) => s.id === id);
     const title = srv ? (srv.name || id) : id;
     if (action === "activate") {
+      const label = srv ? dnsProtoLabel(srv.protocol) : "DNS";
       const ok = await confirmDialog(
-        "Переключить systemd-resolved на DNS «" + title + "»?\n\nПосле смены проверяется policy routing (ip rule 0x100 → table 100) и восстанавливается при необходимости.",
+        "Переключить SmartDNS на DNS «" + title + "» (" + label + ")?\n\nДоступность выбранного сервера будет проверена; после смены проверяется policy routing (ip rule 0x100 → table 100) и восстанавливается при необходимости. При ошибке настройки откатываются.",
         { title: "Подключение DNS" }
       );
       if (!ok) return;
@@ -468,7 +543,6 @@ export function fitCommonView() {
 export function fitCurrent() {
     if (commonView) fitCommonView();
     else if (sourcePane === "settings") fitScrollView("settings-view");
-    else if (sourcePane === "dns") fitScrollView("dns-view");
     else if (sourcePane === "servers") fitScrollView("servers-view");
     else fitSplitView();
   }
@@ -489,11 +563,9 @@ export function showPane() {
     });
     const common = $("level-common");
     const settings = $("level-settings");
-    const dns = $("level-dns");
     const servers = $("level-servers");
     if (common) common.hidden = !isCommon;
     if (settings) settings.hidden = isCommon || sourcePane !== "settings";
-    if (dns) dns.hidden = isCommon || sourcePane !== "dns";
     if (servers) servers.hidden = isCommon || sourcePane !== "servers";
     if (isCommon) {
       document.querySelectorAll("#common-view .split-view-panel").forEach((panel) => {
@@ -501,9 +573,6 @@ export function showPane() {
       });
       loadCommonView(commonView);
       fitCommonView();
-    } else if (sourcePane === "dns") {
-      loadDnsServers();
-      fitScrollView("dns-view");
     } else if (sourcePane === "servers") {
       loadVpnRegistry();
       fitScrollView("servers-view");
@@ -515,7 +584,7 @@ export function showPane() {
   }
 
 export function selectSource(name) {
-    sourcePane = (name === "servers" || name === "dns") ? name : "settings";
+    sourcePane = name === "servers" ? "servers" : "settings";
     commonView = null;
     showPane();
   }

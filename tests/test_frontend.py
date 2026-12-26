@@ -370,15 +370,18 @@ def test_confirm_dialog_hides_extra_button():
 
 def test_menu_order_zapret2_second_and_vpn_settings_tab():
     html = INDEX.read_text(encoding="utf-8")
-    # Главные вкладки: Действия, Zapret2, Smart VPN, ...
-    assert html.index('data-panel="config"') < html.index('data-panel="split"')
-    assert html.index('data-panel="control"') < html.index('data-panel="config"')
-    # Smart VPN: первой кнопкой идёт «Настройки»; Amnezia Premium остаётся
+    # Главные вкладки: Действия, DNS, Zapret2, Smart VPN, ...
+    nav = html.split('<nav class="tabs"', 1)[1].split("</nav>", 1)[0]
+    assert 'data-panel="dns"' in nav and ">DNS<" in nav
+    assert nav.index('data-panel="control"') < nav.index('data-panel="dns"') \
+        < nav.index('data-panel="config"') < nav.index('data-panel="split"')
+    # Smart VPN: первой кнопкой идёт «Настройки»; DNS вынесен в главное меню
     topbar = html.split('id="split-topbar"', 1)[1].split("</div>", 1)[0]
     first = re.search(r'class="[^"]*toolbar-tab[^"]*"[^>]*data-vpn-level="([^"]+)"', topbar)
     assert first and first.group(1) == "settings"
     assert 'id="btn-lvl-settings"' in topbar and ">Настройки<" in topbar
     assert 'data-vpn-level="amnezia"' not in topbar and "Amnezia Premium" not in topbar
+    assert 'data-vpn-level="dns"' not in topbar and 'id="btn-lvl-dns"' not in topbar
     assert 'data-vpn-level="servers"' in topbar
     assert 'id="btn-lvl-servers"' in topbar and ">VPN-серверы<" in topbar
     # Панель настроек и все новые переключатели
@@ -767,7 +770,7 @@ def test_dns_monitor_tables_removed_and_folded_into_tiles():
     assert 'api("/api/dns/check"' in vpn_core_js
     assert "function dnsMonitorRowsFor(ips)" in vpn_core_js
     assert "dns-tile-monitor" in vpn_core_js
-    # Диагностика оставляет только проверку Smart VPN; DNS перенесён в Smart VPN → DNS.
+    # Диагностика оставляет только проверку Smart VPN; DNS — отдельная вкладка.
     diag = html[html.index('id="panel-diagnostics"'):html.index('id="panel-logs"')]
     assert 'id="split-check-result"' in diag
     assert "dns-" not in diag
@@ -779,30 +782,47 @@ def test_dns_servers_ui_and_api_present():
     css = STYLE_CSS.read_text(encoding="utf-8")
     vpn_core_js = (STATIC / "js" / "vpn-core.js").read_text(encoding="utf-8")
     wire_js = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
-    for ident in ("level-dns", "dns-view", "btn-lvl-dns", "dns-servers-count",
+    for ident in ("panel-dns", "dns-view", "dns-servers-count",
                   "dns-servers-info", "dns-servers-list", "btn-dns-add",
-                  "btn-dns-servers-refresh", "dns-monitor-info"):
+                  "btn-dns-servers-refresh", "dns-monitor-info",
+                  "dns-add-overlay", "dns-add-form", "dns-add-name",
+                  "dns-add-protocol", "dns-add-servers", "dns-add-hint",
+                  "dns-add-cancel", "dns-add-ok"):
         assert f'id="{ident}"' in html, ident
-    order = (html.index('id="btn-lvl-settings"'), html.index('id="btn-lvl-dns"'),
-             html.index('id="btn-lvl-servers"'))
-    assert order[0] < order[1] < order[2]
-    assert 'data-vpn-level="dns"' in html
-    dns_pane = html[html.index('id="level-dns"'):html.index('id="level-common"')]
+    assert 'id="level-dns"' not in html and 'id="btn-lvl-dns"' not in html
+    dns_pane = html[html.index('id="panel-dns"'):html.index('id="panel-split"')]
     assert 'id="dns-servers-list"' in dns_pane
     assert "dns-matrix" not in dns_pane and "dns-resolvers" not in dns_pane
+    add_modal = html[html.index('id="dns-add-overlay"'):html.index('id="upgrades-overlay"')]
+    for proto in ('value="udp"', 'value="tcp"', 'value="dot"', 'value="doh"',
+                  'value="doq"', 'value="doh3"'):
+        assert proto in add_modal, proto
     assert ".dns-tile-monitor" in css and ".dns-mon-row" in css
     assert ".dns-tile .vpn-tile-actions { margin-top: auto; }" in css
+    assert ".dns-add-card textarea" in css
     for fn in ("export function renderDnsServers(data)",
                "export async function loadDnsServers()",
-               "export async function addDnsServer()",
+               "export async function addDnsServer(",
+               "export function openAddDnsServer()",
+               "export function syncDnsAddHint()",
                "export async function dnsServerAction(",
+               "DNS_PROTO_LABELS", "doh3", "DoH3", "SmartDNS",
                'api("/api/dns/servers"',
                'api("/api/dns/servers/action"',
                "UDP/53", "DoT", "мониторинг:", "policy routing"):
         assert fn in vpn_core_js, fn
-    assert 'sourcePane === "dns"' in vpn_core_js
-    assert 'btn-dns-add' in wire_js and 'btn-dns-servers-refresh' in wire_js
-    assert "77.88.8.8" in vpn_core_js  # подсказка добавления DNS
+    assert 'sourcePane === "dns"' not in vpn_core_js
+    assert 'data-vpn-level="dns"' not in html
+    for wire in ('btn-dns-add', 'dns-add-form', 'dns-add-protocol',
+                 'dns-add-overlay', 'btn-dns-servers-refresh'):
+        assert wire in wire_js, wire
+    show_tab = wire_js[wire_js.index("function showTab(name) {"):]
+    assert 'if (name === "dns")' in show_tab[:800]
+    assert "loadDnsServers();" in show_tab[:800]
+    refresh = wire_js[wire_js.index('$("btn-global-refresh")'):]
+    assert 'tab === "dns"' in refresh[:600]
+    assert "https://cloudflare-dns.com/dns-query" in vpn_core_js
+    assert "1.1.1.1" in vpn_core_js  # подсказка добавления DNS
 
 
 def test_vpn_source_caption_prefers_human_label_for_subscriptions():

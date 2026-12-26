@@ -65,6 +65,7 @@
 
   <nav class="tabs" id="tabs">
     <button class="tab active" data-panel="control">Действия</button>
+    <button class="tab" data-panel="dns">DNS</button>
     <button class="tab" data-panel="config">Zapret2</button>
     <button class="tab" data-panel="split">Smart VPN</button>
     <button class="tab" data-panel="diagnostics">Диагностика</button>
@@ -83,11 +84,27 @@
     </section>
   </section>
 
+  <section class="panel" id="panel-dns">
+    <section class="split-view" id="dns-view">
+      <div class="sv-panel-head">DNS-серверы <span class="hint" id="dns-servers-count">—</span>
+        <button class="btn small apply" id="btn-dns-add" style="margin-left:auto">Добавить</button>
+        <button class="btn small" id="btn-dns-servers-refresh">Обновить</button>
+      </div>
+      <div class="view-actions">
+        <span class="hint" id="dns-servers-info">—</span>
+      </div>
+      <div class="hint" id="dns-monitor-info">мониторинг: —</div>
+      <div class="vpn-divider" role="group">
+        <div class="vpn-divider-line" aria-hidden="true"><span>DNS-серверы</span></div>
+      </div>
+      <div id="dns-servers-list" class="vpn-servers-grid">загрузка…</div>
+    </section>
+  </section>
+
   <section class="panel" id="panel-split">
 
     <div class="toolbar split-topbar" id="split-topbar">
       <button class="btn small toolbar-tab" data-vpn-level="settings" id="btn-lvl-settings">Настройки</button>
-      <button class="btn small toolbar-tab" data-vpn-level="dns" id="btn-lvl-dns">DNS</button>
       <button class="btn small toolbar-tab" data-vpn-level="servers" id="btn-lvl-servers">VPN-серверы</button>
       <span class="topbar-sep"></span>
       <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">VPN-цели</button>
@@ -307,23 +324,6 @@
         </div>
         <div id="vpn-servers-list" class="vpn-servers-grid">загрузка…</div>
         <input type="file" id="vpn-awg-file" accept=".conf,.txt,.yaml,.yml" hidden />
-      </section>
-    </div>
-
-    <div id="level-dns" hidden>
-      <section class="split-view" id="dns-view">
-        <div class="sv-panel-head">DNS-серверы <span class="hint" id="dns-servers-count">—</span>
-          <button class="btn small apply" id="btn-dns-add" style="margin-left:auto">Добавить</button>
-          <button class="btn small" id="btn-dns-servers-refresh">Обновить</button>
-        </div>
-        <div class="view-actions">
-          <span class="hint" id="dns-servers-info">—</span>
-        </div>
-        <div class="hint" id="dns-monitor-info">мониторинг: —</div>
-        <div class="vpn-divider" role="group">
-          <div class="vpn-divider-line" aria-hidden="true"><span>DNS-серверы</span></div>
-        </div>
-        <div id="dns-servers-list" class="vpn-servers-grid">загрузка…</div>
       </section>
     </div>
 
@@ -571,6 +571,34 @@
       <button class="btn apply" id="dialog-ok">ОК</button>
     </div>
   </div>
+</div>
+
+<div class="overlay hidden" id="dns-add-overlay" role="dialog" aria-modal="true" aria-labelledby="dns-add-title">
+  <form class="dialog-card dns-add-card" id="dns-add-form" autocomplete="off" novalidate>
+    <h2 class="dialog-title" id="dns-add-title">Добавить DNS-сервер</h2>
+    <div class="dialog-message">Серверы проверяются через SmartDNS выбранным протоколом.</div>
+    <label class="field">Название (необязательно)
+      <input type="text" id="dns-add-name" maxlength="64" placeholder="например, Cloudflare DoH" spellcheck="false" />
+    </label>
+    <label class="field">Протокол
+      <select id="dns-add-protocol">
+        <option value="udp">UDP — порт 53</option>
+        <option value="tcp">TCP — порт 53</option>
+        <option value="dot" selected>DoT — DNS over TLS, порт 853</option>
+        <option value="doh">DoH — DNS over HTTPS</option>
+        <option value="doq">DoQ — DNS over QUIC, порт 853</option>
+        <option value="doh3">DoH3 — DNS over HTTP/3</option>
+      </select>
+    </label>
+    <label class="field">Серверы (по одному в строке или через запятую)
+      <textarea id="dns-add-servers" rows="4" spellcheck="false" placeholder="1.1.1.1, 1.0.0.1"></textarea>
+    </label>
+    <div class="hint" id="dns-add-hint">IP-адреса, например: 1.1.1.1, 1.0.0.1 (можно указать порт: 1.1.1.1:853)</div>
+    <div class="dialog-actions">
+      <button class="btn" id="dns-add-cancel" type="button">Отмена</button>
+      <button class="btn apply" id="dns-add-ok" type="submit">Добавить</button>
+    </div>
+  </form>
 </div>
 
 <div class="overlay hidden" id="upgrades-overlay" role="dialog" aria-modal="true" aria-labelledby="upgrades-title">

@@ -1,7 +1,6 @@
 """Системный HTTP-роутер: главная, статус, сервисы, логи, версия, пароль."""
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import secrets
@@ -96,6 +95,7 @@ def dns_check() -> dict:
 class DnsServerCreate(BaseModel):
     address: str = ""
     name: str = ""
+    protocol: str = ""
     servers: list[str] = Field(default_factory=list)
 
 
@@ -105,30 +105,6 @@ class DnsServerAction(BaseModel):
 
 
 _DNS_MAX_SERVERS = 4
-
-
-def _normalize_dns_servers(values: list[str]) -> list[str]:
-    if not values:
-        raise ValueError("укажите хотя бы один DNS-сервер")
-    if len(values) > _DNS_MAX_SERVERS:
-        raise ValueError(f"слишком много DNS-серверов (максимум {_DNS_MAX_SERVERS})")
-    result: list[str] = []
-    for raw in values:
-        text = (raw or "").strip()
-        if not text or "%" in text:
-            raise ValueError(f"некорректный IP-адрес DNS: {raw!r}")
-        try:
-            addr = ipaddress.ip_address(text)
-        except ValueError as exc:
-            raise ValueError(f"некорректный IP-адрес DNS: {text}") from exc
-        if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local:
-            raise ValueError(
-                f"недопустимый DNS-адрес (loopback/0.0.0.0/multicast/link-local): {addr}"
-            )
-        norm = str(addr)
-        if norm not in result:
-            result.append(norm)
-    return result
 
 
 def _dns_config_call(args: list[str], timeout: float) -> dict:
@@ -160,12 +136,12 @@ def _dns_config_call(args: list[str], timeout: float) -> dict:
     return data
 
 
-def _parse_dns_server_create(payload: DnsServerCreate) -> tuple[str, list[str]]:
+def _parse_dns_server_create(payload: DnsServerCreate) -> tuple[str, str, list[str]]:
     raw = (payload.address or "").strip()
     name = (payload.name or "").strip()
-    servers = list(payload.servers or [])
+    servers = [str(x).strip() for x in (payload.servers or []) if str(x).strip()]
     if raw:
-        if ";" in raw:
+        if ";" in raw and not servers:
             left, right = raw.split(";", 1)
             if left.strip() and not name:
                 name = left.strip()
@@ -173,27 +149,14 @@ def _parse_dns_server_create(payload: DnsServerCreate) -> tuple[str, list[str]]:
         if not servers and raw:
             servers = [part for part in re.split(r"[\s,]+", raw) if part]
     if not servers:
-        raise ValueError("укажите IP DNS-серверов через запятую")
+        raise ValueError("укажите DNS-сервер (IP или URL) через запятую/по одному в строке")
     if len(servers) > _DNS_MAX_SERVERS:
         raise ValueError(f"слишком много DNS-серверов (максимум {_DNS_MAX_SERVERS})")
-    normalized: list[str] = []
-    for value in servers:
-        part = (value or "").strip()
-        if not part or "%" in part:
-            raise ValueError(f"некорректный IP-адрес DNS: {value!r}")
-        try:
-            addr = ipaddress.ip_address(part)
-        except ValueError as exc:
-            raise ValueError(f"некорректный IP-адрес DNS: {part}") from exc
-        if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local:
-            raise ValueError(
-                f"недопустимый DNS-адрес (loopback/0.0.0.0/multicast/link-local): {addr}"
-            )
-        norm = str(addr)
-        if norm not in normalized:
-            normalized.append(norm)
+    protocol = (payload.protocol or "dot").strip().lower()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", protocol):
+        raise ValueError(f"некорректный протокол DNS: {protocol!r}")
     name = " ".join(name.split())[:64].lstrip("- ").strip()
-    return name, normalized
+    return name, protocol, servers
 
 
 @router.get("/api/dns/servers")
@@ -204,11 +167,13 @@ def dns_servers_list() -> dict:
 @router.post("/api/dns/servers")
 def dns_servers_add(payload: DnsServerCreate) -> dict:
     try:
-        name, servers = _parse_dns_server_create(payload)
+        name, protocol, servers = _parse_dns_server_create(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    data = _dns_config_call(["add", name, *servers], timeout=20.0)
-    m.logger.info("DNS-сервер добавлен через UI: %s", ", ".join(servers))
+    data = _dns_config_call(["add", name, protocol, *servers], timeout=20.0)
+    m.logger.info(
+        "DNS-сервер добавлен через UI: %s (%s)", ", ".join(servers), protocol
+    )
     return data
 
 

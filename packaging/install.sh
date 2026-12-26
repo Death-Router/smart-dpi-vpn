@@ -60,6 +60,7 @@ snapshot() {
     cp -a /etc/dnsmasq.conf "$d/" 2>/dev/null
     cp -a /etc/systemd/resolved.conf "$d/" 2>/dev/null
     mkdir -p "$d/resolved.conf.d"; cp -a /etc/systemd/resolved.conf.d/*.conf "$d/resolved.conf.d/" 2>/dev/null
+    cp -a /etc/smart-dns "$d/smart-dns" 2>/dev/null
     cp -a /etc/nftables.conf "$d/" 2>/dev/null
     cp -a /opt/zapret2/config "$d/zapret2.config" 2>/dev/null
     ls /etc/resolv.conf -l > "$d/resolv.conf.symlink" 2>/dev/null
@@ -128,6 +129,7 @@ EOF
     install -m 0755 "$DIR/scripts/vless-exit-geo.sh" /usr/local/sbin/vless-exit-geo.sh
     # нужен панели для обновления движка VLESS (кнопка «Обновления» → VLESS)
     install -m 0755 "$DIR/scripts/install-vless.sh" /usr/local/sbin/install-vless.sh
+    install -m 0755 "$DIR/scripts/install-smartdns.sh" /usr/local/sbin/install-smartdns.sh
     install -m 0755 "$F/vless-route-up.sh" /usr/local/sbin/vless-route-up.sh
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
     install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
@@ -165,7 +167,7 @@ EOF
                   "$F/vless-client.service" "$F/retry-relay.service" \
                   "$F/retry-relay-watchdog.service" "$F/retry-relay-watchdog.timer" \
                   "$F/vpn-core.service" "$F/vpn-core.timer" \
-                  "$F/vpn-dns-proxy.service" \
+                  "$F/vpn-dns-proxy.service" "$F/smart-dns.service" \
                   /etc/systemd/system/
     # журнал не должен расти бесконечно: лимит systemd-journald и порог
     # ротации /var/log/syslog (logrotate запускается ежедневным таймером)
@@ -202,6 +204,13 @@ EOF
         log "VLESS: движок sing-box на месте"
     else
         warn "VLESS-движок не установлен: sudo packaging/install.sh vless (нужен только для VLESS-транспорта)"
+    fi
+    if [ ! -x /opt/smartdns/smartdns ]; then
+        log "SmartDNS: ставлю движок DNS (Release48.5)…"
+        bash "$DIR/scripts/install-smartdns.sh" || \
+            warn "SmartDNS не установлен — DNS останется на старой цепочке resolved/DoT"
+    else
+        log "SmartDNS: движок уже установлен"
     fi
 
     log "nftables: table inet awg_split (маркировка+FORWARD+NAT)"
@@ -349,6 +358,17 @@ EOF
     # Панель публикуется через Docker DNAT мимо INPUT: закрываем её порт с WAN
     # (правило /etc/nftables.d/15-sddpi-guard.nft; если панели ещё нет — no-op).
     [ -x /usr/local/sbin/panel-guard.sh ] && /usr/local/sbin/panel-guard.sh apply || true
+
+    if [ -x /opt/smartdns/smartdns ] && [ -f /etc/systemd/system/smart-dns.service ]; then
+        log "DNS: SmartDNS (UDP/TCP/DoT/DoH/DoQ/DoH3), активный профиль из реестра"
+        if /usr/bin/python3 /usr/local/sbin/dns-config.py init >/dev/null; then
+            systemctl enable smart-dns >/dev/null 2>&1 || true
+        else
+            warn "SmartDNS не применён — оставляю цепочку dnsmasq→resolved→DoT"
+        fi
+    else
+        warn "SmartDNS не установлен — используется прежняя цепочка dnsmasq→resolved→DoT"
+    fi
     log "готово. Диагностика: $0 check"
 }
 
@@ -401,7 +421,7 @@ do_uninstall() {
 
     log "файлы"
     systemctl disable --now retry-relay retry-relay-watchdog.timer retry-relay-watchdog.service \
-        vpn-core.timer vpn-core.service vpn-dns-proxy.service >/dev/null 2>&1 || true
+        vpn-core.timer vpn-core.service vpn-dns-proxy.service smart-dns.service >/dev/null 2>&1 || true
     nft delete table inet retry_relay 2>/dev/null || true
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-split-reload.sh \
@@ -412,7 +432,7 @@ do_uninstall() {
           /usr/local/sbin/vless-switch.sh /usr/local/sbin/vless-off.sh \
           /usr/local/sbin/vless-tool.py /usr/local/sbin/vless-exit-geo.sh \
           /usr/local/sbin/awg-probe.sh /usr/local/sbin/awg-update.sh \
-          /usr/local/sbin/install-vless.sh \
+          /usr/local/sbin/install-vless.sh /usr/local/sbin/install-smartdns.sh \
           /usr/local/sbin/vless-route-up.sh \
           /usr/local/sbin/update-project.sh \
           /usr/local/sbin/retry-relay.py /usr/local/sbin/retry-relay-nft.sh \
@@ -428,7 +448,9 @@ do_uninstall() {
           /etc/systemd/system/retry-relay-watchdog.service \
           /etc/systemd/system/retry-relay-watchdog.timer \
           /etc/systemd/system/vpn-core.service /etc/systemd/system/vpn-core.timer
-    rm -f /etc/systemd/system/vpn-dns-proxy.service
+    rm -f /etc/systemd/system/vpn-dns-proxy.service /etc/systemd/system/smart-dns.service
+    rm -rf /etc/smart-dns
+    rm -f /etc/systemd/resolved.conf.d/90-smart-dns.conf
     rm -f /etc/systemd/journald.conf.d/99-smart-dpi.conf
     rmdir /etc/systemd/journald.conf.d 2>/dev/null || true
     if [ -f /etc/logrotate.d/rsyslog ]; then
@@ -456,21 +478,19 @@ do_uninstall() {
     rm -rf /run/amnezia-smart
 
     log "ключи и конфиги туннеля"
-    if [ "$keep_dns" != "--keep-dns" ]; then
-        local snap; snap=$(ls -1d "$BAK_ROOT"/preinstall-* 2>/dev/null | tail -n1)
-        if [ -n "$snap" ]; then
-            log "DNS: возврат к доустановочному состоянию ($snap)"
-            cp -a "$snap/dnsmasq.conf" /etc/dnsmasq.conf 2>/dev/null
-            cp -a "$snap/resolved.conf" /etc/systemd/resolved.conf 2>/dev/null
-            if [ -d "$snap/resolved.conf.d" ]; then cp -a "$snap/resolved.conf.d/." /etc/systemd/resolved.conf.d/ 2>/dev/null; fi
-            local tgt; tgt=$(cat "$snap/resolv.conf.target" 2>/dev/null)
-            [ -n "$tgt" ] && ln -sf "$tgt" /etc/resolv.conf
-            systemctl restart dnsmasq systemd-resolved 2>/dev/null
-        else
-            warn "снапшота DNS нет — оставляю цепочку DoT (она безопасна)"
-        fi
+    # SmartDNS удалён выше; drop-in убран, поэтому возвращаем прежний DNS
+    # из снимка (или системный fallback), даже если передан --keep-dns.
+    local snap; snap=$(ls -1d "$BAK_ROOT"/preinstall-* 2>/dev/null | tail -n1)
+    if [ -n "$snap" ]; then
+        log "DNS: возврат к доустановочному состоянию ($snap)"
+        cp -a "$snap/dnsmasq.conf" /etc/dnsmasq.conf 2>/dev/null
+        cp -a "$snap/resolved.conf" /etc/systemd/resolved.conf 2>/dev/null
+        if [ -d "$snap/resolved.conf.d" ]; then cp -a "$snap/resolved.conf.d/." /etc/systemd/resolved.conf.d/ 2>/dev/null; fi
+        local tgt; tgt=$(cat "$snap/resolv.conf.target" 2>/dev/null)
+        [ -n "$tgt" ] && ln -sf "$tgt" /etc/resolv.conf
+        systemctl restart dnsmasq systemd-resolved 2>/dev/null
     else
-        log "DNS: цепочка DoT оставлена (--keep-dns)"
+        warn "снапшота DNS нет — оставляю текущие настройки DNS"
     fi
 
     if [ -d /etc/amnezia/amneziawg ]; then
@@ -492,7 +512,7 @@ do_stop() {
 do_start() {
     require_root
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
-    systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
+    systemctl start smart-dns vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
     if [ "$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
         systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
     else
@@ -503,7 +523,7 @@ do_start() {
 
 # -------------------------------------------------------- status / check
 do_status() {
-    for u in amneziawg vless-client vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer dnsmasq zapret2; do
+    for u in amneziawg vless-client vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer dnsmasq smart-dns zapret2; do
         printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
     done
     echo "транспорт: $(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)"
@@ -522,7 +542,8 @@ do_check() {
     ck "fwmark-правило"           'ip rule show | grep -q "fwmark 0x100"'
     ck "nft set vpn_learned_ip"   'nft list set inet awg_split vpn_learned_ip'
     ck "nft set tg_always"        'nft list set inet awg_split tg_always | grep -q 149.154'
-    ck "DoT у resolved"           'resolvectl status | grep -q +DNSOverTLS'
+    ck "SmartDNS active"          'systemctl is-active --quiet smart-dns'
+    ck "SmartDNS отвечает"        'dig +short +time=3 @127.0.0.1 -p 5300 example.com | grep -qE "^[0-9]"'
     ck "DNS через dnsmasq (127.0.0.1)" 'dig +short +time=3 @127.0.0.1 google.com | grep -qE "^[0-9]"'
     ck "nftables enabled"         'systemctl is-enabled --quiet nftables'
     ck "zapret2 enabled"          '! systemctl list-unit-files 2>/dev/null | grep -q "^zapret2.service" || systemctl is-enabled --quiet zapret2'

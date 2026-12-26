@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""dns-config — смена upstream DNS (systemd-resolved/DoT) из панели.
+"""dns-config — реестр DNS-серверов и активный upstream через SmartDNS.
 
 Запускается панелью через run_host от root. Подкоманды:
 
-  status         — JSON: upstream в resolved, список в netplan и состояние
-                   policy routing (ip rule 0x100 -> table 100, default-маршрут);
-  set IP...      — сохранить DNS-серверы в netplan для WAN-интерфейса, применить
-                   их в systemd-resolved (resolvectl dns), сбросить кэши и
-                   проконтролировать побочный эффект: после смены DNS правило
-                   fwmark 0x100 и маршрут table 100 должны остаться на месте,
-                   иначе они восстанавливаются (vless-route-up.sh/ip rule/ip route).
+  status                  — JSON: состояние policy routing, движка SmartDNS и
+                            сохранённых DNS-настроек;
+  init                    — инициализация при установке/обновлении: выбрать
+                            активный профиль, собрать конфиг SmartDNS и
+                            переключить systemd-resolved на 127.0.0.1:5300;
+  list                    — реестр DNS-серверов (плитки) + состояние движка;
+  set PROTOCOL SERVER...  — применить набор серверов без записи в реестр;
+  add NAME PROTOCOL SERVER... — добавить профиль (UDP/TCP/DoT/DoH/DoQ/DoH3);
+  activate ID             — применить профиль через SmartDNS (с проверкой и
+                            откатом при ошибке);
+  delete ID               — удалить резервный профиль;
+  check ID                — проверить профиль выбранным протоколом.
 
-netplan apply намеренно не вызывается: он перезапускает systemd-networkd и
-сбрасывает runtime-правило ip rule (из-за этого ранее «отваливался» Telegram).
-Конфигурация netplan сохраняется для следующих загрузок, а сейчас изменения
-применяются к systemd-resolved через resolvectl без перезапуска сети.
+Активный upstream обслуживает SmartDNS на 127.0.0.1:5300 (UDP+TCP).
+dnsmasq остаётся DNS-сервером LAN, systemd-resolved (глобальный DNS)
+переключается на SmartDNS, поэтому LAN, хост и Docker используют один
+резолвер с выбранным протоколом. Policy routing (ip rule 0x100 и table 100)
+после смены DNS проверяется и при необходимости восстанавливается.
 """
 from __future__ import annotations
 
@@ -31,7 +37,9 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +54,44 @@ RESOLVECTL_BIN = os.getenv("RESOLVECTL_BIN", "resolvectl")
 IP_BIN = os.getenv("IP_BIN", "ip")
 SYSTEMCTL_BIN = os.getenv("SYSTEMCTL_BIN", "systemctl")
 SERVERS_FILE = Path(os.getenv("DNS_SERVERS_FILE", "/var/lib/amnezia/vpn/dns-servers.json"))
+
+SMARTDNS_BIN = Path(os.getenv("SMARTDNS_BIN", "/opt/smartdns/smartdns"))
+SMARTDNS_CONF = Path(os.getenv("SMARTDNS_CONF", "/etc/smart-dns/smartdns.conf"))
+SMARTDNS_DROPIN = Path(
+    os.getenv("SMARTDNS_DROPIN", "/etc/systemd/resolved.conf.d/90-smart-dns.conf")
+)
+SMARTDNS_SERVICE = os.getenv("SMARTDNS_SERVICE", "smart-dns")
+SMARTDNS_LISTEN_HOST = os.getenv("SMARTDNS_LISTEN_HOST", "127.0.0.1")
+SMARTDNS_LISTEN_PORT = int(os.getenv("SMARTDNS_LISTEN_PORT", "5300"))
+SMARTDNS_READY_TIMEOUT = float(os.getenv("SMARTDNS_READY_TIMEOUT", "10"))
+SMARTDNS_BOOTSTRAP = ("1.1.1.1", "8.8.8.8")
+PROBE_TIMEOUT = float(os.getenv("DNS_PROBE_TIMEOUT", "7"))
+
 MAX_SERVERS = 4
+
+PROTOCOL_ALIASES = {
+    "udp": "udp",
+    "tcp": "tcp",
+    "dot": "dot",
+    "tls": "dot",
+    "doh": "doh",
+    "https": "doh",
+    "doq": "doq",
+    "quic": "doq",
+    "doh3": "doh3",
+    "http3": "doh3",
+    "h3": "doh3",
+}
+PROTOCOL_ORDER = ("udp", "tcp", "dot", "doh", "doq", "doh3")
+PROTOCOL_LABELS = {
+    "udp": "UDP",
+    "tcp": "TCP",
+    "dot": "DoT",
+    "doh": "DoH",
+    "doq": "DoQ",
+    "doh3": "DoH3",
+}
+DEFAULT_PORTS = {"udp": 53, "tcp": 53, "dot": 853, "doq": 853, "doh": 443, "doh3": 443}
 
 DEFAULT_PROFILES = (
     ("Яндекс DNS", ["77.88.8.8", "77.88.8.1"]),
@@ -55,10 +100,25 @@ DEFAULT_PROFILES = (
     ("Quad9", ["9.9.9.9", "149.112.112.112"]),
 )
 KNOWN_NAMES = {
-    "77.88.8.8": "Яндекс DNS", "1.1.1.1": "Cloudflare DNS",
-    "8.8.8.8": "Google DNS", "9.9.9.9": "Quad9",
+    "77.88.8.8": "Яндекс DNS",
+    "1.1.1.1": "Cloudflare DNS",
+    "8.8.8.8": "Google DNS",
+    "9.9.9.9": "Quad9",
     "208.67.222.222": "OpenDNS",
+    "dns.google": "Google DNS",
+    "cloudflare-dns.com": "Cloudflare DNS",
+    "mozilla.cloudflare-dns.com": "Cloudflare DNS",
+    "dns.quad9.net": "Quad9",
+    "dns.adguard-dns.com": "AdGuard DNS",
+    "dns.yandex.com": "Яндекс DNS",
+    "common.dot.dns.yandex.net": "Яндекс DNS",
 }
+
+_HOST_RE = re.compile(
+    r"^(?=.{1,253}$)"
+    r"([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)"
+    r"(\.([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?))*\.?$"
+)
 
 
 class DnsConfigError(RuntimeError):
@@ -84,26 +144,183 @@ def _is_root() -> bool:
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
-def validate_servers(values: list[str]) -> list[str]:
-    """Проверить список DNS-серверов и вернуть нормализованный уникальный список."""
+# --- протоколы и валидация адресов -----------------------------------------
+
+def normalize_protocol(value: str | None) -> str:
+    proto = PROTOCOL_ALIASES.get(str(value or "").strip().lower())
+    if not proto:
+        raise DnsConfigError(
+            "неизвестный протокол DNS: "
+            f"{value!r} (допустимо: {', '.join(PROTOCOL_ORDER)})"
+        )
+    return proto
+
+
+def _validate_ip(text: str) -> str:
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError as exc:
+        raise DnsConfigError(f"некорректный IP-адрес DNS: {text}") from exc
+    if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local:
+        raise DnsConfigError(
+            f"недопустимый DNS-адрес (loopback/0.0.0.0/multicast/link-local): {addr}"
+        )
+    return str(addr)
+
+
+def _validate_host(text: str) -> str:
+    if not text or "%" in text or len(text) > 253:
+        raise DnsConfigError(f"некорректный адрес DNS-сервера: {text!r}")
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        pass
+    else:
+        # Похоже на IP (включая IPv6) — валидируем именно как IP, чтобы
+        # loopback/0.0.0.0 не прошли как «hostname» из цифр и точек.
+        return _validate_ip(text)
+    host = text.strip().rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        raise DnsConfigError(f"недопустимый DNS-адрес (localhost): {text}")
+    if not _HOST_RE.match(host):
+        raise DnsConfigError(f"некорректный адрес DNS-сервера: {text}")
+    return host
+
+
+def _parse_port(text: str, default: int) -> int:
+    if not text:
+        return default
+    if not re.fullmatch(r"[0-9]{1,5}", text):
+        raise DnsConfigError(f"некорректный порт DNS-сервера: {text!r}")
+    port = int(text)
+    if not (1 <= port <= 65535):
+        raise DnsConfigError(f"некорректный порт DNS-сервера: {port}")
+    return port
+
+
+def _format_host(host: str) -> str:
+    return f"[{host}]" if ":" in host else host
+
+
+def _format_hostport(protocol: str, host: str, port: int) -> str:
+    default = DEFAULT_PORTS[protocol]
+    if ":" in host:
+        return f"[{host}]:{port}"
+    return host if port == default else f"{host}:{port}"
+
+
+def _parse_hostport(text: str, default_port: int, label: str) -> tuple[str, int]:
+    text = text.strip()
+    if not text or any(ch.isspace() for ch in text):
+        raise DnsConfigError(f"некорректный {label}-сервер: {text!r}")
+    port: int
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0:
+            raise DnsConfigError(f"некорректный {label}-сервер: {text!r}")
+        host_text = text[1:end]
+        rest = text[end + 1:]
+        if rest.startswith(":"):
+            port = _parse_port(rest[1:], default_port)
+        elif rest:
+            raise DnsConfigError(f"некорректный {label}-сервер: {text!r}")
+        else:
+            port = default_port
+    elif text.count(":") == 1:
+        host_text, port_text = text.split(":", 1)
+        port = _parse_port(port_text, default_port)
+    elif text.count(":") > 1:
+        # голый IPv6 без порта
+        host_text = text
+        port = default_port
+    else:
+        host_text = text
+        port = default_port
+    return host_text, port
+
+
+def _parse_url(text: str, protocol: str) -> str:
+    raw = text.strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        raise DnsConfigError(f"некорректный {PROTOCOL_LABELS[protocol]}-адрес: {text!r}")
+    if raw.startswith("h3://"):
+        raw = "https://" + raw[len("h3://"):]
+    elif raw.startswith("doh3://"):
+        raw = "https://" + raw[len("doh3://"):]
+    elif "://" not in raw:
+        raw = "https://" + raw
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme.lower() != "https":
+        raise DnsConfigError(
+            f"для {PROTOCOL_LABELS[protocol]} нужен https://-адрес: {text!r}"
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise DnsConfigError("в URL DNS-сервера не допускаются логин/пароль")
+    if parsed.fragment:
+        raise DnsConfigError("в URL DNS-сервера не допускается #fragment")
+    if not parsed.hostname:
+        raise DnsConfigError(f"не указан хост в адресе DNS: {text!r}")
+    host = _validate_host(parsed.hostname)
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise DnsConfigError(f"некорректный порт DNS-сервера: {text!r}") from exc
+    if not (1 <= port <= 65535):
+        raise DnsConfigError(f"некорректный порт DNS-сервера: {text!r}")
+    path = parsed.path or "/dns-query"
+    if not path.startswith("/"):
+        path = "/" + path
+    if not path:
+        path = "/dns-query"
+    netloc = _format_host(host)
+    if port != 443:
+        netloc += f":{port}"
+    query = f"?{parsed.query}" if parsed.query else ""
+    return f"https://{netloc}{path}{query}"
+
+
+def normalize_endpoint(raw: str, protocol: str) -> str:
+    protocol = normalize_protocol(protocol)
+    text = (raw or "").strip()
+    if not text:
+        raise DnsConfigError("пустой адрес DNS-сервера")
+    if len(text) > 1024:
+        raise DnsConfigError("слишком длинный адрес DNS-сервера")
+    if protocol in ("doh", "doh3"):
+        return _parse_url(text, protocol)
+    label = PROTOCOL_LABELS[protocol]
+    if "://" in text:
+        scheme, rest = text.split("://", 1)
+        allowed = {
+            "udp": ("udp",),
+            "tcp": ("tcp",),
+            "dot": ("tls", "dot"),
+            "doq": ("quic", "doq"),
+        }[protocol]
+        if scheme.lower() not in allowed:
+            raise DnsConfigError(
+                f"схема {scheme}:// не подходит для протокола {label}: {raw!r}"
+            )
+        text = rest
+    host_text, port = _parse_hostport(text, DEFAULT_PORTS[protocol], label)
+    if protocol in ("udp", "tcp"):
+        host = _validate_ip(host_text)
+    else:
+        host = _validate_host(host_text)
+    if ":" in host and port == DEFAULT_PORTS[protocol]:
+        return host
+    return _format_hostport(protocol, host, port)
+
+
+def validate_endpoints(protocol: str, values: list[str]) -> list[str]:
+    protocol = normalize_protocol(protocol)
     if not values:
         raise DnsConfigError("укажите хотя бы один DNS-сервер")
     if len(values) > MAX_SERVERS:
         raise DnsConfigError(f"слишком много DNS-серверов (максимум {MAX_SERVERS})")
     result: list[str] = []
     for raw in values:
-        text = (raw or "").strip()
-        if not text or "%" in text:
-            raise DnsConfigError(f"некорректный IP-адрес DNS: {raw!r}")
-        try:
-            addr = ipaddress.ip_address(text)
-        except ValueError as exc:
-            raise DnsConfigError(f"некорректный IP-адрес DNS: {text}") from exc
-        if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local:
-            raise DnsConfigError(
-                f"недопустимый DNS-адрес (loopback/0.0.0.0/multicast/link-local): {addr}"
-            )
-        norm = str(addr)
+        norm = normalize_endpoint(str(raw), protocol)
         if norm not in result:
             result.append(norm)
     if not result:
@@ -111,10 +328,81 @@ def validate_servers(values: list[str]) -> list[str]:
     return result
 
 
+def validate_servers(values: list[str]) -> list[str]:
+    """Совместимая проверка списка IP-адресов (UDP/TCP)."""
+    return validate_endpoints("udp", values)
+
+
+def _endpoint_hostport(endpoint: str, protocol: str) -> tuple[str, int]:
+    if protocol in ("doh", "doh3"):
+        parsed = urllib.parse.urlsplit(endpoint)
+        return str(parsed.hostname or ""), int(parsed.port or 443)
+    host_text, port = _parse_hostport(endpoint, DEFAULT_PORTS[protocol], PROTOCOL_LABELS[protocol])
+    return host_text, port
+
+
+def _endpoint_host(endpoint: str, protocol: str) -> str:
+    host, _port = _endpoint_hostport(endpoint, protocol)
+    return host
+
+
+def _endpoint_config_line(protocol: str, endpoint: str) -> str:
+    protocol = normalize_protocol(protocol)
+    if protocol in ("doh", "doh3"):
+        cmd = "server-https" if protocol == "doh" else "server-http3"
+        return f"{cmd} {endpoint}"
+    host, port = _endpoint_hostport(endpoint, protocol)
+    target = _format_hostport(protocol, host, port)
+    cmd = {
+        "udp": "server",
+        "tcp": "server-tcp",
+        "dot": "server-tls",
+        "doq": "server-quic",
+    }[protocol]
+    return f"{cmd} {target}"
+
+
+def render_smartdns_config(
+    protocol: str,
+    servers: list[str],
+    *,
+    bind_host: str = SMARTDNS_LISTEN_HOST,
+    bind_port: int = SMARTDNS_LISTEN_PORT,
+    bootstrap: tuple[str, ...] = SMARTDNS_BOOTSTRAP,
+    header: bool = True,
+) -> str:
+    protocol = normalize_protocol(protocol)
+    lines: list[str] = []
+    if header:
+        lines.append("# Сгенерировано smart-dpi-vpn dns-config.py — не редактировать вручную")
+        lines.append(
+            f"# активный профиль: {PROTOCOL_LABELS[protocol]} · {', '.join(servers)}"
+        )
+    lines.extend([
+        f"bind {bind_host}:{bind_port}",
+        f"bind-tcp {bind_host}:{bind_port}",
+        "speed-check-mode none",
+        "dualstack-ip-selection no",
+        "cache-size 0",
+        "cache-persist no",
+        "log-level warn",
+        "log-console yes",
+    ])
+    for item in bootstrap:
+        lines.append(f"server {item} -bootstrap-dns -exclude-default-group")
+    for server in servers:
+        lines.append(_endpoint_config_line(protocol, server))
+    return "\n".join(lines) + "\n"
+
+
+# --- systemd-resolved / policy routing -------------------------------------
+
 def read_transport() -> str:
     try:
-        return (TRANSPORT_FILE.read_text(encoding="utf-8", errors="replace").strip().lower()
-                or "awg")
+        return (
+            TRANSPORT_FILE.read_text(encoding="utf-8", errors="replace").strip().lower()
+            or "awg"
+        )
     except OSError:
         return "awg"
 
@@ -194,7 +482,6 @@ def netplan_set_dns(wan: str, servers: list[str]) -> None:
         raise DnsConfigError(f"не удалось очистить DNS в netplan: {detail or proc.returncode}")
     if not servers:
         return
-    # netplan set дополняет списки, поэтому сначала старый список обнулён (NULL).
     value = "[" + ", ".join(f'"{ip}"' for ip in servers) + "]"
     proc = _run([NETPLAN_BIN, "set", f"{key}={value}"])
     if proc.returncode != 0:
@@ -288,101 +575,326 @@ def _resolved_dot() -> str:
     return value
 
 
-def get_status() -> dict[str, Any]:
-    wan = detect_wan()
-    transport = read_transport()
-    return {
-        "ok": True,
-        "wan_if": wan,
-        "transport": transport,
-        "upstream": read_upstream(),
-        "configured": netplan_get_dns(wan),
-        "dns_over_tls": _resolved_dot(),
-        "policy": policy_state(transport),
-    }
+# --- SmartDNS engine --------------------------------------------------------
 
-
-def set_servers(values: list[str]) -> dict[str, Any]:
-    if not _is_root():
-        raise DnsConfigError("нужен root")
-    servers = validate_servers(values)
-    wan = detect_wan()
-    transport = read_transport()
-    old_configured = netplan_get_dns(wan)
-    backup = backup_netplan()
-
-    def rollback() -> None:
-        if not old_configured:
-            return
-        try:
-            netplan_set_dns(wan, old_configured)
-            _run([RESOLVECTL_BIN, "dns", wan, *old_configured], timeout=15.0)
-            _run([RESOLVECTL_BIN, "flush-caches"], timeout=10.0)
-            _run([SYSTEMCTL_BIN, "restart", "dnsmasq"], timeout=20.0)
-        except Exception:  # noqa: BLE001 - rollback best effort
-            pass
-
+def _read_text(path: Path) -> str | None:
     try:
-        netplan_set_dns(wan, servers)
-        stored = netplan_get_dns(wan)
-        if sorted(stored) != sorted(servers):
-            raise DnsConfigError(
-                f"netplan сохранил не тот список DNS: {stored!r} вместо {servers!r}"
-            )
-        proc = _run([RESOLVECTL_BIN, "dns", wan, *servers], timeout=15.0)
-        if proc.returncode != 0:
-            detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
-            raise DnsConfigError(f"resolvectl dns не сработал: {detail or proc.returncode}")
-        _run([RESOLVECTL_BIN, "flush-caches"], timeout=10.0)
-        warnings: list[str] = []
-        dnsmasq = _run([SYSTEMCTL_BIN, "restart", "dnsmasq"], timeout=20.0)
-        if dnsmasq.returncode != 0:
-            warnings.append("dnsmasq не перезапустился (кэш DNS может быть старым)")
-        enforced = ensure_policy(transport)
-        if not enforced["policy"]["ok"]:
-            raise DnsConfigError(
-                "policy routing (ip rule 0x100 / table 100) не восстановлен после смены DNS"
-            )
-    except Exception:
-        rollback()
-        raise
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
 
-    policy = enforced["policy"]
-    restored = bool(enforced["restored"])
-    message = "DNS применены: " + ", ".join(servers)
-    if restored:
-        message += " · policy routing восстановлен (" + ", ".join(enforced["actions"]) + ")"
-    else:
-        message += " · policy routing в порядке"
+
+def _write_text(path: Path, text: str, mode: int = 0o644) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{random.randrange(1 << 30)}.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise DnsConfigError(f"не удалось записать {path}: {exc}") from exc
+
+
+def smartdns_installed() -> bool:
+    return SMARTDNS_BIN.is_file()
+
+
+def smartdns_version() -> str:
+    if not smartdns_installed():
+        return ""
+    proc = _run([str(SMARTDNS_BIN), "-v"], timeout=5.0)
+    text = (proc.stdout or proc.stderr or "").strip()
+    line = text.splitlines()[0].strip() if text else ""
+    m = re.match(r"smartdns\s+(\S+)", line, re.IGNORECASE)
+    return m.group(1) if m else line[:80]
+
+
+def smartdns_is_active() -> bool:
+    if not smartdns_installed():
+        return False
+    proc = _run([SYSTEMCTL_BIN, "is-active", SMARTDNS_SERVICE], timeout=10.0)
+    return (proc.stdout or "").strip() == "active"
+
+
+def smartdns_info() -> dict[str, Any]:
     return {
-        "ok": True,
-        "servers": servers,
-        "wan_if": wan,
-        "transport": transport,
-        "upstream": read_upstream(),
-        "configured": netplan_get_dns(wan),
-        "dns_over_tls": _resolved_dot(),
-        "backup": backup,
-        "policy": policy,
-        "policy_actions": enforced["actions"],
-        "policy_restored": restored,
-        "warnings": warnings,
-        "message": message,
+        "name": "smartdns",
+        "installed": smartdns_installed(),
+        "active": smartdns_is_active(),
+        "version": smartdns_version(),
+        "listen": f"{SMARTDNS_LISTEN_HOST}:{SMARTDNS_LISTEN_PORT}",
+        "config": str(SMARTDNS_CONF),
     }
 
 
-# --- реестр DNS-серверов (плитки в UI, как VPN-серверы) ----------------------
+def _dropin_content() -> str:
+    return (
+        "[Resolve]\n"
+        f"DNS={SMARTDNS_LISTEN_HOST}:{SMARTDNS_LISTEN_PORT}\n"
+        "DNSOverTLS=no\n"
+    )
 
-def _profile_id(ips: list[str]) -> str:
-    digest = hashlib.sha1(",".join(sorted(ips)).encode("utf-8")).hexdigest()[:10]
+
+def _send_probe_query(host: str, port: int, timeout: float = 0.5) -> tuple[int, list[str], int] | None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(max(0.05, timeout))
+        started = time.monotonic()
+        sock.sendto(_dns_query_packet("example.com"), (host, port))
+        data, _ = sock.recvfrom(4096)
+        ms = int(round((time.monotonic() - started) * 1000))
+        rcode, ips = _parse_dns_response(data)
+        return rcode, ips, ms
+    except (OSError, ValueError):
+        return None
+    finally:
+        sock.close()
+
+
+def _wait_smartdns_ready(timeout: float | None = None) -> bool:
+    deadline = time.monotonic() + (SMARTDNS_READY_TIMEOUT if timeout is None else timeout)
+    while time.monotonic() < deadline:
+        res = _send_probe_query(
+            SMARTDNS_LISTEN_HOST, SMARTDNS_LISTEN_PORT,
+            timeout=min(0.5, max(0.05, deadline - time.monotonic())),
+        )
+        if res is not None:
+            rcode, ips, _ms = res
+            if (
+                rcode == 0
+                and ips
+                and not all(ip in ("0.0.0.0", "::") for ip in ips)
+            ):
+                return True
+        time.sleep(0.15)
+    return False
+
+
+def _free_udp_port() -> int:
+    for _ in range(10):
+        port = random.randrange(20000, 60000)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind(("127.0.0.1", port))
+            return port
+        except OSError:
+            continue
+        finally:
+            sock.close()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+    finally:
+        sock.close()
+
+
+def _probe_via_smartdns(protocol: str, server: str, timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
+    """Проверить один сервер через временный экземпляр SmartDNS."""
+    if not smartdns_installed():
+        return {"status": "no_engine", "ms": None}
+    port = _free_udp_port()
+    cfg = render_smartdns_config(
+        protocol,
+        [server],
+        bind_host="127.0.0.1",
+        bind_port=port,
+        header=False,
+    )
+    tmpdir = tempfile.mkdtemp(prefix="sdv-dns-probe-")
+    cfg_path = Path(tmpdir) / "smartdns.conf"
+    proc: subprocess.Popen[bytes] | None = None
+    last_status = "timeout"
+    last_ms: int | None = None
+    try:
+        cfg_path.write_text(cfg, encoding="utf-8")
+        proc = subprocess.Popen(
+            [str(SMARTDNS_BIN), "-f", "-c", str(cfg_path), "-p", "-"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + max(1.0, timeout)
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                return {"status": "error", "ms": None}
+            res = _send_probe_query(
+                "127.0.0.1",
+                port,
+                timeout=min(0.5, max(0.05, deadline - time.monotonic())),
+            )
+            if res is not None:
+                rcode, ips, ms = res
+                if (
+                    rcode == 0
+                    and ips
+                    and not all(ip in ("0.0.0.0", "::") for ip in ips)
+                ):
+                    return {"status": "ok", "ms": ms}
+                if rcode == 0:
+                    last_status, last_ms = "nodata", ms
+                elif rcode == 2:
+                    last_status, last_ms = "servfail", ms
+                elif rcode == 3:
+                    last_status, last_ms = "nxdomain", ms
+                elif rcode == 5:
+                    last_status, last_ms = "refused", ms
+                else:
+                    last_status, last_ms = f"rcode{rcode}", ms
+                # SERVFAIL/nodata могут быть до готовности upstream (bootstrap
+                # DoH-хоста), поэтому пробуем до общего дедлайна.
+            time.sleep(0.1)
+        return {"status": last_status, "ms": last_ms}
+    except OSError:
+        return {"status": "error", "ms": None}
+    finally:
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            except OSError:
+                pass
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+# --- DNS wire-format (для проверки ответов) ---------------------------------
+
+def _dns_query_packet(domain: str = "example.com") -> bytes:
+    qname = b"".join(
+        bytes([len(part)]) + part.encode("ascii")
+        for part in domain.strip(".").split(".")
+    ) + b"\0"
+    return (
+        struct.pack(">HHHHHH", random.randrange(0, 65536), 0x0100, 1, 0, 0, 0)
+        + qname
+        + struct.pack(">HH", 1, 1)
+    )
+
+
+def _skip_dns_name(data: bytes, off: int) -> int:
+    while off < len(data):
+        length = data[off]
+        if length == 0:
+            return off + 1
+        if length & 0xC0 == 0xC0:
+            return off + 2
+        off += 1 + length
+    raise ValueError("bad dns name")
+
+
+def _parse_dns_response(data: bytes) -> tuple[int, list[str]]:
+    if len(data) < 12:
+        raise ValueError("short dns response")
+    rcode = data[3] & 0x0F
+    qd, an = struct.unpack(">HH", data[4:8])
+    off = 12
+    for _ in range(qd):
+        off = _skip_dns_name(data, off) + 4
+    ips: list[str] = []
+    for _ in range(an):
+        off = _skip_dns_name(data, off)
+        if off + 10 > len(data):
+            break
+        typ, _cls, _ttl, rdlen = struct.unpack(">HHIH", data[off:off + 10])
+        off += 10
+        rdata = data[off:off + rdlen]
+        if typ == 1 and rdlen == 4:
+            ips.append(socket.inet_ntoa(rdata))
+        elif typ == 28 and rdlen == 16:
+            ips.append(socket.inet_ntop(socket.AF_INET6, rdata))
+        off += rdlen
+    return rcode, ips
+
+
+def _parse_dns_answer(data: bytes) -> tuple[int, int]:
+    rcode, ips = _parse_dns_response(data)
+    return rcode, len(ips)
+
+
+def probe_server(protocol: str, server: str, timeout: float | None = None) -> dict[str, Any]:
+    protocol = normalize_protocol(protocol)
+    limit = PROBE_TIMEOUT if timeout is None else timeout
+    res = _probe_via_smartdns(protocol, server, limit)
+    return {
+        "ip": server,
+        "server": server,
+        "protocol": protocol,
+        "protocol_label": PROTOCOL_LABELS[protocol],
+        "ok": res.get("status") == "ok",
+        "status": res.get("status"),
+        "ms": res.get("ms"),
+    }
+
+
+def probe_profile(
+    protocol: str,
+    servers: list[str],
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    protocol = normalize_protocol(protocol)
+    servers = validate_endpoints(protocol, servers)
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=max(1, min(4, len(servers)))
+    ) as pool:
+        results = list(pool.map(lambda s: probe_server(protocol, s, timeout), servers))
+    healthy = [r for r in results if r.get("ok")]
+    ms_values = [int(r["ms"]) for r in results if isinstance(r.get("ms"), int)]
+    return {
+        "at": int(time.time()),
+        "protocol": protocol,
+        "protocol_label": PROTOCOL_LABELS[protocol],
+        "ok": bool(results) and len(healthy) == len(results),
+        "partial": bool(healthy) and len(healthy) < len(results),
+        "ms": min(ms_values) if ms_values else None,
+        "results": results,
+    }
+
+
+# --- реестр DNS-серверов ----------------------------------------------------
+
+def _profile_id(protocol: str, servers: list[str]) -> str:
+    payload = protocol + "|" + ",".join(sorted(servers))
+    digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()[:10]
     return f"dns-{digest}"
 
 
-def _guess_name(ips: list[str]) -> str:
-    for ip in ips:
-        if ip in KNOWN_NAMES:
-            return KNOWN_NAMES[ip]
-    return f"DNS {ips[0]}" if ips else "DNS"
+def _guess_name(protocol: str, servers: list[str]) -> str:
+    for server in servers:
+        host = _endpoint_host(server, protocol)
+        if host in KNOWN_NAMES:
+            return KNOWN_NAMES[host]
+        if host in ("localhost",):
+            continue
+    host = _endpoint_host(servers[0], protocol) if servers else "?"
+    return f"DNS {host}"
+
+
+def _normalize_stored_entry(raw: dict[str, Any]) -> dict[str, Any]:
+    protocol = normalize_protocol(str(raw.get("protocol") or "dot"))
+    raw_servers = raw.get("servers")
+    if not isinstance(raw_servers, list) or not raw_servers:
+        raw_servers = raw.get("ips") or []
+    servers = validate_endpoints(protocol, [str(x) for x in raw_servers])
+    kind = raw.get("id")
+    entry_id = str(kind) if isinstance(kind, str) and kind else _profile_id(protocol, servers)
+    name_raw = raw.get("name")
+    name = str(name_raw).strip() if isinstance(name_raw, str) else ""
+    if not name:
+        name = _guess_name(protocol, servers)
+    last_check = raw.get("last_check")
+    return {
+        "id": entry_id,
+        "name": name,
+        "protocol": protocol,
+        "servers": servers,
+        "created_at": int(raw.get("created_at") or 0),
+        "last_check": last_check if isinstance(last_check, dict) else None,
+    }
 
 
 def _load_servers() -> dict[str, Any]:
@@ -390,22 +902,38 @@ def _load_servers() -> dict[str, Any]:
     try:
         raw = json.loads(SERVERS_FILE.read_text(encoding="utf-8"))
         if isinstance(raw, dict) and isinstance(raw.get("servers"), list):
-            data = raw
+            entries: list[dict[str, Any]] = []
+            for item in raw["servers"]:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    entries.append(_normalize_stored_entry(item))
+                except DnsConfigError:
+                    continue
+            if entries:
+                data = {"version": 2, "servers": entries}
+                active_id = raw.get("active_id")
+                if isinstance(active_id, str) and any(e["id"] == active_id for e in entries):
+                    data["active_id"] = active_id
     except (OSError, ValueError):
         data = {}
-    if not isinstance(data.get("servers"), list) or not data["servers"]:
+    if not data.get("servers"):
         now = int(time.time())
         seeded = []
         for name, ips in DEFAULT_PROFILES:
             try:
-                norm = validate_servers(list(ips))
+                norm = validate_endpoints("dot", list(ips))
             except DnsConfigError:
                 continue
             seeded.append({
-                "id": _profile_id(norm), "name": name, "ips": norm,
-                "created_at": now, "last_check": None,
+                "id": _profile_id("dot", norm),
+                "name": name,
+                "protocol": "dot",
+                "servers": norm,
+                "created_at": now,
+                "last_check": None,
             })
-        data = {"version": 1, "servers": seeded}
+        data = {"version": 2, "servers": seeded}
     return data
 
 
@@ -425,143 +953,257 @@ def _save_servers(data: dict[str, Any]) -> None:
         raise DnsConfigError(f"не удалось сохранить реестр DNS: {exc}") from exc
 
 
-def _dns_query_packet(domain: str = "example.com") -> bytes:
-    qname = b"".join(
-        bytes([len(part)]) + part.encode("ascii")
-        for part in domain.strip(".").split(".")
-    ) + b"\0"
-    return struct.pack(">HHHHHH", random.randrange(0, 65536), 0x0100, 1, 0, 0, 0) \
-        + qname + struct.pack(">HH", 1, 1)
-
-
-def _skip_dns_name(data: bytes, off: int) -> int:
-    while off < len(data):
-        length = data[off]
-        if length == 0:
-            return off + 1
-        if length & 0xC0 == 0xC0:
-            return off + 2
-        off += 1 + length
-    raise ValueError("bad dns name")
-
-
-def _parse_dns_answer(data: bytes) -> tuple[int, int]:
-    if len(data) < 12:
-        raise ValueError("short dns response")
-    rcode = data[3] & 0x0F
-    qd, an = struct.unpack(">HH", data[4:8])
-    off = 12
-    for _ in range(qd):
-        off = _skip_dns_name(data, off) + 4
-    answers = 0
-    for _ in range(an):
-        off = _skip_dns_name(data, off)
-        if off + 10 > len(data):
-            break
-        typ, _cls, _ttl, rdlen = struct.unpack(">HHIH", data[off:off + 10])
-        off += 10 + rdlen
-        if typ in (1, 28):
-            answers += 1
-    return rcode, answers
-
-
-def probe_server(ip: str, timeout: float = 2.5) -> dict[str, Any]:
-    """Проверить DNS-сервер: UDP/53 A-запрос example.com и TCP-порт DoT/853."""
-    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
-    udp: dict[str, Any] = {"ok": False, "status": "timeout", "ms": None}
-    last: dict[str, Any] = udp
-    for _ in range(2):
-        started = time.monotonic()
-        sock = socket.socket(family, socket.SOCK_DGRAM)
-        try:
-            sock.settimeout(timeout)
-            sock.sendto(_dns_query_packet(), (ip, 53))
-            data, _ = sock.recvfrom(4096)
-            ms = int(round((time.monotonic() - started) * 1000))
-            rcode, answers = _parse_dns_answer(data)
-            if rcode == 0 and answers > 0:
-                udp = {"ok": True, "status": "ok", "ms": ms}
-                last = udp
-                break
-            last = {"ok": False, "status": f"rcode{rcode}" if rcode else "nodata", "ms": ms}
-        except socket.timeout:
-            udp = {"ok": False, "status": "timeout",
-                   "ms": int(round((time.monotonic() - started) * 1000))}
-            last = udp
-        except (OSError, ValueError):
-            udp = {"ok": False, "status": "error",
-                   "ms": int(round((time.monotonic() - started) * 1000))}
-            last = udp
-            break
-        finally:
-            sock.close()
-    dot_ok = False
-    dot_ms = None
-    started = time.monotonic()
+def _entry_from_legacy_ips(values: list[str]) -> dict[str, Any] | None:
     try:
-        conn = socket.create_connection((ip, 853), timeout=min(timeout, 2.0))
-        dot_ms = int(round((time.monotonic() - started) * 1000))
-        conn.close()
-        dot_ok = True
-    except OSError:
-        pass
+        servers = validate_endpoints("dot", values)
+    except DnsConfigError:
+        return None
     return {
-        "ip": ip, "ok": bool(last.get("ok")), "status": last.get("status"),
-        "ms": last.get("ms"), "dot_ok": dot_ok, "dot_ms": dot_ms,
+        "id": _profile_id("dot", servers),
+        "name": _guess_name("dot", servers),
+        "protocol": "dot",
+        "servers": servers,
+        "created_at": int(time.time()),
+        "last_check": None,
     }
 
 
-def probe_profile(ips: list[str]) -> dict[str, Any]:
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, len(ips)))) as pool:
-        results = list(pool.map(probe_server, ips))
-    healthy = [r for r in results if r.get("ok")]
-    full = [r for r in results if r.get("ok") and r.get("dot_ok")]
-    ms_values = [int(r["ms"]) for r in results if isinstance(r.get("ms"), int)]
-    dot_values = [int(r["dot_ms"]) for r in results if isinstance(r.get("dot_ms"), int)]
+def _resolve_active_entry(data: dict[str, Any]) -> dict[str, Any] | None:
+    entries = data.get("servers") or []
+    by_id = {e.get("id"): e for e in entries}
+    active_id = data.get("active_id")
+    if isinstance(active_id, str) and active_id in by_id:
+        return by_id[active_id]
+    # Миграция старого состояния: активный определялся по netplan/resolved.
+    try:
+        legacy = netplan_get_dns(detect_wan()) or read_upstream()
+    except DnsConfigError:
+        legacy = []
+    if not legacy:
+        return None
+    try:
+        legacy_norm = validate_endpoints("dot", list(legacy))
+    except DnsConfigError:
+        return None
+    for entry in entries:
+        if (
+            entry.get("protocol") == "dot"
+            and sorted(entry.get("servers") or []) == sorted(legacy_norm)
+        ):
+            return entry
+    new_entry = _entry_from_legacy_ips(list(legacy))
+    if new_entry is None:
+        return None
+    entries.append(new_entry)
+    data["servers"] = entries
+    return new_entry
+
+
+def _ip_literals(protocol: str, servers: list[str]) -> list[str]:
+    result: list[str] = []
+    for server in servers:
+        host = _endpoint_host(server, protocol)
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            continue
+        norm = str(addr)
+        if norm not in result:
+            result.append(norm)
+    return result
+
+
+# --- применение профиля через SmartDNS -------------------------------------
+
+def _restore_smartdns(old_conf: str | None) -> None:
+    if old_conf is None:
+        _run([SYSTEMCTL_BIN, "stop", SMARTDNS_SERVICE], timeout=20.0)
+        try:
+            SMARTDNS_CONF.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return
+    _write_text(SMARTDNS_CONF, old_conf)
+    _run([SYSTEMCTL_BIN, "restart", SMARTDNS_SERVICE], timeout=20.0)
+
+
+def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
+    """Применить профиль (протокол + серверы) через SmartDNS и resolved."""
+    protocol = normalize_protocol(entry.get("protocol"))
+    servers = validate_endpoints(protocol, list(entry.get("servers") or []))
+    if not smartdns_installed():
+        raise DnsConfigError(
+            f"SmartDNS не установлен: нет {SMARTDNS_BIN} "
+            "(установите: packaging/scripts/install-smartdns.sh)"
+        )
+    if not _is_root():
+        raise DnsConfigError("нужен root")
+
+    wan = detect_wan()
+    transport = read_transport()
+    old_conf = _read_text(SMARTDNS_CONF)
+    desired_conf = render_smartdns_config(protocol, servers)
+    old_dropin = _read_text(SMARTDNS_DROPIN)
+    old_configured = netplan_get_dns(wan)
+    old_dot = _resolved_dot()
+    backup = backup_netplan()
+    warnings: list[str] = []
+
+    def rollback() -> None:
+        # Возвращаем всё, что могли изменить: SmartDNS, resolved drop-in,
+        # netplan и runtime-настройки resolved.
+        try:
+            _restore_smartdns(old_conf)
+        except Exception:  # noqa: BLE001 - откат best effort
+            pass
+        try:
+            if old_dropin is None:
+                SMARTDNS_DROPIN.unlink(missing_ok=True)
+            else:
+                _write_text(SMARTDNS_DROPIN, old_dropin)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            netplan_set_dns(wan, old_configured)
+            if old_configured:
+                _run([RESOLVECTL_BIN, "dns", wan, *old_configured], timeout=15.0)
+            else:
+                _run([RESOLVECTL_BIN, "revert", wan], timeout=10.0)
+            if old_dot in ("yes", "no"):
+                _run([RESOLVECTL_BIN, "dnsovertls", wan, old_dot], timeout=10.0)
+            _run([RESOLVECTL_BIN, "flush-caches"], timeout=10.0)
+            _run([SYSTEMCTL_BIN, "restart", "dnsmasq"], timeout=20.0)
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        need_restart = old_conf != desired_conf or not smartdns_is_active()
+        if need_restart:
+            _write_text(SMARTDNS_CONF, desired_conf)
+            proc = _run([SYSTEMCTL_BIN, "restart", SMARTDNS_SERVICE], timeout=25.0)
+            if proc.returncode != 0:
+                detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+                raise DnsConfigError(
+                    f"SmartDNS не запустился: {detail or proc.returncode}"
+                )
+            if not _wait_smartdns_ready():
+                raise DnsConfigError(
+                    "SmartDNS не отвечает с выбранным DNS-сервером "
+                    f"({PROTOCOL_LABELS[protocol]}); настройки не изменены"
+                )
+        else:
+            if not _wait_smartdns_ready():
+                raise DnsConfigError("SmartDNS не отвечает; настройки не изменены")
+
+        dropin = _dropin_content()
+        if old_dropin != dropin:
+            _write_text(SMARTDNS_DROPIN, dropin)
+        if old_configured:
+            netplan_set_dns(wan, [])
+
+        listen = f"{SMARTDNS_LISTEN_HOST}:{SMARTDNS_LISTEN_PORT}"
+        proc = _run([RESOLVECTL_BIN, "dns", wan, listen], timeout=15.0)
+        if proc.returncode != 0:
+            detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+            raise DnsConfigError(f"resolvectl dns не сработал: {detail or proc.returncode}")
+        proc = _run([RESOLVECTL_BIN, "dnsovertls", wan, "no"], timeout=10.0)
+        if proc.returncode != 0:
+            detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+            raise DnsConfigError(
+                f"resolvectl dnsovertls не сработал: {detail or proc.returncode}"
+            )
+        _run([RESOLVECTL_BIN, "flush-caches"], timeout=10.0)
+        dnsmasq = _run([SYSTEMCTL_BIN, "restart", "dnsmasq"], timeout=20.0)
+        if dnsmasq.returncode != 0:
+            warnings.append("dnsmasq не перезапустился (кэш DNS может быть старым)")
+        enforced = ensure_policy(transport)
+        if not enforced["policy"]["ok"]:
+            raise DnsConfigError(
+                "policy routing (ip rule 0x100 / table 100) не восстановлен после смены DNS"
+            )
+    except Exception:
+        rollback()
+        raise
+
+    policy = enforced["policy"]
+    restored = bool(enforced["restored"])
+    label = PROTOCOL_LABELS[protocol]
+    name = str(entry.get("name") or entry.get("id") or "DNS")
+    message = f"DNS применён: {name} ({label}) · {', '.join(servers)}"
+    if restored:
+        message += " · policy routing восстановлен (" + ", ".join(enforced["actions"]) + ")"
+    else:
+        message += " · policy routing в порядке"
     return {
-        "at": int(time.time()),
-        "ok": bool(full),
-        "partial": bool(healthy) and len(full) < len(results),
-        "dot_ok": any(r.get("dot_ok") for r in results),
-        "ms": min(ms_values) if ms_values else None,
-        "dot_ms": min(dot_values) if dot_values else None,
-        "results": results,
+        "ok": True,
+        "servers": servers,
+        "protocol": protocol,
+        "protocol_label": label,
+        "wan_if": wan,
+        "transport": transport,
+        "backup": backup,
+        "policy": policy,
+        "policy_actions": enforced["actions"],
+        "policy_restored": restored,
+        "warnings": warnings,
+        "message": message,
     }
 
 
-def _payload() -> dict[str, Any]:
+def apply_servers(protocol: str, values: list[str]) -> dict[str, Any]:
+    protocol = normalize_protocol(protocol)
+    servers = validate_endpoints(protocol, values)
+    entry = {
+        "id": _profile_id(protocol, servers),
+        "name": _guess_name(protocol, servers),
+        "protocol": protocol,
+        "servers": servers,
+    }
+    return apply_profile(entry)
+
+
+# --- состояние и payload ----------------------------------------------------
+
+def get_status() -> dict[str, Any]:
+    wan = detect_wan()
+    transport = read_transport()
+    return {
+        "ok": True,
+        "wan_if": wan,
+        "transport": transport,
+        "upstream": read_upstream(),
+        "configured": netplan_get_dns(wan),
+        "dns_over_tls": _resolved_dot(),
+        "policy": policy_state(transport),
+        "engine": smartdns_info(),
+    }
+
+
+def _payload(data: dict[str, Any] | None = None) -> dict[str, Any]:
     status = get_status()
-    wan = status["wan_if"]
-    configured = status["configured"]
-    upstream = status["upstream"]
-    active_ips = configured or upstream
-    data = _load_servers()
-    active_id = None
-    for entry in data["servers"]:
-        if active_ips and sorted(entry.get("ips") or []) == sorted(active_ips):
-            active_id = entry.get("id")
-            break
-    if active_ips and active_id is None:
-        norm = validate_servers(list(active_ips))
-        entry = {
-            "id": _profile_id(norm), "name": _guess_name(norm), "ips": norm,
-            "created_at": int(time.time()), "last_check": None,
-        }
-        data["servers"].append(entry)
+    if data is None:
+        data = _load_servers()
+    active_entry = _resolve_active_entry(data)
+    active_id = active_entry.get("id") if active_entry else None
+    if active_id and data.get("active_id") != active_id:
+        data["active_id"] = active_id
         _save_servers(data)
-        active_id = entry["id"]
     tiles = []
-    for entry in data["servers"]:
-        ips = list(entry.get("ips") or [])
-        active = bool(active_ips) and sorted(ips) == sorted(active_ips)
+    for entry in data.get("servers") or []:
+        protocol = normalize_protocol(entry.get("protocol"))
+        servers = list(entry.get("servers") or [])
+        active = bool(active_id) and entry.get("id") == active_id
         tiles.append({
-            "id": entry.get("id"), "name": entry.get("name") or _guess_name(ips),
-            "ips": ips, "active": active,
+            "id": entry.get("id"),
+            "name": entry.get("name") or _guess_name(protocol, servers),
+            "protocol": protocol,
+            "protocol_label": PROTOCOL_LABELS[protocol],
+            "servers": servers,
+            "ips": _ip_literals(protocol, servers),
+            "active": active,
             "created_at": int(entry.get("created_at") or 0),
             "last_check": entry.get("last_check"),
         })
-    if active_id is None:
-        active_id = next((t["id"] for t in tiles if t["active"]), None)
     return {
         "ok": True,
         "servers": tiles,
@@ -571,11 +1213,12 @@ def _payload() -> dict[str, Any]:
             "active": 1 if active_id else 0,
             "reserve": len(tiles) - (1 if active_id else 0),
         },
-        "upstream": upstream,
-        "configured": configured,
+        "upstream": status["upstream"],
+        "configured": status["configured"],
         "dns_over_tls": status["dns_over_tls"],
         "policy": status["policy"],
-        "wan_if": wan,
+        "engine": status["engine"],
+        "wan_if": status["wan_if"],
         "transport": status["transport"],
     }
 
@@ -584,70 +1227,106 @@ def list_profiles() -> dict[str, Any]:
     return _payload()
 
 
-def add_profile(name: str, values: list[str]) -> dict[str, Any]:
-    servers = validate_servers(values)
+def add_profile(name: str, protocol: str, values: list[str]) -> dict[str, Any]:
+    proto = normalize_protocol(protocol)
+    servers = validate_endpoints(proto, values)
     clean_name = " ".join(str(name or "").split())[:64].strip(" -")
     if not clean_name:
-        clean_name = _guess_name(servers)
+        clean_name = _guess_name(proto, servers)
     data = _load_servers()
-    if any(sorted(s.get("ips") or []) == sorted(servers) for s in data["servers"]):
-        raise DnsConfigError("DNS с такими адресами уже добавлен")
+    for s in data.get("servers") or []:
+        if s.get("protocol") == proto and sorted(s.get("servers") or []) == sorted(servers):
+            raise DnsConfigError("DNS с такими адресами уже добавлен")
     entry = {
-        "id": _profile_id(servers), "name": clean_name, "ips": servers,
-        "created_at": int(time.time()), "last_check": None,
+        "id": _profile_id(proto, servers),
+        "name": clean_name,
+        "protocol": proto,
+        "servers": servers,
+        "created_at": int(time.time()),
+        "last_check": None,
     }
-    data["servers"].append(entry)
+    data.setdefault("servers", []).append(entry)
     _save_servers(data)
-    payload = _payload()
-    payload["message"] = f"DNS-сервер «{clean_name}» добавлен"
+    payload = _payload(data)
+    payload["message"] = (
+        f"DNS-сервер «{clean_name}» добавлен ({PROTOCOL_LABELS[proto]})"
+    )
+    return payload
+
+
+def _merge_apply_result(payload: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    for key in ("message", "policy", "policy_restored", "policy_actions",
+                "warnings", "backup"):
+        if key in result:
+            payload[key] = result[key]
     return payload
 
 
 def action_profile(action: str, profile_id: str) -> dict[str, Any]:
-    before = _payload()
     data = _load_servers()
-    entry = next((s for s in data["servers"] if s.get("id") == profile_id), None)
+    entry = next((s for s in data.get("servers") or [] if s.get("id") == profile_id), None)
     if entry is None:
         raise DnsConfigError(f"DNS-сервер не найден: {profile_id}")
     if action == "activate":
-        result = set_servers(entry["ips"])
-        payload = _payload()
-        for key in ("message", "policy_restored", "policy_actions", "warnings"):
-            if key in result:
-                payload[key] = result[key]
-        return payload
-    if action == "delete":
-        if profile_id == before.get("active_id"):
-            raise DnsConfigError("нельзя удалить активный DNS — сначала подключите другой")
-        data["servers"] = [s for s in data["servers"] if s.get("id") != profile_id]
+        result = apply_profile(entry)
+        data["active_id"] = entry["id"]
         _save_servers(data)
-        payload = _payload()
+        payload = _payload(data)
+        return _merge_apply_result(payload, result)
+    if action == "delete":
+        current = _payload(data)
+        if profile_id == current.get("active_id"):
+            raise DnsConfigError("нельзя удалить активный DNS — сначала подключите другой")
+        data["servers"] = [s for s in data.get("servers") or [] if s.get("id") != profile_id]
+        _save_servers(data)
+        payload = _payload(data)
         payload["message"] = f"DNS-сервер «{entry.get('name') or profile_id}» удалён"
         return payload
     if action == "check":
-        check = probe_profile(list(entry["ips"]))
+        check = probe_profile(str(entry.get("protocol") or "dot"), list(entry.get("servers") or []))
         entry["last_check"] = check
         _save_servers(data)
-        payload = _payload()
+        payload = _payload(data)
         payload["check"] = check
-        payload["message"] = "Проверка DNS: " + (
-            "OK" if check.get("ok") and not check.get("partial")
-            else "частично" if check.get("partial") else "ошибка"
-        )
+        if check.get("ok"):
+            verdict = "OK"
+        elif check.get("partial"):
+            verdict = "частично"
+        else:
+            verdict = "ошибка"
+        payload["message"] = f"Проверка DNS ({PROTOCOL_LABELS[str(entry.get('protocol'))]}): {verdict}"
         return payload
     raise DnsConfigError(f"неизвестное действие: {action}")
 
 
+def init_engine() -> dict[str, Any]:
+    data = _load_servers()
+    entry = _resolve_active_entry(data)
+    if entry is None:
+        entries = data.get("servers") or []
+        if not entries:
+            raise DnsConfigError("в реестре нет DNS-серверов")
+        entry = entries[0]
+    data["active_id"] = entry["id"]
+    _save_servers(data)
+    result = apply_profile(entry)
+    payload = _payload(data)
+    return _merge_apply_result(payload, result)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="DNS upstream (systemd-resolved/DoT) для Smart VPN")
+    parser = argparse.ArgumentParser(description="DNS-серверы и SmartDNS для Smart VPN")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status", help="текущие upstream DNS и состояние policy routing")
-    set_parser = sub.add_parser("set", help="применить DNS-серверы")
-    set_parser.add_argument("servers", nargs="+")
+    sub.add_parser("status", help="состояние policy routing и SmartDNS")
+    sub.add_parser("init", help="инициализировать SmartDNS активным профилем")
     sub.add_parser("list", help="список DNS-серверов (плитки)")
+    set_parser = sub.add_parser("set", help="применить DNS-серверы без записи в реестр")
+    set_parser.add_argument("protocol")
+    set_parser.add_argument("servers", nargs="+")
     add_parser = sub.add_parser("add", help="добавить DNS-сервер в реестр")
     add_parser.add_argument("name")
-    add_parser.add_argument("ips", nargs="+")
+    add_parser.add_argument("protocol")
+    add_parser.add_argument("servers", nargs="+")
     for action in ("activate", "delete", "check"):
         act_parser = sub.add_parser(action, help=f"действие «{action}» с DNS-сервером")
         act_parser.add_argument("id")
@@ -655,12 +1334,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "status":
             data = get_status()
-        elif args.cmd == "set":
-            data = set_servers(args.servers)
+        elif args.cmd == "init":
+            data = init_engine()
         elif args.cmd == "list":
             data = list_profiles()
+        elif args.cmd == "set":
+            data = apply_servers(args.protocol, args.servers)
         elif args.cmd == "add":
-            data = add_profile(args.name, args.ips)
+            data = add_profile(args.name, args.protocol, args.servers)
         else:
             data = action_profile(args.cmd, args.id)
     except DnsConfigError as exc:
