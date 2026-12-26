@@ -1778,6 +1778,11 @@
 .dns-tile .icon-btn.connect { color: var(--green); border-color: rgba(63,185,80,.45); }
 .dns-tile .icon-btn.connect:hover { color: #7ee787; border-color: var(--green); background: rgba(63,185,80,.10); }
 .dns-tile .icon-btn.busy { opacity: .55; cursor: progress; }
+.dns-mon-count { font-weight: 700; }
+.dns-mon-count.ok { color: var(--green); }
+.dns-mon-count.info { color: var(--blue); }
+.dns-mon-count.warn { color: var(--amber); }
+.dns-mon-count.down { color: var(--red); }
 .dns-mon-row.ok { color: var(--green); }
 .vpn-tile-actions .icon-btn { padding: 0; line-height: 1; }
 /* Кнопки прижаты к нижней границе плитки: плитки в строке одной высоты,

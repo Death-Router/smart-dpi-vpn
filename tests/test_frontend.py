@@ -800,6 +800,9 @@ def test_dns_monitor_tables_removed_and_folded_into_tiles():
     assert "function dnsMonitorRowsFor(ips)" in vpn_core_js
     assert "dns-log-monitor" in vpn_core_js
     assert "if (mon) tile.append(mon)" not in vpn_core_js
+    assert "выборочных отказов" not in vpn_core_js
+    assert "других ответов" not in vpn_core_js
+    assert "dnsMonitorStatusCounts" in vpn_core_js
     # Диагностика оставляет только проверку Smart VPN; DNS — отдельная вкладка.
     diag = html[html.index('id="panel-diagnostics"'):html.index('id="panel-logs"')]
     assert 'id="split-check-result"' in diag
@@ -854,6 +857,9 @@ def test_dns_servers_ui_and_api_present():
                "async function autoCheckUncheckedDnsServers()",
                "dnsAutoChecking", "Проверка: выполняется…",
                "export function openDnsLog(id)",
+               "function dnsMonitorStatusCounts()",
+               "function renderDnsMonitorInfo()",
+               "dnsMonitorCountTitle", "dns-mon-count",
                "export function closeDnsLog()",
                "function dnsTileLogStatus(srv)",
                "function dnsIconButton(icon, title, handler",

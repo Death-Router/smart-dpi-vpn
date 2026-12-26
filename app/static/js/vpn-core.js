@@ -166,24 +166,54 @@ function dnsMonitorResolver(ip) {
       .find((r) => r.ip === ip)) || null;
   }
 
-function dnsMonitorSummaryText() {
-    if (!dnsMonitorData) return "мониторинг: нет данных";
-    const susp = dnsMonitorData.suspicious || [];
-    const fails = susp.filter((s) => s.severity === "fail").length;
-    const diffs = susp.filter((s) => s.severity === "diff").length;
-    const when = dnsMonitorData.checked_at
-      ? new Date(dnsMonitorData.checked_at).toLocaleTimeString("ru-RU") : "—";
-    return "мониторинг: " + when + " · выборочных отказов: " + fails +
-      " · других ответов: " + diffs + (dnsMonitorData.cached ? " (кэш)" : "");
+function dnsMonitorStatusCounts() {
+    const counts = { ok: 0, info: 0, warn: 0, down: 0 };
+    for (const srv of ((dnsServersData && dnsServersData.servers) || [])) {
+      const status = dnsTileLogStatus(srv);
+      if (status && counts[status] != null) counts[status] += 1;
+    }
+    return counts;
   }
 
 function renderDnsMonitorInfo() {
     const el = $("dns-monitor-info");
     if (!el) return;
-    el.textContent = dnsMonitorSummaryText();
-    const fails = dnsMonitorData
-      ? (dnsMonitorData.suspicious || []).some((s) => s.severity === "fail") : false;
-    el.style.color = fails ? "var(--amber)" : "";
+    el.replaceChildren();
+    el.style.color = "";
+    if (!dnsMonitorData) {
+      el.textContent = "мониторинг: нет данных";
+      el.title = "";
+      return;
+    }
+    const when = dnsMonitorData.checked_at
+      ? new Date(dnsMonitorData.checked_at).toLocaleTimeString("ru-RU") : "-";
+    el.title = "Цвета как у строки «проверен» в плитках: " +
+      "зелёный — норма, синий — другой IP, янтарный — подозрительно, красный — ошибка";
+    el.append(document.createTextNode("мониторинг: " + when + " · "));
+    const counts = dnsMonitorStatusCounts();
+    const entries = ["ok", "info", "warn", "down"].filter((key) => counts[key] > 0);
+    if (!entries.length) {
+      el.append(document.createTextNode("—"));
+    } else {
+      entries.forEach((key, index) => {
+        if (index) el.append(document.createTextNode(" / "));
+        const count = document.createElement("span");
+        count.className = "dns-mon-count " + key;
+        count.textContent = String(counts[key]);
+        count.title = dnsMonitorCountTitle(key);
+        el.append(count);
+      });
+    }
+    if (dnsMonitorData.cached) el.append(document.createTextNode(" (кэш)"));
+  }
+
+function dnsMonitorCountTitle(status) {
+    return {
+      ok: "норма",
+      info: "другой IP",
+      warn: "подозрительно",
+      down: "недоступен / ошибка",
+    }[status] || status;
   }
 
 async function refreshDnsMonitor(force = false) {
