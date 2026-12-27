@@ -312,7 +312,7 @@
     border-radius: 10px;
     background: var(--panel-2);
     color: var(--muted);
-    font-size: 12.5px; font-weight: 600; line-height: 1.2;
+    font-size: 13px; font-weight: 600; line-height: 1.2;
     white-space: nowrap; cursor: pointer;
     transition: border-color .15s, color .15s, background .15s;
   }
@@ -329,7 +329,7 @@
   }
   .subnav-tab .count,
   .subnav-tab .badge-count {
-    font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+    font-size: inherit; color: var(--muted); font-variant-numeric: tabular-nums;
   }
   .subnav-tab.active .count,
   .subnav-tab.active .badge-count { color: inherit; }
@@ -403,7 +403,9 @@
   .dns-panel-head .dns-head-actions {
     display: flex; align-items: center; gap: 6px; flex: none;
   }
-  .dns-panel-head .dns-head-actions .btn.small { padding: 5px 10px; font-size: 11.5px; }
+  .dns-panel-head .dns-head-actions .btn.small {
+    padding: 7px 13px; font-size: 13px; font-weight: 600; border-radius: 10px;
+  }
   #sv-panel-hopeless .editor {
     height: calc(100vh - 470px); min-height: 180px; max-height: 520px;
   }
@@ -438,7 +440,10 @@
   }
   .tab:hover { color: var(--text); }
   .tab.active { color: var(--text); border-bottom-color: var(--blue); }
-  .tabs .tab-refresh { margin-left: auto; align-self: center; margin-bottom: 4px; }
+  .tabs .tab-refresh {
+    margin-left: auto; align-self: center; margin-bottom: 4px;
+    padding: 7px 13px; font-size: 13px; font-weight: 600; border-radius: 10px;
+  }
   .panel { display: none; padding-top: 4px; }
   .panel.active { display: block; }
 
@@ -706,10 +711,6 @@
     gap: 6px;
     padding: 10px 20px;
     border-bottom: 1px solid var(--border);
-  }
-  .view-tab.raw-tab {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11.5px;
   }
   .view-body { padding: 14px 0; overflow: visible; }
   #schema-body {

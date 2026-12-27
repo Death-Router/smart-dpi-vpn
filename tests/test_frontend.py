@@ -956,6 +956,14 @@ def test_submenus_share_unified_style_and_active_state():
 
     assert ".subnav-tab.active" in css
     assert ".toolbar-tab.active" not in css
+    subnav_block = css[css.index(".subnav-tab {"):css.index(".subnav-tab:hover")]
+    assert "font-size: 13px" in subnav_block
+    assert ".view-tab.raw-tab" not in css
+    assert "font-size: inherit" in css[css.index(".subnav-tab .count"):][:220]
+    dns_block = css[css.index(".dns-panel-head .dns-head-actions .btn.small"):]
+    assert "font-size: 13px" in dns_block[:180]
+    for icon in ("⚙", "☰", "▤", "▦", "⟲"):
+        assert icon not in re.search(r'id="config-subnav".*?</div>', html, re.S).group(0)
     assert "syncInlineSubnav" in core
     assert "export function showInlineView(id)" in core
     assert "export function hideInlineView(id)" in core
