@@ -256,6 +256,18 @@ def test_hopeless_file_loaded(tmp_path):
     assert not relay._is_hopeless(None)
 
 
+def test_tunnel_only_file_loaded(tmp_path):
+    manual = tmp_path / "manual-domains.txt"
+    manual.write_text("pinned.example\n", encoding="utf-8")
+    relay = rr.Relay(make_cfg(tmp_path, tunnel_only_domains_file=str(manual)))
+    assert relay._is_tunnel_only("pinned.example")
+    assert relay._is_tunnel_only("sub.pinned.example")
+    assert not relay._is_tunnel_only("other.example")
+    assert not relay._is_tunnel_only(None)
+    cfg = rr.build_config(rr.parse_args(["--tunnel-only-domains", str(manual)]))
+    assert cfg.tunnel_only_domains_file == str(manual)
+
+
 # ---------------------------------------------------------------------------
 # Интеграционные сценарии (loopback, без nft)
 # ---------------------------------------------------------------------------
@@ -367,6 +379,46 @@ def test_relay_tunnel_first_for_vpn_domain(tmp_path):
         assert stats.get("direct_fail", 0) == 0
         assert stats.get("direct_ok", 0) == 0
         assert not (tmp_path / "learned.jsonl").exists()
+        await relay.stop()
+        for srv in (http_srv, socks_srv):
+            srv.close()
+            await srv.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_relay_tunnel_only_domain_skips_direct_probe(tmp_path):
+    """Ручной домен всегда через туннель: direct-проба не запускается даже по интервалу."""
+    async def scenario():
+        http_srv, http_port = await start_http_server()
+        socks_srv, socks_port = await start_fake_socks(http_port)
+        manual = tmp_path / "manual-domains.txt"
+        manual.write_text("pinned.example\n", encoding="utf-8")
+        cfg = make_cfg(
+            tmp_path,
+            test_target="203.0.113.80:80",
+            test_direct_target=f"127.0.0.1:{closed_port()}",
+            socks_port=socks_port,
+            tunnel_only_domains_file=str(manual),
+            direct_retry_interval=0.1,
+        )
+        relay = rr.Relay(cfg)
+        port = await relay.start()
+        for path in (b"/1", b"/2"):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b"GET " + path + b" HTTP/1.1\r\nHost: pinned.example\r\n\r\n")
+            await writer.drain()
+            data = await asyncio.wait_for(reader.read(4096), timeout=8)
+            assert data.startswith(b"HTTP/1.1 200 OK")
+            writer.close()
+            await asyncio.sleep(0.15)
+        stats = relay.stats()
+        assert stats["tunnel_first_ok"] == 2
+        assert stats.get("direct_fail", 0) == 0
+        assert stats.get("direct_ok", 0) == 0
+        events = [e["event"] for e in await read_events(tmp_path)]
+        assert events == ["tunnel_first_try", "tunnel_first_ok",
+                          "tunnel_first_try", "tunnel_first_ok"]
         await relay.stop()
         for srv in (http_srv, socks_srv):
             srv.close()

@@ -11,6 +11,7 @@ ARGS=(
     --events /run/retry-relay/events.jsonl
     --learned /var/lib/amnezia/vpn/relay-learned.jsonl
     --vpn-domains /var/lib/amnezia/vpn/domains.txt
+    --tunnel-only-domains /var/lib/amnezia/vpn/manual-domains.txt
     --hopeless-file /var/lib/amnezia/vpn/hopeless.txt
     --settings-file /var/lib/amnezia/vpn/settings.json
 )

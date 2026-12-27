@@ -68,6 +68,7 @@ class RelayConfig:
     log_max_bytes: int = 2 * 1024 * 1024
     max_connections: int = 4096
     vpn_domains_file: str = ""
+    tunnel_only_domains_file: str = ""
     hopeless_file: str = ""
     settings_file: str = ""
     learned_file: str = ""
@@ -247,6 +248,7 @@ class Relay:
         self._started = time.time()
         self._stats: dict[str, int] = {"connections": 0}
         self._domain_cache: dict[str, Any] = {"path": "", "mtime": None, "entries": []}
+        self._tunnel_only_cache: dict[str, Any] = {"path": "", "mtime": None, "entries": []}
         self._hopeless_cache: dict[str, Any] = {"path": "", "mtime": None, "entries": []}
         self._policy_cache: dict[str, Any] = {"mtime": None, "value": "closed"}
         self._last_direct_probe: dict[str, float] = {}
@@ -324,6 +326,25 @@ class Relay:
         if not domain:
             return False
         return domain_matches(domain, self._vpn_domains())
+
+    def _tunnel_only_domains(self) -> list[str]:
+        """Ручные домены из manual-domains.txt: всегда через туннель."""
+        path = self.cfg.tunnel_only_domains_file
+        if not path:
+            return []
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            return []
+        cache = self._tunnel_only_cache
+        if cache["path"] != path or cache["mtime"] != mtime:
+            cache.update(path=path, mtime=mtime, entries=load_domain_file(path))
+        return cache["entries"]
+
+    def _is_tunnel_only(self, domain: str | None) -> bool:
+        if not domain:
+            return False
+        return domain_matches(domain, self._tunnel_only_domains())
 
     def _is_hopeless(self, domain: str | None) -> bool:
         """Домен в hopeless-списке (T => не тратим время на direct/tunnel)."""
@@ -564,9 +585,10 @@ class Relay:
             if self._is_hopeless(domain):
                 self._event("hopeless_skip", dst_s, domain)
                 return
-            tunnel_first = self._is_vpn_domain(domain)
+            tunnel_only = self._is_tunnel_only(domain)
+            tunnel_first = tunnel_only or self._is_vpn_domain(domain)
             force_direct = False
-            if tunnel_first and domain:
+            if tunnel_first and domain and not tunnel_only:
                 # Возврат direct ok ×3: раз в direct_retry_interval пробуем
                 # direct и для learned-домена; при неудаче — прозрачный retry.
                 now_m = time.monotonic()
@@ -689,6 +711,7 @@ def build_config(args: argparse.Namespace) -> RelayConfig:
         buffer_bytes=args.buffer,
         log_max_bytes=args.log_max_bytes,
         vpn_domains_file=args.vpn_domains,
+        tunnel_only_domains_file=args.tunnel_only_domains,
         hopeless_file=args.hopeless_file,
         settings_file=args.settings_file,
         learned_file=args.learned,
@@ -743,6 +766,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--buffer", type=int, default=16384)
     p.add_argument("--log-max-bytes", type=int, default=2 * 1024 * 1024)
     p.add_argument("--vpn-domains", default="")
+    p.add_argument("--tunnel-only-domains", default="",
+                   help="файл доменов, которые всегда идут через туннель без direct-проб")
     p.add_argument("--hopeless-file", default="")
     p.add_argument("--settings-file", default="",
                    help="settings.json (fail_policy=open → fallback direct при мёртвом туннеле)")

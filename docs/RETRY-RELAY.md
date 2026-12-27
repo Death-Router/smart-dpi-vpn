@@ -53,7 +53,8 @@ LAN TCP 80/443 → nft redirect :11080 → retry-relay
 | socks timeout | 5.0 с |
 | half-close таймаут | 30.0 с (`--half-close-timeout`): после EOF с одной стороны ждём вторую половину, потом закрываем — иначе половинно-открытые сессии копят сокеты и упираются в `EMFILE` |
 | буфер | 16384 байт |
-| VPN-домены | `/var/lib/amnezia/vpn/domains.txt` (по строке; `example.com` = сам домен и поддомены) |
+| VPN-домены | `/var/lib/amnezia/vpn/domains.txt` (по строке; `example.com` = сам домен и поддомены); для learned раз в `direct_retry_interval` пробуется direct |
+| tunnel-only домены | `/var/lib/amnezia/vpn/manual-domains.txt` — ручные домены из панели всегда идут сразу через туннель, без direct-проб и возврата на direct |
 | hopeless-домены | `/var/lib/amnezia/vpn/hopeless.txt` — relay сразу закрывает соединение (`hopeless_skip`) |
 | learned / events / status | `/var/lib/amnezia/vpn/relay-learned.jsonl`, `/run/retry-relay/events.jsonl`, `status.json` |
 
