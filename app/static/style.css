@@ -300,18 +300,48 @@
   .svc-meta b { font-size: 12.5px; font-weight: 600; }
   .svc-meta-sub b { font-weight: 500; color: var(--text); }
 
+  /* Единый вид подменю на всех вкладках */
+  .subnav {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  }
+  .subnav-tab {
+    appearance: none;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 13px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel-2);
+    color: var(--muted);
+    font-size: 12.5px; font-weight: 600; line-height: 1.2;
+    white-space: nowrap; cursor: pointer;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .subnav-tab:hover:not(:disabled) {
+    border-color: #2b3b4d; color: var(--text);
+  }
+  .subnav-tab:focus-visible {
+    outline: 2px solid rgba(88,166,255,.45); outline-offset: 1px;
+  }
+  .subnav-tab.active {
+    border-color: var(--blue);
+    color: var(--blue);
+    background: rgba(88,166,255,.10);
+  }
+  .subnav-tab .count,
+  .subnav-tab .badge-count {
+    font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .subnav-tab.active .count,
+  .subnav-tab.active .badge-count { color: inherit; }
+  .subnav-toolbar { gap: 6px; align-items: center; }
+  .subnav-toolbar .hint { margin-left: auto; }
+
   /* Вкладка Smart VPN: кнопки-разделы и общий фрейм */
   .split-toolbar { margin-bottom: 10px; }
-  .toolbar-tab.active {
-    border-color: var(--blue); color: var(--blue); background: rgba(88,166,255,.10);
-  }
-  /* Верхний уровень Smart VPN: источники (Amnezia/XRAY) + общие разделы */
+  /* Верхний уровень Smart VPN: источники + общие разделы */
   .split-topbar {
-    display: flex; gap: 8px; align-items: center; margin-bottom: 12px;
+    display: flex; gap: 6px; align-items: center; margin-bottom: 12px;
     padding-bottom: 10px; border-bottom: 1px solid var(--border);
-  }
-  .split-topbar .toolbar-tab {
-    padding: 7px 16px; font-size: 13.5px; font-weight: 600;
   }
   .split-topbar .topbar-sep {
     width: 1px; height: 18px; background: var(--border); margin: 0 6px;
@@ -671,30 +701,12 @@
   .view-tabs {
     flex: 0 0 auto;
     display: flex;
-    align-items: stretch;
-    gap: 2px;
-    min-height: 46px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--border);
-    overflow-x: auto;
-  }
-  .view-tab {
-    appearance: none;
-    display: inline-flex;
     align-items: center;
-    background: none;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    color: var(--muted);
-    padding: 10px 12px;
-    font-size: 12.5px;
-    font-weight: 600;
-    line-height: 1.2;
-    cursor: pointer;
-    white-space: nowrap;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--border);
   }
-  .view-tab:hover { color: var(--text); }
-  .view-tab.active { color: var(--text); border-bottom-color: var(--blue); }
   .view-tab.raw-tab {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 11.5px;
@@ -837,6 +849,7 @@
   .preset-tabs {
     flex: 0 0 auto;
     display: flex;
+    align-items: center;
     gap: 6px;
     flex-wrap: wrap;
     padding: 8px 20px;
@@ -844,31 +857,6 @@
     background: rgba(255, 255, 255, .01);
   }
   .preset-tabs.hidden { display: none; }
-  .preset-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--panel-2);
-    color: var(--muted);
-    font-size: 12px;
-    cursor: pointer;
-    transition: border-color .15s, color .15s, background .15s;
-  }
-  .preset-tab:hover { border-color: #2b3b4d; color: var(--text); }
-  .preset-tab.active {
-    border-color: var(--blue);
-    color: var(--text);
-    background: rgba(74, 144, 226, .12);
-  }
-  .preset-tab .count {
-    font-size: 11px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .preset-tab.active .count { color: var(--text); }
   .overwrite-hint {
     display: inline-flex;
     align-items: center;

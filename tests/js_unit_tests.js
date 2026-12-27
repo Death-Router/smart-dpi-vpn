@@ -676,7 +676,7 @@ test('renderPresetList / renderPresetPreview / renderPresetEdit', async () => {
   eq(byTag(tabs[0], 'SPAN').map((s) => s.textContent).join('|'), 'Все|2');
   eq(byTag(tabs[1], 'SPAN').map((s) => s.textContent).join('|'), 'Локальные|1');
   eq(byTag(tabs[2], 'SPAN').map((s) => s.textContent).join('|'), 'Zapret2 GUI|1');
-  eq(tabs[0].className, 'preset-tab active');
+  eq(tabs[0].className, 'subnav-tab preset-tab active');
   eq(tabs[0].getAttribute('aria-selected'), 'true');
   eq(tabs[1].getAttribute('aria-selected'), 'false');
   eq(elements['btn-net-update'].textContent, '⟳ Обновление пресетов');
@@ -703,7 +703,7 @@ test('renderPresetList / renderPresetPreview / renderPresetEdit', async () => {
   eq(byClass(elements['preset-body'], 'strategy-name')[0].textContent, 'RemoteOne');
   eq(byClass(elements['preset-body'], 'pill').map((p) => p.textContent).join('|'),
     '1 стратегий|нет 1 файлов|2026-12-25 09:05:00');
-  eq(byTag(elements['preset-tabs'], 'BUTTON')[2].className, 'preset-tab active');
+  eq(byTag(elements['preset-tabs'], 'BUTTON')[2].className, 'subnav-tab preset-tab active');
   eq(elements['btn-net-update'].textContent, '⟳ Обновить «Zapret2 GUI»');
   eq(elements['btn-net-update'].title, 'Обновить только набор «Zapret2 GUI»');
   byTag(elements['preset-tabs'], 'BUTTON')[0].click();
@@ -864,8 +864,8 @@ test('renderBackupTabs / renderBackupBody: все вкладки бэкапов'
   const tabs = byTag(elements['backup-tabs'], 'BUTTON');
   eq(tabs.map((b) => b.textContent).join('|'),
     'Конфиг (1)|Пресеты (1)|Списки (2)|Архивы (2)');
-  eq(tabs[0].className, 'view-tab active');
-  eq(tabs[1].className, 'view-tab');
+  eq(tabs[0].className, 'subnav-tab view-tab active');
+  eq(tabs[1].className, 'subnav-tab view-tab');
 
   // Вкладка «Конфиг»: кнопка создания + строка бэкапа.
   let body = elements['backup-body'];
@@ -945,7 +945,7 @@ test('renderSchemaBody: параметры группы и типы контро
   eq(elements['schema-path'].textContent, '/opt/zapret2/config');
   eq(byTag(elements['schema-tabs'], 'BUTTON').map((b) => b.textContent).join('|'),
     'Основные|Прочее|raw редактор');
-  eq(byTag(elements['schema-tabs'], 'BUTTON')[0].className, 'view-tab active');
+  eq(byTag(elements['schema-tabs'], 'BUTTON')[0].className, 'subnav-tab view-tab active');
   eq(elements['schema-status'].textContent, 'изменений нет');
   eq(elements['btn-schema-save'].disabled, true);
   eq(elements['btn-schema-apply'].disabled, true);

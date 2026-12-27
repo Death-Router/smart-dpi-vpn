@@ -4,7 +4,7 @@
 import { loadConfig, loadSchema, schemaData } from "./config.js";
 import {
   $, api, applyButtons, busy, canSwitchInlineView, configLoaded, confirmDialog,
-  invalidateRefresh, lastState, log, promptDialog, renderStatus, setBusy,
+  hideInlineView, invalidateRefresh, lastState, log, promptDialog, renderStatus, setBusy,
   setVersionData, showInlineView,
 } from "./core.js";
 import { formatListSize } from "./lists.js";
@@ -98,7 +98,11 @@ export function renderBackupTabs() {
     tabs.innerHTML = "";
     for (const tab of BACKUP_TABS) {
       const button = document.createElement("button");
-      button.className = "view-tab" + (tab.id === backupTab ? " active" : "");
+      button.type = "button";
+      const active = tab.id === backupTab;
+      button.className = "subnav-tab view-tab" + (active ? " active" : "");
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", active ? "true" : "false");
       const count = backupCount(tab.id, backupData || {});
       button.textContent = tab.title + (count ? " (" + count + ")" : "");
       button.addEventListener("click", () => {
@@ -252,7 +256,7 @@ export async function openBackupModal() {
   }
 
 export function closeBackupModal() {
-    $("backup-view").classList.add("hidden");
+    hideInlineView("backup-view");
   }
 
 export async function createConfigBackup() {

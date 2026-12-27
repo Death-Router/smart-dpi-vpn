@@ -157,11 +157,29 @@ export const rawEditor = $("raw-editor-block");
 
 export const rawHost = $("schema-raw");
 
+function syncInlineSubnav(activeId) {
+    document.querySelectorAll("[data-inline-view]").forEach((button) => {
+      const active = button.dataset.inlineView === activeId;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  }
+
 export function showInlineView(id) {
     for (const view of INLINE_VIEWS) {
       const element = $(view);
       if (element) element.classList.toggle("hidden", view !== id);
     }
+    syncInlineSubnav(id || "");
+  }
+
+export function hideInlineView(id) {
+    const element = id ? $(id) : null;
+    if (element) element.classList.add("hidden");
+    const current = INLINE_VIEWS.find(
+      (view) => $(view) && !$(view).classList.contains("hidden")
+    );
+    syncInlineSubnav(current || "");
   }
 
 export async function canSwitchInlineView(target) {

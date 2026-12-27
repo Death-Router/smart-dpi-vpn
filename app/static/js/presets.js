@@ -4,7 +4,7 @@
 import { loadConfig, loadSchema, schemaData } from "./config.js";
 import {
   $, api, applyButtons, authOverride, busy, canSwitchInlineView, configLoaded,
-  confirmDialog, invalidateRefresh, lastState, log, promptDialog, renderStatus,
+  confirmDialog, hideInlineView, invalidateRefresh, lastState, log, promptDialog, renderStatus,
   setBusy, showInlineView, showToast,
 } from "./core.js";
 import { dangerIconButton, iconButton } from "./strategies.js";
@@ -76,7 +76,7 @@ export function renderPresetTabs() {
     const addTab = (id, title, count) => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "preset-tab" + (presetSetFilter === id ? " active" : "");
+      button.className = "subnav-tab preset-tab" + (presetSetFilter === id ? " active" : "");
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", presetSetFilter === id ? "true" : "false");
       const label = document.createElement("span");
@@ -408,7 +408,7 @@ export async function closePresetModal() {
     ) {
       return;
     }
-    $("preset-view").classList.add("hidden");
+    hideInlineView("preset-view");
   }
 
 export async function previewPreset(name, set = "local") {

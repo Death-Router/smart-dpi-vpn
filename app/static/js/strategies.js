@@ -3,7 +3,7 @@
 
 import { loadConfig, loadSchema, schemaData } from "./config.js";
 import {
-  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog,
+  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog, hideInlineView,
   invalidateRefresh, lastState, log, renderStatus, setBusy, showInlineView,
   showToast,
 } from "./core.js";
@@ -597,7 +597,7 @@ export async function closeStrategyModal() {
     ) {
       return;
     }
-    $("strategy-view").classList.add("hidden");
+    hideInlineView("strategy-view");
   }
 
 export async function reloadStrategies() {

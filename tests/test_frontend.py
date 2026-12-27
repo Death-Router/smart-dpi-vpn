@@ -933,6 +933,45 @@ def test_dns_servers_ui_and_api_present():
     assert "1.1.1.1" in vpn_core_js  # подсказка добавления DNS
 
 
+def test_submenus_share_unified_style_and_active_state():
+    html = INDEX.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    core = (STATIC / "js" / "core.js").read_text(encoding="utf-8")
+
+    # Все кнопки подменю используют один класс subnav-tab.
+    for element_id in (
+        "btn-lvl-settings", "btn-lvl-servers", "btn-sv-tspu",
+        "btn-sv-hopeless", "btn-sv-log",
+        "btn-open-schema", "btn-open-strategies", "btn-open-presets",
+        "btn-open-lists", "btn-open-backups",
+    ):
+        match = re.search(rf'<button[^>]*id="{element_id}"[^>]*>', html)
+        assert match and "subnav-tab" in match.group(0), element_id
+    for element_id in (
+        "btn-open-schema", "btn-open-strategies", "btn-open-presets",
+        "btn-open-lists", "btn-open-backups",
+    ):
+        match = re.search(rf'<button[^>]*id="{element_id}"[^>]*>', html)
+        assert match and "data-inline-view=" in match.group(0), element_id
+
+    assert ".subnav-tab.active" in css
+    assert ".toolbar-tab.active" not in css
+    assert "syncInlineSubnav" in core
+    assert "export function showInlineView(id)" in core
+    assert "export function hideInlineView(id)" in core
+    assert 'data-inline-view' in core
+
+    for name in ("config.js", "presets.js", "strategies.js", "lists.js", "backups.js"):
+        js = (STATIC / "js" / name).read_text(encoding="utf-8")
+        assert "hideInlineView" in js, name
+    presets_js = (STATIC / "js" / "presets.js").read_text(encoding="utf-8")
+    backups_js = (STATIC / "js" / "backups.js").read_text(encoding="utf-8")
+    config_js = (STATIC / "js" / "config.js").read_text(encoding="utf-8")
+    assert '"subnav-tab preset-tab"' in presets_js
+    assert '"subnav-tab view-tab"' in backups_js
+    assert '"subnav-tab view-tab"' in config_js
+
+
 def test_vpn_source_caption_prefers_human_label_for_subscriptions():
     js = (STATIC / "js" / "vpn-servers.js").read_text(encoding="utf-8")
     fn = js.split("function vpnSourceCaption(src) {", 1)[1].split("\\n  }", 1)[0]

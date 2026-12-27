@@ -105,13 +105,13 @@
 
   <section class="panel" id="panel-split">
 
-    <div class="toolbar split-topbar" id="split-topbar">
-      <button class="btn small toolbar-tab" data-vpn-level="settings" id="btn-lvl-settings">Настройки</button>
-      <button class="btn small toolbar-tab" data-vpn-level="servers" id="btn-lvl-servers">VPN-серверы</button>
+    <div class="toolbar split-topbar subnav" id="split-topbar">
+      <button type="button" class="subnav-tab toolbar-tab" data-vpn-level="settings" id="btn-lvl-settings">Настройки</button>
+      <button type="button" class="subnav-tab toolbar-tab" data-vpn-level="servers" id="btn-lvl-servers">VPN-серверы</button>
       <span class="topbar-sep"></span>
-      <button class="btn small toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">VPN-цели</button>
-      <button class="btn small toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
-      <button class="btn small toolbar-tab" data-split-view="log" id="btn-sv-log">Журнал</button>
+      <button type="button" class="subnav-tab toolbar-tab" data-split-view="tspu" id="btn-sv-tspu">VPN-цели</button>
+      <button type="button" class="subnav-tab toolbar-tab" data-split-view="hopeless" id="btn-sv-hopeless">Безнадёжные</button>
+      <button type="button" class="subnav-tab toolbar-tab" data-split-view="log" id="btn-sv-log">Журнал</button>
       <span class="hint" id="split-status"></span>
     </div>
 
@@ -406,12 +406,12 @@
   </section>
 
   <section class="panel" id="panel-config">
-    <div class="toolbar">
-      <button class="btn start" id="btn-open-schema">⚙ Параметры</button>
-      <button class="btn" id="btn-open-strategies">☰ Стратегии <span id="strategy-count-badge"></span></button>
-      <button class="btn" id="btn-open-presets">▤ Пресеты <span id="preset-count-badge"></span></button>
-      <button class="btn" id="btn-open-lists">▦ Списки <span id="list-count-badge"></span></button>
-      <button class="btn" id="btn-open-backups">⟲ Бэкапы <span id="backup-count-badge"></span></button>
+    <div class="toolbar subnav-toolbar" id="config-subnav">
+      <button type="button" class="subnav-tab" data-inline-view="schema-view" id="btn-open-schema">⚙ Параметры</button>
+      <button type="button" class="subnav-tab" data-inline-view="strategy-view" id="btn-open-strategies">☰ Стратегии <span id="strategy-count-badge"></span></button>
+      <button type="button" class="subnav-tab" data-inline-view="preset-view" id="btn-open-presets">▤ Пресеты <span id="preset-count-badge"></span></button>
+      <button type="button" class="subnav-tab" data-inline-view="list-view" id="btn-open-lists">▦ Списки <span id="list-count-badge"></span></button>
+      <button type="button" class="subnav-tab" data-inline-view="backup-view" id="btn-open-backups">⟲ Бэкапы <span id="backup-count-badge"></span></button>
       <span class="hint">Все параметры по группам, с подсказками и описаниями из config.default</span>
     </div>
 
@@ -487,7 +487,7 @@
       <span class="hint" id="preset-toolbar-status"></span>
     </div>
 
-    <div class="preset-tabs" id="preset-tabs" role="tablist" aria-label="Наборы пресетов"></div>
+    <div class="preset-tabs subnav" id="preset-tabs" role="tablist" aria-label="Наборы пресетов"></div>
 
     <div class="view-body" id="preset-body">загрузка…</div>
   </div>
@@ -533,7 +533,7 @@
       <button class="icon-btn" id="btn-backup-close" title="Закрыть" aria-label="Закрыть">✕</button>
     </div>
 
-    <nav class="view-tabs" id="backup-tabs"></nav>
+    <nav class="view-tabs subnav" id="backup-tabs" role="tablist" aria-label="Разделы бэкапов"></nav>
     <div class="view-body" id="backup-body">загрузка…</div>
   </div>
 </div>
@@ -555,7 +555,7 @@
       <button class="icon-btn" id="btn-schema-close" title="Закрыть" aria-label="Закрыть">✕</button>
     </div>
 
-    <nav class="view-tabs" id="schema-tabs"></nav>
+    <nav class="view-tabs subnav" id="schema-tabs" role="tablist" aria-label="Разделы параметров"></nav>
     <section class="schema-raw hidden" id="schema-raw"></section>
     <div class="view-body" id="schema-body">загрузка…</div>
   </div>

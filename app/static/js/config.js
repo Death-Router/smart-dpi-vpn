@@ -2,7 +2,7 @@
 // --- конфиг ----------------------------------------------------------
 
 import {
-  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog,
+  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog, hideInlineView,
   configLoaded, fmtMtime, invalidateRefresh, lastState, loadedContent, log,
   renderStatus, setBusy, setConfigLoaded, setLoadedContent, showInlineView,
 } from "./core.js";
@@ -141,8 +141,11 @@ export function renderSchemaTabs() {
     tabs.innerHTML = "";
     for (const group of schemaGroups()) {
       const button = document.createElement("button");
-      button.className =
-        "view-tab" + (!schemaRaw && group.id === schemaGroup ? " active" : "");
+      button.type = "button";
+      const active = !schemaRaw && group.id === schemaGroup;
+      button.className = "subnav-tab view-tab" + (active ? " active" : "");
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", active ? "true" : "false");
       button.textContent = group.title;
       button.addEventListener("click", () => {
         schemaRaw = false;
@@ -152,8 +155,11 @@ export function renderSchemaTabs() {
       tabs.append(button);
     }
     const rawTab = document.createElement("button");
+    rawTab.type = "button";
     rawTab.className =
-      "view-tab raw-tab" + (schemaRaw ? " active" : "");
+      "subnav-tab view-tab raw-tab" + (schemaRaw ? " active" : "");
+    rawTab.setAttribute("role", "tab");
+    rawTab.setAttribute("aria-selected", schemaRaw ? "true" : "false");
     rawTab.textContent = "raw редактор";
     rawTab.addEventListener("click", () => setSchemaRaw(true));
     tabs.append(rawTab);
@@ -353,7 +359,7 @@ export async function closeSchemaModal() {
     ) {
       return;
     }
-    $("schema-view").classList.add("hidden");
+    hideInlineView("schema-view");
   }
 
 export async function saveSchema(restart) {

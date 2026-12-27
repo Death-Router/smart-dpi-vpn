@@ -2,7 +2,7 @@
 // --- списки ----------------------------------------------------------
 
 import {
-  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog,
+  $, api, applyButtons, busy, canSwitchInlineView, confirmDialog, hideInlineView,
   invalidateRefresh, lastState, log, promptDialog, renderStatus, setBusy,
   showInlineView,
 } from "./core.js";
@@ -308,7 +308,7 @@ export async function closeListModal() {
     ) {
       return;
     }
-    $("list-view").classList.add("hidden");
+    hideInlineView("list-view");
   }
 
 export async function openListEdit(name, nested = false) {
