@@ -669,6 +669,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .view-head .subtitle.schema-headline {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .schema-headline #schema-path { flex: none; }
+  .schema-headline #schema-description {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .view-head-actions {
     display: flex;
     align-items: center;

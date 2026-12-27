@@ -412,7 +412,6 @@
       <button type="button" class="subnav-tab" data-inline-view="preset-view" id="btn-open-presets">Пресеты <span id="preset-count-badge"></span></button>
       <button type="button" class="subnav-tab" data-inline-view="list-view" id="btn-open-lists">Списки <span id="list-count-badge"></span></button>
       <button type="button" class="subnav-tab" data-inline-view="backup-view" id="btn-open-backups">Бэкапы <span id="backup-count-badge"></span></button>
-      <span class="hint">Все параметры по группам, с подсказками и описаниями из config.default</span>
     </div>
 
     <div id="inline-views"></div>
@@ -543,7 +542,10 @@
     <div class="view-head">
       <div class="view-head-main">
         <h2 id="schema-title">Параметры конфига</h2>
-        <p class="subtitle mono" id="schema-path">/opt/zapret2/config</p>
+        <p class="subtitle schema-headline">
+          <span class="mono" id="schema-path">/opt/zapret2/config</span>
+          <span class="hint" id="schema-description">Все параметры по группам, с подсказками и описаниями из config.default</span>
+        </p>
       </div>
       <div class="view-head-actions" id="schema-actions">
         <span class="hint" id="schema-status"></span>

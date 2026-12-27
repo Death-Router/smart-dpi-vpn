@@ -933,6 +933,17 @@ def test_dns_servers_ui_and_api_present():
     assert "1.1.1.1" in vpn_core_js  # подсказка добавления DNS
 
 
+def test_schema_description_lives_in_schema_header_after_path():
+    html = INDEX.read_text(encoding="utf-8")
+    nav = re.search(r'id="config-subnav".*?</div>', html, re.S).group(0)
+    assert "config.default" not in nav
+    head = re.search(
+        r'<h2 id="schema-title">.*?</p>', html, re.S
+    ).group(0)
+    assert head.index('id="schema-path"') < head.index('id="schema-description"')
+    assert "Все параметры по группам, с подсказками и описаниями из config.default" in head
+
+
 def test_submenus_share_unified_style_and_active_state():
     html = INDEX.read_text(encoding="utf-8")
     css = STYLE_CSS.read_text(encoding="utf-8")
