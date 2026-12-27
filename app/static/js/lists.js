@@ -158,6 +158,20 @@ export function renderListList() {
     body.append(list);
   }
 
+export async function cancelListEdit() {
+    if (
+      listEditDirty() &&
+      !(await confirmDialog("Отменить несохранённые изменения?", {
+        title: "Несохранённые изменения",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    listView = "list";
+    renderListModal();
+  }
+
 export function renderListEdit() {
     const body = $("list-body");
     body.innerHTML = "";
@@ -169,23 +183,6 @@ export function renderListEdit() {
 
     const wrap = document.createElement("div");
     wrap.className = "strategy-edit";
-
-    const back = document.createElement("button");
-    back.className = "btn small";
-    back.textContent = "← К списку";
-    back.addEventListener("click", async () => {
-      if (
-        listEditDirty() &&
-        !(await confirmDialog("Отменить несохранённые изменения?", {
-          title: "Несохранённые изменения",
-          danger: true,
-        }))
-      ) {
-        return;
-      }
-      listView = "list";
-      renderListModal();
-    });
 
     const title = document.createElement("div");
     title.className = "strategy-name";
@@ -249,7 +246,6 @@ export function renderListEdit() {
     actions.append(check, save, apply);
 
     wrap.append(
-      back,
       title,
       meta,
       textarea,
@@ -264,6 +260,8 @@ export function renderListEdit() {
 
 export function renderListModal() {
     $("list-toolbar").style.display = listView === "edit" ? "none" : "";
+    const editHead = $("list-edit-head");
+    if (editHead) editHead.classList.toggle("hidden", listView !== "edit");
     if (listView === "edit") renderListEdit();
     else renderListList();
     updateListHeader();

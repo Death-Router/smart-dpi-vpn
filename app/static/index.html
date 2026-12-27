@@ -508,6 +508,9 @@
       <div class="view-head-main">
         <h2 id="list-title">Списки zapret2</h2>
         <p class="subtitle" id="list-subtitle">—</p>
+        <div class="list-edit-head hidden" id="list-edit-head">
+          <button type="button" class="btn small" id="btn-list-back">← К списку</button>
+        </div>
       </div>
       <div class="view-head-actions">
         <span class="hint" id="list-status"></span>
@@ -533,6 +536,7 @@
       <div class="view-head-main">
         <h2 id="backup-title">Бэкапы и восстановление</h2>
         <p class="subtitle" id="backup-subtitle">—</p>
+        <nav class="view-tabs subnav" id="backup-tabs" role="tablist" aria-label="Разделы бэкапов"></nav>
       </div>
       <div class="view-head-actions">
         <span class="hint" id="backup-status"></span>
@@ -542,7 +546,6 @@
       <button class="icon-btn" id="btn-backup-close" title="Закрыть" aria-label="Закрыть">✕</button>
     </div>
 
-    <nav class="view-tabs subnav" id="backup-tabs" role="tablist" aria-label="Разделы бэкапов"></nav>
     <div class="view-body" id="backup-body">загрузка…</div>
   </div>
 </div>

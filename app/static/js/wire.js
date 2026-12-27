@@ -14,8 +14,8 @@ import {
   resetSchemaDraft, saveConfig, saveSchema, setConfigDirty, updateSchemaStatus,
 } from "./config.js";
 import {
-  closeListModal, createList, listBusy, listEditDirty, listView, loadLists,
-  openListModal, renderListList, setListFilter,
+  cancelListEdit, closeListModal, createList, listBusy, listEditDirty, listView,
+  loadLists, openListModal, renderListList, setListFilter,
 } from "./lists.js";
 import {
   cancelPresetEdit, closeNetDialog, closePresetModal, importNetGithub, importNetZip,
@@ -224,6 +224,8 @@ $("preset-view").addEventListener("click", (event) => {
 $("btn-open-lists").addEventListener("click", openListModal);
 
 $("btn-list-close").addEventListener("click", closeListModal);
+
+$("btn-list-back").addEventListener("click", cancelListEdit);
 
 $("btn-list-close-foot").addEventListener("click", closeListModal);
 

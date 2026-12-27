@@ -1031,12 +1031,14 @@
   .icon-btn.mini { width: 32px; height: 32px; font-size: 13px; border-radius: 8px; }
   .strategy-empty { color: var(--muted); text-align: center; padding: 30px 10px; }
   .strategy-edit-head,
-  .preset-edit-head {
+  .preset-edit-head,
+  .list-edit-head {
     display: inline-flex; align-items: center; align-self: center;
     gap: 8px; min-width: 0;
   }
   .strategy-edit-head.hidden,
-  .preset-edit-head.hidden { display: none; }
+  .preset-edit-head.hidden,
+  .list-edit-head.hidden { display: none; }
   .strategy-name-inline { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
   .strategy-name-inline .hint { flex: none; white-space: nowrap; }
   .strategy-name-inline input[type="text"] {

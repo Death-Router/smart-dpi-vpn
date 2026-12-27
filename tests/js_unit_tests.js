@@ -638,8 +638,10 @@ test('renderListList / renderListEdit / renderListModal', async () => {
   eq(byId(wrap, 'list-validation').className, 'param-hint');
   eq(byId(wrap, 'list-force-label').style.display, 'none');
   eq(byTag(wrap, 'BUTTON').map((b) => b.textContent).join('|'),
-    '← К списку|Проверить|Сохранить|Применить');
-  byTag(wrap, 'BUTTON')[0].click();
+    'Проверить|Сохранить|Применить');
+  eq(elements['list-edit-head'].classList.contains('hidden'), false);
+  elements['btn-list-back'].click();
+  eq(elements['list-edit-head'].classList.contains('hidden'), true);
   eq(elements['list-toolbar'].style.display, '');
   eq(elements['list-body'].children[0].className, 'strategy-list');
 });

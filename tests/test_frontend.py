@@ -935,6 +935,30 @@ def test_dns_servers_ui_and_api_present():
     assert "1.1.1.1" in vpn_core_js  # подсказка добавления DNS
 
 
+def test_list_edit_back_and_backup_tabs_live_in_headers():
+    html = INDEX.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    lists_js = (STATIC / "js" / "lists.js").read_text(encoding="utf-8")
+    wire = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
+
+    list_sub = html.index('id="list-subtitle"')
+    list_edit = html.index('id="list-edit-head"')
+    list_actions = html.index('class="view-head-actions"', list_sub)
+    assert list_sub < list_edit < list_actions
+    assert 'id="btn-list-back"' in html[list_edit:list_actions]
+    assert "export async function cancelListEdit()" in lists_js
+    assert 'editHead.classList.toggle("hidden", listView !== "edit")' in lists_js
+    assert 'textContent = "← К списку"' not in lists_js
+    assert '$("btn-list-back").addEventListener("click", cancelListEdit)' in wire
+    assert ".list-edit-head.hidden" in css
+
+    backup_sub = html.index('id="backup-subtitle"')
+    backup_tabs = html.index('id="backup-tabs"')
+    backup_actions = html.index('class="view-head-actions"', backup_sub)
+    assert backup_sub < backup_tabs < backup_actions
+    assert html.count('id="backup-tabs"') == 1
+
+
 def test_preset_edit_back_lives_in_preset_header():
     html = INDEX.read_text(encoding="utf-8")
     css = STYLE_CSS.read_text(encoding="utf-8")
