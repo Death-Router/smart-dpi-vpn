@@ -33,7 +33,7 @@ from app.auth import (
     load_auth_settings,
 )
 from app.awg_update import AwgUpdater
-from app.config_store import ConfigStore
+from app.config_store import DBConfigStore
 from app.control import ServiceControl, Settings
 from app.operations import (
     finish_operation,
@@ -93,7 +93,7 @@ control = ServiceControl(settings)
 split = SplitMonitor(control.run_host, SplitSettings.from_env())
 xray = XrayManager(control, HOST_ROOT)
 services = ServicesMonitor(control.run_host, xray_status=lambda: xray.indicator())
-config_store = ConfigStore(CONFIG_PATH)
+config_store = DBConfigStore(CONFIG_PATH)
 dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
 awg_updater = AwgUpdater(control)
@@ -121,6 +121,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     except Exception:  # noqa: BLE001 - не должен мешать старту панели
         logger.exception("не удалось подготовить SQLite-БД zapret2")
     if db_store.enabled():
+        try:
+            if hasattr(config_store, "ensure_initialized"):
+                await run_in_threadpool(config_store.ensure_initialized)
+        except Exception:  # noqa: BLE001
+            logger.exception("не удалось инициализировать конфиг из БД")
+        try:
+            await run_in_threadpool(db_store.ensure_materialized_runtime)
+        except Exception:  # noqa: BLE001
+            logger.exception("не удалось восстановить current_strategy из БД")
         await run_in_threadpool(db_store.presets_index)
     xray.start_background_refresh()
     xray.start_health_watchdog()

@@ -23,7 +23,15 @@ from app.backups import (
 from app.config_model import ConfigModel
 from app.config_store import ConfigError, ConfigNotFound
 from app.control import ControlError
-from app.presets import clear_active as clear_active_preset
+from app import db_store
+from app.presets import clear_active as _file_clear_active
+
+
+def clear_active_preset() -> None:
+    if db_store.enabled():
+        db_store.clear_active()
+    else:
+        _file_clear_active()
 from app.routers.config import _ensure_not_updating
 from app.strategies import (
     StrategyError,
@@ -118,6 +126,12 @@ def _restore_config_content(
     except ConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     clear_active_preset()
+    if db_store.enabled():
+        try:
+            db_store.sync_working_from_config(result["content"])
+            db_store.refresh_materialized_working()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     response: dict = {
         "ok": True,

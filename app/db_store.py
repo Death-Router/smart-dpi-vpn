@@ -99,23 +99,23 @@ def ensure_ready() -> bool:
             _secure_db_files()
             _invalidate_cache()
             return _schema_version(DB_PATH) == db.SCHEMA_VERSION
-        # Переходный bootstrap: создание БД из legacy-каталога файлов.
-        # После миграции на v5 этот путь больше не используется API.
-        preset_root = DATA_ROOT / "presets"
-        if not preset_root.is_dir():
-            return False
-        logger.info("Создаю SQLite-БД zapret2 v%d из legacy-файлов: %s", db.SCHEMA_VERSION, DB_PATH)
-        config_path = Path(os.getenv("ZAPRET_CONFIG_PATH", "/host/opt/zapret2/config"))
-        db_migrate.migrate_presets(
-            data_root=DATA_ROOT,
-            config_path=config_path,
-            db_path=DB_PATH,
-            replace=True,
-            materialize_dir=MATERIALIZE_DIR,
-        )
-        _secure_db_files()
-        _invalidate_cache()
-        return _schema_version(DB_PATH) == db.SCHEMA_VERSION
+        if version is None:
+            if (os.getenv("CONTROL_MODE") or "").strip().lower() == "mock":
+                return False
+            from app import db_reference
+
+            logger.info("Создаю пустую SQLite-БД zapret2 v%d: %s", db.SCHEMA_VERSION, DB_PATH)
+            conn = _connect()
+            try:
+                db.init_schema(conn)
+                with db.transaction(conn):
+                    db_reference.seed_reference(conn)
+            finally:
+                conn.close()
+            _secure_db_files()
+            _invalidate_cache()
+            return _schema_version(DB_PATH) == db.SCHEMA_VERSION
+        return False
 
 
 def _connect():
@@ -564,38 +564,6 @@ def copy_preset(name: str, new_name: str, set_id: str | None = None) -> dict:
     return read_preset(safe_new, target_set)
 
 
-def sync_from_files(
-    *,
-    preset_set: str | None = None,
-    names: list[str] | None = None,
-    sync_presets: bool = True,
-) -> dict:
-    """Синхронизировать файлы lua/bin/lists и пресеты в SQLite."""
-    if not enabled():
-        return {}
-    conn = _connect()
-    try:
-        with db.transaction(conn):
-            conn.execute(
-                "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
-                ("source_data_root", str(DATA_ROOT), _now()),
-            )
-            assets = db_migrate.sync_assets_and_lists(conn, DATA_ROOT)
-            presets: dict = {}
-            if sync_presets:
-                presets = db_migrate.sync_presets_from_disk(
-                    conn,
-                    DATA_ROOT,
-                    set_id=preset_set,
-                    names=names,
-                    convert_fn=convert_preset,
-                )
-        _invalidate_cache()
-        return {"assets": assets, "presets": presets}
-    finally:
-        conn.close()
-
-
 def preview_data(name: str, set_id: str | None = None) -> dict:
     conn = _connect()
     try:
@@ -769,6 +737,196 @@ def refresh_materialized_working() -> dict | None:
         if not count:
             return None
         return db_migrate.materialize_working(conn, MATERIALIZE_DIR)
+    finally:
+        conn.close()
+
+
+def ensure_materialized_runtime() -> dict | None:
+    """Самовосстановление generation-каталога из БД при старте/после сбоя."""
+    conn = _connect()
+    try:
+        count = conn.execute("SELECT COUNT(*) FROM working_strategies").fetchone()[0]
+        if not count:
+            return None
+        manifest = MATERIALIZE_DIR / "manifest.json"
+        try:
+            if MATERIALIZE_DIR.is_dir() and manifest.is_file():
+                return None
+        except OSError:
+            pass
+        return db_migrate.materialize_working(conn, MATERIALIZE_DIR)
+    finally:
+        conn.close()
+
+
+# --- конфиг-документ и ревизии ---------------------------------------------
+
+def read_config_document(key: str = "config") -> dict | None:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT content, updated_at FROM documents WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "key": key,
+            "content": row["content"],
+            "updated_at": row["updated_at"],
+        }
+    finally:
+        conn.close()
+
+
+def save_config_document(
+    content: str,
+    *,
+    key: str = "config",
+    reason: str = "save",
+    backup: bool = True,
+    keep: int = 20,
+) -> dict:
+    now = _now()
+    conn = _connect()
+    try:
+        with db.transaction(conn):
+            old = conn.execute(
+                "SELECT content FROM documents WHERE key = ?", (key,)
+            ).fetchone()
+            revision_id = None
+            if backup and old is not None and old["content"] != content:
+                cur = conn.execute(
+                    """
+                    INSERT INTO document_revisions(key, created_at, content, reason)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (key, now, old["content"], reason),
+                )
+                revision_id = int(cur.lastrowid)
+                conn.execute(
+                    """
+                    DELETE FROM document_revisions
+                    WHERE key = ? AND id NOT IN (
+                        SELECT id FROM document_revisions WHERE key = ?
+                        ORDER BY id DESC LIMIT ?
+                    )
+                    """,
+                    (key, key, max(1, keep)),
+                )
+            conn.execute(
+                """
+                INSERT INTO documents(key, content, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    content = excluded.content,
+                    updated_at = excluded.updated_at
+                """,
+                (key, content, now),
+            )
+    finally:
+        conn.close()
+    _invalidate_cache()
+    return {"key": key, "updated_at": now, "revision_id": revision_id}
+
+
+def delete_config_document(key: str = "config") -> None:
+    conn = _connect()
+    try:
+        with db.transaction(conn):
+            conn.execute("DELETE FROM documents WHERE key = ?", (key,))
+    finally:
+        conn.close()
+    _invalidate_cache()
+
+
+def create_config_revision(content: str, *, key: str = "config", reason: str = "backup") -> dict:
+    now = _now()
+    conn = _connect()
+    try:
+        with db.transaction(conn):
+            cur = conn.execute(
+                """
+                INSERT INTO document_revisions(key, created_at, content, reason)
+                VALUES (?, ?, ?, ?)
+                """,
+                (key, now, content, reason),
+            )
+            revision_id = int(cur.lastrowid)
+            conn.execute(
+                """
+                DELETE FROM document_revisions
+                WHERE key = ? AND reason = ? AND id NOT IN (
+                    SELECT id FROM document_revisions
+                    WHERE key = ? AND reason = ?
+                    ORDER BY id DESC LIMIT 20
+                )
+                """,
+                (key, reason, key, reason),
+            )
+    finally:
+        conn.close()
+    return {
+        "id": revision_id,
+        "key": key,
+        "created_at": now,
+        "size": len(content.encode("utf-8")),
+    }
+
+
+def list_config_revisions(key: str = "config", reason: str | None = None) -> list[dict]:
+    conn = _connect()
+    try:
+        if reason is None:
+            rows = conn.execute(
+                """
+                SELECT id, key, created_at, content, reason
+                FROM document_revisions WHERE key = ? ORDER BY id DESC
+                """,
+                (key,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, key, created_at, content, reason
+                FROM document_revisions WHERE key = ? AND reason = ?
+                ORDER BY id DESC
+                """,
+                (key, reason),
+            ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "key": r["key"],
+                "created_at": r["created_at"],
+                "content": r["content"],
+                "reason": r["reason"],
+                "size": len(str(r["content"]).encode("utf-8")),
+            }
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def get_config_revision(revision_id: int) -> dict | None:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, key, created_at, content, reason
+            FROM document_revisions WHERE id = ?
+            """,
+            (int(revision_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": int(row["id"]),
+            "key": row["key"],
+            "created_at": row["created_at"],
+            "content": row["content"],
+            "reason": row["reason"],
+        }
     finally:
         conn.close()
 
@@ -1001,5 +1159,5 @@ __all__ = [
     "read_list", "read_preset", "refresh_materialized_working",
     "render_working_option_text", "restore_working_state", "save_list",
     "save_preset", "set_active", "set_working_ports", "snapshot_working_state",
-    "store_working_strategy_set", "sync_from_files", "sync_working_from_config",
+    "store_working_strategy_set", "sync_working_from_config",
 ]

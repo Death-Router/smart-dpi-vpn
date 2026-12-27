@@ -1,7 +1,7 @@
 # Текущее состояние проекта — smart-dpi-vpn 8.x
 
 **Снимок:** 27.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 8.8.2) · формат версий — [VERSIONING.md](VERSIONING.md).
+(на момент — 9.0.0) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений 20–26.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
@@ -156,15 +156,18 @@
 | SmartDNS | `/opt/smartdns/smartdns` (`VERSION`), `/etc/smart-dns/smartdns.conf`, `smart-dns.service` |
 | DNS-скрипты | `/usr/local/sbin/dns-config.py`, `dns-monitor.py`, `install-smartdns.sh` |
 | Роутерные скрипты | `packaging/scripts/*.sh`, `packaging/install.sh` |
-| SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v4, используется API/UI) |
+| SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v5, единственный источник истины) |
 | Материализованные ассеты | `/var/lib/zapret2/current_strategy` → `current_strategy.<generation>` |
 
-## SQLite-БД zapret2 (v4, API/UI, 8.8.2)
+## SQLite-БД zapret2 (v5, DB-only, 9.0.0)
 
-- **Статус:** рабочий режим панели использует SQLite v4, если файл БД
-  существует (при отсутствии/повреждении — файловый fallback; режим
-  переключается `ZAPRET_DB_MODE=auto|off|db`). При старте панели v4
-  создаётся/обновляется из файлов, если БД ещё нет или она старой версии.
+- **Статус:** SQLite v5 — единственный источник истины для пресетов, списков,
+  lua/bin-ассетов, конфига и рабочего набора. Файловый fallback и
+  `ZAPRET_DB_MODE` удалены из рабочего контура; на диске остаются только
+  производные runtime-артефакты (`current_strategy.<generation>` и
+  `/opt/zapret2/config`). Импорт ZIP/сети, check, CRUD пресетов/списков,
+  конфиг-документ и бэкапы работают напрямую с SQLite; старые файловые
+  каталоги данных больше не используются.
 - **Модель:** стратегия — функция `(filter, skeleton, targets)`; имя профиля
   (`--name`) хранится в привязке к пресету (`preset_strategies.profile_name`),
   а не в identity стратегии. Таблицы: `filters/targets/skeletons` +

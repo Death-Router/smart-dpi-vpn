@@ -297,6 +297,20 @@ CREATE TABLE IF NOT EXISTS list_revisions (
     reason TEXT NOT NULL DEFAULT 'save'
 );
 
+CREATE TABLE IF NOT EXISTS documents (
+    key TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS document_revisions (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    content TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT 'save'
+);
+
 CREATE TABLE IF NOT EXISTS working_strategies (
     position INTEGER PRIMARY KEY,
     strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE RESTRICT,
@@ -308,6 +322,7 @@ CREATE INDEX IF NOT EXISTS idx_preset_strategies_strategy ON preset_strategies(s
 CREATE INDEX IF NOT EXISTS idx_preset_sources_source ON preset_sources(source_id);
 CREATE INDEX IF NOT EXISTS idx_preset_revisions_target ON preset_revisions(set_id, name);
 CREATE INDEX IF NOT EXISTS idx_list_revisions_target ON list_revisions(rel);
+CREATE INDEX IF NOT EXISTS idx_document_revisions_key ON document_revisions(key);
 CREATE INDEX IF NOT EXISTS idx_strategies_filter ON strategies(filter_id);
 CREATE INDEX IF NOT EXISTS idx_strategies_skeleton ON strategies(skeleton_id);
 CREATE INDEX IF NOT EXISTS idx_strategies_target ON strategies(target_id);
@@ -372,6 +387,20 @@ def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
             content TEXT NOT NULL,
             reason TEXT NOT NULL DEFAULT 'save'
         );
+        CREATE TABLE IF NOT EXISTS documents (
+            key TEXT PRIMARY KEY,
+            content TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS document_revisions (
+            id INTEGER PRIMARY KEY,
+            key TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            content TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT 'save'
+        );
+        CREATE INDEX IF NOT EXISTS idx_document_revisions_key
+            ON document_revisions(key);
         """
     )
     if "fs_path" in _columns(conn, "asset_files"):

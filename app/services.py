@@ -149,9 +149,15 @@ class ServicesMonitor:
     def _preset_info(self) -> dict:
         """Активный пресет zapret2 (set/name) для строки статуса."""
         try:
-            from app.presets import SET_TITLES, get_active
+            from app import db_store
+            from app.presets import SET_TITLES
 
-            active = get_active()
+            if db_store.enabled():
+                active = db_store.get_active()
+            else:
+                from app.presets import get_active
+
+                active = get_active()
         except Exception:  # noqa: BLE001 - пресет не критичен для статуса
             return {"id": None, "name": None, "set": None}
         if not active:

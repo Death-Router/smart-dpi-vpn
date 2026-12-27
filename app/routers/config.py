@@ -12,8 +12,22 @@ from app.config_model import ConfigModel
 from app.config_schema import GROUPS, SchemaError, param_meta, validate_value
 from app.config_store import ConfigError, ConfigNotFound
 from app.control import ControlError
-from app.presets import clear_active as clear_active_preset
-from app.presets import set_active as set_active_preset
+from app.presets import clear_active as _file_clear_active
+from app.presets import set_active as _file_set_active
+
+
+def clear_active_preset() -> None:
+    if db_store.enabled():
+        db_store.clear_active()
+    else:
+        _file_clear_active()
+
+
+def set_active_preset(ref: str | None) -> None:
+    if db_store.enabled():
+        db_store.set_active(ref)
+    else:
+        _file_set_active(ref)
 from app.strategies import (
     Strategy,
     StrategyError,

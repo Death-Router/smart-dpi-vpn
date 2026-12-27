@@ -321,36 +321,6 @@ def test_preset_apply_materializes_and_switches_active(db_env, client):
     assert again.json()["changed"] is False
 
 
-def test_sync_from_files_adds_new_preset_and_list(db_env, client):
-    h = auth_header()
-    data_root = db_env["data_root"]
-    (data_root / "lists" / "new-list.txt").write_bytes(
-        b"new.example.org\n"
-    )
-    (data_root / "presets" / "local" / "Gamma.txt").write_text(
-        "GAMMA_PRESET", encoding="utf-8"
-    )
-    result = db_store.sync_from_files(preset_set="local")
-    assert result["assets"]["target_list_files_updated"] == 1
-    assert result["presets"]["new"] == 1
-    assert result["presets"]["errors"] == []
-
-    names = [
-        item["name"]
-        for item in client.get("/api/presets", headers=h).json()["presets"]
-    ]
-    assert "Gamma" in names
-    assert names == ["Alpha", "Beta", "Gamma"]
-
-    list_names = [
-        item["name"] for item in client.get("/api/lists", headers=h).json()["lists"]
-    ]
-    assert "new-list.txt" in list_names
-    read = client.get("/api/lists/new-list.txt", headers=h)
-    assert read.status_code == 200
-    assert read.json()["content"] == "new.example.org\n"
-
-
 def test_strategies_put_syncs_db_and_rolls_back_on_missing_asset(db_env, client):
     h = auth_header()
     # Успешное сохранение новых стратегий через SQLite.

@@ -174,3 +174,123 @@ class ConfigStore:
             raise ConfigError(
                 "Синтаксис конфига некорректен:\n" + (message or "sh -n")
             )
+
+
+class DBConfigStore:
+    """Конфиг zapret2 в SQLite; файл /opt/zapret2/config — runtime-копия."""
+
+    def __init__(
+        self,
+        path: str,
+        key: str = "config",
+        max_bytes: int = MAX_BYTES,
+        keep_backups: int = KEEP_BACKUPS,
+    ) -> None:
+        self.path = Path(path)
+        self.key = key
+        self.max_bytes = max_bytes
+        self.keep_backups = keep_backups
+        self._lock = threading.RLock()
+
+    @property
+    def display_path(self) -> str:
+        text = str(self.path)
+        if text.startswith("/host/"):
+            return text[len("/host") :]
+        return text
+
+    def _read_locked(self) -> dict:
+        from app import db_store
+
+        doc = db_store.read_config_document(self.key)
+        if doc is None:
+            raise ConfigNotFound(f"Конфиг не найден в БД: {self.display_path}")
+        content = doc["content"]
+        return {
+            "path": self.display_path,
+            "content": content,
+            "size": len(content.encode("utf-8")),
+            "mtime": doc["updated_at"],
+        }
+
+    def read(self) -> dict:
+        with self._lock:
+            return self._read_locked()
+
+    def _check_syntax(self, data: bytes) -> None:
+        ConfigStore._check_syntax(self, data)
+
+    def _write_runtime(self, content: str) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(self.path, content.encode("utf-8"), mode=0o600)
+
+    def write(self, content: str) -> dict:
+        if "\x00" in content:
+            raise ConfigError("Конфиг содержит нулевые байты")
+        data = content.encode("utf-8")
+        if len(data) > self.max_bytes:
+            raise ConfigError("Слишком большой объём для записи")
+        from app import db_store
+
+        with self._lock:
+            self._check_syntax(data)
+            old = db_store.read_config_document(self.key)
+            if old is not None and old["content"] == content:
+                self._write_runtime(content)
+                return self._read_locked()
+            db_store.save_config_document(
+                content, key=self.key, reason="save",
+                keep=max(20, self.keep_backups),
+            )
+            try:
+                self._write_runtime(content)
+            except Exception as exc:  # noqa: BLE001
+                if old is not None:
+                    db_store.save_config_document(
+                        old["content"], key=self.key,
+                        reason="rollback", backup=False,
+                    )
+                else:
+                    db_store.delete_config_document(self.key)
+                raise ConfigError(f"Не удалось записать конфиг: {exc}") from exc
+            return self._read_locked()
+
+    def ensure_initialized(self) -> bool:
+        """Однократный seed конфига из файла и самовосстановление runtime-файла."""
+        from app import db_store
+
+        if not db_store.enabled():
+            return False
+        with self._lock:
+            doc = db_store.read_config_document(self.key)
+            if doc is None:
+                if not self.path.is_file():
+                    return False
+                try:
+                    content = self.path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    raise ConfigError(f"Не удалось прочитать конфиг: {exc}") from exc
+                if len(content.encode("utf-8")) > self.max_bytes:
+                    raise ConfigError("Файл слишком большой для редактирования")
+                db_store.save_config_document(
+                    content, key=self.key, reason="bootstrap", backup=False,
+                )
+                return True
+            content = doc["content"]
+            try:
+                current = self.path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                current = None
+            if current != content and (not self.path.exists() or self.path.parent.exists()):
+                self._write_runtime(content)
+            return True
+
+    def backup(self) -> str:
+        from app import db_store
+
+        with self._lock:
+            doc = db_store.read_config_document(self.key)
+            if doc is None:
+                raise ConfigNotFound(f"Конфиг не найден в БД: {self.display_path}")
+            rev = db_store.create_config_revision(doc["content"], key=self.key)
+            return f"config.bak.{rev['id']}"
