@@ -17,6 +17,8 @@ import re
 import shutil
 import sqlite3
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -50,6 +52,23 @@ GENERATION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$")
 
 class MigrationError(RuntimeError):
     """Ошибка первичной миграции."""
+
+
+@dataclass
+class _PresetJobResult:
+    set_id: str
+    name: str
+    raw_text: str | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+    conv: dict[str, Any] | None = None
+    error: dict[str, str] | None = None
+
+
+def _lastrowid(cur: sqlite3.Cursor) -> int:
+    value = cur.lastrowid
+    if value is None:
+        raise MigrationError("SQLite не вернул lastrowid")
+    return int(value)
 
 
 def _secure_db_files(db_path: Path) -> None:
@@ -165,7 +184,7 @@ class _LuaCatalog:
                     "observed",
                 ),
             )
-            fid = int(cur.lastrowid)
+            fid = _lastrowid(cur)
         else:
             fid = int(row["id"])
         self.function_ids[name] = fid
@@ -193,7 +212,7 @@ class _LuaCatalog:
                     "Наблюдаемый параметр из пресетов; заполнить из Lua-исходников",
                 ),
             )
-            pid = int(cur.lastrowid)
+            pid = _lastrowid(cur)
         else:
             pid = int(row["id"])
         self.param_ids[key] = pid
@@ -296,7 +315,7 @@ def _store_plain_component(
         f"INSERT INTO {table}({hash_column}, created_at) VALUES (?, ?)",
         (comp_hash, NOW()),
     )
-    cid = int(cur.lastrowid)
+    cid = _lastrowid(cur)
     for pos, item in enumerate(directives):
         conn.execute(
             f"INSERT INTO {directives_table}({fk_column}, position, option_id, value_text) "
@@ -331,7 +350,7 @@ def _store_skeleton(
         "INSERT INTO skeletons(skeleton_hash, created_at) VALUES (?, ?)",
         (comp_hash, NOW()),
     )
-    sid = int(cur.lastrowid)
+    sid = _lastrowid(cur)
     for pos, item in enumerate(directives):
         lua_function = item.get("lua_function")
         lua_function_id = None
@@ -349,17 +368,18 @@ def _store_skeleton(
                 lua_function_id, lua_function,
             ),
         )
-        for ppos, (pname, pval) in enumerate(item.get("lua_params") or []):
-            param_id = lua_catalog.param_id(lua_function_id, pname)
-            conn.execute(
-                """
-                INSERT INTO skeleton_lua_params(
-                    skeleton_id, directive_position, param_position,
-                    lua_param_id, param_name, value_text
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (sid, pos, ppos, param_id, pname, pval),
-            )
+        if lua_function_id is not None:
+            for ppos, (pname, pval) in enumerate(item.get("lua_params") or []):
+                param_id = lua_catalog.param_id(lua_function_id, pname)
+                conn.execute(
+                    """
+                    INSERT INTO skeleton_lua_params(
+                        skeleton_id, directive_position, param_position,
+                        lua_param_id, param_name, value_text
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (sid, pos, ppos, param_id, pname, pval),
+                )
     result = (sid, comp_hash)
     cache[comp_hash] = result
     return result
@@ -390,7 +410,7 @@ def _store_strategy(
         """,
         (filter_id, skeleton_id, target_id, strategy_hash, NOW()),
     )
-    sid = int(cur.lastrowid)
+    sid = _lastrowid(cur)
     strategy_cache[strategy_hash] = sid
     return sid, True
 
@@ -452,15 +472,16 @@ def _classify_list_item(value: str) -> str:
         return "include"
     if value.startswith("/") or (len(value) > 1 and value.endswith("/")):
         return "regex"
-    try:
-        net = ipaddress.ip_network(value, strict=False)
-    except ValueError:
-        pass
-    else:
-        has_prefix = "/" in value
-        if isinstance(net, ipaddress.IPv4Network):
-            return "cidr4" if has_prefix else "ipv4"
-        return "cidr6" if has_prefix else "ipv6"
+    if value and (value[0].isdigit() or ":" in value):
+        try:
+            net = ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            pass
+        else:
+            has_prefix = "/" in value
+            if isinstance(net, ipaddress.IPv4Network):
+                return "cidr4" if has_prefix else "ipv4"
+            return "cidr6" if has_prefix else "ipv6"
     if "*" in value or "?" in value:
         return "wildcard"
     if "/" in value or ":" in value or any(ch.isspace() for ch in value):
@@ -577,7 +598,7 @@ def _store_parsed_list(
                 parsed["item_count"], parsed["comment_count"], NOW(),
             ),
         )
-        list_id = int(cur.lastrowid)
+        list_id = _lastrowid(cur)
         conn.executemany(
             """
             INSERT INTO target_list_items(
@@ -669,7 +690,7 @@ def _register_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str, Any]
                         parsed["item_count"], parsed["comment_count"], NOW(),
                     ),
                 )
-                list_id = int(cur.lastrowid)
+                list_id = _lastrowid(cur)
                 conn.executemany(
                     """
                     INSERT INTO target_list_items(
@@ -1109,11 +1130,13 @@ def _activate_generation(target: Path, gen_dir: Path) -> Path:
         tmp_link = target.parent / f".{target.name}.link-{os.getpid()}"
         if tmp_link.exists() or tmp_link.is_symlink():
             tmp_link.unlink()
+        link_created = False
         try:
             os.symlink(gen_dir.name, tmp_link)
+            link_created = True
         except OSError:
-            tmp_link = None
-        if tmp_link is not None:
+            pass
+        if link_created:
             backup = target.parent / f".{target.name}.old-{os.getpid()}"
             if backup.exists():
                 shutil.rmtree(backup)
@@ -1582,7 +1605,7 @@ def sync_presets_from_disk(
         )
     else:
         sets = []
-    stats = {"new": 0, "updated": 0, "unchanged": 0, "deleted": 0, "errors": []}
+    stats: dict[str, Any] = {"new": 0, "updated": 0, "unchanged": 0, "deleted": 0, "errors": []}
     old = {
         "DATA_ROOT": preset_mod.DATA_ROOT,
         "PRESETS_DIR": preset_mod.PRESETS_DIR,
@@ -1776,11 +1799,23 @@ def store_preset_record(
             new_strategies += 1
 
     origin = str(meta.get("origin") or "")
-    hashes = meta.get("source_hashes") if isinstance(meta.get("source_hashes"), dict) else {}
-    versions = meta.get("source_versions") if isinstance(meta.get("source_versions"), dict) else {}
+    hashes: dict[str, Any] = {}
+    raw_hashes = meta.get("source_hashes")
+    if isinstance(raw_hashes, dict):
+        hashes = raw_hashes
+    versions: dict[str, Any] = {}
+    raw_versions = meta.get("source_versions")
+    if isinstance(raw_versions, dict):
+        versions = raw_versions
     source_hash = str(hashes[origin]) if origin and origin in hashes else None
-    origin_version = versions.get(origin) if origin and isinstance(versions.get(origin), dict) else {}
-    ports = conv.get("ports") if isinstance(conv.get("ports"), dict) else {}
+    origin_version: dict[str, Any] = {}
+    raw_origin_version = versions.get(origin) if origin else None
+    if isinstance(raw_origin_version, dict):
+        origin_version = raw_origin_version
+    ports: dict[str, Any] = {}
+    raw_ports = conv.get("ports")
+    if isinstance(raw_ports, dict):
+        ports = raw_ports
     source_text = str(meta.get("source") or "") or None
     report_text = conv.get("report")
     report_value = str(report_text) if report_text else None
@@ -1819,7 +1854,7 @@ def store_preset_record(
                 fields[9], fields[10], imported_at, now,
             ),
         )
-        preset_id = int(cur.lastrowid)
+        preset_id = _lastrowid(cur)
     else:
         preset_id = int(existing["id"])
         imported_at = str(meta.get("imported_at") or existing["imported_at"] or now)
@@ -1860,6 +1895,8 @@ def migrate_presets(
     replace: bool = False,
     convert_fn: Callable[[bytes, str], dict[str, Any]] | None = None,
     materialize_dir: str | Path | None = None,
+    verify: bool = True,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Перенести пресеты/стратегии/ассеты в новую SQLite-БД (схема v2)."""
     data_root = Path(data_root)
@@ -1947,51 +1984,86 @@ def migrate_presets(
             new_strategies = 0
             preset_root = data_root / "presets"
             source_root = str(data_root)
+            jobs: list[tuple[str, str, Path]] = []
             for sid in set_order:
                 directory = preset_root / sid
                 if not directory.is_dir():
                     continue
                 for path in sorted(directory.glob("*.txt"), key=lambda p: p.name.lower()):
-                    name = path.stem
+                    jobs.append((sid, path.stem, path))
+
+            def _convert_job(job: tuple[str, str, Path]) -> _PresetJobResult:
+                sid, name, path = job
+                try:
+                    raw_text = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    return _PresetJobResult(
+                        sid, name, error={"preset": f"{sid}/{name}", "error": str(exc)}
+                    )
+                meta: dict[str, Any] = {}
+                meta_path = path.parent / f"{name}.json"
+                if meta_path.exists():
                     try:
-                        raw_text = path.read_text(encoding="utf-8")
-                    except (OSError, UnicodeDecodeError) as exc:
-                        report["errors"].append({"preset": f"{sid}/{name}", "error": str(exc)})
-                        continue
-                    meta: dict[str, Any] = {}
-                    meta_path = directory / f"{name}.json"
-                    if meta_path.exists():
-                        try:
-                            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
-                            if isinstance(loaded, dict):
-                                meta = loaded
-                        except (OSError, ValueError):
-                            meta = {}
-                    try:
-                        conv = convert(raw_text.encode("utf-8"), name)
-                        _preset_id, is_new_count = store_preset_record(
-                            conn,
-                            set_id=sid,
-                            name=name,
-                            raw_text=raw_text,
-                            conv=conv,
-                            meta=meta,
-                            option_ids=option_ids,
-                            lua_catalog=lua_catalog,
-                            filters_cache=filters_cache,
-                            targets_cache=targets_cache,
-                            skeletons_cache=skeletons_cache,
-                            strategy_cache=strategy_cache,
-                            globals_cache=globals_cache,
-                            source_root=source_root,
-                        )
-                        new_strategies += is_new_count
-                        preset_count += 1
-                        strategy_occurrences += len(conv.get("strategies") or [])
-                    except Exception as exc:  # noqa: BLE001
-                        report["errors"].append(
-                            {"preset": f"{sid}/{name}", "error": f"{type(exc).__name__}: {exc}"}
-                        )
+                        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict):
+                            meta = loaded
+                    except (OSError, ValueError):
+                        meta = {}
+                try:
+                    conv = convert(raw_text.encode("utf-8"), name)
+                except Exception as exc:  # noqa: BLE001
+                    return _PresetJobResult(
+                        sid,
+                        name,
+                        raw_text=raw_text,
+                        meta=meta,
+                        error={
+                            "preset": f"{sid}/{name}",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        },
+                    )
+                return _PresetJobResult(sid, name, raw_text=raw_text, meta=meta, conv=conv)
+
+            worker_count = max(1, int(workers or 1))
+            if worker_count > 1 and len(jobs) > 1:
+                with ThreadPoolExecutor(max_workers=min(worker_count, len(jobs))) as pool:
+                    converted = list(pool.map(_convert_job, jobs))
+            else:
+                converted = [_convert_job(job) for job in jobs]
+
+            for item in converted:
+                if item.error is not None:
+                    report["errors"].append(item.error)
+                    continue
+                if item.raw_text is None or item.conv is None:
+                    continue
+                try:
+                    _preset_id, is_new_count = store_preset_record(
+                        conn,
+                        set_id=item.set_id,
+                        name=item.name,
+                        raw_text=item.raw_text,
+                        conv=item.conv,
+                        meta=item.meta,
+                        option_ids=option_ids,
+                        lua_catalog=lua_catalog,
+                        filters_cache=filters_cache,
+                        targets_cache=targets_cache,
+                        skeletons_cache=skeletons_cache,
+                        strategy_cache=strategy_cache,
+                        globals_cache=globals_cache,
+                        source_root=source_root,
+                    )
+                    new_strategies += is_new_count
+                    preset_count += 1
+                    strategy_occurrences += len(item.conv.get("strategies") or [])
+                except Exception as exc:  # noqa: BLE001
+                    report["errors"].append(
+                        {
+                            "preset": f"{item.set_id}/{item.name}",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                    )
 
             active_info: dict[str, Any] = {}
             if config_path.exists():
@@ -2052,7 +2124,7 @@ def migrate_presets(
         report["lua_functions"] = conn.execute("SELECT COUNT(*) FROM lua_desync_functions").fetchone()[0]
         report["lua_params"] = conn.execute("SELECT COUNT(*) FROM lua_desync_params").fetchone()[0]
 
-        if config_path.exists():
+        if verify and config_path.exists():
             config_content = config_path.read_text(encoding="utf-8")
             generated_nfqws = render_working_nfqws2(conn)
             model = ConfigModel(config_content)
@@ -2088,11 +2160,17 @@ def migrate_presets(
             candidate.write_text(generated_full, encoding="utf-8")
             report["compare"]["candidate_config_path"] = str(candidate)
 
-        report["verification"] = verify_database(conn)
-        asset_verification = verify_asset_refs(conn)
-        report["missing_assets"] = asset_verification["missing"]
-        report["asset_verification"] = asset_verification
-        report["list_verification"] = verify_list_content(conn)
+        if verify:
+            report["verification"] = verify_database(conn)
+            asset_verification = verify_asset_refs(conn)
+            report["missing_assets"] = asset_verification["missing"]
+            report["asset_verification"] = asset_verification
+            report["list_verification"] = verify_list_content(conn)
+        else:
+            report["verification"] = {"skipped": True}
+            report["missing_assets"] = []
+            report["asset_verification"] = {"skipped": True}
+            report["list_verification"] = {"skipped": True}
 
         if materialize_dir:
             mat = materialize_working(conn, materialize_dir)
@@ -2107,7 +2185,7 @@ def migrate_presets(
                 "list_count": mat["list_count"],
                 "bytes": mat["bytes"],
             }
-            if config_path.exists():
+            if verify and config_path.exists():
                 config_content = config_path.read_text(encoding="utf-8")
                 rendered_current = render_full_config(
                     conn, config_content, asset_root=str(materialize_dir)

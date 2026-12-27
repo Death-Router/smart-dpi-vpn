@@ -89,6 +89,14 @@ def test_scripts_protect_password_and_quote_yaml():
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="нужен bash")
+def test_install_panel_waits_for_healthy_and_fails_loudly():
+    text = (ROOT / "packaging" / "scripts" / "install-panel.sh").read_text(encoding="utf-8")
+    assert "seq 1 150" in text
+    assert "не стала healthy за 300 с" in text
+    assert "healthy=1" in text
+    assert "exit 1" in text
+
+
 def test_install_panel_preserves_existing_bind_and_port(tmp_path):
     """Обновление панели без --bind/--port не должно менять адрес и порт."""
     text = (ROOT / "packaging" / "scripts" / "install-panel.sh").read_text(encoding="utf-8")
