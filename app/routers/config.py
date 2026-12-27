@@ -1,9 +1,12 @@
 """HTTP-роутер конфигурации zapret2 и стратегий: /api/config*, /api/strategies*."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import db_store
 from app import main as m
 from app.config_model import ConfigModel
 from app.config_schema import GROUPS, SchemaError, param_meta, validate_value
@@ -25,6 +28,7 @@ from app.strategies import (
 from app.validator import DryRunError
 
 router = APIRouter()
+logger = logging.getLogger("zapret2.web.config")
 
 
 class ConfigPayload(BaseModel):
@@ -79,6 +83,12 @@ def config_write(payload: ConfigPayload) -> dict:
     except ConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     clear_active_preset()
+    if db_store.enabled():
+        try:
+            db_store.clear_active()
+            db_store.sync_working_from_config(result["content"])
+        except Exception:  # noqa: BLE001
+            logger.exception("не удалось синхронизировать рабочую БД из конфига")
     return result
 
 
@@ -178,6 +188,16 @@ def config_values(payload: ConfigValuesPayload) -> dict:
 
     if "NFQWS2_OPT" in normalized:
         clear_active_preset()
+    if db_store.enabled() and any(
+        key in normalized
+        for key in ("NFQWS2_OPT", "NFQWS2_PORTS_TCP", "NFQWS2_PORTS_UDP")
+    ):
+        try:
+            if "NFQWS2_OPT" in normalized:
+                db_store.clear_active()
+            db_store.sync_working_from_config(result["content"])
+        except Exception:  # noqa: BLE001
+            logger.exception("не удалось синхронизировать рабочую БД из параметров")
 
     return {
         "ok": True,
@@ -243,6 +263,7 @@ def strategies_read() -> dict:
         "strategies": _strategy_items(strategy_set),
         "ports": _ports_from_model(model),
         "validation_available": m.dry_run.available,
+        "backend": "sqlite" if db_store.enabled() else "files",
     }
 
 
@@ -297,6 +318,27 @@ def _apply_strategy_set(
     candidate = StrategySet(
         global_lines=resolved_globals, strategies=list(strategies)
     )
+
+    db_mode = db_store.enabled()
+    if db_mode:
+        # В конфиге пути уже ведут в current_strategy; для проверки и
+        # сохранения в БД возвращаем канонические пути data_root.
+        mat_root = str(db_store.MATERIALIZE_DIR).rstrip("/\\")
+        src_root = str(db_store.DATA_ROOT).rstrip("/\\")
+        def canonical_line(line: str) -> str:
+            if not mat_root or mat_root == src_root:
+                return line
+            out = line
+            for sep in ("/", "\\"):
+                out = out.replace(mat_root + sep, src_root + sep)
+            return out
+        candidate = StrategySet(
+            global_lines=[canonical_line(line) for line in candidate.global_lines],
+            strategies=[
+                Strategy(item.name, [canonical_line(line) for line in item.lines])
+                for item in candidate.strategies
+            ],
+        )
 
     try:
         validate_global_lines(candidate.global_lines)
@@ -357,22 +399,72 @@ def _apply_strategy_set(
                 status_code=409,
                 detail="Конфиг изменился во время проверки; повторите сохранение",
             )
+        snapshot = None
+        if db_mode:
+            snapshot = db_store.snapshot_working_state()
+            try:
+                db_store.store_working_strategy_set(
+                    list(candidate.global_lines),
+                    list(candidate.strategies),
+                )
+                db_store.materialize_current()
+                db_text = db_store.render_working_option_text()
+                updates["NFQWS2_OPT"] = {"value": db_text, "enabled": True}
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    if snapshot is not None:
+                        db_store.restore_working_state(snapshot)
+                except Exception:  # noqa: BLE001
+                    logger.exception("не удалось откатить рабочую БД")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Материализация ассетов: {exc}",
+                ) from exc
         new_config = model.apply(updates)
         changed = new_config != data["content"]
         if changed:
             try:
                 result = m.config_store.write(new_config)
             except ConfigNotFound as exc:
+                if db_mode and snapshot is not None:
+                    try:
+                        db_store.restore_working_state(snapshot)
+                        db_store.materialize_current()
+                    except Exception:  # noqa: BLE001
+                        logger.exception("не удалось откатить рабочую БД")
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ConfigError as exc:
+                if db_mode and snapshot is not None:
+                    try:
+                        db_store.restore_working_state(snapshot)
+                        db_store.materialize_current()
+                    except Exception:  # noqa: BLE001
+                        logger.exception("не удалось откатить рабочую БД")
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         else:
             result = latest
+        if db_mode:
+            try:
+                db_store.set_working_ports(
+                    _ports_from_model(ConfigModel(result["content"]))
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("не удалось сохранить порты рабочего набора")
 
     if active_preset is not None:
         set_active_preset(active_preset)
+        if db_mode:
+            try:
+                db_store.set_active(active_preset)
+            except Exception:  # noqa: BLE001
+                logger.exception("не удалось сохранить активный пресет в БД")
     elif changed:
         clear_active_preset()
+        if db_mode:
+            try:
+                db_store.clear_active()
+            except Exception:  # noqa: BLE001
+                logger.exception("не удалось сбросить активный пресет в БД")
 
     model_after = ConfigModel(result["content"])
     entry_after = model_after.by_name.get("NFQWS2_OPT")
@@ -394,6 +486,8 @@ def _apply_strategy_set(
     if changed:
         response["size"] = result.get("size")
         response["mtime"] = result.get("mtime")
+    if db_mode:
+        response["backend"] = "sqlite"
     if restart and changed:
         try:
             response["status"] = m.control.action("restart")

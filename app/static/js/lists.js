@@ -55,8 +55,9 @@ export function listTypeLabel(type) {
 
 export function updateListHeader() {
     const count = listData.lists.length;
+    const backend = listData.backend === "sqlite" ? " · SQLite" : "";
     $("list-subtitle").textContent =
-      (listData.data_root || "") + " · " + count + " списков";
+      (listData.data_root || "") + " · " + count + " списков" + backend;
     $("list-count-badge").textContent = count ? "(" + count + ")" : "";
   }
 

@@ -23,6 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
+from app import db_store
 from app import vpn_lists as vpn_lists_store  # noqa: F401 - контекст для app.routers
 from app import vpn_registry as vpn_registry_store
 from app import vpn_settings as vpn_settings_store  # noqa: F401 - контекст для app.routers
@@ -118,6 +119,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         upgrades.clear_project_update()
     except Exception:  # noqa: BLE001 - не должен мешать старту панели
         logger.exception("не удалось сбросить флаг обновления проекта")
+    try:
+        await run_in_threadpool(db_store.ensure_ready)
+    except Exception:  # noqa: BLE001 - не должен мешать старту панели
+        logger.exception("не удалось подготовить SQLite-БД zapret2")
     await run_in_threadpool(list_presets)
     xray.start_background_refresh()
     xray.start_health_watchdog()

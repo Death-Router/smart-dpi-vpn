@@ -1,9 +1,10 @@
-"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (draft v3).
+"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (v4).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
 BLOB-ы, а списки целей (hostlist/ipset) импортируются в таблицы-справочники
-target_lists / target_list_items / target_list_files.
+target_lists / target_list_items / target_list_files. В presets хранится
+исходный текст пресета (source_content) для редактирования и предпросмотра.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -252,6 +253,9 @@ CREATE TABLE IF NOT EXISTS presets (
     origin_builtin TEXT,
     ports_tcp TEXT,
     ports_udp TEXT,
+    source_content TEXT,
+    source_report TEXT,
+    source_sha256 TEXT,
     imported_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT,
@@ -305,7 +309,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v3 (идемпотентно)."""
+    """Создать схему v4 (идемпотентно)."""
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
@@ -313,7 +317,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if row is None:
         conn.execute(
             "INSERT INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
-            (SCHEMA_VERSION, _now(), "references + filter/skeleton/target + strategies/presets + lua/bin blobs + target list dictionaries"),
+            (SCHEMA_VERSION, _now(), "v4: source preset text + lists dictionaries + lua/bin blobs + runtime materialization"),
         )
     elif int(row["version"]) != SCHEMA_VERSION:
         raise RuntimeError(

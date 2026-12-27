@@ -51,11 +51,13 @@ export function setTitleOf(setId) {
 
 export function updatePresetHeader() {
     const count = presetData.presets.length;
+    const backend = presetData.backend === "sqlite" ? " · SQLite" : "";
     $("preset-subtitle").textContent =
       (presetData.data_root || "") +
       " · " +
       count +
       " пресетов" +
+      backend +
       (presetData.active ? " · активный: " + presetData.active : "");
     $("preset-count-badge").textContent = count ? "(" + count + ")" : "";
   }

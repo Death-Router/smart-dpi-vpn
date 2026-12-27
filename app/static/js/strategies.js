@@ -55,11 +55,13 @@ export function updateStrategyFooter() {
     $("btn-strategy-apply").disabled = strategyBusy || !dirty || !valid;
     $("btn-strategy-reload").disabled = strategyBusy || !dirty;
     if (strategyData) {
+      const backend = strategyData.backend === "sqlite" ? " · SQLite" : "";
       $("strategy-subtitle").textContent =
         (strategyData.path || "") +
         " · " +
         strategyDraft.length +
         " стратегий" +
+        backend +
         (strategyData.validation_available
           ? " · dry-run доступен"
           : " · dry-run недоступен");

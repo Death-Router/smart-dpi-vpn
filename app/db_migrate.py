@@ -545,6 +545,78 @@ def _parse_list_file(
     }
 
 
+def _store_parsed_list(
+    conn: sqlite3.Connection,
+    rel: str,
+    parsed: dict[str, Any],
+    source_path: str | None = None,
+) -> int:
+    """Сохранить разобранный список в target_lists* и вернуть list_id."""
+    content_hash = parsed["content_hash"]
+    row = conn.execute(
+        "SELECT id FROM target_lists WHERE content_hash = ?", (content_hash,)
+    ).fetchone()
+    if row is None:
+        cur = conn.execute(
+            """
+            INSERT INTO target_lists(
+                content_hash, format, line_count, item_count, comment_count, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                content_hash, parsed["format"], parsed["line_count"],
+                parsed["item_count"], parsed["comment_count"], NOW(),
+            ),
+        )
+        list_id = int(cur.lastrowid)
+        conn.executemany(
+            """
+            INSERT INTO target_list_items(
+                list_id, position, entry_type, item_type, value, raw_text
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    list_id, entry["position"], entry["entry_type"],
+                    entry["item_type"], entry["value"], entry["raw_text"],
+                )
+                for entry in parsed["entries"]
+            ],
+        )
+    else:
+        list_id = int(row["id"])
+    existing = conn.execute(
+        "SELECT id FROM target_list_files WHERE rel = ?", (rel,)
+    ).fetchone()
+    values = (
+        list_id, parsed["source_sha256"], parsed["size"], parsed["line_count"],
+        parsed["item_count"], parsed["comment_count"], parsed["eol"],
+        1 if parsed["final_newline"] else 0, source_path or "", NOW(),
+    )
+    if existing is None:
+        conn.execute(
+            """
+            INSERT INTO target_list_files(
+                rel, list_id, source_sha256, size, line_count, item_count,
+                comment_count, eol, final_newline, source_path, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (rel, *values),
+        )
+    else:
+        conn.execute(
+            """
+            UPDATE target_list_files SET
+                list_id = ?, source_sha256 = ?, size = ?, line_count = ?,
+                item_count = ?, comment_count = ?, eol = ?, final_newline = ?,
+                source_path = ?, updated_at = ?
+            WHERE rel = ?
+            """,
+            (*values, rel),
+        )
+    return list_id
+
+
 def _register_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str, Any]:
     """Импортировать lists/*.txt в таблицы-справочники target_lists*."""
     stats = {
@@ -632,6 +704,115 @@ def _register_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str, Any]
     return stats
 
 
+def sync_assets_and_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str, Any]:
+    """Инкрементально синхронизировать lua/bin BLOB-ы и lists со справочниками."""
+    stats = {
+        "asset_files_updated": 0,
+        "asset_files_removed": 0,
+        "target_list_files_updated": 0,
+        "target_list_files_removed": 0,
+        "target_lists_created": 0,
+    }
+    for kind in BLOB_KINDS:
+        root = data_root / kind
+        seen: set[str] = set()
+        if root.is_dir():
+            for path in sorted(root.rglob("*")):
+                if not path.is_file():
+                    continue
+                rel = path.relative_to(root).as_posix()
+                _validate_rel(rel)
+                try:
+                    data = path.read_bytes()
+                except OSError:
+                    continue
+                digest = hashlib.sha256(data).hexdigest()
+                seen.add(rel)
+                row = conn.execute(
+                    "SELECT blob_hash FROM asset_files WHERE kind = ? AND rel = ?",
+                    (kind, rel),
+                ).fetchone()
+                if row is not None and row["blob_hash"] == digest:
+                    continue
+                if conn.execute(
+                    "SELECT 1 FROM asset_blobs WHERE hash = ?", (digest,)
+                ).fetchone() is None:
+                    conn.execute(
+                        "INSERT INTO asset_blobs(hash, size, content, created_at) VALUES (?, ?, ?, ?)",
+                        (digest, len(data), sqlite3.Binary(data), NOW()),
+                    )
+                if row is None:
+                    conn.execute(
+                        """
+                        INSERT INTO asset_files(kind, rel, fs_path, blob_hash, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (kind, rel, str(path), digest, NOW()),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE asset_files SET fs_path = ?, blob_hash = ?, updated_at = ?
+                        WHERE kind = ? AND rel = ?
+                        """,
+                        (str(path), digest, NOW(), kind, rel),
+                    )
+                stats["asset_files_updated"] += 1
+        if root.is_dir():
+            existing = conn.execute(
+                "SELECT rel FROM asset_files WHERE kind = ?", (kind,)
+            ).fetchall()
+            for row in existing:
+                if row["rel"] not in seen:
+                    conn.execute(
+                        "DELETE FROM asset_files WHERE kind = ? AND rel = ?",
+                        (kind, row["rel"]),
+                    )
+                    stats["asset_files_removed"] += 1
+
+    root = data_root / "lists"
+    seen_lists: set[str] = set()
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            _validate_rel(rel)
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            seen_lists.add(rel)
+            digest = hashlib.sha256(data).hexdigest()
+            row = conn.execute(
+                "SELECT source_sha256 FROM target_list_files WHERE rel = ?", (rel,)
+            ).fetchone()
+            if row is not None and row["source_sha256"] == digest:
+                continue
+            try:
+                parsed = _parse_list_file(data, rel)
+            except MigrationError:
+                continue
+            before = conn.execute(
+                "SELECT 1 FROM target_lists WHERE content_hash = ?",
+                (parsed["content_hash"],),
+            ).fetchone()
+            _store_parsed_list(conn, rel, parsed, str(path))
+            if before is None:
+                stats["target_lists_created"] += 1
+            stats["target_list_files_updated"] += 1
+    if root.is_dir():
+        existing_lists = conn.execute("SELECT rel FROM target_list_files").fetchall()
+        for row in existing_lists:
+            if row["rel"] not in seen_lists:
+                conn.execute("DELETE FROM target_list_files WHERE rel = ?", (row["rel"],))
+                stats["target_list_files_removed"] += 1
+        conn.execute(
+            "DELETE FROM target_lists WHERE id NOT IN (SELECT list_id FROM target_list_files)"
+        )
+    return stats
+
+
 def _split_profile_lines(
     lines: list[str],
 ) -> tuple[list[str], list[str], list[str]]:
@@ -696,6 +877,9 @@ def _replace_asset_root(value: str | None, source_root: str, target_root: str | 
     dst = target_root.rstrip("/\\")
     if src and src != dst:
         for sep in ("/", "\\"):
+            # Идемпотентность: путь уже мог быть переписан на previous
+            # generation/current_strategy — сначала возвращаем исходный корень.
+            value = value.replace(dst + sep, src + sep)
             value = value.replace(src + sep, dst + sep)
     return value
 
@@ -1231,6 +1415,69 @@ def verify_database(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def store_working_set_from_lines(
+    conn: sqlite3.Connection,
+    global_lines: list[str],
+    strategies: list[Strategy],
+    ports: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Заменить working_* на переданный StrategySet (без активного пресета)."""
+    option_ids = {
+        r["name"]: int(r["id"]) for r in conn.execute("SELECT id, name FROM nfqws2_options")
+    }
+    if not option_ids:
+        raise MigrationError("Справочник nfqws2_options пуст")
+    lua_catalog = _LuaCatalog(conn)
+    filters_cache: dict[str, tuple[int, str]] = {}
+    targets_cache: dict[str, tuple[int, str]] = {}
+    skeletons_cache: dict[str, tuple[int, str]] = {}
+    strategy_cache: dict[str, int] = {}
+    globals_dirs = _parse_simple_lines(global_lines, option_ids)
+    global_id, _ = _store_plain_component(
+        conn, table="global_sets", hash_column="global_hash",
+        directives_table="global_directives", fk_column="global_set_id",
+        directives=globals_dirs, option_ids=option_ids, cache={},
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
+        ("working_global_set_id", str(global_id), NOW()),
+    )
+    conn.execute("DELETE FROM working_strategies")
+    count = 0
+    for pos, strategy in enumerate(strategies):
+        lines = [ln for ln in strategy.lines if not ln.strip().startswith("--name=")]
+        f_lines, t_lines, s_lines = _split_profile_lines(lines)
+        f_dirs = _parse_simple_lines(f_lines, option_ids)
+        t_dirs = _parse_simple_lines(t_lines, option_ids)
+        s_dirs = _parse_skeleton_lines(s_lines, option_ids, lua_catalog)
+        fid, fhash = _store_plain_component(
+            conn, table="filters", hash_column="filter_hash",
+            directives_table="filter_directives", fk_column="filter_id",
+            directives=f_dirs, option_ids=option_ids, cache=filters_cache,
+        )
+        tid, thash = _store_plain_component(
+            conn, table="targets", hash_column="target_hash",
+            directives_table="target_directives", fk_column="target_id",
+            directives=t_dirs, option_ids=option_ids, cache=targets_cache,
+        )
+        kid, khash = _store_skeleton(conn, s_dirs, option_ids, lua_catalog, skeletons_cache)
+        sid, _ = _store_strategy(conn, fid, fhash, tid, thash, kid, khash, strategy_cache)
+        conn.execute(
+            "INSERT INTO working_strategies(position, strategy_id, profile_name) VALUES (?, ?, ?)",
+            (pos, sid, strategy.name),
+        )
+        count += 1
+    if ports is not None:
+        for key in ("tcp", "udp"):
+            if key not in ports:
+                continue
+            conn.execute(
+                "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
+                (f"working_ports_{key}", str(ports.get(key) or ""), NOW()),
+            )
+    return {"strategies": count, "globals": len(globals_dirs), "ports": ports or {}}
+
+
 def _store_working_set(
     conn: sqlite3.Connection,
     config_content: str,
@@ -1292,6 +1539,308 @@ def _store_working_set(
                 (f"working_ports_{key}", e.value, NOW()),
             )
     return {"strategies": strategies, "globals": len(globals_dirs), "ports": ports}
+
+
+def sync_presets_from_disk(
+    conn: sqlite3.Connection,
+    data_root: Path,
+    *,
+    set_id: str | None = None,
+    names: list[str] | None = None,
+    convert_fn: Callable[[bytes, str], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Инкрементально догрузить/обновить пресеты из data_root/presets."""
+    convert = convert_fn or preset_mod.convert_preset
+    option_ids = {
+        r["name"]: int(r["id"]) for r in conn.execute("SELECT id, name FROM nfqws2_options")
+    }
+    if not option_ids:
+        raise MigrationError("Справочник nfqws2_options пуст; сначала нужна миграция")
+    lua_catalog = _LuaCatalog(conn)
+    filters_cache: dict[str, tuple[int, str]] = {}
+    targets_cache: dict[str, tuple[int, str]] = {}
+    skeletons_cache: dict[str, tuple[int, str]] = {}
+    strategy_cache: dict[str, int] = {}
+    globals_cache: dict[str, tuple[int, str]] = {}
+    preset_root = data_root / "presets"
+    sets: list[str]
+    if set_id:
+        sets = [set_id]
+    elif preset_root.is_dir():
+        sets = sorted(
+            p.name for p in preset_root.iterdir()
+            if p.is_dir() and preset_mod._SET_RE.match(p.name)
+        )
+    else:
+        sets = []
+    stats = {"new": 0, "updated": 0, "unchanged": 0, "deleted": 0, "errors": []}
+    old = {
+        "DATA_ROOT": preset_mod.DATA_ROOT,
+        "PRESETS_DIR": preset_mod.PRESETS_DIR,
+        "MANAGED_DIR": preset_mod.MANAGED_DIR,
+        "STATE_FILE": preset_mod.STATE_FILE,
+        "TRASH_DIR": preset_mod.TRASH_DIR,
+    }
+    preset_mod.DATA_ROOT = data_root
+    preset_mod.PRESETS_DIR = data_root / "presets"
+    preset_mod.MANAGED_DIR = data_root / "managed"
+    preset_mod.STATE_FILE = data_root / "managed" / "state.json"
+    preset_mod.TRASH_DIR = data_root / "managed" / "trash"
+    try:
+        for sid in sets:
+            directory = preset_root / sid
+            if names is not None:
+                files = [directory / f"{name}.txt" for name in names]
+            elif directory.is_dir():
+                files = sorted(directory.glob("*.txt"), key=lambda p: p.name.lower())
+            else:
+                files = []
+            seen: set[str] = set()
+            for path in files:
+                if not path.is_file():
+                    continue
+                name = path.stem
+                try:
+                    raw_text = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    stats["errors"].append({"preset": f"{sid}/{name}", "error": str(exc)})
+                    continue
+                seen.add(name)
+                existing = conn.execute(
+                    """
+                    SELECT id, source_content, deleted_at FROM presets
+                    WHERE set_id = ? AND name = ?
+                    """,
+                    (sid, name),
+                ).fetchone()
+                if (
+                    existing is not None
+                    and existing["deleted_at"] is None
+                    and existing["source_content"] == raw_text
+                ):
+                    stats["unchanged"] += 1
+                    continue
+                meta: dict[str, Any] = {}
+                meta_path = directory / f"{name}.json"
+                if meta_path.exists():
+                    try:
+                        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict):
+                            meta = loaded
+                    except (OSError, ValueError):
+                        meta = {}
+                try:
+                    conv = convert(raw_text.encode("utf-8"), name)
+                    ensure_preset_set(conn, sid)
+                    store_preset_record(
+                        conn,
+                        set_id=sid,
+                        name=name,
+                        raw_text=raw_text,
+                        conv=conv,
+                        meta=meta,
+                        option_ids=option_ids,
+                        lua_catalog=lua_catalog,
+                        filters_cache=filters_cache,
+                        targets_cache=targets_cache,
+                        skeletons_cache=skeletons_cache,
+                        strategy_cache=strategy_cache,
+                        globals_cache=globals_cache,
+                        source_root=str(data_root),
+                    )
+                    if existing is None or existing["deleted_at"] is not None:
+                        stats["new"] += 1
+                    else:
+                        stats["updated"] += 1
+                except Exception as exc:  # noqa: BLE001
+                    stats["errors"].append(
+                        {"preset": f"{sid}/{name}", "error": f"{type(exc).__name__}: {exc}"}
+                    )
+            if names is None and directory.is_dir():
+                rows = conn.execute(
+                    """
+                    SELECT p.id, p.name FROM presets p
+                    WHERE p.set_id = ? AND p.deleted_at IS NULL
+                    """,
+                    (sid,),
+                ).fetchall()
+                for row in rows:
+                    if row["name"] in seen:
+                        continue
+                    conn.execute(
+                        "UPDATE presets SET deleted_at = ?, updated_at = ? WHERE id = ?",
+                        (NOW(), NOW(), int(row["id"])),
+                    )
+                    stats["deleted"] += 1
+                    active = conn.execute(
+                        "SELECT value FROM app_state WHERE key = 'active_preset_id'"
+                    ).fetchone()
+                    if active is not None and str(active["value"]) == str(row["id"]):
+                        conn.execute(
+                            "DELETE FROM app_state WHERE key = 'active_preset_id'"
+                        )
+    finally:
+        preset_mod.DATA_ROOT = old["DATA_ROOT"]
+        preset_mod.PRESETS_DIR = old["PRESETS_DIR"]
+        preset_mod.MANAGED_DIR = old["MANAGED_DIR"]
+        preset_mod.STATE_FILE = old["STATE_FILE"]
+        preset_mod.TRASH_DIR = old["TRASH_DIR"]
+    return stats
+
+
+def ensure_preset_set(conn: sqlite3.Connection, set_id: str, now: str | None = None) -> None:
+    """Создать строку preset_sets для известного/нового набора."""
+    if conn.execute("SELECT 1 FROM preset_sets WHERE id = ?", (set_id,)).fetchone():
+        return
+    src = preset_mod.REMOTE_SOURCES.get(set_id, {})
+    title = preset_mod.SET_TITLES.get(set_id, set_id)
+    stamp = now or NOW()
+    conn.execute(
+        """
+        INSERT INTO preset_sets(
+            id, title, kind, repo, url, html_url, description,
+            presets_prefix, subdir, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            set_id, title,
+            "local" if set_id == preset_mod.LOCAL_SET else "remote",
+            src.get("repo"), src.get("url"), src.get("html_url"),
+            src.get("description"), src.get("presets_prefix"),
+            src.get("subdir"), stamp, stamp,
+        ),
+    )
+
+
+def store_preset_record(
+    conn: sqlite3.Connection,
+    *,
+    set_id: str,
+    name: str,
+    raw_text: str,
+    conv: dict[str, Any],
+    meta: dict[str, Any] | None,
+    option_ids: dict[str, int],
+    lua_catalog: _LuaCatalog,
+    filters_cache: dict[str, tuple[int, str]],
+    targets_cache: dict[str, tuple[int, str]],
+    skeletons_cache: dict[str, tuple[int, str]],
+    strategy_cache: dict[str, int],
+    globals_cache: dict[str, tuple[int, str]],
+    source_root: str | None = None,
+) -> tuple[int, int]:
+    """Вставить/обновить пресет и его компоненты. Возвращает (preset_id, новых стратегий)."""
+    meta = meta or {}
+    now = NOW()
+    ensure_preset_set(conn, set_id, now)
+    global_dirs = _parse_simple_lines(conv.get("global_lines", []), option_ids)
+    global_id, _ = _store_plain_component(
+        conn, table="global_sets", hash_column="global_hash",
+        directives_table="global_directives", fk_column="global_set_id",
+        directives=global_dirs, option_ids=option_ids, cache=globals_cache,
+    )
+    strategy_links: list[tuple[int, str]] = []
+    new_strategies = 0
+    for idx, s in enumerate(conv.get("strategies", [])):
+        sname = str(s.get("name") or f"Стратегия {idx + 1}")
+        raw_lines = s.get("lines") or []
+        f_lines, t_lines, s_lines = _split_profile_lines(raw_lines)
+        f_dirs = _parse_simple_lines(f_lines, option_ids)
+        t_dirs = _parse_simple_lines(t_lines, option_ids)
+        s_dirs = _parse_skeleton_lines(s_lines, option_ids, lua_catalog)
+        fid, fhash = _store_plain_component(
+            conn, table="filters", hash_column="filter_hash",
+            directives_table="filter_directives", fk_column="filter_id",
+            directives=f_dirs, option_ids=option_ids, cache=filters_cache,
+        )
+        tid, thash = _store_plain_component(
+            conn, table="targets", hash_column="target_hash",
+            directives_table="target_directives", fk_column="target_id",
+            directives=t_dirs, option_ids=option_ids, cache=targets_cache,
+        )
+        kid, khash = _store_skeleton(conn, s_dirs, option_ids, lua_catalog, skeletons_cache)
+        strategy_id, is_new = _store_strategy(
+            conn, fid, fhash, tid, thash, kid, khash, strategy_cache
+        )
+        strategy_links.append((strategy_id, sname))
+        if is_new:
+            new_strategies += 1
+
+    origin = str(meta.get("origin") or "")
+    hashes = meta.get("source_hashes") if isinstance(meta.get("source_hashes"), dict) else {}
+    versions = meta.get("source_versions") if isinstance(meta.get("source_versions"), dict) else {}
+    source_hash = str(hashes[origin]) if origin and origin in hashes else None
+    origin_version = versions.get(origin) if origin and isinstance(versions.get(origin), dict) else {}
+    ports = conv.get("ports") if isinstance(conv.get("ports"), dict) else {}
+    source_text = str(meta.get("source") or "") or None
+    report_text = conv.get("report")
+    report_value = str(report_text) if report_text else None
+    fields = (
+        str(meta.get("description") or ""),
+        global_id,
+        source_hash,
+        source_text,
+        str(origin_version.get("modified") or "") if origin_version else "",
+        str(origin_version.get("builtin") or "") if origin_version else "",
+        ports.get("tcp") or None,
+        ports.get("udp") or None,
+        raw_text,
+        report_value,
+        sha256_text(raw_text),
+        now,
+    )
+    existing = conn.execute(
+        "SELECT id, imported_at FROM presets WHERE set_id = ? AND name = ?",
+        (set_id, name),
+    ).fetchone()
+    if existing is None:
+        imported_at = str(meta.get("imported_at") or now)
+        cur = conn.execute(
+            """
+            INSERT INTO presets(
+                set_id, name, description, global_set_id, content_hash,
+                source_hash, source_path, origin_modified, origin_builtin,
+                ports_tcp, ports_udp, source_content, source_report,
+                source_sha256, imported_at, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            """,
+            (
+                set_id, name, fields[0], fields[1], fields[2], fields[3],
+                fields[4], fields[5], fields[6], fields[7], fields[8],
+                fields[9], fields[10], imported_at, now,
+            ),
+        )
+        preset_id = int(cur.lastrowid)
+    else:
+        preset_id = int(existing["id"])
+        imported_at = str(meta.get("imported_at") or existing["imported_at"] or now)
+        conn.execute(
+            """
+            UPDATE presets SET
+                description = ?, global_set_id = ?, source_hash = ?,
+                source_path = ?, origin_modified = ?, origin_builtin = ?,
+                ports_tcp = ?, ports_udp = ?, source_content = ?,
+                source_report = ?, source_sha256 = ?, imported_at = ?,
+                updated_at = ?, deleted_at = NULL
+            WHERE id = ?
+            """,
+            (*fields[:11], imported_at, now, preset_id),
+        )
+        conn.execute("DELETE FROM preset_strategies WHERE preset_id = ?", (preset_id,))
+    for pos, (strategy_id, profile_name) in enumerate(strategy_links):
+        conn.execute(
+            """
+            INSERT INTO preset_strategies(preset_id, position, strategy_id, profile_name)
+            VALUES (?, ?, ?, ?)
+            """,
+            (preset_id, pos, strategy_id, profile_name),
+        )
+    rendered = render_preset(conn, preset_id, data_root=source_root)
+    conn.execute(
+        "UPDATE presets SET content_hash = ? WHERE id = ?",
+        (sha256_text(rendered), preset_id),
+    )
+    return preset_id, new_strategies
 
 
 def migrate_presets(
@@ -1410,82 +1959,25 @@ def migrate_presets(
                             meta = {}
                     try:
                         conv = convert(raw_text.encode("utf-8"), name)
-                        global_dirs = _parse_simple_lines(conv.get("global_lines", []), option_ids)
-                        global_id, _ = _store_plain_component(
-                            conn, table="global_sets", hash_column="global_hash",
-                            directives_table="global_directives", fk_column="global_set_id",
-                            directives=global_dirs, option_ids=option_ids,
-                            cache=globals_cache,
+                        _preset_id, is_new_count = store_preset_record(
+                            conn,
+                            set_id=sid,
+                            name=name,
+                            raw_text=raw_text,
+                            conv=conv,
+                            meta=meta,
+                            option_ids=option_ids,
+                            lua_catalog=lua_catalog,
+                            filters_cache=filters_cache,
+                            targets_cache=targets_cache,
+                            skeletons_cache=skeletons_cache,
+                            strategy_cache=strategy_cache,
+                            globals_cache=globals_cache,
+                            source_root=source_root,
                         )
-                        strategy_links: list[tuple[int, str]] = []
-                        for idx, s in enumerate(conv.get("strategies", [])):
-                            sname = str(s.get("name") or f"Стратегия {idx + 1}")
-                            raw_lines = s.get("lines") or []
-                            f_lines, t_lines, s_lines = _split_profile_lines(raw_lines)
-                            f_dirs = _parse_simple_lines(f_lines, option_ids)
-                            t_dirs = _parse_simple_lines(t_lines, option_ids)
-                            s_dirs = _parse_skeleton_lines(s_lines, option_ids, lua_catalog)
-                            fid, fhash = _store_plain_component(
-                                conn, table="filters", hash_column="filter_hash",
-                                directives_table="filter_directives", fk_column="filter_id",
-                                directives=f_dirs, option_ids=option_ids,
-                                cache=filters_cache,
-                            )
-                            tid, thash = _store_plain_component(
-                                conn, table="targets", hash_column="target_hash",
-                                directives_table="target_directives", fk_column="target_id",
-                                directives=t_dirs, option_ids=option_ids,
-                                cache=targets_cache,
-                            )
-                            kid, khash = _store_skeleton(
-                                conn, s_dirs, option_ids, lua_catalog, skeletons_cache
-                            )
-                            strategy_id, is_new = _store_strategy(
-                                conn, fid, fhash, tid, thash, kid, khash, strategy_cache
-                            )
-                            strategy_links.append((strategy_id, sname))
-                            if is_new:
-                                new_strategies += 1
-                        origin = str(meta.get("origin") or "")
-                        hashes = meta.get("source_hashes") if isinstance(meta.get("source_hashes"), dict) else {}
-                        versions = meta.get("source_versions") if isinstance(meta.get("source_versions"), dict) else {}
-                        source_hash = str(hashes[origin]) if origin and origin in hashes else None
-                        origin_version = versions.get(origin) if origin and isinstance(versions.get(origin), dict) else {}
-                        ports = conv.get("ports") if isinstance(conv.get("ports"), dict) else {}
-                        imported_at = str(meta.get("imported_at") or now)
-                        cur = conn.execute(
-                            """
-                            INSERT INTO presets(
-                                set_id, name, description, global_set_id, content_hash,
-                                source_hash, source_path, origin_modified, origin_builtin,
-                                ports_tcp, ports_udp, imported_at, updated_at, deleted_at
-                            ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-                            """,
-                            (
-                                sid, name, "", global_id, source_hash,
-                                meta.get("source"),
-                                str(origin_version.get("modified") or "") if origin_version else "",
-                                str(origin_version.get("builtin") or "") if origin_version else "",
-                                ports.get("tcp") or None, ports.get("udp") or None,
-                                imported_at, now,
-                            ),
-                        )
-                        preset_id = int(cur.lastrowid)
-                        for pos, (strategy_id, profile_name) in enumerate(strategy_links):
-                            conn.execute(
-                                """
-                                INSERT INTO preset_strategies(preset_id, position, strategy_id, profile_name)
-                                VALUES (?, ?, ?, ?)
-                                """,
-                                (preset_id, pos, strategy_id, profile_name),
-                            )
-                        rendered = render_preset(conn, preset_id, data_root=source_root)
-                        conn.execute(
-                            "UPDATE presets SET content_hash = ? WHERE id = ?",
-                            (sha256_text(rendered), preset_id),
-                        )
+                        new_strategies += is_new_count
                         preset_count += 1
-                        strategy_occurrences += len(strategy_links)
+                        strategy_occurrences += len(conv.get("strategies") or [])
                     except Exception as exc:  # noqa: BLE001
                         report["errors"].append(
                             {"preset": f"{sid}/{name}", "error": f"{type(exc).__name__}: {exc}"}

@@ -389,5 +389,13 @@ SmartDNS. Тесты `test_dns_config.py`, `test_frontend.py` (MINOR: новый
 `systemd-resolved`; UI-подсказка `dns_mode=direct` упоминает SmartDNS вместо
 DoT, «TSPU-детектор» заменён на «VPN-ядро», «XRAY» — на VLESS/Smart VPN.
 Тесты `test_services.py`, `test_frontend.py` (PATCH).
-Далее: UI/багфикс → `8.7.15`, новый функционал → `8.8.0`,
+`8.8.0` - SQLite v4 подключена к API/UI и рабочему применению: пресеты
+(`/api/presets*`, включая применение через `current_strategy`), списки целей
+(`/api/lists*`, таблицы-справочники `target_lists*`) и рабочий набор
+стратегий читаются/пишутся через `app/db_store.py`; импорт/синхронизация
+инкрементально обновляют БД, сохранение списка перематериализует
+`current_strategy`, ошибки материализации откатывают конфиг и рабочее
+состояние; при отсутствии БД остаётся файловый fallback. Тесты
+`tests/test_db_migration.py`, `tests/test_db_store_api.py` (MINOR).
+Далее: UI/багфикс → `8.8.1`, новый функционал → `8.9.0`,
 добавление/удаление модуля → `9.0.0`.

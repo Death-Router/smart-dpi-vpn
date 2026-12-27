@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>smart-dpi-vpn — структура БД zapret2 (draft v3)</title>
+<title>smart-dpi-vpn — структура БД zapret2 (v4)</title>
 <link rel="icon" href="sdv-logo.svg" type="image/svg+xml">
 <style>
   :root{
@@ -121,15 +121,15 @@
 <section class="slide">
   <div class="kicker">smart-dpi-vpn · проектирование хранения</div>
   <h1 style="font-size:40px;margin-top:4px">Модель хранения<br>стратегий и пресетов zapret2</h1>
-  <p class="sub" style="max-width:960px">Черновая БД SQLite: <b>справочники nfqws2 → компоненты стратегии → стратегия как функция (фильтр, скелет, цели) → пресет</b>.<br>
+  <p class="sub" style="max-width:960px">SQLite-БД zapret2: <b>справочники nfqws2 → компоненты стратегии → стратегия как функция (фильтр, скелет, цели) → пресет</b>.<br>
   Списки целей (<code>hostlist</code>/<code>ipset</code>) импортируются в таблицы-справочники; <code>lua</code>/<code>bin</code> — content-addressed BLOB-ы. <code>nfqws2</code> читает только материализованный <code>current_strategy</code>.</p>
   <div class="chips">
-    <span class="chip teal">SQLite 3.46 · schema v3</span>
+    <span class="chip teal">SQLite 3.46 · schema v4</span>
     <span class="chip green">WAL · FK ON · busy_timeout</span>
     <span class="chip blue">strategy = filter + skeleton + targets</span>
     <span class="chip violet">lists → таблицы-справочники</span>
     <span class="chip amber">lua/bin → BLOB + sha256</span>
-    <span class="chip red">runtime ещё не подключён</span>
+    <span class="chip green">API/UI + apply · 8.8.0</span>
   </div>
   <div class="grow"></div>
   <div class="grid4">
@@ -138,7 +138,7 @@
     <div class="stat"><b>6 211</b><span>уникальных стратегий</span></div>
     <div class="stat"><b>476 565</b><span>строк списков целей</span></div>
   </div>
-  <div class="foot"><span>smart-dpi-vpn · draft DB architecture v3</span><span>27.12.2026 · nfqws2 v1.0.9 / lua_compat_ver 6</span></div>
+  <div class="foot"><span>smart-dpi-vpn · DB architecture v4</span><span>27.12.2026 · nfqws2 v1.0.9 / lua_compat_ver 6</span></div>
 </section>
 
 <!-- 2 -->
@@ -171,13 +171,13 @@
       <ul>
         <li><code>/var/lib/zapret2/current_strategy</code> → symlink на generation-каталог;</li>
         <li>внутри только нужные рабочему набору <code>lua</code>/<code>bin</code>/<code>lists</code> + <code>manifest.json</code>;</li>
-        <li><code>/opt/zapret2/config</code> — рабочий конфиг <code>NFQWS2_OPT</code>; панель его пока не меняет;</li>
+        <li><code>/opt/zapret2/config</code> — рабочий конфиг <code>NFQWS2_OPT</code>; панель обновляет его при применении пресета/стратегий через <code>ConfigStore</code>;</li>
         <li><code>nfqws2</code> читает файлы по путям <code>--lua-init=@</code>, <code>--hostlist=</code>, <code>--ipset=</code>;</li>
         <li>кэш восстановим из БД в любой момент.</li>
       </ul>
     </div>
   </div>
-  <div class="note red" style="margin-top:12px"><b>Черновик:</b> БД v3 и материализация проверены на реальных данных роутера, но ещё не подключены к API/рабочему режиму панели. Активный <code>/opt/zapret2/config</code> не изменялся.</div>
+  <div class="note green" style="margin-top:12px"><b>Рабочий режим 8.8.0:</b> API/UI пресетов, списков и стратегий используют SQLite v4; применение пресета/стратегий материализует <code>current_strategy</code>, проверяет dry-run/Lua, пишет конфиг и перезапускает zapret2. При отсутствии БД остаётся файловый fallback.</div>
   <div class="foot"><span>Граница ответственности</span><span>2</span></div>
 </section>
 
@@ -242,7 +242,7 @@
     </div>
     <div class="card">
       <div class="card-title">Служебное</div>
-      <div class="pillrow"><span class="mini">schema_meta v3</span><span class="mini">app_state</span><span class="mini">WAL</span><span class="mini">FK ON</span><span class="mini">BEGIN IMMEDIATE</span><span class="mini">ConfigStore backup + sh -n</span></div>
+      <div class="pillrow"><span class="mini">schema_meta v4</span><span class="mini">app_state</span><span class="mini">WAL</span><span class="mini">FK ON</span><span class="mini">BEGIN IMMEDIATE</span><span class="mini">ConfigStore backup + sh -n</span></div>
     </div>
   </div>
   <div class="foot"><span>Слои модели</span><span>3</span></div>
@@ -558,6 +558,7 @@
           <tr><td>source_hash</td><td>TEXT</td><td>Хеш источника для sync/дедупликации.</td></tr>
           <tr><td>source_path / origin_*</td><td>TEXT</td><td>Откуда импортирован и версии origin.</td></tr>
           <tr><td>ports_tcp / ports_udp</td><td>TEXT</td><td>Порты пресета.</td></tr>
+          <tr><td>source_content / source_report</td><td>TEXT</td><td>Исходный текст пресета и отчёт конвертера для редактирования/предпросмотра.</td></tr>
           <tr><td>imported_at / updated_at / deleted_at</td><td>TEXT</td><td>Метки времени и soft-delete.</td></tr>
         </table>
       </div>
@@ -749,7 +750,7 @@
       <div class="card-title">3 · Очистить и применить</div>
       <div class="step"><span class="num">1</span><div class="b">Оставить <code>keep=2</code> последних generation; старые удалить после успешного переключения.</div></div>
       <div class="step"><span class="num">2</span><div class="b">Отрендерить <code>NFQWS2_OPT</code> с подменой корня путей на <code>current_strategy</code>.</div></div>
-      <div class="step"><span class="num">3</span><div class="b">Дальше (в рабочем режиме): <code>sh -n</code> / dry-run → запись конфига через <code>ConfigStore</code> → restart → удаление старой generation.</div></div>
+      <div class="step"><span class="num">3</span><div class="b">При применении: dry-run/Lua → запись конфига через <code>ConfigStore</code> → restart → cleanup старой generation; ошибка откатывает БД и конфиг.</div></div>
     </div>
   </div>
   <div class="grid2" style="margin-top:11px">
@@ -763,12 +764,12 @@
       </ul>
     </div>
     <div class="card red">
-      <div class="card-title">Границы текущего черновика</div>
+      <div class="card-title">Подключение в 8.8.0</div>
       <ul>
-        <li><code>/opt/zapret2/config</code> не изменялся (mtime 2026-12-14 18:30:56);</li>
+        <li><code>/opt/zapret2/config</code> меняется только при явном применении и после проверки;</li>
         <li>панель <code>running healthy</code>, <code>zapret2</code> и <code>smart-dns</code> active;</li>
-        <li>рендер кандидата сохранён в <code>zapret2.sqlite3.config.current_strategy</code> и <code>.config.generated</code>;</li>
-        <li>API/UI/рабочий режим панели ещё не используют БД v3.</li>
+        <li>presets/lists/strategies API читают и пишут SQLite v4;</li>
+        <li>Ошибка материализации возвращает 400 и откатывает конфиг/рабочий набор.</li>
       </ul>
     </div>
   </div>
@@ -835,7 +836,7 @@
         <span class="mini">content_hash: 0 mismatch</span>
         <span class="mini">missing assets: 0</span>
         <span class="mini">list_verification: 0 mismatch</span>
-        <span class="mini">schema v3</span>
+        <span class="mini">schema v4</span>
       </div>
     </div>
   </div>
@@ -864,7 +865,7 @@
       </ul>
     </div>
     <div class="card blue">
-      <div class="card-title">Сущности в БД v3</div>
+      <div class="card-title">Сущности в БД v4</div>
       <table class="fields">
         <tr><td>presets / occurrences</td><td>546 / 17 854</td></tr>
         <tr><td>global_sets / directives</td><td>73 / 1 643</td></tr>
@@ -885,26 +886,26 @@
 <!-- 16 -->
 <section class="slide">
   <div class="kicker">Итог и следующие шаги</div>
-  <h2>Черновая модель v3 готова, рабочий режим ещё не переключён</h2>
+  <h2>SQLite v4 подключена к API/UI и рабочему режиму (8.8.0)</h2>
   <div class="grid2">
     <div class="card blue">
       <div class="card-title">Сделано</div>
-      <div class="step"><span class="num">1</span><div class="b"><b>Схема v3:</b> справочники, <code>filters</code>/<code>targets</code>/<code>skeletons</code>/<code>strategies</code>, <code>global_sets</code>, пресеты, <code>target_lists*</code>, <code>asset_blobs/files</code>.</div></div>
-      <div class="step"><span class="num">2</span><div class="b"><b>Импорт:</b> 546 пресетов; <code>lua/bin</code> — BLOB-ы; 196 списков целей — 476 565 строк с типами и точным восстановлением текста.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><b>Рендер и проверка:</b> точный <code>NFQWS2_OPT</code> в каноническом порядке; dry-run и Lua-init проходят; отчёты и <code>--strict</code>.</div></div>
-      <div class="step"><span class="num">4</span><div class="b"><b>Материализация:</b> generation-каталог <code>current_strategy.&lt;gen&gt;</code>, symlink, manifest, <code>keep</code>, <code>app_state</code>.</div></div>
-      <div class="step"><span class="num">5</span><div class="b"><b>Тесты:</b> <code>tests/test_db_migration.py</code> — 5 passed; ruff чистый.</div></div>
+      <div class="step"><span class="num">1</span><div class="b"><b>Схема v4:</b> справочники, компоненты стратегий, пресеты с <code>source_content</code>, <code>target_lists*</code>, <code>asset_blobs/files</code>.</div></div>
+      <div class="step"><span class="num">2</span><div class="b"><b>Импорт:</b> 546 пресетов; <code>lua/bin</code> — BLOB-ы; 196 списков целей — 476 565 строк; импорт ZIP/синхронизация инкрементально обновляют БД.</div></div>
+      <div class="step"><span class="num">3</span><div class="b"><b>API/UI:</b> <code>/api/presets*</code>, <code>/api/lists*</code> и рабочий набор стратегий читают/пишут SQLite v4; при отсутствии БД — файловый fallback.</div></div>
+      <div class="step"><span class="num">4</span><div class="b"><b>Применение:</b> generation-каталог <code>current_strategy.&lt;gen&gt;</code>, manifest, dry-run/Lua, <code>ConfigStore</code>, restart, откат при ошибке.</div></div>
+      <div class="step"><span class="num">5</span><div class="b"><b>Тесты:</b> миграция и API SQLite — 10+ тестов, Node/JS и ruff чистые; версия <code>8.8.0</code>.</div></div>
     </div>
     <div class="card green">
-      <div class="card-title">Следующий этап (после подтверждения)</div>
-      <div class="step"><span class="num">1</span><div class="b"><b>API/UI:</b> чтение справочников, пресетов, стратегий, списков и поколений из SQLite.</div></div>
-      <div class="step"><span class="num">2</span><div class="b"><b>Импорт в работу:</b> импорт новых пресетов/списков напрямую в БД с дедупликацией.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><b>Apply:</b> staging → проверка Lua/list → dry-run → <code>ConfigStore.write</code> → restart → cleanup старой generation; откат при ошибке.</div></div>
-      <div class="step"><span class="num">4</span><div class="b"><b>Каталог Lua:</b> заполнить описания функций/параметров из <code>zapret-lib.lua</code>/<code>zapret-antidpi.lua</code>.</div></div>
-      <div class="step"><span class="num">5</span><div class="b"><b>Версия/доки:</b> подключение к панели — отдельным релизом, после проверки на роутере.</div></div>
+      <div class="card-title">Дальше</div>
+      <div class="step"><span class="num">1</span><div class="b"><b>Каталог Lua:</b> заполнить описания функций/параметров из <code>zapret-lib.lua</code>/<code>zapret-antidpi.lua</code>.</div></div>
+      <div class="step"><span class="num">2</span><div class="b"><b>UI списков:</b> просмотр/поиск вложенных <code>_presets</code>-списков и типов элементов из справочника.</div></div>
+      <div class="step"><span class="num">3</span><div class="b"><b>Нагрузка:</b> оптимизировать список пресетов (кэш рендера/отсутствующих ассетов) и фоновую синхронизацию.</div></div>
+      <div class="step"><span class="num">4</span><div class="b"><b>Резервные копии:</b> включить SQLite-БД (<code>Connection.backup</code>/<code>VACUUM INTO</code>) в бэкапы панели.</div></div>
+      <div class="step"><span class="num">5</span><div class="b"><b>Наблюдаемость:</b> журнал миграций/материализаций и health-индикатор БД.</div></div>
     </div>
   </div>
-  <div class="note red" style="margin-top:10px"><b>Важно:</b> до подключения к рабочему режиму <code>/opt/zapret2/config</code> и активный <code>zapret2</code> не меняются; БД и <code>current_strategy</code> — черновые, их можно пересобрать командой <code>scripts/migrate_presets_db.py --replace</code>.</div>
+  <div class="note green" style="margin-top:10px"><b>Эксплуатация:</b> при отсутствии/несовместимости БД панель остаётся на файловом fallback; пересборка БД — <code>scripts/migrate_presets_db.py --replace</code>. Активный конфиг меняется только явным применением пресета/стратегий.</div>
   <div class="foot"><span>Итоги и дальнейшие шаги</span><span>16</span></div>
 </section>
 

@@ -1,4 +1,4 @@
-"""Тесты черновой SQLite-БД v3: справочники, компоненты стратегий, пресеты, списки."""
+"""Тесты SQLite-БД v4: справочники, компоненты стратегий, пресеты, списки."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 from app import db, db_reference
 from app.config_model import encode_assignment
 from app.db_migrate import (
+    _replace_asset_root,
     format_lua_call,
     materialize_working,
     migrate_presets,
@@ -40,6 +41,16 @@ def test_lua_call_escaped_colons_roundtrip():
     assert func == "luaexec"
     assert params == [("code", r"a\:b"), ("c", None), ("d", "1"), ("flag", None)]
     assert format_lua_call(func, params) == source
+
+
+def test_replace_asset_root_is_idempotent():
+    src = "/var/lib/zapret2"
+    dst = "/var/lib/zapret2/current_strategy"
+    value = "--hostlist=/var/lib/zapret2/lists/a.txt"
+    once = _replace_asset_root(value, src, dst)
+    assert once == "--hostlist=/var/lib/zapret2/current_strategy/lists/a.txt"
+    assert _replace_asset_root(once, src, dst) == once
+    assert _replace_asset_root(once, src, None) == once
 
 
 def test_parse_directive_line():
@@ -76,7 +87,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 3
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 4
     finally:
         conn.close()
 
@@ -246,10 +257,11 @@ def test_migration_components_reuse_and_materialize(tmp_path):
         ).fetchone()[0] == 1
         assert render_working_nfqws2(conn) == generated
         meta = conn.execute(
-            "SELECT source_hash, origin_builtin FROM presets WHERE name='Beta'"
+            "SELECT source_hash, origin_builtin, source_content FROM presets WHERE name='Beta'"
         ).fetchone()
         assert meta["source_hash"] == "abc"
         assert meta["origin_builtin"] == "2.0"
+        assert meta["source_content"]
         blob = conn.execute("SELECT content FROM asset_blobs").fetchone()[0]
         assert blob == lua_bytes
         assert conn.execute(

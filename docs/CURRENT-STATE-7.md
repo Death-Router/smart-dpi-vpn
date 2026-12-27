@@ -1,7 +1,7 @@
 # Текущее состояние проекта — smart-dpi-vpn 8.x
 
-**Снимок:** 26.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 8.7.14) · формат версий — [VERSIONING.md](VERSIONING.md).
+**Снимок:** 27.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
+(на момент — 8.8.0) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений 20–26.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
@@ -127,7 +127,7 @@
 - CI: `ruff check app tests`, `pytest -q`, регрессионный тест конвертера пресетов.
   На 26.12.2026 CI зелёный.
 
-## Состояние на роутере (проверено 26.12.2026, версия панели 8.7.14)
+## Состояние на роутере (обновлено 27.12.2026, версия панели 8.8.0)
 
 - Активен транспорт **vless** (sing-box 1.14.11, TUN `vless0`); конкретный
   сервер выбирается на вкладке Smart VPN → Серверы и может меняться.
@@ -156,19 +156,23 @@
 | SmartDNS | `/opt/smartdns/smartdns` (`VERSION`), `/etc/smart-dns/smartdns.conf`, `smart-dns.service` |
 | DNS-скрипты | `/usr/local/sbin/dns-config.py`, `dns-monitor.py`, `install-smartdns.sh` |
 | Роутерные скрипты | `packaging/scripts/*.sh`, `packaging/install.sh` |
-| Черновая БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v3, не подключена к API) |
+| SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v4, используется API/UI) |
 | Материализованные ассеты | `/var/lib/zapret2/current_strategy` → `current_strategy.<generation>` |
 
-## Черновая SQLite-БД zapret2 (v3, 27.12.2026)
+## SQLite-БД zapret2 (v4, API/UI, 8.8.0)
 
-- **Статус:** черновик, панель и рабочий режим её пока не используют; активный
-  `/opt/zapret2/config` не изменяется. Генерация и проверка — скриптом
-  `scripts/migrate_presets_db.py`.
+- **Статус:** рабочий режим панели использует SQLite v4, если файл БД
+  существует (при отсутствии/повреждении — файловый fallback; режим
+  переключается `ZAPRET_DB_MODE=auto|off|db`). При старте панели v4
+  создаётся/обновляется из файлов, если БД ещё нет или она старой версии.
 - **Модель:** стратегия — функция `(filter, skeleton, targets)`; имя профиля
   (`--name`) хранится в привязке к пресету (`preset_strategies.profile_name`),
   а не в identity стратегии. Таблицы: `filters/targets/skeletons` +
   `*_directives`, `skeleton_lua_params`, `strategies`, `global_sets`,
   `preset_sets/presets`, `working_strategies`, `app_state`.
+  В `presets` дополнительно хранится исходный текст пресета
+  (`source_content`, `source_report`, `source_sha256`) для
+  редактирования/предпросмотра.
 - **Справочники:** 64 опции `nfqws2`, 4 домена значений / 56 значений,
   32 Lua-функции / 185 пар «функция-параметр», 6 Windows-опций
   `winws2_source_options`.
@@ -182,6 +186,14 @@
   196 файлов, 476 565 строк; `lua`/`bin` (89 файлов / 76 уникальных BLOB-ов)
   остаются в `asset_blobs` + `asset_files`. `asset_files.kind` допускает
   только `lua`/`bin`.
+- **API/UI:** `/api/presets*` (список, чтение, предпросмотр, сохранение, копия,
+  удаление, применение), `/api/lists*` (список/чтение/сохранение/создание/
+  копия/удаление) и рабочий набор стратегий читаются/пишутся через
+  `app/db_store.py`. Импорт ZIP и синхронизация источников после файловой
+  загрузки инкрементально синхронизируют БД. Сохранение списка обновляет
+  `target_lists*` и перематериализует `current_strategy`. Ручное сохранение
+  стратегий/`/api/config` синхронизирует `working_*`; ошибка материализации
+  возвращает 400 и откатывает конфиг/рабочее состояние.
 - **Материализация:** `current_strategy` — symlink на generation-каталог
   `current_strategy.<generation>` с `manifest.json`; в активной generation
   92 файла (~3.0 МБ: 60 lua/bin + 32 списка), хранятся 2 последние generation.
@@ -191,7 +203,8 @@
   `content_hash` совпали, `NFQWS2_OPT` совпадает по строкам (464 строки;
   отличие только в каноническом порядке filter→target→skeleton),
   `dry-run` и Lua-init — rc 0, расхождений списков 0, missing assets 0.
-  Сервисы `zapret2`/`smart-dns`/панель не затронуты.
+  В версии 8.8.0 API/UI переключены на SQLite v4; версия панели поднята
+  `8.7.14 → 8.8.0` (MINOR).
 - **Презентация схемы:** [db-schema-presentation.html](db-schema-presentation.html).
 
 ## Ссылки
