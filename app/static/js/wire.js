@@ -23,9 +23,9 @@ import {
   renderPresetList, setPresetFilter, updateNetOverwriteHint,
 } from "./presets.js";
 import {
-  closeStrategyModal, createStrategy, openStrategyModal, reloadStrategies,
-  renderStrategyList, saveStrategies, setStrategyFilter, setupStrategyDrop,
-  strategyView, uploadStrategyPreset,
+  cancelStrategyEdit, closeStrategyModal, createStrategy, openStrategyModal,
+  reloadStrategies, renderStrategyList, saveStrategies, setStrategyFilter,
+  setupStrategyDrop, strategyView, uploadStrategyPreset,
 } from "./strategies.js";
 import {
   closePasswordModal, loadServices, openPasswordModal, restoreInternet,
@@ -124,6 +124,8 @@ $("schema-view").addEventListener("click", (event) => {
 $("btn-open-strategies").addEventListener("click", openStrategyModal);
 
 $("btn-strategy-close").addEventListener("click", closeStrategyModal);
+
+$("btn-strategy-back").addEventListener("click", cancelStrategyEdit);
 
 $("btn-strategy-reload").addEventListener("click", reloadStrategies);
 

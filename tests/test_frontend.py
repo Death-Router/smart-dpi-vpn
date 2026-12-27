@@ -935,6 +935,28 @@ def test_dns_servers_ui_and_api_present():
     assert "1.1.1.1" in vpn_core_js  # подсказка добавления DNS
 
 
+def test_strategy_edit_controls_live_in_strategy_header():
+    html = INDEX.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    js = (STATIC / "js" / "strategies.js").read_text(encoding="utf-8")
+    wire = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
+    subtitle = html.index('id="strategy-subtitle"')
+    edit_head = html.index('id="strategy-edit-head"')
+    actions = html.index('class="view-head-actions"', subtitle)
+    assert subtitle < edit_head < actions
+    block = html[edit_head:actions]
+    assert 'id="btn-strategy-back"' in block
+    assert 'id="strategy-name"' in block
+    assert "← К списку" in block
+    assert "Имя стратегии" in block
+    # В теле редактора больше не создаются дублирующие кнопка/поле.
+    assert 'nameInput.id = "strategy-name"' not in js
+    assert "export async function cancelStrategyEdit()" in js
+    assert 'classList.toggle("hidden", strategyView !== "edit")' in js
+    assert '$("btn-strategy-back").addEventListener("click", cancelStrategyEdit)' in wire
+    assert ".strategy-edit-head.hidden" in css
+
+
 def test_schema_description_lives_in_schema_header_after_path():
     html = INDEX.read_text(encoding="utf-8")
     nav = re.search(r'id="config-subnav".*?</div>', html, re.S).group(0)

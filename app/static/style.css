@@ -1021,6 +1021,26 @@
   .strategy-actions { display: flex; gap: 4px; flex: none; }
   .icon-btn.mini { width: 32px; height: 32px; font-size: 13px; border-radius: 8px; }
   .strategy-empty { color: var(--muted); text-align: center; padding: 30px 10px; }
+  .strategy-edit-head {
+    display: inline-flex; align-items: center; align-self: center;
+    gap: 8px; min-width: 0;
+  }
+  .strategy-edit-head.hidden { display: none; }
+  .strategy-name-inline { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .strategy-name-inline .hint { flex: none; white-space: nowrap; }
+  .strategy-name-inline input[type="text"] {
+    width: clamp(170px, 24vw, 290px);
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 9px;
+    font-size: 12.5px;
+    font-family: inherit;
+  }
+  .strategy-name-inline input[type="text"]:focus {
+    outline: none; border-color: var(--blue);
+  }
   .strategy-edit { display: flex; flex-direction: column; gap: 10px; }
   .strategy-edit label { color: var(--muted); font-size: 12px; }
   .strategy-edit input[type="text"],

@@ -369,6 +369,20 @@ export async function checkStrategyEdit() {
     }
   }
 
+export async function cancelStrategyEdit() {
+    if (
+      strategyEditFormChanged() &&
+      !(await confirmDialog("Отменить несохранённые изменения стратегии?", {
+        title: "Несохранённые изменения",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    strategyView = "list";
+    renderStrategy();
+  }
+
 export function renderStrategyEdit() {
     const body = $("strategy-body");
     body.innerHTML = "";
@@ -382,32 +396,8 @@ export function renderStrategyEdit() {
     const wrap = document.createElement("div");
     wrap.className = "strategy-edit";
 
-    const back = document.createElement("button");
-    back.className = "btn small";
-    back.textContent = "← К списку";
-    back.addEventListener("click", async () => {
-      if (
-        strategyEditFormChanged() &&
-        !(await confirmDialog("Отменить несохранённые изменения стратегии?", {
-          title: "Несохранённые изменения",
-          danger: true,
-        }))
-      ) {
-        return;
-      }
-      strategyView = "list";
-      renderStrategy();
-    });
-
-    const nameLabel = document.createElement("label");
-    nameLabel.textContent = "Имя стратегии";
-    nameLabel.htmlFor = "strategy-name";
-
-    const nameInput = document.createElement("input");
-    nameInput.type = "text";
-    nameInput.id = "strategy-name";
-    nameInput.value = item.name;
-    nameInput.placeholder = "Например: YouTube · видео";
+    const nameInput = $("strategy-name");
+    if (nameInput) nameInput.value = item.name;
 
     const linesLabel = document.createElement("label");
     linesLabel.textContent = "Опции стратегии (без --name=)";
@@ -441,9 +431,6 @@ export function renderStrategyEdit() {
     actions.append(checkButton, doneButton);
 
     wrap.append(
-      back,
-      nameLabel,
-      nameInput,
       linesLabel,
       textarea,
       hint,
@@ -534,6 +521,8 @@ export function renderStrategyImport() {
 export function renderStrategy() {
     $("strategy-toolbar").style.display =
       strategyView === "edit" ? "none" : "";
+    const editHead = $("strategy-edit-head");
+    if (editHead) editHead.classList.toggle("hidden", strategyView !== "edit");
     if (strategyView === "edit") renderStrategyEdit();
     else if (strategyView === "import") renderStrategyImport();
     else renderStrategyList();
