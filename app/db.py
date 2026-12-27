@@ -1,7 +1,8 @@
-"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (draft).
+"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (draft v2).
 
-На этапе миграции БД ещё не используется панелью в работе: модуль содержит
-схему v1, подключение и транзакционный помощник для скрипта переноса.
+Стратегия — композиция filter + skeleton + targets; имя профиля хранится
+в привязке к пресету. Ассеты (lua/lists/bin) лежат в БД как content-addressed
+BLOB-ы и материализуются в current_strategy перед применением.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -92,47 +93,100 @@ CREATE TABLE IF NOT EXISTS lua_desync_params (
     UNIQUE (function_id, name)
 );
 
+CREATE TABLE IF NOT EXISTS asset_blobs (
+    hash TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    content BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS asset_files (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('lua', 'bin', 'lists')),
     rel TEXT NOT NULL,
     fs_path TEXT NOT NULL,
-    sha256 TEXT NOT NULL,
-    size INTEGER NOT NULL,
+    blob_hash TEXT NOT NULL REFERENCES asset_blobs(hash),
     updated_at TEXT NOT NULL,
     UNIQUE (kind, rel)
 );
 
-CREATE TABLE IF NOT EXISTS strategies (
+CREATE TABLE IF NOT EXISTS global_sets (
     id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL DEFAULT '',
-    description TEXT,
-    body_hash TEXT NOT NULL,
-    strategy_hash TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    global_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS strategy_directives (
-    strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS global_directives (
+    global_set_id INTEGER NOT NULL REFERENCES global_sets(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    option_id INTEGER NOT NULL REFERENCES nfqws2_options(id),
+    value_text TEXT,
+    PRIMARY KEY (global_set_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS filters (
+    id INTEGER PRIMARY KEY,
+    filter_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS filter_directives (
+    filter_id INTEGER NOT NULL REFERENCES filters(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    option_id INTEGER NOT NULL REFERENCES nfqws2_options(id),
+    value_text TEXT,
+    PRIMARY KEY (filter_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS targets (
+    id INTEGER PRIMARY KEY,
+    target_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS target_directives (
+    target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    option_id INTEGER NOT NULL REFERENCES nfqws2_options(id),
+    value_text TEXT,
+    PRIMARY KEY (target_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS skeletons (
+    id INTEGER PRIMARY KEY,
+    skeleton_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS skeleton_directives (
+    skeleton_id INTEGER NOT NULL REFERENCES skeletons(id) ON DELETE CASCADE,
     position INTEGER NOT NULL,
     option_id INTEGER NOT NULL REFERENCES nfqws2_options(id),
     value_text TEXT,
     lua_function_id INTEGER REFERENCES lua_desync_functions(id),
     lua_function_name TEXT,
-    PRIMARY KEY (strategy_id, position)
+    PRIMARY KEY (skeleton_id, position)
 );
 
-CREATE TABLE IF NOT EXISTS strategy_lua_params (
-    strategy_id INTEGER NOT NULL,
+CREATE TABLE IF NOT EXISTS skeleton_lua_params (
+    skeleton_id INTEGER NOT NULL,
     directive_position INTEGER NOT NULL,
     param_position INTEGER NOT NULL,
     lua_param_id INTEGER REFERENCES lua_desync_params(id),
     param_name TEXT NOT NULL,
     value_text TEXT,
-    PRIMARY KEY (strategy_id, directive_position, param_position),
-    FOREIGN KEY (strategy_id, directive_position)
-        REFERENCES strategy_directives(strategy_id, position) ON DELETE CASCADE
+    PRIMARY KEY (skeleton_id, directive_position, param_position),
+    FOREIGN KEY (skeleton_id, directive_position)
+        REFERENCES skeleton_directives(skeleton_id, position) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS strategies (
+    id INTEGER PRIMARY KEY,
+    filter_id INTEGER NOT NULL REFERENCES filters(id) ON DELETE RESTRICT,
+    skeleton_id INTEGER NOT NULL REFERENCES skeletons(id) ON DELETE RESTRICT,
+    target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE RESTRICT,
+    strategy_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS preset_sets (
@@ -154,6 +208,7 @@ CREATE TABLE IF NOT EXISTS presets (
     set_id TEXT NOT NULL REFERENCES preset_sets(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     description TEXT,
+    global_set_id INTEGER NOT NULL REFERENCES global_sets(id) ON DELETE RESTRICT,
     content_hash TEXT NOT NULL,
     source_hash TEXT,
     source_path TEXT,
@@ -167,47 +222,32 @@ CREATE TABLE IF NOT EXISTS presets (
     UNIQUE (set_id, name)
 );
 
-CREATE TABLE IF NOT EXISTS preset_globals (
-    preset_id INTEGER NOT NULL REFERENCES presets(id) ON DELETE CASCADE,
-    position INTEGER NOT NULL,
-    option_id INTEGER NOT NULL REFERENCES nfqws2_options(id),
-    value_text TEXT,
-    PRIMARY KEY (preset_id, position)
-);
-
 CREATE TABLE IF NOT EXISTS preset_strategies (
     preset_id INTEGER NOT NULL REFERENCES presets(id) ON DELETE CASCADE,
     position INTEGER NOT NULL,
     strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE RESTRICT,
+    profile_name TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (preset_id, position)
-);
-
-CREATE TABLE IF NOT EXISTS preset_assets (
-    preset_id INTEGER NOT NULL REFERENCES presets(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL,
-    rel TEXT NOT NULL,
-    asset_file_id INTEGER NOT NULL REFERENCES asset_files(id),
-    PRIMARY KEY (preset_id, kind, rel)
-);
-
-CREATE TABLE IF NOT EXISTS working_globals (
-    position INTEGER PRIMARY KEY,
-    option_id INTEGER NOT NULL REFERENCES nfqws2_options(id),
-    value_text TEXT
 );
 
 CREATE TABLE IF NOT EXISTS working_strategies (
     position INTEGER PRIMARY KEY,
-    strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE RESTRICT
+    strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE RESTRICT,
+    profile_name TEXT NOT NULL DEFAULT ''
 );
 
-CREATE INDEX IF NOT EXISTS idx_strategies_body_hash ON strategies(body_hash);
 CREATE INDEX IF NOT EXISTS idx_presets_content_hash ON presets(content_hash);
 CREATE INDEX IF NOT EXISTS idx_preset_strategies_strategy ON preset_strategies(strategy_id);
-CREATE INDEX IF NOT EXISTS idx_strategy_directives_option ON strategy_directives(option_id);
-CREATE INDEX IF NOT EXISTS idx_strategy_lua_params_param ON strategy_lua_params(lua_param_id);
-CREATE INDEX IF NOT EXISTS idx_asset_files_sha256 ON asset_files(sha256);
-CREATE INDEX IF NOT EXISTS idx_preset_assets_asset ON preset_assets(asset_file_id);
+CREATE INDEX IF NOT EXISTS idx_strategies_filter ON strategies(filter_id);
+CREATE INDEX IF NOT EXISTS idx_strategies_skeleton ON strategies(skeleton_id);
+CREATE INDEX IF NOT EXISTS idx_strategies_target ON strategies(target_id);
+CREATE INDEX IF NOT EXISTS idx_filter_directives_option ON filter_directives(option_id);
+CREATE INDEX IF NOT EXISTS idx_target_directives_option ON target_directives(option_id);
+CREATE INDEX IF NOT EXISTS idx_skeleton_directives_option ON skeleton_directives(option_id);
+CREATE INDEX IF NOT EXISTS idx_skeleton_lua_params_param ON skeleton_lua_params(lua_param_id);
+CREATE INDEX IF NOT EXISTS idx_global_directives_option ON global_directives(option_id);
+CREATE INDEX IF NOT EXISTS idx_asset_files_blob ON asset_files(blob_hash);
+CREATE INDEX IF NOT EXISTS idx_asset_blobs_size ON asset_blobs(size);
 CREATE INDEX IF NOT EXISTS idx_nfqws2_options_scope ON nfqws2_options(scope);
 """
 
@@ -226,7 +266,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v1 (идемпотентно)."""
+    """Создать схему v2 (идемпотентно)."""
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
@@ -234,7 +274,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if row is None:
         conn.execute(
             "INSERT INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
-            (SCHEMA_VERSION, _now(), "initial schema: references, strategies, presets"),
+            (SCHEMA_VERSION, _now(), "references + filter/skeleton/target + strategies/presets + asset blobs"),
         )
     elif int(row["version"]) != SCHEMA_VERSION:
         raise RuntimeError(

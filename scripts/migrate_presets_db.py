@@ -50,6 +50,11 @@ def main() -> int:
         default="",
         help="дополнительно сохранить отчёт в JSON-файл",
     )
+    parser.add_argument(
+        "--materialize-dir",
+        default="",
+        help="каталог current_strategy для материализации BLOB-ассетов working-набора",
+    )
     args = parser.parse_args()
     db_path = args.db or str(Path(args.data_root) / "zapret2.sqlite3")
     try:
@@ -58,6 +63,7 @@ def main() -> int:
             config_path=args.config,
             db_path=db_path,
             replace=args.replace,
+            materialize_dir=args.materialize_dir or None,
         )
     except (MigrationError, RuntimeError, OSError) as exc:
         print(f"ошибка миграции: {exc}", file=sys.stderr)
@@ -68,7 +74,7 @@ def main() -> int:
         Path(args.json_out).write_text(text + "\n", encoding="utf-8")
     if args.strict:
         compare = report.get("compare") or {}
-        if not (compare.get("nfqws2_opt_exact") and compare.get("config_exact")):
+        if not (compare.get("config_canonical_match") and compare.get("config_same_lines")):
             return 2
     return 0
 

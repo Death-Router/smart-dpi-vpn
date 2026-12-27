@@ -1,13 +1,17 @@
-"""Черновая миграция пресетов/стратегий zapret2 в SQLite.
+"""Черновая миграция пресетов/стратегий zapret2 в SQLite (схема v2).
 
-Не интегрировано в HTTP-панель: скрипт создаёт отдельную БД, переносит
-текущие файлы пресетов и активный NFQWS2_OPT, затем пробует собрать
-конфиг обратно и сравнить с исходным файлом.
+Стратегия = filter + skeleton + targets. Имя профиля (`--name`) хранится в
+привязке к пресету/working-набору, а не в identity стратегии.
+Ассеты lua/bin/lists хранятся в БД как content-addressed BLOB-ы и
+материализуются в каталог current_strategy перед применением.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import shutil
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -20,6 +24,23 @@ from app.config_model import ConfigModel
 from app.strategies import Strategy, StrategySet, parse_strategy_options, serialize_strategy_set
 
 NOW = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")  # noqa: E731
+
+FILTER_OPTIONS = frozenset({
+    "filter-l3", "filter-tcp", "filter-udp", "filter-icmp", "filter-ipp",
+    "filter-l7", "filter-ssid", "filter-ssid-neg", "filter-mark",
+})
+TARGET_OPTIONS = frozenset({
+    "hostlist", "hostlist-domains", "hostlist-exclude",
+    "hostlist-exclude-domains", "hostlist-auto",
+    "hostlist-auto-fail-threshold", "hostlist-auto-fail-time",
+    "hostlist-auto-retrans-threshold", "hostlist-auto-retrans-maxseq",
+    "hostlist-auto-retrans-reset", "hostlist-auto-incoming-maxseq",
+    "hostlist-auto-udp-out", "hostlist-auto-udp-in", "hostlist-auto-debug",
+    "ipset", "ipset-ip", "ipset-exclude", "ipset-exclude-ip",
+})
+ASSET_PATH_RE = re.compile(r"/var/lib/zapret2/(lua|bin|lists)/[^\s\"']+")
+# Для тестов DATA_ROOT может быть временным; используем префикс из env/аргумента.
+KIND_DIRS = ("lua", "bin", "lists")
 
 
 class MigrationError(RuntimeError):
@@ -70,8 +91,6 @@ def split_lua_call(value: str) -> tuple[str, list[tuple[str, str | None]]]:
     params: list[tuple[str, str | None]] = []
     for token in tokens[1:]:
         if token == "":
-            # Сохраняем пустой сегмент как параметр с пустым именем,
-            # чтобы не потерять данные при обратной сборке.
             params.append(("", None))
             continue
         if "=" in token:
@@ -167,12 +186,29 @@ class _LuaCatalog:
         return pid
 
 
-def _parse_lines(
+def _parse_simple_lines(
+    lines: list[str],
+    option_ids: dict[str, int],
+) -> list[dict[str, Any]]:
+    parsed: list[dict[str, Any]] = []
+    for line in lines:
+        item = parse_directive_line(line)
+        if item is None:
+            continue
+        name, value = item
+        if name in ("new", "name"):
+            continue
+        if name not in option_ids:
+            raise MigrationError(f"Неизвестная опция nfqws2: --{name}")
+        parsed.append({"option": name, "value": value})
+    return parsed
+
+
+def _parse_skeleton_lines(
     lines: list[str],
     option_ids: dict[str, int],
     lua_catalog: _LuaCatalog,
 ) -> list[dict[str, Any]]:
-    """Разобрать строки директив (без --name/--new) в структуру."""
     parsed: list[dict[str, Any]] = []
     for line in lines:
         item = parse_directive_line(line)
@@ -203,123 +239,155 @@ def _parse_lines(
     return parsed
 
 
-def _canonical_directive_lines(directives: list[dict[str, Any]]) -> list[str]:
-    return [
+def _canonical_plain(directives: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        serialize_directive(item["option"], item.get("value")) for item in directives
+    )
+
+
+def _canonical_skeleton(directives: list[dict[str, Any]]) -> str:
+    return "\n".join(
         serialize_directive(
-            item["option"],
-            item["value"],
-            item.get("lua_function"),
-            item.get("lua_params"),
+            item["option"], item.get("value"),
+            item.get("lua_function"), item.get("lua_params"),
         )
         for item in directives
-    ]
+    )
 
 
-def _canonical_strategy_lines(name: str, directives: list[dict[str, Any]]) -> list[str]:
-    lines = [f"--name={name}"] if name else []
-    lines.extend(_canonical_directive_lines(directives))
-    return lines
-
-
-def _canonical_preset_text(
-    globals_dirs: list[dict[str, Any]],
-    strategies: list[tuple[str, list[dict[str, Any]]]],
-) -> str:
-    lines = _canonical_directive_lines(globals_dirs)
-    for idx, (name, directives) in enumerate(strategies):
-        if idx:
-            lines.append("--new")
-        lines.extend(_canonical_strategy_lines(name, directives))
-    return "\n".join(lines)
-
-
-def _store_strategy(
+def _store_plain_component(
     conn: sqlite3.Connection,
-    name: str,
+    *,
+    table: str,
+    hash_column: str,
+    directives_table: str,
+    fk_column: str,
+    directives: list[dict[str, Any]],
+    option_ids: dict[str, int],
+    cache: dict[str, tuple[int, str]],
+) -> tuple[int, str]:
+    text = _canonical_plain(directives)
+    comp_hash = sha256_text(text)
+    cached = cache.get(comp_hash)
+    if cached is not None:
+        return cached
+    row = conn.execute(
+        f"SELECT id FROM {table} WHERE {hash_column} = ?", (comp_hash,)
+    ).fetchone()
+    if row is not None:
+        result = (int(row["id"]), comp_hash)
+        cache[comp_hash] = result
+        return result
+    cur = conn.execute(
+        f"INSERT INTO {table}({hash_column}, created_at) VALUES (?, ?)",
+        (comp_hash, NOW()),
+    )
+    cid = int(cur.lastrowid)
+    for pos, item in enumerate(directives):
+        conn.execute(
+            f"INSERT INTO {directives_table}({fk_column}, position, option_id, value_text) "
+            f"VALUES (?, ?, ?, ?)",
+            (cid, pos, option_ids[item["option"]], item.get("value")),
+        )
+    result = (cid, comp_hash)
+    cache[comp_hash] = result
+    return result
+
+
+def _store_skeleton(
+    conn: sqlite3.Connection,
     directives: list[dict[str, Any]],
     option_ids: dict[str, int],
     lua_catalog: _LuaCatalog,
-    cache: dict[str, int],
-) -> tuple[int, bool]:
-    body_text = "\n".join(_canonical_directive_lines(directives))
-    body_hash = sha256_text(body_text)
-    strategy_text = "\n".join(_canonical_strategy_lines(name, directives))
-    strategy_hash = sha256_text(strategy_text)
-    existing_id = cache.get(strategy_hash)
-    if existing_id is None:
-        row = conn.execute(
-            "SELECT id FROM strategies WHERE strategy_hash = ?", (strategy_hash,)
-        ).fetchone()
-        if row is not None:
-            existing_id = int(row["id"])
-    if existing_id is not None:
-        cache[strategy_hash] = existing_id
-        return existing_id, False
-    now = NOW()
+    cache: dict[str, tuple[int, str]],
+) -> tuple[int, str]:
+    text = _canonical_skeleton(directives)
+    comp_hash = sha256_text(text)
+    cached = cache.get(comp_hash)
+    if cached is not None:
+        return cached
+    row = conn.execute(
+        "SELECT id FROM skeletons WHERE skeleton_hash = ?", (comp_hash,)
+    ).fetchone()
+    if row is not None:
+        result = (int(row["id"]), comp_hash)
+        cache[comp_hash] = result
+        return result
     cur = conn.execute(
-        """
-        INSERT INTO strategies(name, description, body_hash, strategy_hash, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (name, "", body_hash, strategy_hash, now, now),
+        "INSERT INTO skeletons(skeleton_hash, created_at) VALUES (?, ?)",
+        (comp_hash, NOW()),
     )
-    strategy_id = int(cur.lastrowid)
+    sid = int(cur.lastrowid)
     for pos, item in enumerate(directives):
-        option_id = option_ids[item["option"]]
         lua_function = item.get("lua_function")
         lua_function_id = None
         if lua_function:
             lua_function_id = lua_catalog.function_id(lua_function)
         conn.execute(
             """
-            INSERT INTO strategy_directives(
-                strategy_id, position, option_id, value_text,
+            INSERT INTO skeleton_directives(
+                skeleton_id, position, option_id, value_text,
                 lua_function_id, lua_function_name
             ) VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
-                strategy_id,
-                pos,
-                option_id,
-                item.get("value"),
-                lua_function_id,
-                lua_function,
+                sid, pos, option_ids[item["option"]], item.get("value"),
+                lua_function_id, lua_function,
             ),
         )
         for ppos, (pname, pval) in enumerate(item.get("lua_params") or []):
             param_id = lua_catalog.param_id(lua_function_id, pname)
             conn.execute(
                 """
-                INSERT INTO strategy_lua_params(
-                    strategy_id, directive_position, param_position,
+                INSERT INTO skeleton_lua_params(
+                    skeleton_id, directive_position, param_position,
                     lua_param_id, param_name, value_text
                 ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (strategy_id, pos, ppos, param_id, pname, pval),
+                (sid, pos, ppos, param_id, pname, pval),
             )
-    cache[strategy_hash] = strategy_id
-    return strategy_id, True
+    result = (sid, comp_hash)
+    cache[comp_hash] = result
+    return result
 
 
-def _store_globals(
+def _store_strategy(
     conn: sqlite3.Connection,
-    preset_id: int,
-    directives: list[dict[str, Any]],
-    option_ids: dict[str, int],
-) -> None:
-    for pos, item in enumerate(directives):
-        conn.execute(
-            "INSERT INTO preset_globals(preset_id, position, option_id, value_text) VALUES (?, ?, ?, ?)",
-            (preset_id, pos, option_ids[item["option"]], item.get("value")),
-        )
+    filter_id: int, filter_hash: str,
+    target_id: int, target_hash: str,
+    skeleton_id: int, skeleton_hash: str,
+    strategy_cache: dict[str, int],
+) -> tuple[int, bool]:
+    strategy_hash = sha256_text(f"{filter_hash}\n{target_hash}\n{skeleton_hash}")
+    existing = strategy_cache.get(strategy_hash)
+    if existing is not None:
+        return existing, False
+    row = conn.execute(
+        "SELECT id FROM strategies WHERE strategy_hash = ?", (strategy_hash,)
+    ).fetchone()
+    if row is not None:
+        sid = int(row["id"])
+        strategy_cache[strategy_hash] = sid
+        return sid, False
+    cur = conn.execute(
+        """
+        INSERT INTO strategies(filter_id, skeleton_id, target_id, strategy_hash, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (filter_id, skeleton_id, target_id, strategy_hash, NOW()),
+    )
+    sid = int(cur.lastrowid)
+    strategy_cache[strategy_hash] = sid
+    return sid, True
 
 
 def _register_assets(
     conn: sqlite3.Connection, data_root: Path
-) -> tuple[dict[tuple[str, str], int], int]:
-    asset_ids: dict[tuple[str, str], int] = {}
-    count = 0
-    for kind in ("lua", "bin", "lists"):
+) -> tuple[dict[tuple[str, str], str], dict[str, Any]]:
+    asset_map: dict[tuple[str, str], str] = {}
+    files = 0
+    blobs_created = 0
+    for kind in KIND_DIRS:
         root = data_root / kind
         if not root.is_dir():
             continue
@@ -331,168 +399,389 @@ def _register_assets(
             except OSError:
                 continue
             rel = path.relative_to(root).as_posix()
-            cur = conn.execute(
-                """
-                INSERT INTO asset_files(kind, rel, fs_path, sha256, size, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    kind,
-                    rel,
-                    str(path),
-                    hashlib.sha256(data).hexdigest(),
-                    len(data),
-                    NOW(),
-                ),
-            )
-            asset_ids[(kind, rel)] = int(cur.lastrowid)
-            count += 1
-    return asset_ids, count
-
-
-def _store_working_set(
-    conn: sqlite3.Connection,
-    config_content: str,
-    option_ids: dict[str, int],
-    lua_catalog: _LuaCatalog,
-    strategy_cache: dict[str, int],
-) -> dict[str, Any]:
-    model = ConfigModel(config_content)
-    entry = model.by_name.get("NFQWS2_OPT")
-    if entry is None:
-        raise MigrationError("В конфиге нет NFQWS2_OPT")
-    parsed = parse_strategy_options(entry.value)
-    global_dirs = _parse_lines(parsed.global_lines, option_ids, lua_catalog)
-    for pos, item in enumerate(global_dirs):
-        conn.execute(
-            "INSERT INTO working_globals(position, option_id, value_text) VALUES (?, ?, ?)",
-            (pos, option_ids[item["option"]], item.get("value")),
-        )
-    strategy_ids: list[int] = []
-    for pos, strategy in enumerate(parsed.strategies):
-        lines = [ln for ln in strategy.lines if not ln.strip().startswith("--name=")]
-        dirs = _parse_lines(lines, option_ids, lua_catalog)
-        sid, _ = _store_strategy(
-            conn, strategy.name, dirs, option_ids, lua_catalog, strategy_cache
-        )
-        conn.execute(
-            "INSERT INTO working_strategies(position, strategy_id) VALUES (?, ?)",
-            (pos, sid),
-        )
-        strategy_ids.append(sid)
-    ports = {}
-    for key, name in (("tcp", "NFQWS2_PORTS_TCP"), ("udp", "NFQWS2_PORTS_UDP")):
-        e = model.by_name.get(name)
-        if e is not None:
-            ports[key] = e.value
+            digest = hashlib.sha256(data).hexdigest()
+            before = conn.execute(
+                "SELECT 1 FROM asset_blobs WHERE hash = ?", (digest,)
+            ).fetchone()
+            if before is None:
+                conn.execute(
+                    "INSERT INTO asset_blobs(hash, size, content, created_at) VALUES (?, ?, ?, ?)",
+                    (digest, len(data), sqlite3.Binary(data), NOW()),
+                )
+                blobs_created += 1
             conn.execute(
-                "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
-                (f"working_ports_{key}", e.value, NOW()),
+                """
+                INSERT INTO asset_files(kind, rel, fs_path, blob_hash, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (kind, rel, str(path), digest, NOW()),
             )
-    return {"strategies": len(strategy_ids), "globals": len(global_dirs), "ports": ports}
+            asset_map[(kind, rel)] = digest
+            files += 1
+    return asset_map, {"asset_files": files, "asset_blobs": blobs_created}
 
 
-def _load_strategy_entry(conn: sqlite3.Connection, strategy_id: int) -> tuple[str, list[dict[str, Any]]]:
-    srow = conn.execute("SELECT name FROM strategies WHERE id = ?", (strategy_id,)).fetchone()
-    name = str(srow["name"]) if srow is not None else ""
+def _split_profile_lines(
+    lines: list[str],
+) -> tuple[list[str], list[str], list[str]]:
+    filter_lines: list[str] = []
+    target_lines: list[str] = []
+    skeleton_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        item = parse_directive_line(line)
+        if item is None:
+            continue
+        name, _value = item
+        if name == "name":
+            continue
+        if name == "new":
+            continue
+        if name in FILTER_OPTIONS:
+            filter_lines.append(line)
+        elif name in TARGET_OPTIONS:
+            target_lines.append(line)
+        else:
+            skeleton_lines.append(line)
+    return filter_lines, target_lines, skeleton_lines
+
+
+def _canonicalize_nfqws2_opt(text: str) -> str:
+    """Привести старый NFQWS2_OPT к каноническому порядку filter→target→skeleton."""
+    parsed = parse_strategy_options(text)
+    global_lines = [
+        line.rstrip() for line in parsed.global_lines
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    strategies: list[Strategy] = []
+    for strategy in parsed.strategies:
+        f_lines: list[str] = []
+        t_lines: list[str] = []
+        s_lines: list[str] = []
+        for line in strategy.lines:
+            item = parse_directive_line(line)
+            if item is None:
+                continue
+            name, _value = item
+            if name in ("name", "new"):
+                continue
+            stripped = line.rstrip()
+            if name in FILTER_OPTIONS:
+                f_lines.append(stripped)
+            elif name in TARGET_OPTIONS:
+                t_lines.append(stripped)
+            else:
+                s_lines.append(stripped)
+        strategies.append(Strategy(strategy.name, f_lines + t_lines + s_lines))
+    return serialize_strategy_set(StrategySet(global_lines=global_lines, strategies=strategies))
+
+
+def _replace_asset_root(value: str | None, source_root: str, target_root: str | None) -> str | None:
+    if value is None or not target_root:
+        return value
+    src = source_root.rstrip("/\\")
+    dst = target_root.rstrip("/\\")
+    if src and src != dst:
+        for sep in ("/", "\\"):
+            value = value.replace(src + sep, dst + sep)
+    return value
+
+
+def _load_simple_directives(
+    conn: sqlite3.Connection, table: str, fk: str, cid: int
+) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        f"""
+        SELECT o.name AS option_name, d.value_text
+        FROM {table} d JOIN nfqws2_options o ON o.id = d.option_id
+        WHERE d.{fk} = ? ORDER BY d.position
+        """,
+        (cid,),
+    ).fetchall()
+    return [{"option": r["option_name"], "value": r["value_text"]} for r in rows]
+
+
+def _load_skeleton_directives(
+    conn: sqlite3.Connection, skeleton_id: int
+) -> list[dict[str, Any]]:
     drows = conn.execute(
         """
         SELECT d.position, d.value_text, d.lua_function_name, o.name AS option_name
-        FROM strategy_directives d
-        JOIN nfqws2_options o ON o.id = d.option_id
-        WHERE d.strategy_id = ? ORDER BY d.position
+        FROM skeleton_directives d JOIN nfqws2_options o ON o.id = d.option_id
+        WHERE d.skeleton_id = ? ORDER BY d.position
         """,
-        (strategy_id,),
+        (skeleton_id,),
     ).fetchall()
     dirs: list[dict[str, Any]] = []
-    for drow in drows:
-        if drow["option_name"] == "lua-desync":
+    for d in drows:
+        if d["option_name"] == "lua-desync":
             prows = conn.execute(
                 """
-                SELECT param_name, value_text
-                FROM strategy_lua_params
-                WHERE strategy_id = ? AND directive_position = ?
+                SELECT param_name, value_text FROM skeleton_lua_params
+                WHERE skeleton_id = ? AND directive_position = ?
                 ORDER BY param_position
                 """,
-                (strategy_id, int(drow["position"])),
+                (skeleton_id, int(d["position"])),
             ).fetchall()
-            params = [(p["param_name"], p["value_text"]) for p in prows]
             dirs.append({
                 "option": "lua-desync", "value": None,
-                "lua_function": drow["lua_function_name"], "lua_params": params,
+                "lua_function": d["lua_function_name"],
+                "lua_params": [(p["param_name"], p["value_text"]) for p in prows],
             })
         else:
             dirs.append({
-                "option": drow["option_name"], "value": drow["value_text"],
+                "option": d["option_name"], "value": d["value_text"],
                 "lua_function": None, "lua_params": [],
             })
-    return name, dirs
+    return dirs
 
 
-def _load_working(conn: sqlite3.Connection) -> dict[str, Any]:
-    globals_rows = conn.execute(
-        """
-        SELECT o.name, g.value_text
-        FROM working_globals g JOIN nfqws2_options o ON o.id = g.option_id
-        ORDER BY g.position
-        """
-    ).fetchall()
-    globals_lines = [
-        serialize_directive(r["name"], r["value_text"]) for r in globals_rows
-    ]
+def _load_strategy_lines(
+    conn: sqlite3.Connection, strategy_id: int,
+    source_root: str, target_root: str | None = None,
+) -> list[str]:
+    row = conn.execute(
+        "SELECT filter_id, skeleton_id, target_id FROM strategies WHERE id = ?",
+        (strategy_id,),
+    ).fetchone()
+    if row is None:
+        raise MigrationError(f"Стратегия не найдена: {strategy_id}")
+    lines: list[str] = []
+    for table, fk, cid in (
+        ("filter_directives", "filter_id", int(row["filter_id"])),
+        ("target_directives", "target_id", int(row["target_id"])),
+    ):
+        for item in _load_simple_directives(conn, table, fk, cid):
+            val = _replace_asset_root(item.get("value"), source_root, target_root)
+            lines.append(serialize_directive(item["option"], val))
+    for item in _load_skeleton_directives(conn, int(row["skeleton_id"])):
+        if item["option"] == "lua-desync":
+            params = [
+                (name, _replace_asset_root(val, source_root, target_root))
+                for name, val in item["lua_params"]
+            ]
+            lines.append(
+                serialize_directive("lua-desync", None, item["lua_function"], params)
+            )
+        else:
+            val = _replace_asset_root(item.get("value"), source_root, target_root)
+            lines.append(serialize_directive(item["option"], val))
+    return lines
 
+
+def _data_root_stored(conn: sqlite3.Connection, explicit: str | None = None) -> str:
+    if explicit:
+        return str(explicit)
+    row = conn.execute(
+        "SELECT value FROM app_state WHERE key = 'source_data_root'"
+    ).fetchone()
+    if row is not None:
+        return str(row["value"])
+    return os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2")
+
+
+def _render_global_lines(
+    conn: sqlite3.Connection, global_set_id: int,
+    source_root: str, target_root: str | None = None,
+) -> list[str]:
+    lines: list[str] = []
+    for item in _load_simple_directives(conn, "global_directives", "global_set_id", global_set_id):
+        val = _replace_asset_root(item.get("value"), source_root, target_root)
+        lines.append(serialize_directive(item["option"], val))
+    return lines
+
+
+def render_working_nfqws2(
+    conn: sqlite3.Connection,
+    *,
+    asset_root: str | None = None,
+    data_root: str | None = None,
+) -> str:
+    """Собрать NFQWS2_OPT из working-набора БД."""
+    source_root = _data_root_stored(conn, data_root)
+    grow = conn.execute(
+        "SELECT value FROM app_state WHERE key = 'working_global_set_id'"
+    ).fetchone()
+    global_lines: list[str] = []
+    if grow is not None:
+        global_lines = _render_global_lines(
+            conn, int(grow["value"]), source_root, asset_root
+        )
     strategies: list[Strategy] = []
-    srows = conn.execute(
-        """
-        SELECT s.id
-        FROM working_strategies w JOIN strategies s ON s.id = w.strategy_id
-        ORDER BY w.position
-        """
+    rows = conn.execute(
+        "SELECT strategy_id, profile_name FROM working_strategies ORDER BY position"
     ).fetchall()
-    for srow in srows:
-        sid = int(srow["id"])
-        name, dirs = _load_strategy_entry(conn, sid)
-        lines = _canonical_directive_lines(dirs)
-        strategies.append(Strategy(name, lines))
-    return {"globals_lines": globals_lines, "strategies": strategies}
+    for row in rows:
+        lines = _load_strategy_lines(
+            conn, int(row["strategy_id"]), source_root, asset_root
+        )
+        strategies.append(Strategy(row["profile_name"] or "", lines))
+    return serialize_strategy_set(StrategySet(global_lines=global_lines, strategies=strategies))
+
+
+def render_preset(
+    conn: sqlite3.Connection,
+    preset_id: int,
+    *,
+    asset_root: str | None = None,
+    data_root: str | None = None,
+) -> str:
+    """Собрать NFQWS2_OPT конкретного пресета из БД."""
+    source_root = _data_root_stored(conn, data_root)
+    prow = conn.execute(
+        "SELECT global_set_id FROM presets WHERE id = ?", (preset_id,)
+    ).fetchone()
+    if prow is None:
+        raise MigrationError(f"Пресет не найден: {preset_id}")
+    global_lines = _render_global_lines(
+        conn, int(prow["global_set_id"]), source_root, asset_root
+    )
+    strategies: list[Strategy] = []
+    rows = conn.execute(
+        """
+        SELECT ps.strategy_id, ps.profile_name
+        FROM preset_strategies ps WHERE ps.preset_id = ? ORDER BY ps.position
+        """,
+        (preset_id,),
+    ).fetchall()
+    for row in rows:
+        lines = _load_strategy_lines(
+            conn, int(row["strategy_id"]), source_root, asset_root
+        )
+        strategies.append(Strategy(row["profile_name"] or "", lines))
+    return serialize_strategy_set(StrategySet(global_lines=global_lines, strategies=strategies))
+
+
+def render_full_config(
+    conn: sqlite3.Connection,
+    template_content: str,
+    *,
+    asset_root: str | None = None,
+    data_root: str | None = None,
+) -> str:
+    """Подставить собранные из БД NFQWS2_OPT и порты в копию конфига."""
+    model = ConfigModel(template_content)
+    updates: dict[str, dict[str, Any]] = {
+        "NFQWS2_OPT": {
+            "value": render_working_nfqws2(conn, asset_root=asset_root, data_root=data_root),
+            "enabled": True,
+        }
+    }
+    for key, name in (("tcp", "NFQWS2_PORTS_TCP"), ("udp", "NFQWS2_PORTS_UDP")):
+        row = conn.execute(
+            "SELECT value FROM app_state WHERE key = ?", (f"working_ports_{key}",)
+        ).fetchone()
+        if row is not None:
+            updates[name] = {"value": row["value"], "enabled": True}
+    return model.apply(updates)
+
+
+def _collect_working_asset_refs(conn: sqlite3.Connection, data_root: Path) -> dict[tuple[str, str], str]:
+    """Собрать (kind, rel) из working-опций (оригинальные пути source_data_root)."""
+    source_root = _data_root_stored(conn)
+    grow = conn.execute(
+        "SELECT value FROM app_state WHERE key = 'working_global_set_id'"
+    ).fetchone()
+    lines: list[str] = []
+    if grow is not None:
+        lines.extend(_render_global_lines(conn, int(grow["value"]), source_root))
+    for row in conn.execute(
+        "SELECT strategy_id FROM working_strategies ORDER BY position"
+    ).fetchall():
+        lines.extend(_load_strategy_lines(conn, int(row["strategy_id"]), source_root))
+    refs: dict[tuple[str, str], str] = {}
+    for ref in preset_mod.asset_refs("\n".join(lines)):
+        if ref["kind"] == "windivert":
+            continue
+        refs[(ref["kind"], ref["rel"])] = ref["raw"]
+    return refs
+
+
+def materialize_working(
+    conn: sqlite3.Connection,
+    target_dir: str | Path,
+    *,
+    clean: bool = True,
+) -> dict[str, Any]:
+    """Разложить BLOB-ассеты текущего working-набора в каталог current_strategy."""
+    root = Path(target_dir)
+    if root.exists():
+        if not clean:
+            raise MigrationError(f"Каталог уже существует: {root}")
+        shutil.rmtree(root)
+    root.mkdir(parents=True, exist_ok=True)
+    refs = _collect_working_asset_refs(conn, root)
+    written: list[dict[str, Any]] = []
+    for (kind, rel), _raw in sorted(refs.items()):
+        posix = Path(rel)
+        if posix.is_absolute() or ".." in posix.parts or not rel:
+            raise MigrationError(f"Недопустимый путь ассета: {kind}/{rel}")
+        row = conn.execute(
+            """
+            SELECT f.blob_hash, b.content, b.size
+            FROM asset_files f JOIN asset_blobs b ON b.hash = f.blob_hash
+            WHERE f.kind = ? AND f.rel = ?
+            """,
+            (kind, rel),
+        ).fetchone()
+        if row is None:
+            raise MigrationError(f"Ассет не найден в БД: {kind}/{rel}")
+        dest = root / kind / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = bytes(row["content"])
+        if hashlib.sha256(data).hexdigest() != row["blob_hash"]:
+            raise MigrationError(f"Повреждён blob: {row['blob_hash']}")
+        tmp = dest.with_name(dest.name + ".tmp")
+        tmp.write_bytes(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dest)
+        written.append({"kind": kind, "rel": rel, "size": int(row["size"]), "sha256": row["blob_hash"]})
+    return {"dir": str(root), "files": written, "count": len(written), "bytes": sum(int(w["size"]) for w in written)}
+
+
+def verify_asset_refs(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Проверить, что все файловые ссылки в директивах есть в asset_files."""
+    missing: set[str] = set()
+    checked = 0
+    queries = (
+        "SELECT o.name, d.value_text FROM global_directives d JOIN nfqws2_options o ON o.id=d.option_id",
+        "SELECT o.name, d.value_text FROM filter_directives d JOIN nfqws2_options o ON o.id=d.option_id",
+        "SELECT o.name, d.value_text FROM target_directives d JOIN nfqws2_options o ON o.id=d.option_id",
+        "SELECT o.name, d.value_text FROM skeleton_directives d JOIN nfqws2_options o ON o.id=d.option_id",
+    )
+    for query in queries:
+        for row in conn.execute(query):
+            val = row["value_text"]
+            if val is None:
+                continue
+            line = f"--{row['name']}={val}"
+            for ref in preset_mod.asset_refs(line):
+                if ref["kind"] == "windivert":
+                    continue
+                checked += 1
+                exists = conn.execute(
+                    "SELECT 1 FROM asset_files WHERE kind = ? AND rel = ?",
+                    (ref["kind"], ref["rel"]),
+                ).fetchone()
+                if exists is None:
+                    missing.add(f"{ref['kind']}/{ref['rel']}")
+    return {"refs_checked": checked, "missing": sorted(missing)}
 
 
 def verify_database(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Пересобрать все пресеты из БД и проверить целостность."""
+    """Проверить целостность и пересобрать все пресеты из БД."""
     integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
     fk_errors = len(conn.execute("PRAGMA foreign_key_check").fetchall())
     mismatches: list[str] = []
     checked = 0
+    source_root = _data_root_stored(conn)
     rows = conn.execute(
         "SELECT id, set_id, name, content_hash FROM presets WHERE deleted_at IS NULL ORDER BY id"
     ).fetchall()
     for row in rows:
-        pid = int(row["id"])
-        grow = conn.execute(
-            """
-            SELECT o.name, g.value_text
-            FROM preset_globals g JOIN nfqws2_options o ON o.id = g.option_id
-            WHERE g.preset_id = ? ORDER BY g.position
-            """,
-            (pid,),
-        ).fetchall()
-        globals_dirs = [
-            {"option": r["name"], "value": r["value_text"],
-             "lua_function": None, "lua_params": []}
-            for r in grow
-        ]
-        srows = conn.execute(
-            """
-            SELECT s.id FROM preset_strategies ps
-            JOIN strategies s ON s.id = ps.strategy_id
-            WHERE ps.preset_id = ? ORDER BY ps.position
-            """,
-            (pid,),
-        ).fetchall()
-        strategy_entries: list[tuple[str, list[dict[str, Any]]]] = []
-        for srow in srows:
-            strategy_entries.append(_load_strategy_entry(conn, int(srow["id"])))
-        text = _canonical_preset_text(globals_dirs, strategy_entries)
+        text = render_preset(conn, int(row["id"]), data_root=source_root)
         if sha256_text(text) != row["content_hash"]:
             mismatches.append(f"{row['set_id']}/{row['name']}")
         checked += 1
@@ -505,27 +794,67 @@ def verify_database(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def render_working_nfqws2(conn: sqlite3.Connection) -> str:
-    """Собрать NFQWS2_OPT из working_* таблиц БД."""
-    data = _load_working(conn)
-    return serialize_strategy_set(
-        StrategySet(global_lines=data["globals_lines"], strategies=data["strategies"])
+def _store_working_set(
+    conn: sqlite3.Connection,
+    config_content: str,
+    option_ids: dict[str, int],
+    lua_catalog: _LuaCatalog,
+    filters_cache: dict[str, tuple[int, str]],
+    targets_cache: dict[str, tuple[int, str]],
+    skeletons_cache: dict[str, tuple[int, str]],
+    strategy_cache: dict[str, int],
+    source_root: str,
+) -> dict[str, Any]:
+    model = ConfigModel(config_content)
+    entry = model.by_name.get("NFQWS2_OPT")
+    if entry is None:
+        raise MigrationError("В конфиге нет NFQWS2_OPT")
+    parsed = parse_strategy_options(entry.value)
+    globals_dirs = _parse_simple_lines(parsed.global_lines, option_ids)
+    global_id, _ = _store_plain_component(
+        conn, table="global_sets", hash_column="global_hash",
+        directives_table="global_directives", fk_column="global_set_id",
+        directives=globals_dirs, option_ids=option_ids,
+        cache={},
     )
-
-
-def render_full_config(conn: sqlite3.Connection, template_content: str) -> str:
-    """Подставить собранные из БД NFQWS2_OPT и порты в копию конфига."""
-    model = ConfigModel(template_content)
-    updates: dict[str, dict[str, Any]] = {
-        "NFQWS2_OPT": {"value": render_working_nfqws2(conn), "enabled": True}
-    }
+    conn.execute(
+        "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
+        ("working_global_set_id", str(global_id), NOW()),
+    )
+    strategies = 0
+    for pos, strategy in enumerate(parsed.strategies):
+        lines = [ln for ln in strategy.lines if not ln.strip().startswith("--name=")]
+        f_lines, t_lines, s_lines = _split_profile_lines(lines)
+        f_dirs = _parse_simple_lines(f_lines, option_ids)
+        t_dirs = _parse_simple_lines(t_lines, option_ids)
+        s_dirs = _parse_skeleton_lines(s_lines, option_ids, lua_catalog)
+        fid, fhash = _store_plain_component(
+            conn, table="filters", hash_column="filter_hash",
+            directives_table="filter_directives", fk_column="filter_id",
+            directives=f_dirs, option_ids=option_ids, cache=filters_cache,
+        )
+        tid, thash = _store_plain_component(
+            conn, table="targets", hash_column="target_hash",
+            directives_table="target_directives", fk_column="target_id",
+            directives=t_dirs, option_ids=option_ids, cache=targets_cache,
+        )
+        kid, khash = _store_skeleton(conn, s_dirs, option_ids, lua_catalog, skeletons_cache)
+        sid, _ = _store_strategy(conn, fid, fhash, tid, thash, kid, khash, strategy_cache)
+        conn.execute(
+            "INSERT INTO working_strategies(position, strategy_id, profile_name) VALUES (?, ?, ?)",
+            (pos, sid, strategy.name),
+        )
+        strategies += 1
+    ports: dict[str, str] = {}
     for key, name in (("tcp", "NFQWS2_PORTS_TCP"), ("udp", "NFQWS2_PORTS_UDP")):
-        row = conn.execute(
-            "SELECT value FROM app_state WHERE key = ?", (f"working_ports_{key}",)
-        ).fetchone()
-        if row is not None:
-            updates[name] = {"value": row["value"], "enabled": True}
-    return model.apply(updates)
+        e = model.by_name.get(name)
+        if e is not None:
+            ports[key] = e.value
+            conn.execute(
+                "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
+                (f"working_ports_{key}", e.value, NOW()),
+            )
+    return {"strategies": strategies, "globals": len(globals_dirs), "ports": ports}
 
 
 def migrate_presets(
@@ -535,8 +864,9 @@ def migrate_presets(
     db_path: str | Path,
     replace: bool = False,
     convert_fn: Callable[[bytes, str], dict[str, Any]] | None = None,
+    materialize_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Перенести пресеты/стратегии в новую SQLite-БД и вернуть отчёт."""
+    """Перенести пресеты/стратегии/ассеты в новую SQLite-БД (схема v2)."""
     data_root = Path(data_root)
     config_path = Path(config_path)
     db_path = Path(db_path)
@@ -573,17 +903,23 @@ def migrate_presets(
             "missing_assets": [],
         }
         with db.transaction(conn):
-            seed = db_reference.seed_reference(conn)
-            report["reference"] = seed
+            report["reference"] = db_reference.seed_reference(conn)
             option_ids = {
                 r["name"]: int(r["id"])
                 for r in conn.execute("SELECT id, name FROM nfqws2_options")
             }
             lua_catalog = _LuaCatalog(conn)
+            filters_cache: dict[str, tuple[int, str]] = {}
+            targets_cache: dict[str, tuple[int, str]] = {}
+            skeletons_cache: dict[str, tuple[int, str]] = {}
             strategy_cache: dict[str, int] = {}
+            globals_cache: dict[str, tuple[int, str]] = {}
 
-            # --- наборы ---
             now = NOW()
+            conn.execute(
+                "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
+                ("source_data_root", str(data_root), now),
+            )
             set_order = [preset_mod.LOCAL_SET]
             for sid in preset_mod.REMOTE_SOURCES:
                 if sid not in set_order:
@@ -599,24 +935,21 @@ def migrate_presets(
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        sid,
-                        title,
-                        "local" if sid == preset_mod.LOCAL_SET else "remote",
+                        sid, title, "local" if sid == preset_mod.LOCAL_SET else "remote",
                         src.get("repo"), src.get("url"), src.get("html_url"),
                         src.get("description"), src.get("presets_prefix"),
                         src.get("subdir"), now, now,
                     ),
                 )
 
-            # --- реестр файлов-ассетов (без BLOB) ---
-            asset_ids, asset_count = _register_assets(conn, data_root)
-            report["assets_registered"] = asset_count
+            asset_map, asset_stats = _register_assets(conn, data_root)
+            report["assets"] = asset_stats
 
-            # --- пресеты ---
             preset_count = 0
             strategy_occurrences = 0
             new_strategies = 0
             preset_root = data_root / "presets"
+            source_root = str(data_root)
             for sid in set_order:
                 directory = preset_root / sid
                 if not directory.is_dir():
@@ -639,45 +972,59 @@ def migrate_presets(
                             meta = {}
                     try:
                         conv = convert(raw_text.encode("utf-8"), name)
-                        global_dirs = _parse_lines(conv.get("global_lines", []), option_ids, lua_catalog)
-                        strategy_entries: list[tuple[str, list[dict[str, Any]]]] = []
-                        strategy_ids: list[int] = []
+                        global_dirs = _parse_simple_lines(conv.get("global_lines", []), option_ids)
+                        global_id, _ = _store_plain_component(
+                            conn, table="global_sets", hash_column="global_hash",
+                            directives_table="global_directives", fk_column="global_set_id",
+                            directives=global_dirs, option_ids=option_ids,
+                            cache=globals_cache,
+                        )
+                        strategy_links: list[tuple[int, str]] = []
                         for idx, s in enumerate(conv.get("strategies", [])):
                             sname = str(s.get("name") or f"Стратегия {idx + 1}")
-                            lines = [
-                                ln for ln in (s.get("lines") or [])
-                                if not ln.strip().startswith("--name=")
-                            ]
-                            dirs = _parse_lines(lines, option_ids, lua_catalog)
-                            strategy_entries.append((sname, dirs))
-                            sid_strategy, is_new = _store_strategy(
-                                conn, sname, dirs, option_ids, lua_catalog, strategy_cache
+                            raw_lines = s.get("lines") or []
+                            f_lines, t_lines, s_lines = _split_profile_lines(raw_lines)
+                            f_dirs = _parse_simple_lines(f_lines, option_ids)
+                            t_dirs = _parse_simple_lines(t_lines, option_ids)
+                            s_dirs = _parse_skeleton_lines(s_lines, option_ids, lua_catalog)
+                            fid, fhash = _store_plain_component(
+                                conn, table="filters", hash_column="filter_hash",
+                                directives_table="filter_directives", fk_column="filter_id",
+                                directives=f_dirs, option_ids=option_ids,
+                                cache=filters_cache,
                             )
-                            strategy_ids.append(sid_strategy)
+                            tid, thash = _store_plain_component(
+                                conn, table="targets", hash_column="target_hash",
+                                directives_table="target_directives", fk_column="target_id",
+                                directives=t_dirs, option_ids=option_ids,
+                                cache=targets_cache,
+                            )
+                            kid, khash = _store_skeleton(
+                                conn, s_dirs, option_ids, lua_catalog, skeletons_cache
+                            )
+                            strategy_id, is_new = _store_strategy(
+                                conn, fid, fhash, tid, thash, kid, khash, strategy_cache
+                            )
+                            strategy_links.append((strategy_id, sname))
                             if is_new:
                                 new_strategies += 1
-                        canonical = _canonical_preset_text(global_dirs, strategy_entries)
-                        content_hash = sha256_text(canonical)
                         origin = str(meta.get("origin") or "")
                         hashes = meta.get("source_hashes") if isinstance(meta.get("source_hashes"), dict) else {}
                         versions = meta.get("source_versions") if isinstance(meta.get("source_versions"), dict) else {}
-                        source_hash = None
-                        if origin and origin in hashes:
-                            source_hash = str(hashes[origin])
+                        source_hash = str(hashes[origin]) if origin and origin in hashes else None
                         origin_version = versions.get(origin) if origin and isinstance(versions.get(origin), dict) else {}
                         ports = conv.get("ports") if isinstance(conv.get("ports"), dict) else {}
                         imported_at = str(meta.get("imported_at") or now)
                         cur = conn.execute(
                             """
                             INSERT INTO presets(
-                                set_id, name, description, content_hash, source_hash,
-                                source_path, origin_modified, origin_builtin,
+                                set_id, name, description, global_set_id, content_hash,
+                                source_hash, source_path, origin_modified, origin_builtin,
                                 ports_tcp, ports_udp, imported_at, updated_at, deleted_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                            ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, NULL)
                             """,
                             (
-                                sid, name, "",
-                                content_hash, source_hash,
+                                sid, name, "", global_id, source_hash,
                                 meta.get("source"),
                                 str(origin_version.get("modified") or "") if origin_version else "",
                                 str(origin_version.get("builtin") or "") if origin_version else "",
@@ -686,44 +1033,33 @@ def migrate_presets(
                             ),
                         )
                         preset_id = int(cur.lastrowid)
-                        _store_globals(conn, preset_id, global_dirs, option_ids)
-                        for pos, strategy_id in enumerate(strategy_ids):
+                        for pos, (strategy_id, profile_name) in enumerate(strategy_links):
                             conn.execute(
-                                "INSERT INTO preset_strategies(preset_id, position, strategy_id) VALUES (?, ?, ?)",
-                                (preset_id, pos, strategy_id),
+                                """
+                                INSERT INTO preset_strategies(preset_id, position, strategy_id, profile_name)
+                                VALUES (?, ?, ?, ?)
+                                """,
+                                (preset_id, pos, strategy_id, profile_name),
                             )
-                        # ссылки на файлы-ассеты
-                        all_lines = list(conv.get("global_lines", []))
-                        for s in conv.get("strategies", []):
-                            all_lines.extend(s.get("lines") or [])
-                        refs = preset_mod.asset_refs("\n".join(all_lines))
-                        for ref in refs:
-                            if ref["kind"] == "windivert":
-                                continue
-                            key = (ref["kind"], ref["rel"])
-                            aid = asset_ids.get(key)
-                            if aid is None:
-                                miss = f"{ref['kind']}/{ref['rel']}"
-                                if miss not in report["missing_assets"]:
-                                    report["missing_assets"].append(miss)
-                                continue
-                            conn.execute(
-                                "INSERT OR IGNORE INTO preset_assets(preset_id, kind, rel, asset_file_id) VALUES (?, ?, ?, ?)",
-                                (preset_id, ref["kind"], ref["rel"], aid),
-                            )
+                        rendered = render_preset(conn, preset_id, data_root=source_root)
+                        conn.execute(
+                            "UPDATE presets SET content_hash = ? WHERE id = ?",
+                            (sha256_text(rendered), preset_id),
+                        )
                         preset_count += 1
-                        strategy_occurrences += len(strategy_ids)
+                        strategy_occurrences += len(strategy_links)
                     except Exception as exc:  # noqa: BLE001
                         report["errors"].append(
                             {"preset": f"{sid}/{name}", "error": f"{type(exc).__name__}: {exc}"}
                         )
 
-            # --- активный конфиг / working set ---
             active_info: dict[str, Any] = {}
             if config_path.exists():
                 config_content = config_path.read_text(encoding="utf-8")
                 active_info = _store_working_set(
-                    conn, config_content, option_ids, lua_catalog, strategy_cache
+                    conn, config_content, option_ids, lua_catalog,
+                    filters_cache, targets_cache, skeletons_cache, strategy_cache,
+                    source_root,
                 )
                 report["active_config"] = {
                     "path": str(config_path),
@@ -757,7 +1093,7 @@ def migrate_presets(
                 """
                 UPDATE lua_desync_functions
                 SET observed_count = (
-                    SELECT COUNT(*) FROM strategy_directives d
+                    SELECT COUNT(*) FROM skeleton_directives d
                     WHERE d.lua_function_id = lua_desync_functions.id
                 )
                 """
@@ -765,11 +1101,13 @@ def migrate_presets(
 
         report["presets"] = preset_count
         report["preset_strategies_occurrences"] = strategy_occurrences
-        report["strategies"] = conn.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
-        report["strategies_new"] = new_strategies
-        report["preset_globals"] = conn.execute("SELECT COUNT(*) FROM preset_globals").fetchone()[0]
-        report["preset_assets"] = conn.execute("SELECT COUNT(*) FROM preset_assets").fetchone()[0]
-        report["asset_files"] = conn.execute("SELECT COUNT(*) FROM asset_files").fetchone()[0]
+        for table in (
+            "global_sets", "filters", "targets", "skeletons", "strategies",
+            "asset_files", "asset_blobs", "preset_strategies",
+            "global_directives", "filter_directives", "target_directives",
+            "skeleton_directives", "skeleton_lua_params",
+        ):
+            report[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         report["lua_functions"] = conn.execute("SELECT COUNT(*) FROM lua_desync_functions").fetchone()[0]
         report["lua_params"] = conn.execute("SELECT COUNT(*) FROM lua_desync_params").fetchone()[0]
 
@@ -780,19 +1118,55 @@ def migrate_presets(
             original_entry = model.by_name.get("NFQWS2_OPT")
             original_nfqws = original_entry.value if original_entry else ""
             generated_full = render_full_config(conn, config_content)
+            canonical_original = _canonicalize_nfqws2_opt(original_nfqws)
+            ports_updates: dict[str, dict[str, Any]] = {}
+            for key, name in (("tcp", "NFQWS2_PORTS_TCP"), ("udp", "NFQWS2_PORTS_UDP")):
+                row = conn.execute(
+                    "SELECT value FROM app_state WHERE key = ?", (f"working_ports_{key}",)
+                ).fetchone()
+                if row is not None:
+                    ports_updates[name] = {"value": row["value"], "enabled": True}
+            canonical_full = model.apply(
+                {"NFQWS2_OPT": {"value": canonical_original, "enabled": True}, **ports_updates}
+            )
             report["compare"] = {
                 "nfqws2_opt_exact": generated_nfqws == original_nfqws,
+                "nfqws2_opt_canonical_match": generated_nfqws == canonical_original,
+                "nfqws2_opt_same_lines": sorted(generated_nfqws.splitlines())
+                == sorted(original_nfqws.splitlines()),
                 "nfqws2_opt_lines_generated": len(generated_nfqws.splitlines()),
                 "nfqws2_opt_lines_original": len(original_nfqws.splitlines()),
                 "config_exact": generated_full == config_content,
+                "config_canonical_match": generated_full == canonical_full,
+                "config_same_lines": sorted(generated_full.splitlines())
+                == sorted(config_content.splitlines()),
                 "nfqws2_opt_generated_sha256": sha256_text(generated_nfqws),
                 "nfqws2_opt_original_sha256": sha256_text(original_nfqws),
             }
-            # сохраняем полный кандидат для ручного diff, не трогая рабочий конфиг
             candidate = db_path.with_name(db_path.name + ".config.generated")
             candidate.write_text(generated_full, encoding="utf-8")
             report["compare"]["candidate_config_path"] = str(candidate)
+
         report["verification"] = verify_database(conn)
+        asset_verification = verify_asset_refs(conn)
+        report["missing_assets"] = asset_verification["missing"]
+        report["asset_verification"] = asset_verification
+
+        if materialize_dir:
+            mat = materialize_working(conn, materialize_dir, clean=True)
+            report["materialization"] = {
+                "dir": mat["dir"],
+                "count": mat["count"],
+                "bytes": mat["bytes"],
+            }
+            if config_path.exists():
+                config_content = config_path.read_text(encoding="utf-8")
+                rendered_current = render_full_config(
+                    conn, config_content, asset_root=str(materialize_dir)
+                )
+                candidate_current = db_path.with_name(db_path.name + ".config.current_strategy")
+                candidate_current.write_text(rendered_current, encoding="utf-8")
+                report["materialization"]["config_path"] = str(candidate_current)
         return report
     finally:
         if conn is not None:

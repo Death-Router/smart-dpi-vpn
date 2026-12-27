@@ -1,8 +1,9 @@
-"""Тесты черновой SQLite-БД: схема, справочники и миграция пресетов."""
+"""Тесты черновой SQLite-БД v2: справочники, компоненты стратегий, пресеты."""
 from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 
 from app import db, db_reference
 from app.config_model import encode_assignment
@@ -59,10 +60,11 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         for table in (
             "schema_meta", "app_state", "value_domains", "value_domain_items",
             "nfqws2_options", "winws2_source_options", "lua_desync_functions",
-            "lua_desync_params", "asset_files", "strategies",
-            "strategy_directives", "strategy_lua_params", "preset_sets",
-            "presets", "preset_globals", "preset_strategies", "preset_assets",
-            "working_globals", "working_strategies",
+            "lua_desync_params", "asset_blobs", "asset_files", "global_sets",
+            "global_directives", "filters", "filter_directives", "targets",
+            "target_directives", "skeletons", "skeleton_directives",
+            "skeleton_lua_params", "strategies", "preset_sets", "presets",
+            "preset_strategies", "working_strategies",
         ):
             assert table in names
         with db.transaction(conn):
@@ -72,18 +74,20 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 2
     finally:
         conn.close()
 
 
-def test_migration_reuses_strategies_and_renders_exact_config(tmp_path):
+def test_migration_components_reuse_and_materialize(tmp_path):
     data_root = tmp_path / "data"
     (data_root / "presets" / "local").mkdir(parents=True)
     (data_root / "presets" / "zui").mkdir(parents=True)
     (data_root / "managed").mkdir(parents=True)
     (data_root / "lua").mkdir(parents=True)
     lua_file = data_root / "lua" / "common.lua"
-    lua_file.write_text("-- same lua\n", encoding="utf-8")
+    lua_bytes = b"-- same lua\n"
+    lua_file.write_bytes(lua_bytes)
 
     shared_lines = [
         "--filter-tcp=443",
@@ -106,7 +110,7 @@ def test_migration_reuses_strategies_and_renders_exact_config(tmp_path):
         "global_lines": [f"--lua-init=@{lua_file}", "--ctrack-disable=0"],
         "strategies": [
             {"name": "Shared", "lines": ["--name=Shared", *shared_lines]},
-            {"name": "Shared", "lines": ["--name=Shared", *shared_lines]},
+            {"name": "OtherName", "lines": ["--name=OtherName", *shared_lines]},
         ],
         "ports": {"tcp": "443", "udp": ""},
     }
@@ -152,41 +156,63 @@ def test_migration_reuses_strategies_and_renders_exact_config(tmp_path):
     )
 
     db_path = data_root / "draft.sqlite3"
+    materialize_dir = data_root / "current_strategy"
     report = migrate_presets(
         data_root=data_root,
         config_path=config_path,
         db_path=db_path,
         replace=True,
         convert_fn=fake_convert,
+        materialize_dir=materialize_dir,
     )
     assert report["errors"] == []
-    assert report["missing_assets"] == []
     assert report["presets"] == 2
     assert report["preset_strategies_occurrences"] == 4
-    # Shared + HTTP = 2 уникальные стратегии, хотя вхождений 4.
+    # Альфа: Shared + HTTP; Бета: Shared + OtherName, но Name не входит в identity:
+    # уникальных стратегий 2, несмотря на 3 разных profile_name.
     assert report["strategies"] == 2
-    assert report["preset_assets"] == 2  # оба пресета ссылаются на common.lua
+    assert report["filters"] == 2
+    assert report["targets"] == 1
+    assert report["skeletons"] == 2
+    assert report["global_sets"] == 1
+    assert report["asset_files"] == 1
+    assert report["asset_blobs"] == 1
     assert report["active_preset"] == "local/Alpha"
     assert report["compare"]["nfqws2_opt_exact"] is True
     assert report["compare"]["config_exact"] is True
+    assert report["compare"]["nfqws2_opt_canonical_match"] is True
+    assert report["compare"]["nfqws2_opt_same_lines"] is True
     assert report["verification"]["content_hash_mismatch_count"] == 0
     assert report["verification"]["foreign_key_errors"] == 0
     assert report["verification"]["integrity_check"] == "ok"
+    assert report["asset_verification"]["missing"] == []
+    assert report["materialization"]["count"] == 1
+    assert report["materialization"]["bytes"] == len(lua_bytes)
+    current_cfg = Path(report["materialization"]["config_path"]).read_text(encoding="utf-8")
+    expected_path = str(materialize_dir / "lua" / "common.lua")
+    # ConfigStore.encode_assignment экранирует обратные слэши (актуально для Windows-теста).
+    assert expected_path.replace("\\", "\\\\") in current_cfg
+    assert str(lua_file).replace("\\", "\\\\") not in current_cfg
+    materialized = materialize_dir / "lua" / "common.lua"
+    assert materialized.read_bytes() == lua_bytes
 
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        # Одна стратегия дважды в Beta переиспользует одну строку strategies.
-        beta_count = conn.execute(
+        assert conn.execute("SELECT COUNT(*) FROM working_strategies").fetchone()[0] == 2
+        beta_rows = conn.execute(
             """
-            SELECT COUNT(*) FROM preset_strategies ps
-            JOIN presets p ON p.id = ps.preset_id
-            WHERE p.set_id = 'zui' AND p.name = 'Beta'
+            SELECT ps.profile_name, ps.strategy_id
+            FROM preset_strategies ps JOIN presets p ON p.id = ps.preset_id
+            WHERE p.set_id = 'zui' AND p.name = 'Beta' ORDER BY ps.position
             """
-        ).fetchone()[0]
-        assert beta_count == 2
-        assert conn.execute("SELECT COUNT(*) FROM strategy_lua_params").fetchone()[0] == 4
+        ).fetchall()
+        assert [(r["profile_name"], r["strategy_id"]) for r in beta_rows] == [
+            ("Shared", beta_rows[0]["strategy_id"]),
+            ("OtherName", beta_rows[0]["strategy_id"]),
+        ]
+        assert conn.execute("SELECT COUNT(*) FROM skeleton_lua_params").fetchone()[0] == 4
         assert conn.execute(
             "SELECT MAX(observed_count) FROM lua_desync_functions"
         ).fetchone()[0] == 1
@@ -196,5 +222,7 @@ def test_migration_reuses_strategies_and_renders_exact_config(tmp_path):
         ).fetchone()
         assert meta["source_hash"] == "abc"
         assert meta["origin_builtin"] == "2.0"
+        blob = conn.execute("SELECT content FROM asset_blobs").fetchone()[0]
+        assert blob == lua_bytes
     finally:
         conn.close()
