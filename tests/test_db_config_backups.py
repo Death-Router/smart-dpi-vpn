@@ -125,6 +125,30 @@ def test_db_backups_config_preset_list_and_sqlite_snapshot(db_env, monkeypatch):
         backups.extract_data_archive("data-20000101-000000.sqlite3")
 
 
+def test_data_snapshot_retention_prunes_old_pairs(db_env, monkeypatch):
+    cfg = db_env["config"]
+    cfg.write_text('FWTYPE=nftables\nNFQWS2_OPT="--filter-tcp=443"\n', encoding="utf-8")
+    store = DBConfigStore(str(cfg))
+    store.ensure_initialized()
+    backups.BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
+    # Старые осиротевшие архивы конфига тоже должны вычищаться.
+    (backups.BACKUP_ROOT / "config-20200101-000000").write_text("old\n", encoding="utf-8")
+
+    stamps = iter(["20261227-100001", "20261227-100002", "20261227-100003"])
+    monkeypatch.setattr(backups, "_now", lambda: next(stamps))
+    monkeypatch.setattr(backups, "KEEP_DATA_ARCHIVES", 2)
+
+    names = [backups.create_data_archive()["data"] for _ in range(3)]
+    remaining_data = sorted(p.name for p in backups.BACKUP_ROOT.glob("data-*.sqlite3"))
+    remaining_cfg = sorted(p.name for p in backups.BACKUP_ROOT.glob("config-*"))
+    assert remaining_data == sorted([names[1], names[2]])
+    assert remaining_cfg == sorted([
+        "config-20261227-100002", "config-20261227-100003",
+    ])
+    assert not (backups.BACKUP_ROOT / names[0]).exists()
+    assert not (backups.BACKUP_ROOT / "config-20200101-000000").exists()
+
+
 def test_replace_data_root_rejects_invalid_snapshot(db_env, tmp_path):
     bad = tmp_path / "bad.sqlite3"
     bad.write_text("not sqlite", encoding="utf-8")

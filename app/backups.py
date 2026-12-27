@@ -31,6 +31,18 @@ _DATA_RE = re.compile(rf"^data-({_TS}(?:-\d+)?)\.sqlite3$")
 _REV_RE = re.compile(r"^rev-(\d+)$")
 
 
+def _keep_data_archives() -> int:
+    raw = os.getenv("ZAPRET_BACKUP_KEEP", "5")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = 5
+    return max(1, min(value, 100))
+
+
+KEEP_DATA_ARCHIVES = _keep_data_archives()
+
+
 class BackupError(RuntimeError):
     """Ошибка работы с бэкапом."""
 
@@ -282,6 +294,54 @@ def _atomic_sqlite_backup(destination: Path) -> None:
     os.replace(tmp, destination)
 
 
+def _prune_data_archives(keep: int | None = None) -> list[str]:
+    """Оставить последние keep SQLite-снимков; старые пары data/config удалить."""
+    if not BACKUP_ROOT.exists():
+        return []
+    limit = KEEP_DATA_ARCHIVES if keep is None else max(1, int(keep))
+    snapshots: list[tuple[float, str, Path]] = []
+    for path in BACKUP_ROOT.iterdir():
+        if not path.is_file():
+            continue
+        match = _DATA_RE.match(path.name)
+        if not match:
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        snapshots.append((mtime, match.group(1), path))
+    snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    removed: list[str] = []
+    for _mtime, stamp, path in snapshots[limit:]:
+        try:
+            path.unlink()
+            removed.append(path.name)
+        except OSError:
+            continue
+        paired = BACKUP_ROOT / f"config-{stamp}"
+        try:
+            if paired.exists():
+                paired.unlink()
+                removed.append(paired.name)
+        except OSError:
+            pass
+    # Удаляем и осиротевшие config-архивы (например, от старых tar-снимков).
+    for path in list(BACKUP_ROOT.iterdir()):
+        if not path.is_file():
+            continue
+        match = _CONFIG_ARCHIVE_RE.match(path.name)
+        if not match:
+            continue
+        if not (BACKUP_ROOT / f"data-{match.group(1)}.sqlite3").exists():
+            try:
+                path.unlink()
+                removed.append(path.name)
+            except OSError:
+                pass
+    return removed
+
+
 def create_data_archive() -> dict:
     BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = _now()
@@ -313,6 +373,7 @@ def create_data_archive() -> dict:
         data_path.with_name(data_path.name + ".tmp").unlink(missing_ok=True)
         config_path.unlink(missing_ok=True)
         raise BackupError(f"Не удалось создать архив: {exc}") from exc
+    _prune_data_archives()
     return {
         "data": data_name,
         "config": config_name,
