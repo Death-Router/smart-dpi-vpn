@@ -124,6 +124,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     except Exception:  # noqa: BLE001 - не должен мешать старту панели
         logger.exception("не удалось подготовить SQLite-БД zapret2")
     await run_in_threadpool(list_presets)
+    if db_store.enabled():
+        await run_in_threadpool(db_store.presets_index)
     xray.start_background_refresh()
     xray.start_health_watchdog()
     vpn_registry_store.start_auto_refresh(control.run_host)

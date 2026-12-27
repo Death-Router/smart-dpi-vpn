@@ -35,6 +35,13 @@ convert_preset = preset_mod.convert_preset
 
 _ENSURE_LOCK = threading.Lock()
 _PRESET_CACHE: dict[tuple[str, int, str, int], tuple[str, tuple[str, ...]]] = {}
+_CACHE_EPOCH = 0
+
+
+def _invalidate_cache() -> None:
+    global _CACHE_EPOCH
+    _CACHE_EPOCH += 1
+    _PRESET_CACHE.clear()
 
 
 def _now() -> str:
@@ -95,6 +102,7 @@ def ensure_ready() -> bool:
             replace=True,
             materialize_dir=MATERIALIZE_DIR,
         )
+        _invalidate_cache()
         return _schema_version(DB_PATH) == db.SCHEMA_VERSION
 
 
@@ -238,15 +246,7 @@ def _missing_for_text(conn, text: str) -> list[str]:
 
 
 def _db_token() -> int:
-    token = 0
-    for suffix in ("", "-wal"):
-        path = Path(str(DB_PATH) + suffix)
-        try:
-            stat = path.stat()
-        except OSError:
-            continue
-        token = max(token, stat.st_mtime_ns, stat.st_size)
-    return token
+    return _CACHE_EPOCH
 
 
 def _preset_missing(
@@ -264,8 +264,6 @@ def _preset_missing(
         return cached[0], list(cached[1])
     rendered = _rendered_preset(conn, int(row["id"]))
     missing = _missing_for_text(conn, rendered)
-    if len(_PRESET_CACHE) > 2000:
-        _PRESET_CACHE.clear()
     _PRESET_CACHE[cache_key] = (rendered, tuple(missing))
     return rendered, list(missing)
 
@@ -468,6 +466,7 @@ def save_preset(name: str, content: str, set_id: str | None = None) -> dict:
             )
     finally:
         conn.close()
+    _invalidate_cache()
     _write_preset_file(target_set, safe_name, content)
     return read_preset(safe_name, target_set)
 
@@ -489,6 +488,7 @@ def delete_preset(name: str, set_id: str | None = None) -> None:
             )
     finally:
         conn.close()
+    _invalidate_cache()
     try:
         preset_mod.delete_preset(safe_name, target_set)
     except PresetNotFound:
@@ -522,6 +522,7 @@ def copy_preset(name: str, new_name: str, set_id: str | None = None) -> dict:
             )
     finally:
         conn.close()
+    _invalidate_cache()
     try:
         preset_mod.copy_preset(safe_source, safe_new, target_set)
     except (PresetNotFound, PresetError):
@@ -555,6 +556,7 @@ def sync_from_files(
                     names=names,
                     convert_fn=convert_preset,
                 )
+        _invalidate_cache()
         return {"assets": assets, "presets": presets}
     finally:
         conn.close()
@@ -857,13 +859,14 @@ def save_list(name: str, content: str, force: bool = False) -> dict:
                     f"Список сохранён, но не материализован: {exc}"
                 ) from exc
         payload = _list_payload(conn, _list_row(conn, safe))
-        return {
-            **payload,
-            "changed": bool(result.get("changed")),
-            "backup": result.get("backup"),
-        }
     finally:
         conn.close()
+    _invalidate_cache()
+    return {
+        **payload,
+        "changed": bool(result.get("changed")),
+        "backup": result.get("backup"),
+    }
 
 
 def create_list(name: str, content: str = "") -> dict:
@@ -876,9 +879,11 @@ def create_list(name: str, content: str = "") -> dict:
                 conn, safe, result["content"].encode("utf-8"),
                 str(_list_source_path(safe)),
             )
-        return _list_payload(conn, _list_row(conn, safe))
+        payload = _list_payload(conn, _list_row(conn, safe))
     finally:
         conn.close()
+    _invalidate_cache()
+    return payload
 
 
 def copy_list(name: str, new_name: str) -> dict:
@@ -891,9 +896,11 @@ def copy_list(name: str, new_name: str) -> dict:
                 conn, safe, result["content"].encode("utf-8"),
                 str(_list_source_path(safe)),
             )
-        return _list_payload(conn, _list_row(conn, safe))
+        payload = _list_payload(conn, _list_row(conn, safe))
     finally:
         conn.close()
+    _invalidate_cache()
+    return payload
 
 
 def delete_list(name: str) -> None:
@@ -909,6 +916,7 @@ def delete_list(name: str) -> None:
             )
     finally:
         conn.close()
+    _invalidate_cache()
 
 
 # Публичные исключения для роутеров.

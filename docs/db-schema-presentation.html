@@ -129,7 +129,7 @@
     <span class="chip blue">strategy = filter + skeleton + targets</span>
     <span class="chip violet">lists → таблицы-справочники</span>
     <span class="chip amber">lua/bin → BLOB + sha256</span>
-    <span class="chip green">API/UI + apply · 8.8.0</span>
+    <span class="chip green">API/UI + apply · 8.8.1</span>
   </div>
   <div class="grow"></div>
   <div class="grid4">
@@ -177,7 +177,7 @@
       </ul>
     </div>
   </div>
-  <div class="note green" style="margin-top:12px"><b>Рабочий режим 8.8.0:</b> API/UI пресетов, списков и стратегий используют SQLite v4; применение пресета/стратегий материализует <code>current_strategy</code>, проверяет dry-run/Lua, пишет конфиг и перезапускает zapret2. При отсутствии БД остаётся файловый fallback.</div>
+  <div class="note green" style="margin-top:12px"><b>Рабочий режим 8.8.1:</b> API/UI пресетов, списков и стратегий используют SQLite v4; применение пресета/стратегий материализует <code>current_strategy</code>, проверяет dry-run/Lua, пишет конфиг и перезапускает zapret2. При отсутствии БД остаётся файловый fallback.</div>
   <div class="foot"><span>Граница ответственности</span><span>2</span></div>
 </section>
 
@@ -764,7 +764,7 @@
       </ul>
     </div>
     <div class="card red">
-      <div class="card-title">Подключение в 8.8.0</div>
+      <div class="card-title">Подключение в 8.8.1</div>
       <ul>
         <li><code>/opt/zapret2/config</code> меняется только при явном применении и после проверки;</li>
         <li>панель <code>running healthy</code>, <code>zapret2</code> и <code>smart-dns</code> active;</li>
@@ -886,7 +886,7 @@
 <!-- 16 -->
 <section class="slide">
   <div class="kicker">Итог и следующие шаги</div>
-  <h2>SQLite v4 подключена к API/UI и рабочему режиму (8.8.0)</h2>
+  <h2>SQLite v4 подключена к API/UI и рабочему режиму (8.8.1)</h2>
   <div class="grid2">
     <div class="card blue">
       <div class="card-title">Сделано</div>
@@ -894,7 +894,7 @@
       <div class="step"><span class="num">2</span><div class="b"><b>Импорт:</b> 546 пресетов; <code>lua/bin</code> — BLOB-ы; 196 списков целей — 476 565 строк; импорт ZIP/синхронизация инкрементально обновляют БД.</div></div>
       <div class="step"><span class="num">3</span><div class="b"><b>API/UI:</b> <code>/api/presets*</code>, <code>/api/lists*</code> и рабочий набор стратегий читают/пишут SQLite v4; при отсутствии БД — файловый fallback.</div></div>
       <div class="step"><span class="num">4</span><div class="b"><b>Применение:</b> generation-каталог <code>current_strategy.&lt;gen&gt;</code>, manifest, dry-run/Lua, <code>ConfigStore</code>, restart, откат при ошибке.</div></div>
-      <div class="step"><span class="num">5</span><div class="b"><b>Тесты:</b> миграция и API SQLite — 10+ тестов, Node/JS и ruff чистые; версия <code>8.8.0</code>.</div></div>
+      <div class="step"><span class="num">5</span><div class="b"><b>Тесты:</b> миграция и API SQLite — 10+ тестов, Node/JS и ruff чистые; версия <code>8.8.1</code>.</div></div>
     </div>
     <div class="card green">
       <div class="card-title">Дальше</div>
