@@ -26,7 +26,9 @@
 > [`docs/DEVELOPMENT-SUMMARY.md`](docs/DEVELOPMENT-SUMMARY.md) — исторические
 > снимки (v1.1.0 и ранее); [`docs/presentation.html`](docs/presentation.html) —
 > презентация-снимок от 24.12.2026 (часть схем — до SmartDNS и новой вкладки
-> DNS). Версия и правила — [docs/VERSIONING.md](docs/VERSIONING.md).
+> DNS); [`docs/db-schema-presentation.html`](docs/db-schema-presentation.html) —
+> черновая схема SQLite v3 для стратегий, пресетов и списков zapret2 (не подключена
+> к рабочему режиму). Версия и правила — [docs/VERSIONING.md](docs/VERSIONING.md).
 >
 Идея: **в VPN уходит только то, что не открывается напрямую** (дурение
 бессильно или ответа нет), всё остальное — напрямую с реальным IP.

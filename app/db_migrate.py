@@ -1,13 +1,16 @@
-"""Черновая миграция пресетов/стратегий zapret2 в SQLite (схема v2).
+"""Черновая миграция пресетов/стратегий zapret2 в SQLite (схема v3).
 
 Стратегия = filter + skeleton + targets. Имя профиля (`--name`) хранится в
 привязке к пресету/working-набору, а не в identity стратегии.
-Ассеты lua/bin/lists хранятся в БД как content-addressed BLOB-ы и
-материализуются в каталог current_strategy перед применением.
+Lua/bin-ассеты хранятся в БД как content-addressed BLOB-ы, а списки целей
+(hostlist/ipset) импортируются в таблицы-справочники target_lists /
+target_list_items / target_list_files. Все нужные файлы материализуются в
+каталог current_strategy (generation-каталог + атомарное переключение).
 """
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -15,7 +18,7 @@ import shutil
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from app import db, db_reference
@@ -39,8 +42,10 @@ TARGET_OPTIONS = frozenset({
     "ipset", "ipset-ip", "ipset-exclude", "ipset-exclude-ip",
 })
 ASSET_PATH_RE = re.compile(r"/var/lib/zapret2/(lua|bin|lists)/[^\s\"']+")
-# Для тестов DATA_ROOT может быть временным; используем префикс из env/аргумента.
-KIND_DIRS = ("lua", "bin", "lists")
+# BLOB-ы храним только для lua/bin; lists импортируются в справочники.
+BLOB_KINDS = ("lua", "bin")
+LIST_IP_TYPES = frozenset({"ipv4", "ipv6", "cidr4", "cidr6"})
+GENERATION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$")
 
 
 class MigrationError(RuntimeError):
@@ -387,7 +392,7 @@ def _register_assets(
     asset_map: dict[tuple[str, str], str] = {}
     files = 0
     blobs_created = 0
-    for kind in KIND_DIRS:
+    for kind in BLOB_KINDS:
         root = data_root / kind
         if not root.is_dir():
             continue
@@ -399,6 +404,7 @@ def _register_assets(
             except OSError:
                 continue
             rel = path.relative_to(root).as_posix()
+            _validate_rel(rel)
             digest = hashlib.sha256(data).hexdigest()
             before = conn.execute(
                 "SELECT 1 FROM asset_blobs WHERE hash = ?", (digest,)
@@ -419,6 +425,211 @@ def _register_assets(
             asset_map[(kind, rel)] = digest
             files += 1
     return asset_map, {"asset_files": files, "asset_blobs": blobs_created}
+
+
+def _validate_rel(rel: str) -> PurePosixPath:
+    """Проверить относительный путь ассета/списка от path traversal."""
+    if not rel or "\\" in rel:
+        raise MigrationError(f"Недопустимый относительный путь: {rel!r}")
+    posix = PurePosixPath(rel)
+    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
+        raise MigrationError(f"Недопустимый относительный путь: {rel!r}")
+    return posix
+
+
+def _classify_list_item(value: str) -> str:
+    """Тип строки списка: домен, IP/CIDR, wildcard, regex, include или other."""
+    if value.startswith("@"):
+        return "include"
+    if value.startswith("/") or (len(value) > 1 and value.endswith("/")):
+        return "regex"
+    try:
+        net = ipaddress.ip_network(value, strict=False)
+    except ValueError:
+        pass
+    else:
+        has_prefix = "/" in value
+        if isinstance(net, ipaddress.IPv4Network):
+            return "cidr4" if has_prefix else "ipv4"
+        return "cidr6" if has_prefix else "ipv6"
+    if "*" in value or "?" in value:
+        return "wildcard"
+    if "/" in value or ":" in value or any(ch.isspace() for ch in value):
+        return "other"
+    return "domain"
+
+
+def _split_list_lines(text: str) -> tuple[list[str], str, bool]:
+    """Разделить текст списка на строки, сохранив EOL и наличие финального перевода."""
+    eol = "crlf" if "\r\n" in text else "lf"
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    final_newline = normalized.endswith("\n")
+    if not normalized:
+        return [], eol, final_newline
+    if final_newline:
+        normalized = normalized[:-1]
+    return normalized.split("\n"), eol, final_newline
+
+
+def _render_list_rows(
+    rows: list[sqlite3.Row] | list[dict[str, Any]],
+    eol: str,
+    final_newline: bool,
+) -> str:
+    """Восстановить текст списка из строк справочника."""
+    sep = "\r\n" if eol == "crlf" else "\n"
+    lines: list[str] = []
+    for row in rows:
+        lines.append(str(row["raw_text"]))
+    text = sep.join(lines)
+    if lines and final_newline:
+        text += sep
+    return text
+
+
+def _parse_list_file(
+    data: bytes, rel: str
+) -> dict[str, Any]:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MigrationError(f"Список {rel} не в UTF-8: {exc}") from exc
+    lines, eol, final_newline = _split_list_lines(text)
+    entries: list[dict[str, Any]] = []
+    item_types: set[str] = set()
+    item_count = 0
+    comment_count = 0
+    for position, raw_line in enumerate(lines):
+        stripped = raw_line.strip()
+        if not stripped:
+            entries.append({
+                "position": position, "entry_type": "blank",
+                "item_type": None, "value": None, "raw_text": raw_line,
+            })
+        elif stripped.startswith("#"):
+            comment_count += 1
+            entries.append({
+                "position": position, "entry_type": "comment",
+                "item_type": None, "value": stripped, "raw_text": raw_line,
+            })
+        else:
+            item_count += 1
+            item_type = _classify_list_item(stripped)
+            item_types.add(item_type)
+            entries.append({
+                "position": position, "entry_type": "item",
+                "item_type": item_type, "value": stripped, "raw_text": raw_line,
+            })
+    has_ip = bool(item_types & LIST_IP_TYPES)
+    has_non_ip = bool(item_types - LIST_IP_TYPES)
+    if not item_types:
+        list_format = "empty"
+    elif has_ip and has_non_ip:
+        list_format = "mixed"
+    elif has_ip:
+        list_format = "ipset"
+    else:
+        list_format = "hostlist"
+    canonical = _render_list_rows(entries, eol, final_newline).encode("utf-8")
+    return {
+        "entries": entries,
+        "format": list_format,
+        "line_count": len(entries),
+        "item_count": item_count,
+        "comment_count": comment_count,
+        "eol": eol,
+        "final_newline": final_newline,
+        "source_sha256": hashlib.sha256(data).hexdigest(),
+        "content_hash": hashlib.sha256(canonical).hexdigest(),
+        "size": len(data),
+    }
+
+
+def _register_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str, Any]:
+    """Импортировать lists/*.txt в таблицы-справочники target_lists*."""
+    stats = {
+        "target_lists": 0,
+        "target_list_files": 0,
+        "target_list_items": 0,
+        "target_list_host_items": 0,
+        "target_list_ip_items": 0,
+    }
+    root = data_root / "lists"
+    if not root.is_dir():
+        return stats
+    by_hash: dict[str, int] = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        _validate_rel(rel)
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        parsed = _parse_list_file(data, rel)
+        content_hash = parsed["content_hash"]
+        list_id = by_hash.get(content_hash)
+        if list_id is None:
+            row = conn.execute(
+                "SELECT id FROM target_lists WHERE content_hash = ?", (content_hash,)
+            ).fetchone()
+            if row is not None:
+                list_id = int(row["id"])
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO target_lists(
+                        content_hash, format, line_count, item_count, comment_count, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        content_hash, parsed["format"], parsed["line_count"],
+                        parsed["item_count"], parsed["comment_count"], NOW(),
+                    ),
+                )
+                list_id = int(cur.lastrowid)
+                conn.executemany(
+                    """
+                    INSERT INTO target_list_items(
+                        list_id, position, entry_type, item_type, value, raw_text
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            list_id, entry["position"], entry["entry_type"],
+                            entry["item_type"], entry["value"], entry["raw_text"],
+                        )
+                        for entry in parsed["entries"]
+                    ],
+                )
+                stats["target_lists"] += 1
+                stats["target_list_items"] += parsed["line_count"]
+                stats["target_list_host_items"] += sum(
+                    1 for e in parsed["entries"]
+                    if e["entry_type"] == "item" and e["item_type"] not in LIST_IP_TYPES
+                )
+                stats["target_list_ip_items"] += sum(
+                    1 for e in parsed["entries"]
+                    if e["entry_type"] == "item" and e["item_type"] in LIST_IP_TYPES
+                )
+            by_hash[content_hash] = list_id
+        conn.execute(
+            """
+            INSERT INTO target_list_files(
+                rel, list_id, source_sha256, size, line_count, item_count,
+                comment_count, eol, final_newline, source_path, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rel, list_id, parsed["source_sha256"], parsed["size"],
+                parsed["line_count"], parsed["item_count"],
+                parsed["comment_count"], parsed["eol"],
+                1 if parsed["final_newline"] else 0, str(path), NOW(),
+            ),
+        )
+        stats["target_list_files"] += 1
+    return stats
 
 
 def _split_profile_lines(
@@ -699,50 +910,239 @@ def _collect_working_asset_refs(conn: sqlite3.Connection, data_root: Path) -> di
     return refs
 
 
+def _activate_generation(target: Path, gen_dir: Path) -> Path:
+    """Сделать generation-каталог активным по пути target (атомарно, где можно)."""
+    if os.name == "posix":
+        tmp_link = target.parent / f".{target.name}.link-{os.getpid()}"
+        if tmp_link.exists() or tmp_link.is_symlink():
+            tmp_link.unlink()
+        try:
+            os.symlink(gen_dir.name, tmp_link)
+        except OSError:
+            tmp_link = None
+        if tmp_link is not None:
+            backup = target.parent / f".{target.name}.old-{os.getpid()}"
+            if backup.exists():
+                shutil.rmtree(backup)
+            moved = False
+            if target.exists() and not target.is_symlink():
+                os.rename(target, backup)
+                moved = True
+            try:
+                os.replace(tmp_link, target)
+            except BaseException:
+                if moved and backup.exists() and not target.exists():
+                    os.rename(backup, target)
+                if tmp_link.exists() or tmp_link.is_symlink():
+                    tmp_link.unlink(missing_ok=True)
+                raise
+            if moved and backup.exists():
+                shutil.rmtree(backup, ignore_errors=True)
+            return gen_dir
+    # Fallback (Windows без symlink-прав): каталог меняется через rename.
+    backup = target.parent / f".{target.name}.old-{os.getpid()}"
+    if backup.exists():
+        shutil.rmtree(backup)
+    moved = False
+    if target.is_symlink():
+        target.unlink()
+    elif target.exists():
+        os.rename(target, backup)
+        moved = True
+    try:
+        os.rename(gen_dir, target)
+    except BaseException:
+        if moved and backup.exists() and not target.exists():
+            os.rename(backup, target)
+        raise
+    if moved and backup.exists():
+        shutil.rmtree(backup, ignore_errors=True)
+    return target
+
+
+def _cleanup_generations(target: Path, active_dir: Path, keep: int) -> None:
+    """Оставить keep последних generation-каталогов, включая активный."""
+    limit = max(1, keep)
+    prefix = target.name + "."
+    active_resolved = active_dir.resolve()
+    candidates: list[Path] = []
+    try:
+        entries = list(target.parent.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        if not entry.name.startswith(prefix):
+            continue
+        try:
+            if entry.resolve() == active_resolved:
+                continue
+        except OSError:
+            continue
+        candidates.append(entry)
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in candidates[max(0, limit - 1):]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _next_generation_id(target: Path, seed: str, generation: str | None) -> str:
+    if generation:
+        if not GENERATION_RE.match(generation):
+            raise MigrationError(f"Некорректный идентификатор generation: {generation!r}")
+        gen_dir = target.parent / f"{target.name}.{generation}"
+        if gen_dir.exists():
+            raise MigrationError(f"Generation уже существует: {gen_dir}")
+        return generation
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
+    base = f"{stamp}-{digest}"
+    candidate = base
+    index = 1
+    while (target.parent / f"{target.name}.{candidate}").exists():
+        candidate = f"{base}-{index}"
+        index += 1
+    return candidate
+
+
+def _write_asset_file(dest: Path, data: bytes) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.write_bytes(data)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, dest)
+
+
 def materialize_working(
     conn: sqlite3.Connection,
     target_dir: str | Path,
     *,
+    generation: str | None = None,
+    keep: int = 2,
     clean: bool = True,
 ) -> dict[str, Any]:
-    """Разложить BLOB-ассеты текущего working-набора в каталог current_strategy."""
-    root = Path(target_dir)
-    if root.exists():
-        if not clean:
-            raise MigrationError(f"Каталог уже существует: {root}")
-        shutil.rmtree(root)
-    root.mkdir(parents=True, exist_ok=True)
-    refs = _collect_working_asset_refs(conn, root)
+    """Материализовать lua/bin из BLOB и lists из справочников в generation-каталог.
+
+    Активный путь target (current_strategy) переключается на новую generation
+    атомарно; работающий nfqws2 не видит подмены файлов внутри старой generation.
+    """
+    del clean  # совместимость сигнатуры: in-place очистка больше не используется
+    target = Path(target_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    refs = _collect_working_asset_refs(conn, target)
+    seed = "\n".join(f"{kind}/{rel}={raw}" for (kind, rel), raw in sorted(refs.items()))
+    gen_id = _next_generation_id(target, seed, generation)
+    gen_dir = target.parent / f"{target.name}.{gen_id}"
     written: list[dict[str, Any]] = []
-    for (kind, rel), _raw in sorted(refs.items()):
-        posix = Path(rel)
-        if posix.is_absolute() or ".." in posix.parts or not rel:
-            raise MigrationError(f"Недопустимый путь ассета: {kind}/{rel}")
-        row = conn.execute(
-            """
-            SELECT f.blob_hash, b.content, b.size
-            FROM asset_files f JOIN asset_blobs b ON b.hash = f.blob_hash
-            WHERE f.kind = ? AND f.rel = ?
-            """,
-            (kind, rel),
-        ).fetchone()
-        if row is None:
-            raise MigrationError(f"Ассет не найден в БД: {kind}/{rel}")
-        dest = root / kind / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        data = bytes(row["content"])
-        if hashlib.sha256(data).hexdigest() != row["blob_hash"]:
-            raise MigrationError(f"Повреждён blob: {row['blob_hash']}")
-        tmp = dest.with_name(dest.name + ".tmp")
-        tmp.write_bytes(data)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, dest)
-        written.append({"kind": kind, "rel": rel, "size": int(row["size"]), "sha256": row["blob_hash"]})
-    return {"dir": str(root), "files": written, "count": len(written), "bytes": sum(int(w["size"]) for w in written)}
+    blob_count = 0
+    list_count = 0
+    active_dir: Path | None = None
+    try:
+        gen_dir.mkdir(parents=True, exist_ok=False)
+        for (kind, rel), _raw in sorted(refs.items()):
+            posix = _validate_rel(rel)
+            if kind == "lists":
+                row = conn.execute(
+                    """
+                    SELECT f.list_id, f.eol, f.final_newline, f.line_count, f.item_count,
+                           l.content_hash
+                    FROM target_list_files f
+                    JOIN target_lists l ON l.id = f.list_id
+                    WHERE f.rel = ?
+                    """,
+                    (rel,),
+                ).fetchone()
+                if row is None:
+                    raise MigrationError(f"Список не найден в БД: lists/{rel}")
+                item_rows = conn.execute(
+                    """
+                    SELECT raw_text FROM target_list_items
+                    WHERE list_id = ? ORDER BY position
+                    """,
+                    (int(row["list_id"]),),
+                ).fetchall()
+                if len(item_rows) != int(row["line_count"]):
+                    raise MigrationError(f"Повреждён список lists/{rel}: не совпало число строк")
+                data = _render_list_rows(
+                    item_rows, str(row["eol"]), bool(row["final_newline"])
+                ).encode("utf-8")
+                digest = hashlib.sha256(data).hexdigest()
+                if digest != row["content_hash"]:
+                    raise MigrationError(f"Повреждён список lists/{rel}: sha256")
+                dest = gen_dir / "lists" / posix
+                _write_asset_file(dest, data)
+                written.append({
+                    "kind": "lists", "rel": rel, "size": len(data),
+                    "sha256": digest, "source": "list",
+                    "list_id": int(row["list_id"]), "items": int(row["item_count"]),
+                })
+                list_count += 1
+                continue
+            row = conn.execute(
+                """
+                SELECT f.blob_hash, b.content, b.size
+                FROM asset_files f JOIN asset_blobs b ON b.hash = f.blob_hash
+                WHERE f.kind = ? AND f.rel = ?
+                """,
+                (kind, rel),
+            ).fetchone()
+            if row is None:
+                raise MigrationError(f"Ассет не найден в БД: {kind}/{rel}")
+            data = bytes(row["content"])
+            if hashlib.sha256(data).hexdigest() != row["blob_hash"]:
+                raise MigrationError(f"Повреждён blob: {row['blob_hash']}")
+            dest = gen_dir / kind / posix
+            _write_asset_file(dest, data)
+            written.append({
+                "kind": kind, "rel": rel, "size": len(data),
+                "sha256": row["blob_hash"], "source": "blob",
+            })
+            blob_count += 1
+        manifest = {
+            "generation": gen_id,
+            "created_at": NOW(),
+            "source_data_root": _data_root_stored(conn),
+            "files": written,
+        }
+        manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+        manifest_path = gen_dir / "manifest.json"
+        manifest_path.write_text(manifest_text, encoding="utf-8")
+        os.chmod(manifest_path, 0o644)
+        manifest_hash = sha256_text(manifest_text)
+        active_dir = _activate_generation(target, gen_dir)
+        _cleanup_generations(target, active_dir, keep)
+    except BaseException:
+        if gen_dir.exists() and (active_dir is None or gen_dir != active_dir):
+            shutil.rmtree(gen_dir, ignore_errors=True)
+        raise
+    now = NOW()
+    for key, value in (
+        ("materialized_generation", gen_id),
+        ("materialized_dir", str(active_dir)),
+        ("materialized_path", str(target)),
+        ("materialized_manifest_sha256", manifest_hash),
+        ("materialized_at", now),
+    ):
+        conn.execute(
+            "INSERT OR REPLACE INTO app_state(key, value, updated_at) VALUES (?, ?, ?)",
+            (key, value, now),
+        )
+    return {
+        "dir": str(target),
+        "generation": gen_id,
+        "generation_dir": str(active_dir),
+        "manifest_path": str(active_dir / "manifest.json"),
+        "manifest_sha256": manifest_hash,
+        "files": written,
+        "count": len(written),
+        "blob_count": blob_count,
+        "list_count": list_count,
+        "bytes": sum(int(w["size"]) for w in written),
+    }
 
 
 def verify_asset_refs(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Проверить, что все файловые ссылки в директивах есть в asset_files."""
+    """Проверить, что все файловые ссылки в директивах есть в справочниках."""
     missing: set[str] = set()
     checked = 0
     queries = (
@@ -761,13 +1161,50 @@ def verify_asset_refs(conn: sqlite3.Connection) -> dict[str, Any]:
                 if ref["kind"] == "windivert":
                     continue
                 checked += 1
-                exists = conn.execute(
-                    "SELECT 1 FROM asset_files WHERE kind = ? AND rel = ?",
-                    (ref["kind"], ref["rel"]),
-                ).fetchone()
+                if ref["kind"] == "lists":
+                    exists = conn.execute(
+                        "SELECT 1 FROM target_list_files WHERE rel = ?",
+                        (ref["rel"],),
+                    ).fetchone()
+                else:
+                    exists = conn.execute(
+                        "SELECT 1 FROM asset_files WHERE kind = ? AND rel = ?",
+                        (ref["kind"], ref["rel"]),
+                    ).fetchone()
                 if exists is None:
                     missing.add(f"{ref['kind']}/{ref['rel']}")
     return {"refs_checked": checked, "missing": sorted(missing)}
+
+
+def verify_list_content(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Проверить, что строки target_list_items восстанавливают target_lists.content_hash."""
+    rows = conn.execute(
+        """
+        SELECT f.rel, f.list_id, f.eol, f.final_newline, f.line_count,
+               l.content_hash
+        FROM target_list_files f JOIN target_lists l ON l.id = f.list_id
+        ORDER BY f.rel
+        """
+    ).fetchall()
+    mismatches: list[str] = []
+    for row in rows:
+        item_rows = conn.execute(
+            "SELECT raw_text FROM target_list_items WHERE list_id = ? ORDER BY position",
+            (int(row["list_id"]),),
+        ).fetchall()
+        data = _render_list_rows(
+            item_rows, str(row["eol"]), bool(row["final_newline"])
+        ).encode("utf-8")
+        if (
+            len(item_rows) != int(row["line_count"])
+            or hashlib.sha256(data).hexdigest() != row["content_hash"]
+        ):
+            mismatches.append(str(row["rel"]))
+    return {
+        "files_checked": len(rows),
+        "mismatch_count": len(mismatches),
+        "mismatches": mismatches[:20],
+    }
 
 
 def verify_database(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -943,7 +1380,8 @@ def migrate_presets(
                 )
 
             asset_map, asset_stats = _register_assets(conn, data_root)
-            report["assets"] = asset_stats
+            list_stats = _register_lists(conn, data_root)
+            report["assets"] = {**asset_stats, **list_stats}
 
             preset_count = 0
             strategy_occurrences = 0
@@ -1103,7 +1541,8 @@ def migrate_presets(
         report["preset_strategies_occurrences"] = strategy_occurrences
         for table in (
             "global_sets", "filters", "targets", "skeletons", "strategies",
-            "asset_files", "asset_blobs", "preset_strategies",
+            "asset_files", "asset_blobs", "target_lists", "target_list_files",
+            "target_list_items", "preset_strategies",
             "global_directives", "filter_directives", "target_directives",
             "skeleton_directives", "skeleton_lua_params",
         ):
@@ -1151,12 +1590,19 @@ def migrate_presets(
         asset_verification = verify_asset_refs(conn)
         report["missing_assets"] = asset_verification["missing"]
         report["asset_verification"] = asset_verification
+        report["list_verification"] = verify_list_content(conn)
 
         if materialize_dir:
-            mat = materialize_working(conn, materialize_dir, clean=True)
+            mat = materialize_working(conn, materialize_dir)
             report["materialization"] = {
                 "dir": mat["dir"],
+                "generation": mat["generation"],
+                "generation_dir": mat["generation_dir"],
+                "manifest_path": mat["manifest_path"],
+                "manifest_sha256": mat["manifest_sha256"],
                 "count": mat["count"],
+                "blob_count": mat["blob_count"],
+                "list_count": mat["list_count"],
                 "bytes": mat["bytes"],
             }
             if config_path.exists():

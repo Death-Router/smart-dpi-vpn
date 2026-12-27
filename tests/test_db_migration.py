@@ -1,4 +1,4 @@
-"""Тесты черновой SQLite-БД v2: справочники, компоненты стратегий, пресеты."""
+"""Тесты черновой SQLite-БД v3: справочники, компоненты стратегий, пресеты, списки."""
 from __future__ import annotations
 
 import json
@@ -9,6 +9,7 @@ from app import db, db_reference
 from app.config_model import encode_assignment
 from app.db_migrate import (
     format_lua_call,
+    materialize_working,
     migrate_presets,
     parse_directive_line,
     render_working_nfqws2,
@@ -60,7 +61,8 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         for table in (
             "schema_meta", "app_state", "value_domains", "value_domain_items",
             "nfqws2_options", "winws2_source_options", "lua_desync_functions",
-            "lua_desync_params", "asset_blobs", "asset_files", "global_sets",
+            "lua_desync_params", "asset_blobs", "asset_files", "target_lists",
+            "target_list_items", "target_list_files", "global_sets",
             "global_directives", "filters", "filter_directives", "targets",
             "target_directives", "skeletons", "skeleton_directives",
             "skeleton_lua_params", "strategies", "preset_sets", "presets",
@@ -74,7 +76,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 2
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 3
     finally:
         conn.close()
 
@@ -88,10 +90,21 @@ def test_migration_components_reuse_and_materialize(tmp_path):
     lua_file = data_root / "lua" / "common.lua"
     lua_bytes = b"-- same lua\n"
     lua_file.write_bytes(lua_bytes)
+    lists_dir = data_root / "lists"
+    lists_dir.mkdir(parents=True)
+    hosts_file = lists_dir / "test-hosts.txt"
+    hosts_bytes = b"# test hostlist\r\n\r\nexample.com\r\n*.discord.com\r\n"
+    hosts_file.write_bytes(hosts_bytes)
+    ipset_file = lists_dir / "ipset-test.txt"
+    ipset_bytes = b"1.1.1.1\n10.0.0.0/8\n2001:db8::/32\n"
+    ipset_file.write_bytes(ipset_bytes)
+    # Тот же контент под другим rel: target_lists переиспользует строки справочника.
+    (lists_dir / "ipset-test-copy.txt").write_bytes(ipset_bytes)
 
     shared_lines = [
         "--filter-tcp=443",
         "--filter-l7=tls",
+        f"--hostlist={hosts_file}",
         "--lua-desync=fake:blob=fake_default_tls:tcp_md5:repeats=6",
     ]
     second_lines = [
@@ -172,11 +185,18 @@ def test_migration_components_reuse_and_materialize(tmp_path):
     # уникальных стратегий 2, несмотря на 3 разных profile_name.
     assert report["strategies"] == 2
     assert report["filters"] == 2
-    assert report["targets"] == 1
+    assert report["targets"] == 2
     assert report["skeletons"] == 2
     assert report["global_sets"] == 1
     assert report["asset_files"] == 1
     assert report["asset_blobs"] == 1
+    assert report["target_lists"] == 2
+    assert report["target_list_files"] == 3
+    assert report["target_list_items"] == 7
+    assert report["assets"]["target_list_items"] == 7
+    assert report["assets"]["target_list_host_items"] == 2
+    assert report["assets"]["target_list_ip_items"] == 3
+    assert report["list_verification"]["mismatch_count"] == 0
     assert report["active_preset"] == "local/Alpha"
     assert report["compare"]["nfqws2_opt_exact"] is True
     assert report["compare"]["config_exact"] is True
@@ -186,15 +206,23 @@ def test_migration_components_reuse_and_materialize(tmp_path):
     assert report["verification"]["foreign_key_errors"] == 0
     assert report["verification"]["integrity_check"] == "ok"
     assert report["asset_verification"]["missing"] == []
-    assert report["materialization"]["count"] == 1
-    assert report["materialization"]["bytes"] == len(lua_bytes)
+    assert report["materialization"]["count"] == 2
+    assert report["materialization"]["blob_count"] == 1
+    assert report["materialization"]["list_count"] == 1
+    assert report["materialization"]["bytes"] == len(lua_bytes) + len(hosts_bytes)
+    assert Path(report["materialization"]["manifest_path"]).exists()
     current_cfg = Path(report["materialization"]["config_path"]).read_text(encoding="utf-8")
     expected_path = str(materialize_dir / "lua" / "common.lua")
+    expected_list_path = str(materialize_dir / "lists" / "test-hosts.txt")
     # ConfigStore.encode_assignment экранирует обратные слэши (актуально для Windows-теста).
     assert expected_path.replace("\\", "\\\\") in current_cfg
+    assert expected_list_path.replace("\\", "\\\\") in current_cfg
     assert str(lua_file).replace("\\", "\\\\") not in current_cfg
     materialized = materialize_dir / "lua" / "common.lua"
     assert materialized.read_bytes() == lua_bytes
+    materialized_list = materialize_dir / "lists" / "test-hosts.txt"
+    assert materialized_list.read_bytes() == hosts_bytes
+    assert not (materialize_dir / "lists" / "ipset-test.txt").exists()
 
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -224,5 +252,41 @@ def test_migration_components_reuse_and_materialize(tmp_path):
         assert meta["origin_builtin"] == "2.0"
         blob = conn.execute("SELECT content FROM asset_blobs").fetchone()[0]
         assert blob == lua_bytes
+        assert conn.execute(
+            "SELECT COUNT(*) FROM asset_files WHERE kind = 'lists'"
+        ).fetchone()[0] == 0
+        list_rows = conn.execute(
+            """
+            SELECT f.rel, l.format, l.item_count, l.comment_count, f.eol
+            FROM target_list_files f JOIN target_lists l ON l.id = f.list_id
+            ORDER BY f.rel
+            """
+        ).fetchall()
+        assert [tuple(r) for r in list_rows] == [
+            ("ipset-test-copy.txt", "ipset", 3, 0, "lf"),
+            ("ipset-test.txt", "ipset", 3, 0, "lf"),
+            ("test-hosts.txt", "hostlist", 2, 1, "crlf"),
+        ]
+        host_items = conn.execute(
+            """
+            SELECT i.entry_type, i.item_type, i.value, i.raw_text
+            FROM target_list_items i
+            JOIN target_list_files f ON f.list_id = i.list_id
+            WHERE f.rel = 'test-hosts.txt' ORDER BY i.position
+            """
+        ).fetchall()
+        assert [tuple(r) for r in host_items] == [
+            ("comment", None, "# test hostlist", "# test hostlist"),
+            ("blank", None, None, ""),
+            ("item", "domain", "example.com", "example.com"),
+            ("item", "wildcard", "*.discord.com", "*.discord.com"),
+        ]
+        # Переключение на новую generation не трогает файлы активной до чистки.
+        mat2 = materialize_working(conn, materialize_dir, generation="gen-2", keep=1)
+        assert mat2["generation"] == "gen-2"
+        assert Path(mat2["manifest_path"]).exists()
+        assert (materialize_dir / "lists" / "test-hosts.txt").read_bytes() == hosts_bytes
+        state = dict(conn.execute("SELECT key, value FROM app_state").fetchall())
+        assert state["materialized_generation"] == "gen-2"
     finally:
         conn.close()

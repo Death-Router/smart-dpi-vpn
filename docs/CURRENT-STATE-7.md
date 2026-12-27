@@ -156,6 +156,43 @@
 | SmartDNS | `/opt/smartdns/smartdns` (`VERSION`), `/etc/smart-dns/smartdns.conf`, `smart-dns.service` |
 | DNS-скрипты | `/usr/local/sbin/dns-config.py`, `dns-monitor.py`, `install-smartdns.sh` |
 | Роутерные скрипты | `packaging/scripts/*.sh`, `packaging/install.sh` |
+| Черновая БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v3, не подключена к API) |
+| Материализованные ассеты | `/var/lib/zapret2/current_strategy` → `current_strategy.<generation>` |
+
+## Черновая SQLite-БД zapret2 (v3, 27.12.2026)
+
+- **Статус:** черновик, панель и рабочий режим её пока не используют; активный
+  `/opt/zapret2/config` не изменяется. Генерация и проверка — скриптом
+  `scripts/migrate_presets_db.py`.
+- **Модель:** стратегия — функция `(filter, skeleton, targets)`; имя профиля
+  (`--name`) хранится в привязке к пресету (`preset_strategies.profile_name`),
+  а не в identity стратегии. Таблицы: `filters/targets/skeletons` +
+  `*_directives`, `skeleton_lua_params`, `strategies`, `global_sets`,
+  `preset_sets/presets`, `working_strategies`, `app_state`.
+- **Справочники:** 64 опции `nfqws2`, 4 домена значений / 56 значений,
+  32 Lua-функции / 185 пар «функция-параметр», 6 Windows-опций
+  `winws2_source_options`.
+- **Миграция 546 пресетов:** 17 854 вхождения стратегий, 6 211 уникальных
+  стратегий (269 дублей по имени/телу схлопнуты), 73 `global_sets`,
+  41 фильтр, 234 набора целей, 506 скелетов.
+- **Списки целей** хранятся не как BLOB, а в таблицах-справочниках:
+  `target_lists` (содержимое, `content_hash`, формат), `target_list_items`
+  (строки с `entry_type`/`item_type`/`value`/`raw_text`, порядок, EOL) и
+  `target_list_files` (логические файлы `rel`). В БД: 195 уникальных списков,
+  196 файлов, 476 565 строк; `lua`/`bin` (89 файлов / 76 уникальных BLOB-ов)
+  остаются в `asset_blobs` + `asset_files`. `asset_files.kind` допускает
+  только `lua`/`bin`.
+- **Материализация:** `current_strategy` — symlink на generation-каталог
+  `current_strategy.<generation>` с `manifest.json`; в активной generation
+  92 файла (~3.0 МБ: 60 lua/bin + 32 списка), хранятся 2 последние generation.
+  Для lua/bin проверяется sha256 BLOB, для списков — `content_hash`
+  восстановленного текста; в `app_state` пишутся `materialized_*`.
+- **Проверка на роутере:** `integrity_check=ok`, FK ошибок 0, все 546
+  `content_hash` совпали, `NFQWS2_OPT` совпадает по строкам (464 строки;
+  отличие только в каноническом порядке filter→target→skeleton),
+  `dry-run` и Lua-init — rc 0, расхождений списков 0, missing assets 0.
+  Сервисы `zapret2`/`smart-dns`/панель не затронуты.
+- **Презентация схемы:** [db-schema-presentation.html](db-schema-presentation.html).
 
 ## Ссылки
 

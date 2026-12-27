@@ -1,8 +1,9 @@
-"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (draft v2).
+"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (draft v3).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
-в привязке к пресету. Ассеты (lua/lists/bin) лежат в БД как content-addressed
-BLOB-ы и материализуются в current_strategy перед применением.
+в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
+BLOB-ы, а списки целей (hostlist/ipset) импортируются в таблицы-справочники
+target_lists / target_list_items / target_list_files.
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -102,12 +103,47 @@ CREATE TABLE IF NOT EXISTS asset_blobs (
 
 CREATE TABLE IF NOT EXISTS asset_files (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('lua', 'bin', 'lists')),
+    kind TEXT NOT NULL CHECK (kind IN ('lua', 'bin')),
     rel TEXT NOT NULL,
     fs_path TEXT NOT NULL,
     blob_hash TEXT NOT NULL REFERENCES asset_blobs(hash),
     updated_at TEXT NOT NULL,
     UNIQUE (kind, rel)
+);
+
+CREATE TABLE IF NOT EXISTS target_lists (
+    id INTEGER PRIMARY KEY,
+    content_hash TEXT NOT NULL UNIQUE,
+    format TEXT NOT NULL CHECK (format IN ('hostlist', 'ipset', 'mixed', 'empty')),
+    line_count INTEGER NOT NULL,
+    item_count INTEGER NOT NULL,
+    comment_count INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS target_list_items (
+    list_id INTEGER NOT NULL REFERENCES target_lists(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    entry_type TEXT NOT NULL CHECK (entry_type IN ('item', 'comment', 'blank')),
+    item_type TEXT,
+    value TEXT,
+    raw_text TEXT NOT NULL,
+    PRIMARY KEY (list_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS target_list_files (
+    id INTEGER PRIMARY KEY,
+    rel TEXT NOT NULL UNIQUE,
+    list_id INTEGER NOT NULL REFERENCES target_lists(id) ON DELETE RESTRICT,
+    source_sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    line_count INTEGER NOT NULL,
+    item_count INTEGER NOT NULL,
+    comment_count INTEGER NOT NULL,
+    eol TEXT NOT NULL DEFAULT 'lf',
+    final_newline INTEGER NOT NULL DEFAULT 1,
+    source_path TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS global_sets (
@@ -248,6 +284,9 @@ CREATE INDEX IF NOT EXISTS idx_skeleton_lua_params_param ON skeleton_lua_params(
 CREATE INDEX IF NOT EXISTS idx_global_directives_option ON global_directives(option_id);
 CREATE INDEX IF NOT EXISTS idx_asset_files_blob ON asset_files(blob_hash);
 CREATE INDEX IF NOT EXISTS idx_asset_blobs_size ON asset_blobs(size);
+CREATE INDEX IF NOT EXISTS idx_target_list_items_value ON target_list_items(value);
+CREATE INDEX IF NOT EXISTS idx_target_list_items_type ON target_list_items(item_type);
+CREATE INDEX IF NOT EXISTS idx_target_list_files_list ON target_list_files(list_id);
 CREATE INDEX IF NOT EXISTS idx_nfqws2_options_scope ON nfqws2_options(scope);
 """
 
@@ -266,7 +305,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v2 (идемпотентно)."""
+    """Создать схему v3 (идемпотентно)."""
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
@@ -274,7 +313,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if row is None:
         conn.execute(
             "INSERT INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
-            (SCHEMA_VERSION, _now(), "references + filter/skeleton/target + strategies/presets + asset blobs"),
+            (SCHEMA_VERSION, _now(), "references + filter/skeleton/target + strategies/presets + lua/bin blobs + target list dictionaries"),
         )
     elif int(row["version"]) != SCHEMA_VERSION:
         raise RuntimeError(

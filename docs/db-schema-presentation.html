@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>smart-dpi-vpn — структура БД стратегий и пресетов zapret2</title>
+<title>smart-dpi-vpn — структура БД zapret2 (draft v3)</title>
 <link rel="icon" href="sdv-logo.svg" type="image/svg+xml">
 <style>
   :root{
@@ -27,9 +27,9 @@
   .slide.active{opacity:1;visibility:visible}
   .kicker{font-size:12.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--teal);font-weight:700;margin-bottom:6px}
   h1{font-size:38px;line-height:1.12;margin:0 0 12px;letter-spacing:-.02em}
-  h2{font-size:27px;line-height:1.16;margin:0 0 12px;letter-spacing:-.01em}
+  h2{font-size:26px;line-height:1.16;margin:0 0 12px;letter-spacing:-.01em}
   h3{font-size:15px;margin:0 0 7px;color:#d8e5f2}
-  p,li{font-size:14.5px;line-height:1.45;color:var(--dim);margin:0}
+  p,li{font-size:14px;line-height:1.45;color:var(--dim);margin:0}
   b,strong{color:var(--ink)}
   code,.mono{font-family:var(--mono)}
   code{font-size:.92em;color:#a5e4ff;background:rgba(88,166,255,.08);padding:1px 5px;border-radius:5px}
@@ -51,18 +51,14 @@
   .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
   .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
   .card{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:11px 13px;min-width:0}
-  .card.teal{border-color:#14b8a650}
-  .card.blue{border-color:#3b82f650}
-  .card.violet{border-color:#8b5cf650}
-  .card.amber{border-color:#d9770650}
-  .card.red{border-color:#dc262650}
-  .card.green{border-color:#16a34a50}
+  .card.teal{border-color:#14b8a650}.card.blue{border-color:#3b82f650}
+  .card.violet{border-color:#8b5cf650}.card.amber{border-color:#d9770650}
+  .card.green{border-color:#16a34a50}.card.red{border-color:#dc262650}
   .card p,.card li{font-size:12.5px;line-height:1.4}
   .card ul{gap:2px;margin-top:3px}
-  .card .card-title{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--teal);margin-bottom:7px}
+  .card-title{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--teal);margin-bottom:7px}
   .card.blue .card-title{color:#93c5fd}.card.violet .card-title{color:#c4b5fd}
-  .card.amber .card-title{color:#fde68a}.card.red .card-title{color:#fca5a5}
-  .card.green .card-title{color:#86efac}
+  .card.amber .card-title{color:#fde68a}.card.red .card-title{color:#fca5a5}.card.green .card-title{color:#86efac}
   .note{border-left:3px solid var(--blue);background:#3b82f611;padding:8px 12px;border-radius:0 8px 8px 0;
     font-size:12.5px;color:var(--dim);margin-top:10px}
   .note.amber{border-color:var(--amber);background:#d9770611}
@@ -90,9 +86,6 @@
   .tbox.core{border-color:#3b82f688;color:#bfdbfe;background:#12243a}
   .tbox.asset{border-color:#d9770677;color:#fde68a;background:#2a2112}
   .tbox.fs{border-color:#16a34a77;color:#bbf7d0;background:#10261a}
-  .tbox.small{font-size:10px;padding:3px 6px}
-  .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;line-height:1.35}
-  .kv .k{color:#8fb4d4;font-family:var(--mono);white-space:nowrap}
   .code{background:#07111c;border:1px solid #1e334b;border-radius:9px;padding:9px 12px;
     font-family:var(--mono);font-size:11.2px;line-height:1.5;color:#b5e0ff;white-space:pre;overflow:hidden}
   .code .c{color:#6583a0}.code .g{color:#86efac}.code .y{color:#fde68a}.code .v{color:#c4b5fd}
@@ -100,15 +93,12 @@
     align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:none;margin-right:6px}
   .step{display:flex;gap:8px;align-items:flex-start;margin-bottom:7px}
   .step .b{font-size:12.2px;line-height:1.35;color:var(--dim)}
-  .split{display:grid;grid-template-columns:1.15fr 1fr;gap:14px;flex:1;min-height:0}
+  .split{display:grid;grid-template-columns:1.1fr 1fr;gap:14px;flex:1;min-height:0}
   .pillrow{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
   .mini{font-size:11px;padding:2px 7px;border-radius:6px;background:#15263a;color:#9db8d2;border:1px solid #22364d}
   .stat{display:flex;flex-direction:column;gap:1px;padding:8px 10px;border-radius:9px;background:#101e2f;border:1px solid var(--line)}
   .stat b{font-size:22px;line-height:1.05;color:var(--ink)}
-  .stat span{font-size:10.5px;color:var(--muted);color:#8499b0}
-  .diagram-wrap{flex:1;min-height:0;position:relative;border:1px solid var(--line);border-radius:11px;
-    background:#09121d;overflow:hidden}
-  .diagram-wrap svg{width:100%;height:100%;display:block}
+  .stat span{font-size:10.5px;color:#8499b0}
   #hud{position:fixed;right:14px;bottom:12px;display:flex;align-items:center;gap:7px;z-index:99}
   #hud button{width:32px;height:28px;border-radius:7px;border:1px solid #2a3d53;background:#0f1b2acc;
     color:#d7e3f0;font-size:15px;cursor:pointer}
@@ -129,211 +119,210 @@
 
 <!-- 1 -->
 <section class="slide">
-  <div class="kicker">smart-dpi-vpn · проектирование хранилища</div>
-  <h1 style="font-size:42px;margin-top:4px">База данных<br>стратегий и пресетов zapret2</h1>
-  <p class="sub" style="max-width:920px">Полная схема SQLite: справочники <b>nfqws2</b> → переиспользуемые <b>стратегии</b> → <b>пресеты</b> → runtime-конфиг.<br>
-  Файлы <code>lua/</code>, <code>bin/</code>, <code>lists/</code> остаются на диске — <code>nfqws2</code> читает только их.</p>
+  <div class="kicker">smart-dpi-vpn · проектирование хранения</div>
+  <h1 style="font-size:40px;margin-top:4px">Модель хранения<br>стратегий и пресетов zapret2</h1>
+  <p class="sub" style="max-width:960px">Черновая БД SQLite: <b>справочники nfqws2 → компоненты стратегии → стратегия как функция (фильтр, скелет, цели) → пресет</b>.<br>
+  Списки целей (<code>hostlist</code>/<code>ipset</code>) импортируются в таблицы-справочники; <code>lua</code>/<code>bin</code> — content-addressed BLOB-ы. <code>nfqws2</code> читает только материализованный <code>current_strategy</code>.</p>
   <div class="chips">
-    <span class="chip teal">SQLite 3.46</span>
+    <span class="chip teal">SQLite 3.46 · schema v3</span>
     <span class="chip green">WAL · FK ON · busy_timeout</span>
-    <span class="chip blue">стратегии переиспользуемые</span>
-    <span class="chip violet">preset = globals + strategies</span>
-    <span class="chip amber">assets — только файлы + реестр</span>
-    <span class="chip red">без BLOB-ов в БД</span>
+    <span class="chip blue">strategy = filter + skeleton + targets</span>
+    <span class="chip violet">lists → таблицы-справочники</span>
+    <span class="chip amber">lua/bin → BLOB + sha256</span>
+    <span class="chip red">runtime ещё не подключён</span>
   </div>
   <div class="grow"></div>
   <div class="grid4">
     <div class="stat"><b>64</b><span>CLI-аргумента nfqws2</span></div>
-    <div class="stat"><b>546</b><span>пресетов к миграции</span></div>
-    <div class="stat"><b>17 854</b><span>стратегий во всех пресетах</span></div>
-    <div class="stat"><b>~10 МБ</b><span>lua/bin/lists — остаются файлами</span></div>
+    <div class="stat"><b>546</b><span>пресетов в 5 наборах</span></div>
+    <div class="stat"><b>6 211</b><span>уникальных стратегий</span></div>
+    <div class="stat"><b>476 565</b><span>строк списков целей</span></div>
   </div>
-  <div class="foot"><span>smart-dpi-vpn · draft DB architecture</span><span>27.12.2026 · v1.0.9 / lua_compat_ver 6</span></div>
+  <div class="foot"><span>smart-dpi-vpn · draft DB architecture v3</span><span>27.12.2026 · nfqws2 v1.0.9 / lua_compat_ver 6</span></div>
 </section>
 
 <!-- 2 -->
 <section class="slide">
-  <div class="kicker">Границы ответственности</div>
-  <h2>Что в SQLite, что на диске и почему</h2>
+  <div class="kicker">Граница ответственности</div>
+  <h2>SQLite — источник истины, диск — только runtime-кэш</h2>
   <div class="grid3" style="margin-top:4px">
     <div class="card green">
-      <div class="card-title">В SQLite — источник истины</div>
+      <div class="card-title">В SQLite — источники данных</div>
       <ul>
-        <li>справочники аргументов, значений и Lua-функций/параметров;</li>
-        <li>переиспользуемые стратегии и их упорядоченные директивы;</li>
-        <li>пресеты: набор, глобальные директивы, ссылки на стратегии;</li>
-        <li>хеши, версии источников, soft-delete, активное состояние;</li>
-        <li><b>реестр ассетов</b>: kind + rel + путь + sha256 (без содержимого).</li>
+        <li>справочники CLI-опций, значений, Lua-функций и параметров;</li>
+        <li><code>filters</code>, <code>targets</code>, <code>skeletons</code> и <code>strategies</code> — переиспользуемые компоненты;</li>
+        <li>пресеты, наборы, глобальные директивы и привязки профилей;</li>
+        <li><b>списки целей</b>: <code>target_lists</code> + <code>target_list_items</code> + <code>target_list_files</code> (строки, типы, порядок, EOL);</li>
+        <li><code>lua</code>/<code>bin</code>: <code>asset_blobs</code> (содержимое) + <code>asset_files</code> (пути).</li>
       </ul>
     </div>
     <div class="card amber">
-      <div class="card-title">На диске — обязательно для nfqws2</div>
+      <div class="card-title">Почему lists — не BLOB</div>
       <ul>
-        <li><code>/var/lib/zapret2/lua/</code> — Lua-init, библиотеки, <code>_presets/&lt;hash&gt;/</code>;</li>
-        <li><code>/var/lib/zapret2/bin/</code> — blob-файлы (фейки TLS/QUIC и т.п.);</li>
-        <li><code>/var/lib/zapret2/lists/</code> — hostlist и ipset-файлы;</li>
-        <li><code>/opt/zapret2/config</code> — runtime-конфиг с <code>NFQWS2_OPT</code>;</li>
-        <li>параметры <code>--lua-init=@…</code>, <code>--blob=…:@…</code>, <code>--hostlist=…</code>, <code>--ipset=…</code> всегда ссылаются на реальные файлы.</li>
+        <li>списки — это домены и IP/CIDR, их можно нормализовать и индексировать;</li>
+        <li><code>target_list_items</code> хранит <code>entry_type</code>, <code>item_type</code>, <code>value</code>, <code>raw_text</code> и позицию;</li>
+        <li>содержимое доступно для поиска, аудита, будущего UI и дедупликации;</li>
+        <li>исходный текст восстанавливается байт-в-байт (EOL, финальный перевод строки, комментарии);</li>
+        <li>BLOB оставлен для непрозрачных <code>lua</code>/<code>bin</code>.</li>
       </ul>
     </div>
     <div class="card blue">
-      <div class="card-title">Режим работы SQLite</div>
+      <div class="card-title">На диске — только runtime</div>
       <ul>
-        <li>файл <code>/var/lib/zapret2/zapret2.sqlite3</code> (bind-mount в контейнер);</li>
-        <li><code>journal_mode=WAL</code>, <code>foreign_keys=ON</code>, <code>busy_timeout=5000</code>;</li>
-        <li>запись — в транзакции <code>BEGIN IMMEDIATE</code>;</li>
-        <li>миграции по <code>schema_meta.version</code>;</li>
-        <li>бэкап — <code>sqlite3.Connection.backup()</code> / <code>VACUUM INTO</code>, не <code>cp</code>;</li>
-        <li>конфиг пишется через <code>ConfigStore</code>: backup + <code>sh -n</code>.</li>
+        <li><code>/var/lib/zapret2/current_strategy</code> → symlink на generation-каталог;</li>
+        <li>внутри только нужные рабочему набору <code>lua</code>/<code>bin</code>/<code>lists</code> + <code>manifest.json</code>;</li>
+        <li><code>/opt/zapret2/config</code> — рабочий конфиг <code>NFQWS2_OPT</code>; панель его пока не меняет;</li>
+        <li><code>nfqws2</code> читает файлы по путям <code>--lua-init=@</code>, <code>--hostlist=</code>, <code>--ipset=</code>;</li>
+        <li>кэш восстановим из БД в любой момент.</li>
       </ul>
     </div>
   </div>
-  <div class="note red" style="margin-top:12px"><b>Ключевая граница:</b> БД не является хранилищем бинарных/Lua/списочных данных. <code>asset_files</code> — это только реестр путей и хешей; сами файлы лежат на диске и доступны <code>nfqws2</code> напрямую.</div>
-  <div class="foot"><span>Границы ответственности</span><span>2</span></div>
+  <div class="note red" style="margin-top:12px"><b>Черновик:</b> БД v3 и материализация проверены на реальных данных роутера, но ещё не подключены к API/рабочему режиму панели. Активный <code>/opt/zapret2/config</code> не изменялся.</div>
+  <div class="foot"><span>Граница ответственности</span><span>2</span></div>
 </section>
 
 <!-- 3 -->
 <section class="slide">
-  <div class="kicker">Общая карта</div>
-  <h2>Четыре слоя и один материализованный runtime</h2>
+  <div class="kicker">Слои модели</div>
+  <h2>От справочника до материализованного runtime</h2>
   <div class="flow" style="margin-top:2px">
     <div class="layer" style="border-color:#14b8a660">
       <div class="lt">1 · Справочники</div>
       <div class="boxes">
         <span class="tbox core">nfqws2_options</span>
-        <span class="tbox core">value_domains</span>
-        <span class="tbox core">value_domain_items</span>
+        <span class="tbox core">value_domains / items</span>
         <span class="tbox core">lua_desync_functions</span>
         <span class="tbox core">lua_desync_params</span>
         <span class="tbox">winws2_source_options</span>
       </div>
-      <p style="margin-top:8px;font-size:11.5px">Что означает аргумент / значение / Lua-параметр. Версионируется по zapret2.</p>
+      <p style="margin-top:8px;font-size:11.5px">64 CLI-опции, значения, Lua-функции и параметры; неизвестное не блокирует импорт.</p>
     </div>
     <div class="arrow">→</div>
     <div class="layer" style="border-color:#8b5cf660">
-      <div class="lt">2 · Стратегии</div>
+      <div class="lt">2 · Компоненты стратегии</div>
       <div class="boxes">
-        <span class="tbox core">strategies</span>
-        <span class="tbox">strategy_directives</span>
-        <span class="tbox">strategy_lua_params</span>
+        <span class="tbox core">filters</span>
+        <span class="tbox core">targets</span>
+        <span class="tbox core">skeletons</span>
+        <span class="tbox asset">target_lists</span>
+        <span class="tbox asset">asset_blobs</span>
       </div>
-      <p style="margin-top:8px;font-size:11.5px">Переиспользуемый профиль: <code>--name</code> + упорядоченные опции и <code>--lua-desync</code> с параметрами.</p>
+      <p style="margin-top:8px;font-size:11.5px">Фильтр (порты/протокол/mark), цели (hostlist/ipset и домены), скелет (payload/range/lua-desync).</p>
     </div>
     <div class="arrow">→</div>
     <div class="layer" style="border-color:#3b82f660">
-      <div class="lt">3 · Пресеты</div>
+      <div class="lt">3 · Стратегии и пресеты</div>
       <div class="boxes">
-        <span class="tbox core">preset_sets</span>
-        <span class="tbox core">presets</span>
-        <span class="tbox">preset_globals</span>
+        <span class="tbox core">strategies</span>
+        <span class="tbox core">preset_sets / presets</span>
+        <span class="tbox core">global_sets</span>
         <span class="tbox">preset_strategies</span>
-        <span class="tbox">preset_assets</span>
       </div>
-      <p style="margin-top:8px;font-size:11.5px">Композиция: глобальные директивы + упорядоченные ссылки на стратегии + ссылки на файлы-ассеты.</p>
+      <p style="margin-top:8px;font-size:11.5px">Стратегия = function(filter, skeleton, targets). Имя профиля (<code>--name</code>) — в привязке к пресету.</p>
     </div>
     <div class="arrow">→</div>
     <div class="layer" style="border-color:#d9770660">
       <div class="lt">4 · Runtime</div>
       <div class="boxes">
-        <span class="tbox core">working_globals</span>
         <span class="tbox core">working_strategies</span>
         <span class="tbox core">app_state</span>
+        <span class="tbox fs">current_strategy</span>
+        <span class="tbox fs">NFQWS2_OPT</span>
       </div>
-      <p style="margin-top:8px;font-size:11.5px">Текущий <code>NFQWS2_OPT</code> собирается в <code>/opt/zapret2/config</code>; <code>nfqws2</code> читает файлы.</p>
+      <p style="margin-top:8px;font-size:11.5px">Рендер <code>NFQWS2_OPT</code> + generation-каталог файлов; конфиг пока только кандидат.</p>
     </div>
   </div>
   <div class="grid2" style="margin-top:11px">
-    <div class="card amber" style="display:flex;gap:12px;align-items:center;justify-content:space-between">
-      <div><b>asset_files + preset_assets</b><br><span style="font-size:11.5px;color:var(--dim)">DB хранит путь/хеш, содержимое — в <code>/var/lib/zapret2/{lua,bin,lists}</code></span></div>
-      <div style="font-size:21px;color:#54708e">⇄</div>
-      <div class="tbox fs">Lua / bin / lists files</div>
+    <div class="card amber">
+      <div class="card-title">Два вида целей</div>
+      <ul>
+        <li><b>директивы целей</b> (<code>targets</code>/<code>target_directives</code>): <code>--hostlist=...</code>, <code>--ipset=...</code>, <code>--hostlist-exclude=...</code>;</li>
+        <li><b>файлы и строки списков</b> (<code>target_lists*</code>): нормализованные домены, CIDR, IP, wildcard, комментарии.</li>
+      </ul>
     </div>
-    <div class="card" style="display:flex;gap:12px;align-items:center;justify-content:space-between">
-      <div><b>Служебное:</b> <code>schema_meta</code>, миграции, PRAGMA</div>
-      <div class="pillrow"><span class="mini">SQLite 3.46</span><span class="mini">WAL</span><span class="mini">FK ON</span><span class="mini">ConfigStore backup</span></div>
+    <div class="card">
+      <div class="card-title">Служебное</div>
+      <div class="pillrow"><span class="mini">schema_meta v3</span><span class="mini">app_state</span><span class="mini">WAL</span><span class="mini">FK ON</span><span class="mini">BEGIN IMMEDIATE</span><span class="mini">ConfigStore backup + sh -n</span></div>
     </div>
   </div>
-  <div class="foot"><span>Карта слоёв</span><span>3</span></div>
+  <div class="foot"><span>Слои модели</span><span>3</span></div>
 </section>
 
 <!-- 4 -->
 <section class="slide">
-  <div class="kicker">Служебные таблицы и словари</div>
-  <h2>schema_meta · app_state · value_domains / items</h2>
+  <div class="kicker">Служебные таблицы и значения</div>
+  <h2>schema_meta · app_state · value_domains / value_domain_items</h2>
   <div class="grid2" style="margin-top:4px">
     <div>
       <div class="table-card" style="margin-bottom:10px">
-        <div class="th">schema_meta <span class="tag">инфраструктура</span></div>
+        <div class="th">schema_meta <span class="tag">версия схемы</span></div>
         <table class="fields">
-          <tr><td class="pk">version</td><td>INTEGER PK</td><td>Номер применённой миграции схемы.</td></tr>
+          <tr><td class="pk">version</td><td>INTEGER PK</td><td>Текущая версия — <b>3</b> (lists-справочники + generation-материализация).</td></tr>
           <tr><td>applied_at</td><td>TEXT NOT NULL</td><td>ISO-время применения.</td></tr>
           <tr><td>note</td><td>TEXT</td><td>Краткое описание миграции.</td></tr>
         </table>
       </div>
       <div class="table-card">
-        <div class="th">app_state <span class="tag">singleton / KV</span></div>
+        <div class="th">app_state <span class="tag">KV-состояние</span></div>
         <table class="fields">
-          <tr><td class="pk">key</td><td>TEXT PK</td><td><code>active_preset_id</code>, <code>working_updated_at</code>, <code>seed_version</code> и т.п.</td></tr>
-          <tr><td>value</td><td>TEXT NOT NULL</td><td>Сериализованное значение (id/строка/JSON).</td></tr>
-          <tr><td>updated_at</td><td>TEXT NOT NULL</td><td>Время последней записи.</td></tr>
+          <tr><td class="pk">key</td><td>TEXT PK</td><td><code>source_data_root</code>, <code>working_global_set_id</code>, <code>working_ports_tcp/udp</code>, <code>active_preset_id</code>, <code>materialized_generation</code>, <code>materialized_manifest_sha256</code>.</td></tr>
+          <tr><td>value</td><td>TEXT NOT NULL</td><td>Строковое значение/JSON/путь.</td></tr>
+          <tr><td>updated_at</td><td>TEXT NOT NULL</td><td>Время последнего изменения.</td></tr>
         </table>
       </div>
     </div>
     <div>
       <div class="table-card" style="margin-bottom:10px">
-        <div class="th">value_domains <span class="tag">словарь доменов</span></div>
+        <div class="th">value_domains <span class="tag">4 домена</span></div>
         <table class="fields">
-          <tr><td class="pk">id</td><td>TEXT PK</td><td><code>payload_types</code>, <code>l7_protocols</code>, <code>range_modes</code>, <code>tls_mods</code>, …</td></tr>
-          <tr><td>title</td><td>TEXT NOT NULL</td><td>Человекочитаемое название справочника.</td></tr>
-          <tr><td>description</td><td>TEXT</td><td>Пояснение назначения домена.</td></tr>
+          <tr><td class="pk">id</td><td>TEXT PK</td><td><code>payload_types</code>, <code>l7_protocols</code>, <code>range_modes</code>, <code>tls_mods</code> и др.</td></tr>
+          <tr><td>title</td><td>TEXT NOT NULL</td><td>Человекочитаемое название.</td></tr>
+          <tr><td>description</td><td>TEXT</td><td>Назначение домена.</td></tr>
         </table>
       </div>
       <div class="table-card">
-        <div class="th">value_domain_items <span class="tag">значения</span></div>
+        <div class="th">value_domain_items <span class="tag">56 значений</span></div>
         <table class="fields">
           <tr><td class="pk">domain_id</td><td>TEXT FK</td><td>→ <code>value_domains.id</code>, ON DELETE CASCADE.</td></tr>
-          <tr><td class="pk">value</td><td>TEXT NOT NULL</td><td>Каноническое значение, напр. <code>tls_client_hello</code>, <code>tls</code>, <code>a</code>.</td></tr>
+          <tr><td class="pk">value</td><td>TEXT NOT NULL</td><td>Каноническое значение, напр. <code>tls_client_hello</code>, <code>a</code>.</td></tr>
           <tr><td>label</td><td>TEXT</td><td>Подпись для UI.</td></tr>
-          <tr><td>description</td><td>TEXT</td><td>Смысл значения.</td></tr>
-          <tr><td>sort_order</td><td>INTEGER</td><td>Порядок отображения.</td></tr>
+          <tr><td>description / sort_order</td><td>TEXT / INTEGER</td><td>Описание и порядок отображения.</td></tr>
         </table>
       </div>
     </div>
   </div>
-  <div class="note" style="margin-top:8px"><b>PK:</b> <code>value_domain_items(domain_id, value)</code>. Домены переиспользуются и в <code>nfqws2_options.value_domain_id</code>, и в <code>lua_desync_params.value_domain_id</code>.</div>
-  <div class="foot"><span>Инфраструктура и домены</span><span>4</span></div>
+  <div class="note">PK: <code>value_domain_items(domain_id, value)</code>. Домены используются в <code>nfqws2_options.value_domain_id</code> и <code>lua_desync_params.value_domain_id</code>.</div>
+  <div class="foot"><span>Служебные таблицы и значения</span><span>4</span></div>
 </section>
 
 <!-- 5 -->
 <section class="slide">
-  <div class="kicker">Фундаментальный справочник</div>
+  <div class="kicker">Справочник аргументов</div>
   <h2>nfqws2_options — 64 CLI-аргумента nfqws2</h2>
   <div class="split">
     <div class="table-card">
-      <div class="th">nfqws2_options <span class="tag">reference · v1.0.9</span></div>
+      <div class="th">nfqws2_options <span class="tag">reference · nfqws2 v1.0.9</span></div>
       <table class="fields">
         <tr><td class="pk">id</td><td>INTEGER PK</td><td>Суррогатный ключ.</td></tr>
-        <tr><td class="uq">name</td><td>TEXT UNIQUE</td><td>Каноническое имя без <code>--</code>: <code>filter-tcp</code>, <code>lua-desync</code>…</td></tr>
+        <tr><td class="uq">name</td><td>TEXT UNIQUE</td><td>Имя без <code>--</code>: <code>filter-tcp</code>, <code>lua-desync</code>, <code>hostlist</code> и др.</td></tr>
         <tr><td>group_name</td><td>TEXT NOT NULL</td><td><code>general</code>, <code>engine-init</code>, <code>profile</code>, <code>filter</code>, <code>in-profile</code>, <code>action</code>.</td></tr>
-        <tr><td>scope</td><td>TEXT CHECK</td><td><code>global</code> · <code>profile</code> · <code>in_profile</code> · <code>action</code> · <code>structural</code>.</td></tr>
-        <tr><td>value_kind</td><td>TEXT NOT NULL</td><td><code>flag</code>, <code>bool</code>, <code>int</code>, <code>uint</code>, <code>enum</code>, <code>enum_list</code>, <code>port_spec</code>, <code>range_spec</code>, <code>mark</code>, <code>path</code>, <code>blob</code>, <code>csv_list</code>, …</td></tr>
-        <tr><td class="fk">value_domain_id</td><td>TEXT FK</td><td>→ <code>value_domains.id</code>, если значение из перечисления.</td></tr>
-        <tr><td>default_value</td><td>TEXT</td><td>Дефолт из nfqws2/manual (<code>a</code>, <code>x</code>, <code>all</code>, <code>7200</code>, …).</td></tr>
-        <tr><td>repeatable</td><td>INTEGER 0/1</td><td>Можно ли указывать несколько раз в одном контексте.</td></tr>
-        <tr><td>is_structural</td><td>INTEGER 0/1</td><td><code>new</code>, <code>name</code> — обрабатываются парсером отдельно, не пишутся в директивы.</td></tr>
-        <tr><td>description</td><td>TEXT NOT NULL</td><td>Описание аргумента, синтаксис, единицы измерения.</td></tr>
-        <tr><td>notes</td><td>TEXT</td><td>Ограничения, совместимость, примеры.</td></tr>
-        <tr><td>source_version</td><td>TEXT</td><td><code>nfqws2 v1.0.9</code> / <code>lua_compat_ver 6</code>.</td></tr>
+        <tr><td>scope</td><td>TEXT CHECK</td><td><code>global</code>, <code>profile</code>, <code>in_profile</code>, <code>action</code>, <code>structural</code>, <code>config-file</code>.</td></tr>
+        <tr><td>value_kind</td><td>TEXT NOT NULL</td><td><code>flag</code>, <code>bool</code>, <code>int</code>, <code>enum</code>, <code>port_spec</code>, <code>range_spec</code>, <code>path</code>, <code>blob</code>, <code>csv_list</code> и др.</td></tr>
+        <tr><td class="fk">value_domain_id</td><td>TEXT FK</td><td>→ <code>value_domains.id</code>, если значение перечислимое.</td></tr>
+        <tr><td>default_value</td><td>TEXT</td><td>Значение по умолчанию из nfqws2/manual.</td></tr>
+        <tr><td>repeatable / is_structural</td><td>INTEGER 0/1</td><td>Повторяемость и структурность (<code>new</code>, <code>name</code>).</td></tr>
+        <tr><td>description / notes</td><td>TEXT</td><td>Назначение, синтаксис, ограничения.</td></tr>
+        <tr><td>source_version</td><td>TEXT NOT NULL</td><td><code>nfqws2 v1.0.9</code> / <code>lua_compat_ver 6</code>.</td></tr>
       </table>
     </div>
     <div>
       <div class="card green">
-        <div class="card-title">Факт по нашим данным</div>
+        <div class="card-title">Покрытие</div>
         <ul>
-          <li><b>64</b> аргумента в справочнике.</li>
-          <li><b>20</b> реально встречаются после конвертации 546 пресетов.</li>
-          <li><b>44</b> — резерв для ручных стратегий и будущих пресетов.</li>
-          <li>После конвертации неизвестных аргументов — <b>0</b>.</li>
+          <li><b>64</b> опции в справочнике;</li>
+          <li><b>20</b> реально используются в 546 пресетах после конвертации;</li>
+          <li><b>44</b> — резерв для новых стратегий и ручного редактирования;</li>
+          <li>ошибок «неизвестная опция» при миграции — <b>0</b>.</li>
         </ul>
       </div>
       <div class="card blue" style="margin-top:10px">
@@ -342,11 +331,10 @@
 <span class="y">scope</span>=profile
 <span class="y">value_kind</span>=port_spec
 <span class="y">repeatable</span>=1
-<span class="y">default</span>=NULL
 <span class="y">description</span>=TCP-порты/диапазоны,
-  ~ — отрицание, * — любой, csv</div>
+  * — любой, csv</div>
       </div>
-      <div class="note amber" style="margin-top:9px;font-size:11.5px">Специальный <code>@file</code> хранится как служебная запись <code>scope=config-file</code>, вне обычных профилей.</div>
+      <div class="note amber" style="margin-top:9px;font-size:11.5px">Ссылки вида <code>@file</code> помечаются как <code>scope=config-file</code>, но не удаляются из профиля.</div>
     </div>
   </div>
   <div class="foot"><span>Справочник CLI-аргументов</span><span>5</span></div>
@@ -354,615 +342,577 @@
 
 <!-- 6 -->
 <section class="slide">
-  <div class="kicker">Справочник Lua и исходных Windows-опций</div>
+  <div class="kicker">Lua-функции, параметры и Windows-опции</div>
   <h2>lua_desync_functions · lua_desync_params · winws2_source_options</h2>
   <div class="split">
     <div>
       <div class="table-card" style="margin-bottom:8px">
-        <div class="th">lua_desync_functions <span class="tag">32+ функции</span></div>
+        <div class="th">lua_desync_functions <span class="tag">32 функции</span></div>
         <table class="fields">
-          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Суррогатный ключ функции.</td></tr>
-          <tr><td class="uq">name</td><td>TEXT UNIQUE</td><td>Имя функции в <code>--lua-desync=fake…</code>.</td></tr>
-          <tr><td>module</td><td>TEXT</td><td><code>zapret-antidpi.lua</code>, <code>zapret-lib.lua</code>, <code>custom/…</code>.</td></tr>
-          <tr><td>description</td><td>TEXT</td><td>Назначение функции.</td></tr>
-          <tr><td>is_custom</td><td>INTEGER 0/1</td><td>Функция из ассета конкретного пресета.</td></tr>
-          <tr><td>observed_count</td><td>INTEGER</td><td>Сколько раз встречается в текущих данных.</td></tr>
-          <tr><td>source_version</td><td>TEXT</td><td>Версия библиотеки/справочника.</td></tr>
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ функции.</td></tr>
+          <tr><td class="uq">name</td><td>TEXT UNIQUE</td><td>Имя в <code>--lua-desync=fake:...</code>.</td></tr>
+          <tr><td>module</td><td>TEXT</td><td>Источник; для наблюдаемых — <code>observed</code>.</td></tr>
+          <tr><td>description / notes</td><td>TEXT</td><td>Описание (пока заглушка для observed).</td></tr>
+          <tr><td>is_custom / observed_count</td><td>INTEGER</td><td>Признак ручного каталога и число использований в скелетах.</td></tr>
+          <tr><td>source_version</td><td>TEXT</td><td>Версия каталога/наблюдения.</td></tr>
         </table>
       </div>
       <div class="table-card">
-        <div class="th">lua_desync_params <span class="tag">185 пар (64 имени) наблюдаемых параметров</span></div>
+        <div class="th">lua_desync_params <span class="tag">185 пар функция-параметр · 64 имени</span></div>
         <table class="fields">
-          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Суррогатный ключ параметра.</td></tr>
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ параметра функции.</td></tr>
           <tr><td class="fk">function_id</td><td>INTEGER FK</td><td>→ <code>lua_desync_functions.id</code>, CASCADE.</td></tr>
-          <tr><td class="uq">name</td><td>TEXT NOT NULL</td><td><code>blob</code>, <code>repeats</code>, <code>pos</code>, <code>ip_autottl</code>…</td></tr>
-          <tr><td>value_kind</td><td>TEXT NOT NULL</td><td><code>flag</code>, <code>int</code>, <code>uint</code>, <code>bool</code>, <code>hex</code>, <code>enum</code>, <code>list</code>, <code>blob_ref</code>, <code>position</code>, <code>pattern_ref</code>, <code>string</code>.</td></tr>
-          <tr><td class="fk">value_domain_id</td><td>TEXT FK</td><td>→ <code>value_domains.id</code> (опционально).</td></tr>
-          <tr><td>required</td><td>INTEGER 0/1</td><td>Обязателен ли параметр.</td></tr>
-          <tr><td>default_expr</td><td>TEXT</td><td>Дефолт (если определён).</td></tr>
-          <tr><td>description</td><td>TEXT</td><td>Семантика параметра.</td></tr>
-          <tr><td>notes</td><td>TEXT</td><td>Допустимые комбинации/ограничения.</td></tr>
-          <tr><td>is_custom / source_version</td><td>INTEGER / TEXT</td><td>Признак кастома и версия источника.</td></tr>
+          <tr><td class="uq">name</td><td>TEXT NOT NULL</td><td><code>blob</code>, <code>repeats</code>, <code>pos</code>, <code>ip_autottl</code> и др.; UNIQUE вместе с <code>function_id</code>.</td></tr>
+          <tr><td>value_kind / value_domain_id</td><td>TEXT / FK</td><td>Тип и (опционально) домен значений.</td></tr>
+          <tr><td>required / default_expr</td><td>INTEGER / TEXT</td><td>Обязательность и значение по умолчанию.</td></tr>
+          <tr><td>description / notes</td><td>TEXT</td><td>Семантика параметра (заполняется из Lua-исходников).</td></tr>
+          <tr><td>is_custom / source_version</td><td>INTEGER / TEXT</td><td>Происхождение записи.</td></tr>
         </table>
       </div>
     </div>
     <div>
       <div class="table-card" style="margin-bottom:9px">
-        <div class="th">winws2_source_options <span class="tag">только импорт/сверка</span></div>
+        <div class="th">winws2_source_options <span class="tag">только Windows-вход</span></div>
         <table class="fields">
-          <tr><td class="pk">id</td><td>INTEGER PK</td><td>—</td></tr>
-          <tr><td class="uq">name</td><td>TEXT UNIQUE</td><td><code>wf-raw-part</code>, <code>wf-tcp-out</code>, <code>wf-udp-out</code>, …</td></tr>
-          <tr><td>action</td><td>TEXT CHECK</td><td><code>drop</code> · <code>map</code> · <code>warn</code>.</td></tr>
-          <tr><td class="fk">maps_to_option_id</td><td>INTEGER FK</td><td>→ <code>nfqws2_options.id</code>, если есть замена.</td></tr>
-          <tr><td>description / notes</td><td>TEXT</td><td>Почему удаляется/переписывается.</td></tr>
-          <tr><td>source_version</td><td>TEXT</td><td>Версия правил конвертера.</td></tr>
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>-</td></tr>
+          <tr><td class="uq">name</td><td>TEXT UNIQUE</td><td><code>wf-tcp-out</code>, <code>wf-udp-out</code>, <code>wf-raw-part</code>, <code>wf-tcp-in</code>, <code>wf-udp-in</code>, <code>wf-tcp-empty</code>.</td></tr>
+          <tr><td>action</td><td>TEXT CHECK</td><td><code>drop</code> / <code>map</code> / <code>warn</code>.</td></tr>
+          <tr><td class="fk">maps_to_option_id</td><td>INTEGER FK</td><td>→ <code>nfqws2_options.id</code>, если есть соответствие.</td></tr>
+          <tr><td>description / notes / source_version</td><td>TEXT</td><td>Причина и версия источника.</td></tr>
         </table>
       </div>
-      <div class="note amber"><b>6 Windows-опций в исходниках:</b> <code>--wf-tcp-out</code>, <code>--wf-udp-out</code>, <code>--wf-raw-part</code>, <code>--wf-tcp-in</code>, <code>--wf-udp-in</code>, <code>--wf-tcp-empty</code>. Конвертер их убирает/маппит; в <code>nfqws2_options</code> их нет.</div>
-      <div class="note"><b>Lua-функции:</b> 32 используются в 546 пресетах; 17 из них определены в <code>/var/lib/zapret2/lua/_presets/&lt;hash&gt;/</code>, а не в системном <code>/opt/zapret2/lua</code>. Поэтому <code>function_id</code>/<code>param_id</code> в стратегиях могут быть NULL, а имена сохраняются текстом.</div>
+      <div class="card blue">
+        <div class="card-title">Наблюдаемые vs полный каталог</div>
+        <ul>
+          <li>32 Lua-функции и 185 пар «функция-параметр» собраны из пресетов (автозаполнение <code>module=observed</code>);</li>
+          <li>17 функций определены в <code>/var/lib/zapret2/lua/_presets/&lt;hash&gt;/</code>, а не в системном <code>/opt/zapret2/lua</code>;</li>
+          <li>неизвестные функции/параметры не блокируют импорт: <code>lua_param_id</code> может быть NULL, имя остаётся текстом;</li>
+          <li>полный каталог из <code>zapret-lib.lua</code>/<code>zapret-antidpi.lua</code> — следующий шаг наполнения справочника.</li>
+        </ul>
+      </div>
+      <div class="note amber" style="margin-top:9px"><b>6 Windows-опций</b> отсутствуют в <code>nfqws2_options</code> и вынесены в <code>winws2_source_options</code>; конвертер их удаляет/аппроксимирует при импорте.</div>
     </div>
   </div>
-  <div class="foot"><span>Lua-параметры и Windows-источники</span><span>6</span></div>
+  <div class="foot"><span>Lua-функции и Windows-опции</span><span>6</span></div>
 </section>
 
 <!-- 7 -->
 <section class="slide">
-  <div class="kicker">Слой стратегий · 1/2</div>
-  <h2>strategies — переиспользуемый профиль</h2>
-  <div class="split">
+  <div class="kicker">Компоненты стратегии</div>
+  <h2>filters · targets · skeletons — строительные блоки</h2>
+  <div class="grid3">
     <div class="table-card">
-      <div class="th">strategies <span class="tag">immutable content-addressed</span></div>
+      <div class="th">filters <span class="tag">41 шт.</span></div>
       <table class="fields">
-        <tr><td class="pk">id</td><td>INTEGER PK</td><td>Идентификатор стратегии.</td></tr>
-        <tr><td>name</td><td>TEXT NOT NULL</td><td>Имя профиля из <code>--name=…</code>.</td></tr>
-        <tr><td>description</td><td>TEXT</td><td>Комментарий/назначение.</td></tr>
-        <tr><td>body_hash</td><td>TEXT NOT NULL</td><td>Нормализованный SHA-256 содержимого без имени; индекс для дедупликации.</td></tr>
-        <tr><td class="uq">strategy_hash</td><td>TEXT UNIQUE NOT NULL</td><td>SHA-256 от <code>name + body_hash</code>; ключ переиспользования.</td></tr>
-        <tr><td>created_at</td><td>TEXT NOT NULL</td><td>Когда стратегия создана.</td></tr>
-        <tr><td>updated_at</td><td>TEXT NOT NULL</td><td>Меняется только при изменении метаданных/описания; содержимое — новая строка.</td></tr>
+        <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ фильтра.</td></tr>
+        <tr><td class="uq">filter_hash</td><td>TEXT UNIQUE</td><td>SHA-256 канонического текста директив.</td></tr>
+        <tr><td>created_at</td><td>TEXT</td><td>Время создания.</td></tr>
       </table>
-    </div>
-    <div>
-      <div class="card green">
-        <div class="card-title">Правила</div>
-        <ul>
-          <li>Одна стратегия может входить в любое число пресетов и повторяться в одном пресете.</li>
-          <li>Содержимое неизменяемо: правка в контексте пресета создаёт новую строку с новым <code>strategy_hash</code> (copy-on-write).</li>
-          <li><code>--new</code> не хранится: это граница между стратегиями (строка таблицы).</li>
-          <li><code>--name</code> — колонка <code>name</code>; остальные опции профиля, включая <code>--skip</code>, <code>--template</code>, <code>--cookie</code>, <code>--import</code>, идут в <code>strategy_directives</code> в исходном порядке.</li>
-          <li>Удалять стратегию можно только если на неё нет ссылок из <code>preset_strategies</code> (<code>ON DELETE RESTRICT</code>).</li>
-        </ul>
+      <div class="card" style="margin:7px;background:#0c1725">
+        <p style="font-size:11.5px"><b>filter_directives(filter_id, position, option_id, value_text)</b> — <code>filter-tcp</code>, <code>filter-l7</code>, <code>filter-udp</code>, <code>filter-mark</code> и др. 49 директив.</p>
       </div>
-      <div class="card blue" style="margin-top:10px">
-        <div class="card-title">Зачем два хеша</div>
-        <p><code>body_hash</code> — поиск одинаковых блоков с разными именами; <code>strategy_hash</code> — уникальность переиспользуемой стратегии. В будущем UI сможет находить стратегии, совпадающие по телу, но с разными <code>--name</code>.</p>
+    </div>
+    <div class="table-card">
+      <div class="th">targets <span class="tag">234 шт.</span></div>
+      <table class="fields">
+        <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ набора целей.</td></tr>
+        <tr><td class="uq">target_hash</td><td>TEXT UNIQUE</td><td>SHA-256 канонического текста директив.</td></tr>
+        <tr><td>created_at</td><td>TEXT</td><td>Время создания.</td></tr>
+      </table>
+      <div class="card" style="margin:7px;background:#0c1725">
+        <p style="font-size:11.5px"><b>target_directives</b> — <code>hostlist</code>, <code>hostlist-exclude</code>, <code>ipset</code>, <code>ipset-exclude</code>, <code>hostlist-domains</code> и др.; 464 директивы, ссылки на 196 файлов списков.</p>
+      </div>
+    </div>
+    <div class="table-card">
+      <div class="th">skeletons <span class="tag">506 шт.</span></div>
+      <table class="fields">
+        <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ скелета.</td></tr>
+        <tr><td class="uq">skeleton_hash</td><td>TEXT UNIQUE</td><td>SHA-256 канонического текста с директивами Lua.</td></tr>
+        <tr><td>created_at</td><td>TEXT</td><td>Время создания.</td></tr>
+      </table>
+      <div class="card" style="margin:7px;background:#0c1725">
+        <p style="font-size:11.5px"><b>skeleton_directives</b> — <code>payload</code>, <code>out-range</code>, <code>in-range</code>, <code>lua-desync</code> и др.; 2290 директив, 4433 параметра Lua.</p>
       </div>
     </div>
   </div>
-  <div class="foot"><span>Стратегии: идентичность</span><span>7</span></div>
+  <div class="grid2" style="margin-top:10px">
+    <div class="card blue">
+      <div class="card-title">Структура Lua-директивы в скелете</div>
+      <table class="fields">
+        <tr><td>skeleton_directives</td><td colspan="2"><code>lua_function_id</code> → <code>lua_desync_functions.id</code> (NULL для custom/unknown) + <code>lua_function_name</code> текстом.</td></tr>
+        <tr><td>skeleton_lua_params</td><td colspan="2"><code>(skeleton_id, directive_position, param_position)</code> → <code>lua_param_id</code> (NULL допустим), <code>param_name</code>, <code>value_text</code>.</td></tr>
+      </table>
+      <div class="note green" style="margin-top:8px;font-size:11.5px"><b>WS/синтаксис:</b> экранированные двоеточия в значениях сохраняются (<code>a\:b</code>), порядок параметров — через <code>param_position</code>.</div>
+    </div>
+    <div class="card amber">
+      <div class="card-title">Зачем делить тело стратегии</div>
+      <ul>
+        <li>один и тот же скелет переиспользуется разными фильтрами/целями;</li>
+        <li>смена списка целей не создаёт новую копию Lua-скелета;</li>
+        <li>фильтры и цели дедуплицируются независимо;</li>
+        <li>канонический порядок рендера: <b>filter → target → skeleton</b> (совпадает с логикой nfqws2).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>Компоненты стратегии</span><span>7</span></div>
 </section>
 
 <!-- 8 -->
 <section class="slide">
-  <div class="kicker">Слой стратегий · 2/2</div>
-  <h2>strategy_directives и strategy_lua_params</h2>
+  <div class="kicker">Стратегия как функция</div>
+  <h2>strategies = (filter, skeleton, targets) · имя не в identity</h2>
   <div class="split">
     <div>
       <div class="table-card" style="margin-bottom:9px">
-        <div class="th">strategy_directives <span class="tag">порядок профиля</span></div>
+        <div class="th">strategies <span class="tag">6 211 уникальных · immutable</span></div>
         <table class="fields">
-          <tr><td class="pk">strategy_id</td><td>INTEGER FK</td><td>→ <code>strategies.id</code>, CASCADE.</td></tr>
-          <tr><td class="pk">position</td><td>INTEGER NOT NULL</td><td>Порядок директивы в профиле (0,1,2…).</td></tr>
-          <tr><td class="fk">option_id</td><td>INTEGER FK</td><td>→ <code>nfqws2_options.id</code>, NOT NULL.</td></tr>
-          <tr><td>value_text</td><td>TEXT</td><td>Каноническое значение; NULL для флага.</td></tr>
-          <tr><td class="fk">lua_function_id</td><td>INTEGER FK NULL</td><td>→ <code>lua_desync_functions.id</code> для <code>lua-desync</code>.</td></tr>
-          <tr><td>lua_function_name</td><td>TEXT NULL</td><td>Всегда сохраняется для сериализации/custom-функций.</td></tr>
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Идентификатор стратегии.</td></tr>
+          <tr><td class="fk">filter_id</td><td>INTEGER FK</td><td>→ <code>filters.id</code>, ON DELETE RESTRICT.</td></tr>
+          <tr><td class="fk">skeleton_id</td><td>INTEGER FK</td><td>→ <code>skeletons.id</code>, ON DELETE RESTRICT.</td></tr>
+          <tr><td class="fk">target_id</td><td>INTEGER FK</td><td>→ <code>targets.id</code>, ON DELETE RESTRICT.</td></tr>
+          <tr><td class="uq">strategy_hash</td><td>TEXT UNIQUE</td><td>SHA-256 от <code>filter_hash + "\n" + target_hash + "\n" + skeleton_hash</code>.</td></tr>
+          <tr><td>created_at</td><td>TEXT</td><td>Время создания.</td></tr>
         </table>
       </div>
       <div class="table-card">
-        <div class="th">strategy_lua_params <span class="tag">параметры инстанса</span></div>
+        <div class="th">preset_strategies <span class="tag">имя профиля и порядок</span></div>
         <table class="fields">
-          <tr><td class="pk">strategy_id</td><td>INTEGER</td><td>Часть составного FK на директиву.</td></tr>
-          <tr><td class="pk">directive_position</td><td>INTEGER</td><td>Позиция <code>lua-desync</code> в <code>strategy_directives</code>.</td></tr>
-          <tr><td class="pk">param_position</td><td>INTEGER</td><td>Порядок параметров после <code>function:</code>.</td></tr>
-          <tr><td class="fk">lua_param_id</td><td>INTEGER FK NULL</td><td>→ <code>lua_desync_params.id</code>.</td></tr>
-          <tr><td>param_name</td><td>TEXT NOT NULL</td><td>Имя параметра (включая custom/unknown).</td></tr>
-          <tr><td>value_text</td><td>TEXT NULL</td><td>NULL для флага без значения.</td></tr>
-        </table>
-      </div>
-    </div>
-    <div>
-      <div class="card blue">
-        <div class="card-title">Пример раскладки</div>
-        <div class="code"><span class="c">-- профиль:</span>
-<span class="y">name</span> = YouTube
-<span class="y">directive[0]</span> = filter-tcp 443
-<span class="y">directive[1]</span> = filter-l7 tls
-<span class="y">directive[2]</span> = payload tls_client_hello
-<span class="y">directive[3]</span> = lua-desync
-    function = fake
-    params:
-      blob = fake_default_tls
-      repeats = 6
-      tcp_md5 = <span class="v">flag</span>
-<span class="y">directive[4]</span> = out-range a</div>
-      </div>
-      <div class="note green" style="margin-top:10px"><b>Почему всё в одной последовательности:</b> <code>--payload</code>, <code>--in-range</code>, <code>--out-range</code> действуют на последующие <code>--lua-desync</code> до следующего фильтра. Порядок — часть семантики стратегии.</div>
-      <div class="note" style="margin-top:8px"><b>Валидация:</b> обычные опции обязаны существовать в <code>nfqws2_options</code> с подходящим <code>scope</code>. Lua-функция/параметр может быть неизвестна справочнику — сохраняется с NULL FK и предупреждением, не блокирует импорт.</div>
-    </div>
-  </div>
-  <div class="foot"><span>Стратегии: директивы и параметры</span><span>8</span></div>
-</section>
-
-<!-- 9 -->
-<section class="slide">
-  <div class="kicker">Слой пресетов · 1/2</div>
-  <h2>preset_sets и presets</h2>
-  <div class="split">
-    <div>
-      <div class="table-card" style="margin-bottom:9px">
-        <div class="th">preset_sets <span class="tag">local + remote</span></div>
-        <table class="fields">
-          <tr><td class="pk">id</td><td>TEXT PK</td><td><code>local</code>, <code>zapretgui</code>, <code>magisk-zapret2</code>, <code>zui</code>, <code>zapret2-youtube-discord</code>.</td></tr>
-          <tr><td>title</td><td>TEXT NOT NULL</td><td>«Локальные», «Zapret2 GUI», …</td></tr>
-          <tr><td>kind</td><td>TEXT CHECK</td><td><code>local</code> · <code>remote</code>.</td></tr>
-          <tr><td>repo / url / html_url</td><td>TEXT</td><td>Источник (для remote).</td></tr>
-          <tr><td>description</td><td>TEXT</td><td>Описание набора.</td></tr>
-          <tr><td>presets_prefix / subdir</td><td>TEXT</td><td>Правила разбора ZIP источника.</td></tr>
-          <tr><td>created_at / updated_at</td><td>TEXT</td><td>Метаданные.</td></tr>
-        </table>
-      </div>
-      <div class="table-card">
-        <div class="th">presets <span class="tag">композиция</span></div>
-        <table class="fields">
-          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Идентификатор пресета.</td></tr>
-          <tr><td class="fk">set_id</td><td>TEXT FK</td><td>→ <code>preset_sets.id</code>, CASCADE.</td></tr>
-          <tr><td>name</td><td>TEXT NOT NULL</td><td>Имя пресета; UNIQUE вместе с <code>set_id</code>.</td></tr>
-          <tr><td>description</td><td>TEXT</td><td>Описание/комментарий.</td></tr>
-          <tr><td>content_hash</td><td>TEXT NOT NULL</td><td>Канонический хеш собранного пресета (дубликаты).</td></tr>
-          <tr><td>source_hash</td><td>TEXT</td><td>SHA-256 исходного текста источника (sync).</td></tr>
-          <tr><td>source_path</td><td>TEXT</td><td>Путь в архиве источника.</td></tr>
-          <tr><td>origin_modified / origin_builtin</td><td>TEXT</td><td>Версия источника для newest/older.</td></tr>
-          <tr><td>ports_tcp / ports_udp</td><td>TEXT</td><td>Порты из отчёта конвертера.</td></tr>
-          <tr><td>imported_at / updated_at</td><td>TEXT NOT NULL</td><td>Время импорта/изменения.</td></tr>
-          <tr><td>deleted_at</td><td>TEXT NULL</td><td>Soft-delete (корзина).</td></tr>
+          <tr><td class="pk">preset_id</td><td>INTEGER FK</td><td>→ <code>presets.id</code>, CASCADE.</td></tr>
+          <tr><td class="pk">position</td><td>INTEGER</td><td>Порядок профиля в пресете (между <code>--new</code>).</td></tr>
+          <tr><td class="fk">strategy_id</td><td>INTEGER FK</td><td>→ <code>strategies.id</code>, RESTRICT.</td></tr>
+          <tr><td>profile_name</td><td>TEXT NOT NULL DEFAULT ''</td><td>Значение <code>--name=...</code> для этого пресета/профиля.</td></tr>
         </table>
       </div>
     </div>
     <div>
       <div class="card green">
-        <div class="card-title">Ключи и индексы</div>
+        <div class="card-title">Что дала новая модель</div>
         <ul>
-          <li><code>UNIQUE(set_id, name)</code> — имя уникально внутри набора;</li>
-          <li><code>INDEX(content_hash)</code> — мгновенный поиск дублей пресетов;</li>
-          <li><code>ON DELETE CASCADE</code> от набора к пресетам;</li>
-          <li>удаление пресета — <code>deleted_at</code>, а не физическое удаление.</li>
+          <li>плоская модель v1: 6480 строк стратегий;</li>
+          <li>после выноса <code>--name</code> из identity и разложения на компоненты — <b>6211</b> уникальных стратегий;</li>
+          <li><b>269</b> дублей по телу/имени схлопнулись естественно;</li>
+          <li>18 854 вхождения в 546 пресетах ссылаются на общие стратегии;</li>
+          <li>имя <code>--name</code> хранится в <code>preset_strategies.profile_name</code> и не размножает стратегию.</li>
         </ul>
       </div>
-      <div class="card amber" style="margin-top:10px">
-        <div class="card-title">Два хеша пресета</div>
-        <p><b>source_hash</b> — SHA-256 сырого текста у источника: сравнение при повторной синхронизации (unchanged / changed / older), как сейчас <code>source_hashes</code>.</p>
-        <p style="margin-top:5px"><b>content_hash</b> — SHA-256 канонической сборки из <code>preset_globals</code> + стратегий в порядке <code>position</code>: для поиска одинаковых пресетов между наборами.</p>
-      </div>
       <div class="card blue" style="margin-top:10px">
-        <div class="card-title">Миграция</div>
-        <p>5 наборов и 546 пресетов → 546 строк <code>presets</code> + глобалы + ссылки на стратегии. Дубликаты не запрещаются, а находятся SQL-запросом.</p>
+        <div class="card-title">Пример рендера</div>
+        <div class="code"><span class="c">-- profile_name из preset_strategies</span>
+<span class="y">--name=</span>YouTube · QUIC
+
+<span class="c">-- filter_directives (упорядочены)</span>
+--filter-udp=443
+--filter-l7=quic
+
+<span class="c">-- target_directives (если есть)</span>
+--hostlist=/var/lib/zapret2/current_strategy/lists/youtube.txt
+
+<span class="c">-- skeleton_directives</span>
+--payload=quic_initial
+--lua-desync=fake:blob=fake_quic:repeats=6</div>
       </div>
+      <div class="note amber" style="margin-top:9px"><b>Порядок:</b> рендер всегда идёт <code>filter → target → skeleton</code>. Исходный <code>--name</code> восстанавливается на уровне пресета/рабочего набора.</div>
     </div>
   </div>
-  <div class="foot"><span>Пресеты: наборы и запись</span><span>9</span></div>
+  <div class="foot"><span>Стратегии</span><span>8</span></div>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <div class="kicker">Пресеты 1/2</div>
+  <h2>preset_sets · presets · global_sets</h2>
+  <div class="split">
+    <div>
+      <div class="table-card" style="margin-bottom:9px">
+        <div class="th">preset_sets <span class="tag">5 наборов</span></div>
+        <table class="fields">
+          <tr><td class="pk">id</td><td>TEXT PK</td><td><code>local</code>, <code>zapretgui</code>, <code>magisk-zapret2</code>, <code>zui</code>, <code>zapret2-youtube-discord</code>.</td></tr>
+          <tr><td>title / description</td><td>TEXT</td><td>Отображаемое имя и описание.</td></tr>
+          <tr><td>kind</td><td>TEXT CHECK</td><td><code>local</code> / <code>remote</code>.</td></tr>
+          <tr><td>repo / url / html_url</td><td>TEXT</td><td>Источник remote-набора.</td></tr>
+          <tr><td>presets_prefix / subdir</td><td>TEXT</td><td>Пути внутри архива источника.</td></tr>
+          <tr><td>created_at / updated_at</td><td>TEXT</td><td>Метки времени.</td></tr>
+        </table>
+      </div>
+      <div class="table-card">
+        <div class="th">global_sets / global_directives <span class="tag">73 набора · 1643 директивы</span></div>
+        <table class="fields">
+          <tr><td class="pk">global_sets.id</td><td>INTEGER PK</td><td>Переиспользуемый набор глобальных опций.</td></tr>
+          <tr><td class="uq">global_hash</td><td>TEXT UNIQUE</td><td>SHA-256 канонических глобальных директив.</td></tr>
+          <tr><td>global_directives</td><td>составной PK</td><td><code>(global_set_id, position)</code> + <code>option_id</code> + <code>value_text</code>.</td></tr>
+        </table>
+        <div class="card" style="margin:7px;background:#0c1725">
+          <p style="font-size:11.5px"><b>Пример:</b> <code>--lua-init=@...</code>, <code>--ctrack-disable=0</code>, <code>--ipcache-lifetime=...</code>, <code>--writable</code> и др.</p>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="table-card" style="margin-bottom:9px">
+        <div class="th">presets <span class="tag">546 строк</span></div>
+        <table class="fields">
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ пресета.</td></tr>
+          <tr><td class="fk">set_id</td><td>TEXT FK</td><td>→ <code>preset_sets.id</code>, CASCADE.</td></tr>
+          <tr><td>name</td><td>TEXT NOT NULL</td><td>Имя; UNIQUE вместе с <code>set_id</code>.</td></tr>
+          <tr><td class="fk">global_set_id</td><td>INTEGER FK</td><td>→ <code>global_sets.id</code>, RESTRICT.</td></tr>
+          <tr><td>content_hash</td><td>TEXT NOT NULL</td><td>SHA-256 отрендеренного <code>NFQWS2_OPT</code> пресета.</td></tr>
+          <tr><td>source_hash</td><td>TEXT</td><td>Хеш источника для sync/дедупликации.</td></tr>
+          <tr><td>source_path / origin_*</td><td>TEXT</td><td>Откуда импортирован и версии origin.</td></tr>
+          <tr><td>ports_tcp / ports_udp</td><td>TEXT</td><td>Порты пресета.</td></tr>
+          <tr><td>imported_at / updated_at / deleted_at</td><td>TEXT</td><td>Метки времени и soft-delete.</td></tr>
+        </table>
+      </div>
+      <div class="card green">
+        <div class="card-title">Структура пресета</div>
+        <p>Пресет — это <code>global_set</code> + упорядоченный список <code>preset_strategies</code> с <code>profile_name</code> + порты. <code>content_hash</code> пересчитывается и проверяется для всех 546 пресетов.</p>
+      </div>
+      <div class="note" style="margin-top:9px;font-size:11.5px"><b>Дедупликация:</b> одинаковые глобальные наборы и одинаковые стратегии переиспользуются между пресетами; уникальных глобальных наборов — 73.</div>
+    </div>
+  </div>
+  <div class="foot"><span>Пресеты и глобальные наборы</span><span>9</span></div>
 </section>
 
 <!-- 10 -->
 <section class="slide">
-  <div class="kicker">Слой пресетов · 2/2</div>
-  <h2>preset_globals и preset_strategies</h2>
+  <div class="kicker">Пресеты 2/2</div>
+  <h2>Порядок профилей и рабочее состояние</h2>
   <div class="grid2" style="margin-top:4px">
     <div class="table-card">
-      <div class="th">preset_globals <span class="tag">до первого профиля</span></div>
+      <div class="th">preset_strategies <span class="tag">17 854 вхождения</span></div>
       <table class="fields">
-        <tr><td class="pk">preset_id</td><td>INTEGER FK</td><td>→ <code>presets.id</code>, ON DELETE CASCADE.</td></tr>
-        <tr><td class="pk">position</td><td>INTEGER NOT NULL</td><td>Порядок глобальной директивы.</td></tr>
-        <tr><td class="fk">option_id</td><td>INTEGER FK</td><td>→ <code>nfqws2_options.id</code>.</td></tr>
-        <tr><td>value_text</td><td>TEXT</td><td>Значение; для <code>lua-init</code>/<code>blob</code> — путь к файлу или hex.</td></tr>
-      </table>
-      <div class="card" style="margin:8px;background:#0c1725">
-        <p style="font-size:11.5px"><b>Сюда:</b> <code>--lua-init</code>, <code>--blob</code>, <code>--ctrack-disable</code>, <code>--ipcache-lifetime</code>, <code>--ipcache-hostname</code>, <code>--chdir</code>, <code>--writable</code> и другие опции до первого профиля.</p>
-      </div>
-    </div>
-    <div class="table-card">
-      <div class="th">preset_strategies <span class="tag">упорядоченная композиция</span></div>
-      <table class="fields">
-        <tr><td class="pk">preset_id</td><td>INTEGER FK</td><td>→ <code>presets.id</code>, ON DELETE CASCADE.</td></tr>
-        <tr><td class="pk">position</td><td>INTEGER NOT NULL</td><td>Порядок профиля в пресете; между ними при сборке ставится <code>--new</code>.</td></tr>
-        <tr><td class="fk">strategy_id</td><td>INTEGER FK</td><td>→ <code>strategies.id</code>, <b>ON DELETE RESTRICT</b>.</td></tr>
+        <tr><td class="pk">preset_id</td><td>INTEGER FK</td><td>→ <code>presets.id</code>, CASCADE.</td></tr>
+        <tr><td class="pk">position</td><td>INTEGER</td><td>Порядок профиля; каждый профиль начинается с <code>--new</code>.</td></tr>
+        <tr><td class="fk">strategy_id</td><td>INTEGER FK</td><td>→ <code>strategies.id</code>, RESTRICT.</td></tr>
+        <tr><td>profile_name</td><td>TEXT NOT NULL DEFAULT ''</td><td>Значение <code>--name=...</code>; не входит в identity стратегии.</td></tr>
       </table>
       <div class="card" style="margin:8px;background:#0c1725">
         <ul>
-          <li>одна стратегия переиспользуется многими пресетами;</li>
-          <li>индекс по <code>strategy_id</code> для поиска использований;</li>
-          <li>порядок стратегий хранится в <code>position</code>;</li>
-          <li>сборка: <code>preset_globals</code> → <code>--new</code> → стратегии.</li>
+          <li>одна стратегия может встречаться в разных пресетах с разными именами;</li>
+          <li>порядок профилей задаётся <code>position</code>;</li>
+          <li>удаление используемой стратегии запрещено (<code>ON DELETE RESTRICT</code>).</li>
+        </ul>
+      </div>
+    </div>
+    <div class="table-card">
+      <div class="th">working_strategies · working_global_set_id <span class="tag">текущий NFQWS2_OPT</span></div>
+      <table class="fields">
+        <tr><td class="pk">position</td><td>INTEGER PK</td><td>Порядок профиля в рабочем наборе.</td></tr>
+        <tr><td class="fk">strategy_id</td><td>INTEGER FK</td><td>→ <code>strategies.id</code>, RESTRICT.</td></tr>
+        <tr><td>profile_name</td><td>TEXT NOT NULL DEFAULT ''</td><td>Имя профиля рабочего набора.</td></tr>
+      </table>
+      <div class="card" style="margin:8px;background:#0c1725">
+        <ul>
+          <li>глобальные опции рабочего набора: <code>app_state.working_global_set_id</code> → <code>global_sets.id</code>;</li>
+          <li>порты: <code>app_state.working_ports_tcp/udp</code>;</li>
+          <li>активный пресет (метаданные): <code>app_state.active_preset_id</code>;</li>
+          <li>актуальный рабочий набор получен из <code>/opt/zapret2/config</code>: 40 стратегий, 70 глобальных директив.</li>
         </ul>
       </div>
     </div>
   </div>
-  <div class="code" style="margin-top:8px">Сборка пресета:  [ globals ... ]  →  --new  →  [ strategy #0 ]  →  --new  →  [ strategy #1 ]  →  ...</div>
-  <div class="note green" style="margin-top:8px"><b>Редактирование:</b> смена порядка/добавление стратегии меняет только <code>preset_strategies</code>; правка самой стратегии — copy-on-write новая строка <code>strategies</code>, остальные пресеты не затронуты.</div>
-  <div class="foot"><span>Пресеты: глобалы и ссылки</span><span>10</span></div>
+  <div class="code" style="margin-top:8px">global_directives → --new → [profile #0: filters + targets + skeleton] → --new → [profile #1] → ...</div>
+  <div class="note green" style="margin-top:8px"><b>Проверка:</b> рендер <code>working_*</code> даёт те же 464 строки <code>NFQWS2_OPT</code>, что и активный конфиг; отличие только в каноническом порядке filter→target→skeleton.</div>
+  <div class="foot"><span>Порядок и рабочее состояние</span><span>10</span></div>
 </section>
 
 <!-- 11 -->
 <section class="slide">
-  <div class="kicker">Ассеты · граница БД / ФС</div>
-  <h2>asset_files и preset_assets — только реестр, не BLOB</h2>
+  <div class="kicker">Списки целей — справочник, не BLOB</div>
+  <h2>target_lists · target_list_items · target_list_files</h2>
   <div class="split">
     <div>
-      <div class="table-card" style="margin-bottom:9px">
-        <div class="th">asset_files <span class="tag">реестр файлов</span></div>
+      <div class="table-card" style="margin-bottom:8px">
+        <div class="th">target_lists <span class="tag">195 уникальных содержимых</span></div>
         <table class="fields">
-          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Идентификатор файла-ассета.</td></tr>
-          <tr><td>kind</td><td>TEXT CHECK</td><td><code>lua</code> · <code>bin</code> · <code>lists</code>.</td></tr>
-          <tr><td>rel</td><td>TEXT NOT NULL</td><td>Логический путь: <code>zapret-lib.lua</code>, <code>_presets/&lt;hash&gt;/custom_funcs.lua</code>, <code>lists/youtube.txt</code>.</td></tr>
-          <tr><td>fs_path</td><td>TEXT NOT NULL</td><td>Реальный путь, который видит <code>nfqws2</code> (внутри <code>ZAPRET_DATA_ROOT</code>).</td></tr>
-          <tr><td>sha256</td><td>TEXT NOT NULL</td><td>Хеш содержимого файла для валидации/конфликтов.</td></tr>
-          <tr><td>size</td><td>INTEGER NOT NULL</td><td>Размер файла в байтах.</td></tr>
-          <tr><td>updated_at</td><td>TEXT NOT NULL</td><td>Время регистрации/обновления.</td></tr>
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ содержимого списка.</td></tr>
+          <tr><td class="uq">content_hash</td><td>TEXT UNIQUE</td><td>SHA-256 канонического текста (EOL + финальный перевод строки).</td></tr>
+          <tr><td>format</td><td>TEXT CHECK</td><td><code>hostlist</code> / <code>ipset</code> / <code>mixed</code> / <code>empty</code>.</td></tr>
+          <tr><td>line_count / item_count / comment_count</td><td>INTEGER</td><td>Строки, элементы, комментарии.</td></tr>
+          <tr><td>created_at</td><td>TEXT</td><td>Время импорта.</td></tr>
         </table>
       </div>
       <div class="table-card">
-        <div class="th">preset_assets <span class="tag">какие файлы нужны пресету</span></div>
+        <div class="th">target_list_items <span class="tag">476 565 строк</span></div>
         <table class="fields">
-          <tr><td class="pk">preset_id</td><td>INTEGER FK</td><td>→ <code>presets.id</code>, CASCADE.</td></tr>
-          <tr><td class="pk">kind</td><td>TEXT NOT NULL</td><td><code>lua</code> / <code>bin</code> / <code>lists</code>.</td></tr>
-          <tr><td class="pk">rel</td><td>TEXT NOT NULL</td><td>Путь, на который ссылается текст пресета.</td></tr>
-          <tr><td class="fk">asset_file_id</td><td>INTEGER FK</td><td>→ <code>asset_files.id</code>.</td></tr>
+          <tr><td class="pk">list_id</td><td>INTEGER FK</td><td>→ <code>target_lists.id</code>, CASCADE.</td></tr>
+          <tr><td class="pk">position</td><td>INTEGER</td><td>Номер строки в исходном файле (0..N).</td></tr>
+          <tr><td>entry_type</td><td>TEXT CHECK</td><td><code>item</code> / <code>comment</code> / <code>blank</code>.</td></tr>
+          <tr><td>item_type</td><td>TEXT</td><td><code>domain</code>, <code>wildcard</code>, <code>ipv4</code>, <code>ipv6</code>, <code>cidr4</code>, <code>cidr6</code>, <code>regex</code>, <code>include</code>, <code>other</code>.</td></tr>
+          <tr><td>value</td><td>TEXT</td><td>Нормализованное значение (trimmed) для поиска/UI.</td></tr>
+          <tr><td>raw_text</td><td>TEXT NOT NULL</td><td>Исходная строка без EOL для точного восстановления файла.</td></tr>
+        </table>
+      </div>
+    </div>
+    <div>
+      <div class="table-card" style="margin-bottom:9px">
+        <div class="th">target_list_files <span class="tag">196 логических файлов</span></div>
+        <table class="fields">
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ файла.</td></tr>
+          <tr><td class="uq">rel</td><td>TEXT UNIQUE</td><td>Путь относительно <code>/var/lib/zapret2/lists/</code>, включая <code>_presets/&lt;hash&gt;/...</code>.</td></tr>
+          <tr><td class="fk">list_id</td><td>INTEGER FK</td><td>→ <code>target_lists.id</code>, RESTRICT.</td></tr>
+          <tr><td>source_sha256 / size</td><td>TEXT / INTEGER</td><td>Хеш и размер исходного файла.</td></tr>
+          <tr><td>line_count / item_count / comment_count</td><td>INTEGER</td><td>Счётчики файла.</td></tr>
+          <tr><td>eol / final_newline</td><td>TEXT / INTEGER</td><td><code>lf</code>/<code>crlf</code> и наличие финального перевода строки.</td></tr>
+          <tr><td>source_path / updated_at</td><td>TEXT</td><td>Полный исходный путь и время импорта.</td></tr>
+        </table>
+      </div>
+      <div class="grid3" style="margin-bottom:9px">
+        <div class="stat"><b>353 142</b><span>domain</span></div>
+        <div class="stat"><b>99 812</b><span>cidr4</span></div>
+        <div class="stat"><b>22 649</b><span>cidr6</span></div>
+      </div>
+      <div class="card green">
+        <div class="card-title">Точность и дедупликация</div>
+        <ul>
+          <li>196 файлов → 195 уникальных списков: один дубликат содержимого переиспользует строки;</li>
+          <li>CSV-форматы: 102 hostlist, 88 ipset, 5 mixed;</li>
+          <li>исходные файлы на роутере: 124 комментария, 3 пустые строки, 50 файлов с CRLF;</li>
+          <li>материализация 196 файлов из БД проверена сравнением SHA-256 с исходниками.</li>
+        </ul>
+      </div>
+      <div class="note amber" style="margin-top:9px"><b>Материализация:</b> <code>target_list_items</code> → текст с нужным EOL → проверка <code>content_hash</code> → запись в <code>current_strategy/lists/&lt;rel&gt;</code>.</div>
+    </div>
+  </div>
+  <div class="foot"><span>Справочник списков целей</span><span>11</span></div>
+</section>
+
+<!-- 12 -->
+<section class="slide">
+  <div class="kicker">Lua и бинарные ассеты</div>
+  <h2>asset_blobs · asset_files — только lua/bin</h2>
+  <div class="split">
+    <div>
+      <div class="table-card" style="margin-bottom:9px">
+        <div class="th">asset_blobs <span class="tag">content-addressed · 76 уникальных</span></div>
+        <table class="fields">
+          <tr><td class="pk">hash</td><td>TEXT PK</td><td>SHA-256 содержимого.</td></tr>
+          <tr><td>size</td><td>INTEGER NOT NULL</td><td>Размер в байтах.</td></tr>
+          <tr><td>content</td><td>BLOB NOT NULL</td><td>Содержимое lua/bin-файла.</td></tr>
+          <tr><td>created_at</td><td>TEXT NOT NULL</td><td>Время импорта.</td></tr>
+        </table>
+      </div>
+      <div class="table-card">
+        <div class="th">asset_files <span class="tag">89 файлов · CHECK kind IN (lua, bin)</span></div>
+        <table class="fields">
+          <tr><td class="pk">id</td><td>INTEGER PK</td><td>Ключ логического файла.</td></tr>
+          <tr><td>kind</td><td>TEXT CHECK</td><td>Только <code>lua</code> или <code>bin</code>.</td></tr>
+          <tr><td class="uq">rel</td><td>TEXT NOT NULL</td><td>Относительный путь; UNIQUE вместе с <code>kind</code>.</td></tr>
+          <tr><td>fs_path</td><td>TEXT NOT NULL</td><td>Исходный путь на диске.</td></tr>
+          <tr><td class="fk">blob_hash</td><td>TEXT FK</td><td>→ <code>asset_blobs.hash</code>.</td></tr>
+          <tr><td>updated_at</td><td>TEXT NOT NULL</td><td>Время обновления записи.</td></tr>
         </table>
       </div>
     </div>
     <div>
       <div class="card amber">
-        <div class="card-title">Что лежит на диске (не в БД)</div>
-        <div class="code"><span class="g">/var/lib/zapret2/</span>
-  <span class="y">lua/</span>   *.lua + _presets/&lt;hash&gt;/*.lua
-  <span class="y">bin/</span>   *.bin + _presets/&lt;hash&gt;/*.bin
-  <span class="y">lists/</span> *.txt + _presets/&lt;hash&gt;/*.txt
-  <span class="y">presets/</span>  <span class="c">(legacy до миграции)</span>
-
-<span class="g">/opt/zapret2/config</span>  NFQWS2_OPT → пути к файлам</div>
+        <div class="card-title">Почему списки сюда не попадают</div>
+        <ul>
+          <li><code>CHECK (kind IN ('lua','bin'))</code> запрещает хранение lists как BLOB;</li>
+          <li>списки живут в <code>target_lists</code> и восстанавливаются из строк;</li>
+          <li>в <code>asset_blobs</code> — только Lua-код и бинарные blob-шаблоны;</li>
+          <li>в БД: 24 lua-файла и 65 bin-файлов → 76 уникальных BLOB-ов.</li>
+        </ul>
       </div>
-      <div class="note red" style="margin-top:10px"><b>nfqws2 читает только файлы.</b> БД не участвует в рантайме: <code>--lua-init=@/var/lib/…/*.lua</code>, <code>--blob=…:@/var/lib/…/*.bin</code>, <code>--hostlist=/var/lib/…/*.txt</code>. Запись в SQLite не заменяет файл.</div>
-      <div class="note" style="margin-top:8px"><b>Синхронизация:</b> импорт кладёт/регистрирует файлы атомарно; при изменении — новый <code>rel</code> или обновление <code>asset_files</code>; <code>assets_ok</code>/<code>missing</code> вычисляются проверкой <code>fs_path</code>. Файлы <code>lua/bin</code> — 0644, <code>lists</code> — по текущим правилам.</div>
-      <div class="note green" style="margin-top:8px"><b>Почему так:</b> нет дублирования 10 МБ в BLOB, сохраняется совместимость с <code>nfqws2</code> и существующим редактором списков; БД даёт целостность ссылок и историю.</div>
+      <div class="card blue" style="margin-top:10px">
+        <div class="card-title">Как устроены ссылки в директивах</div>
+        <div class="code"><span class="c">-- lua-init</span>
+--lua-init=@/var/lib/zapret2/lua/zapret-lib.lua
+<span class="c">-- bin blob</span>
+--lua-desync=fake:blob=@/var/lib/zapret2/bin/fake_tls.bin
+<span class="c">-- список цели (не asset_blobs!)</span>
+--hostlist=/var/lib/zapret2/lists/youtube.txt
+--ipset=/var/lib/zapret2/lists/ipset-all.txt</div>
+      </div>
+      <div class="note red" style="margin-top:9px"><b>При материализации:</b> для lua/bin сверяется SHA-256 BLOB-а; для lists — <code>content_hash</code> восстановленного текста; путь в конфиге подменяется на <code>current_strategy/...</code>.</div>
     </div>
   </div>
-  <div class="foot"><span>Ассеты: файлы + реестр</span><span>11</span></div>
-</section>
-
-<!-- 12 -->
-<section class="slide">
-  <div class="kicker">Runtime · рабочий снимок</div>
-  <h2>working_globals · working_strategies → NFQWS2_OPT</h2>
-  <div class="grid2">
-    <div class="table-card">
-      <div class="th">working_globals <span class="tag">текущие глобальные</span></div>
-      <table class="fields">
-        <tr><td class="pk">position</td><td>INTEGER PK</td><td>Порядок.</td></tr>
-        <tr><td class="fk">option_id</td><td>INTEGER FK</td><td>→ <code>nfqws2_options.id</code>.</td></tr>
-        <tr><td>value_text</td><td>TEXT</td><td>Значение.</td></tr>
-      </table>
-    </div>
-    <div class="table-card">
-      <div class="th">working_strategies <span class="tag">текущий NFQWS2_OPT</span></div>
-      <table class="fields">
-        <tr><td class="pk">position</td><td>INTEGER PK</td><td>Порядок профилей.</td></tr>
-        <tr><td class="fk">strategy_id</td><td>INTEGER FK</td><td>→ <code>strategies.id</code>, ON DELETE RESTRICT.</td></tr>
-      </table>
-    </div>
-  </div>
-  <div class="grid3" style="margin-top:10px">
-    <div class="card blue">
-      <div class="card-title">Применение пресета</div>
-      <div class="step"><span class="num">1</span><div class="b">Копируем <code>preset_globals</code> → <code>working_globals</code>, <code>preset_strategies</code> → <code>working_strategies</code>.</div></div>
-      <div class="step"><span class="num">2</span><div class="b">Собираем <code>NFQWS2_OPT</code> через справочники, валидируем, dry-run.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><code>ConfigStore.write</code> (backup + <code>sh -n</code>), затем <code>app_state.active_preset_id = id</code>.</div></div>
-    </div>
-    <div class="card violet">
-      <div class="card-title">Редактор «Стратегии»</div>
-      <div class="step"><span class="num">1</span><div class="b">Читает <code>working_*</code> (или <code>NFQWS2_OPT</code> после raw-правки синхронизируется в них).</div></div>
-      <div class="step"><span class="num">2</span><div class="b">Правка стратегии → новая строка <code>strategies</code> (copy-on-write) + обновление <code>working_strategies</code>.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><code>active_preset_id = NULL</code>, конфиг пишется/перезапускается как сейчас.</div></div>
-    </div>
-    <div class="card amber">
-      <div class="card-title">Согласованность</div>
-      <div class="step"><span class="num">1</span><div class="b">Один writer-lock на конфиг+БД.</div></div>
-      <div class="step"><span class="num">2</span><div class="b">Dry-run ДО записи конфига; при ошибке транзакция БД откатывается.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><code>active_preset_id</code> — обычный FK на <code>presets.id</code> (NULL при удалении/ручной правке).</div></div>
-    </div>
-  </div>
-  <div class="note" style="margin-top:10px"><b>Raw-редактор конфига:</b> если пользователь меняет <code>NFQWS2_OPT</code> напрямую, парсер разбирает его в <code>working_*</code> (с VALID/UNKNOWN), <code>active_preset_id</code> сбрасывается; никакой потери внешних правок.</div>
-  <div class="foot"><span>Runtime и рабочий снимок</span><span>12</span></div>
+  <div class="foot"><span>Lua/bin ассеты</span><span>12</span></div>
 </section>
 
 <!-- 13 -->
 <section class="slide">
-  <div class="kicker">ER-диаграмма</div>
-  <h2>Полная карта связей таблиц</h2>
-  <div class="diagram-wrap">
-    <svg viewBox="0 0 1180 540" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, sans-serif">
-      <defs>
-        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z" fill="#527a9f"/>
-        </marker>
-      </defs>
-      <style>
-        .b{fill:#101e2f;stroke:#2a4260;stroke-width:1.2;rx:8}
-        .b.hot{fill:#12253b;stroke:#3b82f6;stroke-width:1.5}
-        .b.ref{fill:#102a2b;stroke:#14b8a6;stroke-width:1.3}
-        .b.str{fill:#1c163ad9;stroke:#8b5cf6;stroke-width:1.4}
-        .b.pre{fill:#102440;stroke:#3b82f6;stroke-width:1.4}
-        .b.ast{fill:#2a2112;stroke:#d97706;stroke-width:1.3}
-        .b.fs{fill:#10261a;stroke:#16a34a;stroke-width:1.4}
-        .t{fill:#dbe8f5;font-size:11.5px;font-weight:700}
-        .s{fill:#8ba4bc;font-size:9.5px}
-        .l{stroke:#41617f;stroke-width:1;fill:none;marker-end:url(#arr);opacity:.85}
-        .ll{fill:#67849e;font-size:8.5px;font-family:Consolas,monospace}
-      </style>
-      <!-- reference cluster -->
-      <text x="16" y="18" fill="#5eead4" font-size="10" font-weight="700" letter-spacing="1.2">СПРАВОЧНИКИ</text>
-      <rect class="b ref" x="14" y="26" width="188" height="42" rx="8"/>
-      <text class="t" x="24" y="44">value_domains / items</text>
-      <text class="s" x="24" y="58">payload_types, l7_protocols, modes</text>
-      <rect class="b ref" x="14" y="86" width="188" height="40" rx="8"/>
-      <text class="t" x="24" y="103">winws2_source_options</text>
-      <text class="s" x="24" y="117">wf-* → drop / map</text>
-
-      <rect class="b ref" x="240" y="28" width="190" height="48" rx="8"/>
-      <text class="t" x="250" y="47">nfqws2_options</text>
-      <text class="s" x="250" y="62">64 CLI-аргумента · scope · kind</text>
-      <rect class="b ref" x="240" y="102" width="190" height="46" rx="8"/>
-      <text class="t" x="250" y="121">lua_desync_functions</text>
-      <text class="s" x="250" y="136">32+ функции · module</text>
-      <rect class="b ref" x="240" y="170" width="190" height="48" rx="8"/>
-      <text class="t" x="250" y="189">lua_desync_params</text>
-      <text class="s" x="250" y="204">(function_id, name) · kind</text>
-
-      <!-- strategy cluster -->
-      <text x="475" y="18" fill="#c4b5fd" font-size="10" font-weight="700" letter-spacing="1.2">СТРАТЕГИИ</text>
-      <rect class="b str" x="472" y="30" width="190" height="50" rx="8"/>
-      <text class="t" x="482" y="49">strategies</text>
-      <text class="s" x="482" y="64">name · body_hash · strategy_hash</text>
-      <rect class="b str" x="472" y="112" width="190" height="50" rx="8"/>
-      <text class="t" x="482" y="131">strategy_directives</text>
-      <text class="s" x="482" y="146">(strategy_id, position) · option_id</text>
-      <rect class="b str" x="472" y="194" width="190" height="50" rx="8"/>
-      <text class="t" x="482" y="213">strategy_lua_params</text>
-      <text class="s" x="482" y="228">(strategy_id, dir_pos, param_pos)</text>
-
-      <!-- presets cluster -->
-      <text x="712" y="18" fill="#93c5fd" font-size="10" font-weight="700" letter-spacing="1.2">ПРЕСЕТЫ</text>
-      <rect class="b pre" x="710" y="26" width="176" height="42" rx="8"/>
-      <text class="t" x="720" y="44">preset_sets</text>
-      <text class="s" x="720" y="58">local / remote · repo · url</text>
-      <rect class="b pre" x="710" y="86" width="176" height="52" rx="8"/>
-      <text class="t" x="720" y="104">presets</text>
-      <text class="s" x="720" y="118">set_id · name · content_hash</text>
-      <text class="s" x="720" y="130">source_hash · ports · deleted_at</text>
-      <rect class="b pre" x="710" y="166" width="176" height="42" rx="8"/>
-      <text class="t" x="720" y="184">preset_globals</text>
-      <text class="s" x="720" y="198">(preset_id, position) · option_id</text>
-      <rect class="b pre" x="710" y="226" width="176" height="42" rx="8"/>
-      <text class="t" x="720" y="244">preset_strategies</text>
-      <text class="s" x="720" y="258">(preset_id, position) · strategy_id</text>
-      <rect class="b pre" x="710" y="286" width="176" height="42" rx="8"/>
-      <text class="t" x="720" y="304">preset_assets</text>
-      <text class="s" x="720" y="318">(preset_id, kind, rel) · asset_id</text>
-
-      <!-- asset registry / disk -->
-      <rect class="b ast" x="710" y="350" width="176" height="52" rx="8"/>
-      <text class="t" x="720" y="369">asset_files</text>
-      <text class="s" x="720" y="383">kind · rel · fs_path · sha256</text>
-      <text class="s" x="720" y="395">size (NO BLOB!)</text>
-      <rect class="b fs" x="710" y="432" width="176" height="58" rx="8"/>
-      <text class="t" x="720" y="452">Файлы на диске</text>
-      <text class="s" x="720" y="467">/var/lib/zapret2/{lua,bin,lists}/</text>
-      <text class="s" x="720" y="481">читает nfqws2 напрямую</text>
-
-      <!-- right runtime / infra -->
-      <text x="958" y="18" fill="#fde68a" font-size="10" font-weight="700" letter-spacing="1.2">RUNTIME / INFRA</text>
-      <rect class="b" x="956" y="26" width="204" height="42" rx="8"/>
-      <text class="t" x="966" y="44">schema_meta · app_state</text>
-      <text class="s" x="966" y="58">migrations · active_preset_id</text>
-      <rect class="b hot" x="956" y="96" width="204" height="46" rx="8"/>
-      <text class="t" x="966" y="115">working_globals</text>
-      <text class="s" x="966" y="130">(position) · option_id · value</text>
-      <rect class="b hot" x="956" y="160" width="204" height="46" rx="8"/>
-      <text class="t" x="966" y="179">working_strategies</text>
-      <text class="s" x="966" y="194">(position) · strategy_id</text>
-      <rect class="b fs" x="956" y="226" width="204" height="52" rx="8"/>
-      <text class="t" x="966" y="245">/opt/zapret2/config</text>
-      <text class="s" x="966" y="259">NFQWS2_OPT ← materialized</text>
-      <text class="s" x="966" y="271">ConfigStore: backup + sh -n</text>
-
-      <!-- lines -->
-      <path class="l" d="M 202 47 C 222 47, 220 50, 240 50"/>
-      <path class="l" d="M 202 64 C 215 64, 220 190, 240 192"/>
-      <path class="l" d="M 202 106 C 220 106, 220 115, 240 115"/>
-      <path class="l" d="M 202 106 C 225 106, 220 48, 240 48" opacity=".45"/>
-      <path class="l" d="M 430 50 C 450 50, 450 52, 472 52"/>
-      <path class="l" d="M 430 117 C 450 117, 450 110, 472 110" opacity=".45"/>
-      <path class="l" d="M 430 194 C 450 194, 450 208, 472 208" opacity=".55"/>
-      <path class="l" d="M 430 70 C 448 70, 450 120, 472 120" opacity=".55"/>
-      <path class="l" d="M 568 80 L 568 112"/>
-      <path class="l" d="M 568 162 L 568 194"/>
-      <path class="l" d="M 430 132 C 450 132, 445 130, 472 130" opacity=".55"/>
-      <path class="l" d="M 662 132 C 686 132, 686 260, 710 258" opacity=".85"/>
-      <path class="l" d="M 662 52 C 686 52, 690 247, 710 247" opacity=".45"/>
-      <path class="l" d="M 798 68 L 798 86"/>
-      <path class="l" d="M 710 110 C 694 110, 700 182, 710 182" opacity=".8"/>
-      <path class="l" d="M 710 115 C 690 115, 694 300, 710 300" opacity=".55"/>
-      <path class="l" d="M 886 307 C 902 307, 900 355, 886 355" opacity=".7"/>
-      <path class="l" d="M 798 402 L 798 432"/>
-      <path class="l" d="M 710 310 C 690 310, 690 370, 710 370" opacity=".45"/>
-      <path class="l" d="M 886 86 C 914 86, 910 116, 956 116" opacity=".8"/>
-      <path class="l" d="M 886 120 C 920 120, 915 178, 956 178" opacity=".55"/>
-      <path class="l" d="M 886 190 C 910 190, 910 250, 956 250" opacity=".55"/>
-      <path class="l" d="M 886 196 C 924 196, 926 170, 956 165" opacity=".35"/>
-      <path class="l" d="M 1060 206 L 1060 226" opacity=".7"/>
-      <path class="l" d="M 956 250 C 900 250, 900 452, 886 452" opacity=".5" stroke="#3e7d52"/>
-
-      <text class="ll" x="24" y="445">FK-связи:</text>
-      <text class="ll" x="24" y="460">value_domain_items → value_domains</text>
-      <text class="ll" x="24" y="474">lua_desync_params → functions, domains</text>
-      <text class="ll" x="24" y="488">strategy_* → strategies, options, lua params</text>
-      <text class="ll" x="24" y="502">preset_* → presets, strategies, asset_files</text>
-      <text class="ll" x="24" y="516">working_* → options / strategies</text>
-      <text class="ll" x="24" y="530">asset_files → только реестр файлов на диске</text>
-    </svg>
+  <div class="kicker">Материализация runtime</div>
+  <h2>generation-каталоги и атомарное переключение current_strategy</h2>
+  <div class="grid3" style="margin-top:2px">
+    <div class="card blue">
+      <div class="card-title">1 · Собрать</div>
+      <div class="step"><span class="num">1</span><div class="b">Из <code>working_*</code> собрать список нужных ссылок <code>lua</code>/<code>bin</code>/<code>lists</code>.</div></div>
+      <div class="step"><span class="num">2</span><div class="b">Создать <code>current_strategy.&lt;generation&gt;</code> рядом с активным путём.</div></div>
+      <div class="step"><span class="num">3</span><div class="b">Записать <code>manifest.json</code> с <code>sha256</code>, размерами и <code>source=list/blob</code>.</div></div>
+    </div>
+    <div class="card green">
+      <div class="card-title">2 · Проверить и переключить</div>
+      <div class="step"><span class="num">1</span><div class="b">Проверить SHA-256 для каждого BLOB и восстановленного списка.</div></div>
+      <div class="step"><span class="num">2</span><div class="b">Атомарно переключить symlink <code>current_strategy</code> на новую generation (POSIX).</div></div>
+      <div class="step"><span class="num">3</span><div class="b">Записать в <code>app_state</code>: <code>materialized_generation</code>, <code>materialized_manifest_sha256</code>, <code>materialized_at</code>.</div></div>
+    </div>
+    <div class="card amber">
+      <div class="card-title">3 · Очистить и применить</div>
+      <div class="step"><span class="num">1</span><div class="b">Оставить <code>keep=2</code> последних generation; старые удалить после успешного переключения.</div></div>
+      <div class="step"><span class="num">2</span><div class="b">Отрендерить <code>NFQWS2_OPT</code> с подменой корня путей на <code>current_strategy</code>.</div></div>
+      <div class="step"><span class="num">3</span><div class="b">Дальше (в рабочем режиме): <code>sh -n</code> / dry-run → запись конфига через <code>ConfigStore</code> → restart → удаление старой generation.</div></div>
+    </div>
   </div>
-  <div class="foot"><span>ER-диаграмма связей</span><span>13</span></div>
+  <div class="grid2" style="margin-top:11px">
+    <div class="card teal">
+      <div class="card-title">Фактический результат на роутере</div>
+      <ul>
+        <li><code>/var/lib/zapret2/current_strategy</code> → <code>current_strategy.20261227T062757Z-d08bd310059c</code>;</li>
+        <li>в generation: <b>92 файла</b>, <b>3 036 417 байт</b>: 60 lua/bin + 32 lists;</li>
+        <li>две generation-каталога (активная + предыдущая), каждая со своим <code>manifest.json</code>;</li>
+        <li><code>manifest.json</code> проверяет <code>sha256</code> и размеры файлов.</li>
+      </ul>
+    </div>
+    <div class="card red">
+      <div class="card-title">Границы текущего черновика</div>
+      <ul>
+        <li><code>/opt/zapret2/config</code> не изменялся (mtime 2026-12-14 18:30:56);</li>
+        <li>панель <code>running healthy</code>, <code>zapret2</code> и <code>smart-dns</code> active;</li>
+        <li>рендер кандидата сохранён в <code>zapret2.sqlite3.config.current_strategy</code> и <code>.config.generated</code>;</li>
+        <li>API/UI/рабочий режим панели ещё не используют БД v3.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="note" style="margin-top:9px"><b>Материализация не трогает файлы под работающим nfqws2:</b> новая generation пишется отдельно, а старая остаётся нетронутой до переключения и последующей очистки.</div>
+  <div class="foot"><span>Материализация и generation</span><span>13</span></div>
 </section>
 
 <!-- 14 -->
 <section class="slide">
-  <div class="kicker">Ограничения и инварианты</div>
-  <h2>Ключи, индексы, правила валидации</h2>
+  <div class="kicker">Связи, ограничения, индексы</div>
+  <h2>Целостность схемы и SQLite-настройки</h2>
   <div class="grid3">
     <div class="card teal">
       <div class="card-title">Уникальность / PK</div>
       <ul>
         <li><code>nfqws2_options(name)</code></li>
-        <li><code>value_domain_items(domain_id,value)</code></li>
-        <li><code>lua_desync_functions(name)</code></li>
-        <li><code>lua_desync_params(function_id,name)</code></li>
+        <li><code>value_domain_items(domain_id, value)</code></li>
+        <li><code>lua_desync_functions(name)</code> · <code>lua_desync_params(function_id, name)</code></li>
+        <li><code>asset_blobs(hash)</code> · <code>asset_files(kind, rel)</code></li>
+        <li><code>target_lists(content_hash)</code> · <code>target_list_files(rel)</code> · <code>target_list_items(list_id, position)</code></li>
+        <li><code>filters(filter_hash)</code> · <code>targets(target_hash)</code> · <code>skeletons(skeleton_hash)</code></li>
         <li><code>strategies(strategy_hash)</code></li>
-        <li><code>presets(set_id,name)</code></li>
-        <li><code>preset_sets(id)</code></li>
-        <li><code>asset_files(kind,rel)</code></li>
-        <li><code>preset_globals(preset_id,position)</code></li>
-        <li><code>preset_strategies(preset_id,position)</code></li>
+        <li><code>preset_sets(id)</code> · <code>presets(set_id, name)</code> · <code>preset_strategies(preset_id, position)</code> · <code>working_strategies(position)</code></li>
       </ul>
     </div>
     <div class="card blue">
-      <div class="card-title">Индексы</div>
+      <div class="card-title">Индексы и FK</div>
       <ul>
-        <li><code>strategies(body_hash)</code> — поиск одинаковых тел;</li>
-        <li><code>presets(content_hash)</code> — дубли пресетов;</li>
-        <li><code>preset_strategies(strategy_id)</code> — где используется стратегия;</li>
-        <li><code>strategy_directives(option_id)</code> — использования аргумента;</li>
-        <li><code>strategy_lua_params(lua_param_id)</code> — использования параметра;</li>
-        <li><code>asset_files(sha256)</code> — поиск файла по содержимому;</li>
-        <li><code>preset_assets(asset_file_id)</code> — кто ссылается на файл.</li>
+        <li><code>strategies(filter_id / skeleton_id / target_id)</code></li>
+        <li><code>preset_strategies(strategy_id)</code>, <code>presets(content_hash)</code></li>
+        <li><code>target_list_items(value)</code>, <code>target_list_items(item_type)</code></li>
+        <li><code>target_list_files(list_id)</code></li>
+        <li><code>asset_files(blob_hash)</code>, <code>asset_blobs(size)</code></li>
+        <li><code>skeleton_lua_params(lua_param_id)</code></li>
+        <li>Компоненты/стратегии/списки защищены <code>RESTRICT</code> при использовании; дочерние таблицы — <code>CASCADE</code>.</li>
       </ul>
     </div>
     <div class="card amber">
-      <div class="card-title">Правила</div>
+      <div class="card-title">Правила импорта</div>
       <ul>
-        <li>CLI-опции: имя обязано быть в <code>nfqws2_options</code>; <code>scope</code> проверяется при сборке (global/profile/in_profile/action).</li>
-        <li>Lua-функция/параметр: FK может быть NULL; имя сохраняется; неизвестное — warning, не hard fail.</li>
-        <li><code>strategy_hash</code> / <code>content_hash</code> считаются канонической сборкой (без комментариев; ассеты — по <code>sha256</code>).</li>
-        <li>Удаление пресета: <code>deleted_at</code>; стратегии не удаляются, пока есть ссылки (<code>RESTRICT</code>).</li>
-        <li>Порядок директив и параметров сохраняется; дубликаты <code>position</code> запрещены.</li>
-        <li>В БД нет BLOB-ов содержимого <code>lua/bin/lists</code>.</li>
+        <li>неизвестные Lua-функции/параметры не блокируют импорт: NULL FK + имя текстом;</li>
+        <li>неизвестные CLI-опции — ошибка (<code>--strict</code> / отчёт);</li>
+        <li>хеши считаются по каноническому тексту без <code>--name</code>;</li>
+        <li>пути <code>kind/rel</code> защищены от <code>..</code> и абсолютных путей;</li>
+        <li>списки сохраняют точный текст (включая комментарии и EOL).</li>
       </ul>
     </div>
   </div>
   <div class="grid2" style="margin-top:10px">
-    <div class="card green">
-      <div class="card-title">Проверка перед применением</div>
-      <div class="step"><span class="num">1</span><div class="b">Сборка текста стратегий и <code>NFQWS2_OPT</code> строго по <code>position</code>.</div></div>
-      <div class="step"><span class="num">2</span><div class="b">Проверка значений через <code>value_kind</code>/<code>value_domain</code> и <code>scope</code>.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><code>nfqws2 --dry-run</code> (и Lua-init при применении), затем <code>ConfigStore.write</code>.</div></div>
-    </div>
     <div class="card red">
       <div class="card-title">SQLite-настройки</div>
       <div class="code"><span class="y">PRAGMA</span> journal_mode = WAL;
 <span class="y">PRAGMA</span> foreign_keys = ON;
 <span class="y">PRAGMA</span> busy_timeout = 5000;
 <span class="y">PRAGMA</span> synchronous = NORMAL;
-<span class="c">-- запись: BEGIN IMMEDIATE ... COMMIT</span>
+<span class="c">-- писатель: BEGIN IMMEDIATE ... COMMIT</span>
 <span class="c">-- backup: Connection.backup() / VACUUM INTO</span></div>
     </div>
+    <div class="card green">
+      <div class="card-title">Итоги проверки схемы (роутер)</div>
+      <div class="pillrow">
+        <span class="mini">integrity_check: ok</span>
+        <span class="mini">FK errors: 0</span>
+        <span class="mini">content_hash: 0 mismatch</span>
+        <span class="mini">missing assets: 0</span>
+        <span class="mini">list_verification: 0 mismatch</span>
+        <span class="mini">schema v3</span>
+      </div>
+    </div>
   </div>
-  <div class="foot"><span>Инварианты и ограничения</span><span>14</span></div>
+  <div class="foot"><span>Ограничения и индексы</span><span>14</span></div>
 </section>
 
 <!-- 15 -->
 <section class="slide">
-  <div class="kicker">Потоки данных</div>
-  <h2>Импорт · применение · редактирование · синхронизация</h2>
+  <div class="kicker">Проверка на реальных данных</div>
+  <h2>Роутер 192.168.10.1 · миграция 546 пресетов без потерь</h2>
+  <div class="grid4" style="margin-bottom:10px">
+    <div class="stat"><b>546 / 546</b><span>пресетов пересобрано из БД</span></div>
+    <div class="stat"><b>0</b><span>ошибок и missing assets</span></div>
+    <div class="stat"><b>464</b><span>строки NFQWS2_OPT · canonical match</span></div>
+    <div class="stat"><b>0</b><span>расхождений списков и хешей</span></div>
+  </div>
   <div class="grid2">
     <div class="card green">
-      <div class="card-title">Импорт пресета (ZIP / GitHub)</div>
-      <div class="step"><span class="num">1</span><div class="b">Сырой текст → <code>convert_preset</code> → global_lines + strategies + ports + report.</div></div>
-      <div class="step"><span class="num">2</span><div class="b">Ассеты: файлы регистрируются в <code>asset_files</code>/<code>preset_assets</code>; при конфликте — путь <code>_presets/&lt;hash&gt;/…</code>.</div></div>
-      <div class="step"><span class="num">3</span><div class="b">Каждая стратегия ищется по <code>strategy_hash</code>; при отсутствии — создаётся в <code>strategies</code> + директивы + Lua-параметры.</div></div>
-      <div class="step"><span class="num">4</span><div class="b">Одной транзакцией: <code>presets</code> + <code>preset_globals</code> + <code>preset_strategies</code>.</div></div>
+      <div class="card-title">Что совпало</div>
+      <ul>
+        <li><b>Конфиг:</b> <code>config_same_lines=true</code>, <code>config_canonical_match=true</code>; <code>config_exact=false</code> только из-за перестановки директив в канонический порядок filter→target→skeleton (те же 464 строки);</li>
+        <li><b>Пресеты:</b> 546 content_hash совпали после рендера из БД;</li>
+        <li><b>Списки:</b> <code>list_verification.files_checked=196</code>, <code>mismatch_count=0</code>; 32 рабочих списка в current_strategy побайтно совпали с исходниками;</li>
+        <li><b>Ассеты:</b> 1842 ссылки проверены, missing=0; BLOB-ов 76 на 89 lua/bin-файлов;</li>
+        <li><b>Активный конфиг:</b> <code>/opt/zapret2/config</code> не изменён; <code>dry-run</code> и Lua-init для кандидата — rc 0.</li>
+      </ul>
     </div>
     <div class="card blue">
-      <div class="card-title">Применение пресета</div>
-      <div class="step"><span class="num">1</span><div class="b"><code>preset_globals</code> + <code>preset_strategies</code> копируются в <code>working_*</code>.</div></div>
-      <div class="step"><span class="num">2</span><div class="b">Сборка профилей: <code>--new</code> между стратегиями; <code>--name</code> из <code>strategies.name</code>; директивы и Lua-параметры в порядке <code>position</code>.</div></div>
-      <div class="step"><span class="num">3</span><div class="b">Валидация по справочникам → <code>dry-run</code> → <code>ConfigStore.write</code> (backup + <code>sh -n</code>).</div></div>
-      <div class="step"><span class="num">4</span><div class="b"><code>app_state.active_preset_id = presets.id</code>, опциональный restart zapret2.</div></div>
-    </div>
-    <div class="card violet">
-      <div class="card-title">Редактирование стратегий</div>
-      <div class="step"><span class="num">1</span><div class="b">Вкладка «Стратегии» читает <code>working_*</code>.</div></div>
-      <div class="step"><span class="num">2</span><div class="b">Изменение профиля: copy-on-write — новая строка <code>strategies</code> (новый hash), обновление <code>working_strategies</code>.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><code>active_preset_id = NULL</code>; пресеты, использовавшие старую стратегию, не меняются.</div></div>
-    </div>
-    <div class="card amber">
-      <div class="card-title">Синхронизация источника</div>
-      <div class="step"><span class="num">1</span><div class="b">Скачать источник → сравнить <code>source_hash</code> и версии <code>origin_modified</code>/<code>origin_builtin</code>.</div></div>
-      <div class="step"><span class="num">2</span><div class="b">unchanged: ничего; changed: пересобрать стратегии/глобалы; older: пропустить.</div></div>
-      <div class="step"><span class="num">3</span><div class="b">Новые стратегии добавляются, существующие переиспользуются по hash.</div></div>
-      <div class="step"><span class="num">4</span><div class="b">Дубликаты: SQL по <code>presets.content_hash</code> и <code>strategies.body_hash</code>.</div></div>
+      <div class="card-title">Сущности в БД v3</div>
+      <table class="fields">
+        <tr><td>presets / occurrences</td><td>546 / 17 854</td></tr>
+        <tr><td>global_sets / directives</td><td>73 / 1 643</td></tr>
+        <tr><td>filters / targets / skeletons</td><td>41 / 234 / 506</td></tr>
+        <tr><td>strategies (unique)</td><td>6 211</td></tr>
+        <tr><td>asset_files / asset_blobs</td><td>89 / 76</td></tr>
+        <tr><td>target_lists / files</td><td>195 / 196</td></tr>
+        <tr><td>target_list_items</td><td>476 565 строк</td></tr>
+        <tr><td>lua functions / params</td><td>32 / 185</td></tr>
+        <tr><td>размер БД / current_strategy</td><td>58 МБ / 3.0 МБ</td></tr>
+      </table>
     </div>
   </div>
-  <div class="foot"><span>Потоки данных</span><span>15</span></div>
+  <div class="note amber" style="margin-top:9px"><b>Статус сервисов после проверки:</b> панель <code>running healthy</code>, <code>zapret2</code> active, <code>smart-dns</code> active; политика <code>ip rule pref 100 fwmark 0x100 lookup 100</code> и <code>table 100 default dev vless0</code> не затрагивались.</div>
+  <div class="foot"><span>Результаты проверки</span><span>15</span></div>
 </section>
 
 <!-- 16 -->
 <section class="slide">
-  <div class="kicker">Внедрение</div>
-  <h2>Миграция и порядок работ</h2>
-  <div class="grid4" style="margin-bottom:11px">
-    <div class="stat"><b>546</b><span>пресетов в 5 наборах</span></div>
-    <div class="stat"><b>17 854</b><span>вхождений стратегий</span></div>
-    <div class="stat"><b>64</b><span>CLI-опции · 32 Lua-функции · 185 пар</span></div>
-    <div class="stat"><b>0</b><span>ошибок конвертации</span></div>
-  </div>
+  <div class="kicker">Итог и следующие шаги</div>
+  <h2>Черновая модель v3 готова, рабочий режим ещё не переключён</h2>
   <div class="grid2">
     <div class="card blue">
-      <div class="card-title">Этапы</div>
-      <div class="step"><span class="num">1</span><div class="b"><b>Справочники:</b> миграция v1 — <code>nfqws2_options</code> (64), домены значений, <code>lua_desync_functions/params</code>, <code>winws2_source_options</code>.</div></div>
-      <div class="step"><span class="num">2</span><div class="b"><b>Seed из кода:</b> справочники в JSON/SQL-файлах; загрузка при миграции; <code>source_version</code> сверяется с версией nfqws2.</div></div>
-      <div class="step"><span class="num">3</span><div class="b"><b>Импорт файлов:</b> 546 <code>presets/*/*.txt</code> + meta → <code>strategies</code> / <code>presets</code>; <code>lua/bin/lists</code> остаются на диске, <code>asset_files</code> — реестр.</div></div>
-      <div class="step"><span class="num">4</span><div class="b"><b>API read/write:</b> сначала чтение из БД при старом write-пути, затем перевод записи и стратегий; <code>dry-run</code> обязателен.</div></div>
-      <div class="step"><span class="num">5</span><div class="b"><b>Legacy fallback:</b> файлы не удаляем до проверки; затем отключаем файловый <code>presets.py</code>-слой.</div></div>
+      <div class="card-title">Сделано</div>
+      <div class="step"><span class="num">1</span><div class="b"><b>Схема v3:</b> справочники, <code>filters</code>/<code>targets</code>/<code>skeletons</code>/<code>strategies</code>, <code>global_sets</code>, пресеты, <code>target_lists*</code>, <code>asset_blobs/files</code>.</div></div>
+      <div class="step"><span class="num">2</span><div class="b"><b>Импорт:</b> 546 пресетов; <code>lua/bin</code> — BLOB-ы; 196 списков целей — 476 565 строк с типами и точным восстановлением текста.</div></div>
+      <div class="step"><span class="num">3</span><div class="b"><b>Рендер и проверка:</b> точный <code>NFQWS2_OPT</code> в каноническом порядке; dry-run и Lua-init проходят; отчёты и <code>--strict</code>.</div></div>
+      <div class="step"><span class="num">4</span><div class="b"><b>Материализация:</b> generation-каталог <code>current_strategy.&lt;gen&gt;</code>, symlink, manifest, <code>keep</code>, <code>app_state</code>.</div></div>
+      <div class="step"><span class="num">5</span><div class="b"><b>Тесты:</b> <code>tests/test_db_migration.py</code> — 5 passed; ruff чистый.</div></div>
     </div>
     <div class="card green">
-      <div class="card-title">Что проверяем на миграции</div>
-      <ul>
-        <li>все 546 пресетов импортируются, 0 ошибок конвертации;</li>
-        <li>каноническая сборка из БД текстуально эквивалентна текущему <code>convert_preset</code> (кроме нормализованных путей/комментариев);</li>
-        <li>активный конфиг: <code>NFQWS2_OPT</code> собирается и проходит <code>nfqws2 --dry-run</code>;</li>
-        <li>дубликаты пресетов/стратегий считаются SQL и совпадают с эталонным отчётом;</li>
-        <li>бэкап БД и тест восстановления; отсутствие файлов-ассетов ловится как <code>missing</code>;</li>
-        <li>API-формы ответов сохранены для фронтенда.</li>
-      </ul>
-      <div class="note amber" style="margin-top:9px;font-size:11.5px"><b>Не делаем:</b> BLOB-ы файлов в SQLite, удаление файлов <code>lua/bin/lists</code>, жёсткую валидацию неизвестных custom Lua-функций и одностороннюю генерацию без dry-run.</div>
+      <div class="card-title">Следующий этап (после подтверждения)</div>
+      <div class="step"><span class="num">1</span><div class="b"><b>API/UI:</b> чтение справочников, пресетов, стратегий, списков и поколений из SQLite.</div></div>
+      <div class="step"><span class="num">2</span><div class="b"><b>Импорт в работу:</b> импорт новых пресетов/списков напрямую в БД с дедупликацией.</div></div>
+      <div class="step"><span class="num">3</span><div class="b"><b>Apply:</b> staging → проверка Lua/list → dry-run → <code>ConfigStore.write</code> → restart → cleanup старой generation; откат при ошибке.</div></div>
+      <div class="step"><span class="num">4</span><div class="b"><b>Каталог Lua:</b> заполнить описания функций/параметров из <code>zapret-lib.lua</code>/<code>zapret-antidpi.lua</code>.</div></div>
+      <div class="step"><span class="num">5</span><div class="b"><b>Версия/доки:</b> подключение к панели — отдельным релизом, после проверки на роутере.</div></div>
     </div>
   </div>
-  <div class="foot"><span>Внедрение и проверки</span><span>16</span></div>
+  <div class="note red" style="margin-top:10px"><b>Важно:</b> до подключения к рабочему режиму <code>/opt/zapret2/config</code> и активный <code>zapret2</code> не меняются; БД и <code>current_strategy</code> — черновые, их можно пересобрать командой <code>scripts/migrate_presets_db.py --replace</code>.</div>
+  <div class="foot"><span>Итоги и дальнейшие шаги</span><span>16</span></div>
 </section>
 
 </div></div>
 <div id="hud">
-  <button id="prev" title="Назад">←</button>
+  <button id="prev" title="Назад">‹</button>
   <span class="cnt" id="cnt">1 / 16</span>
-  <button id="next" title="Вперёд">→</button>
+  <button id="next" title="Вперёд">›</button>
 </div>
 <script>
 (function(){
