@@ -426,10 +426,10 @@ def _register_assets(
                 blobs_created += 1
             conn.execute(
                 """
-                INSERT INTO asset_files(kind, rel, fs_path, blob_hash, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO asset_files(kind, rel, blob_hash, updated_at)
+                VALUES (?, ?, ?, ?)
                 """,
-                (kind, rel, str(path), digest, NOW()),
+                (kind, rel, digest, NOW()),
             )
             asset_map[(kind, rel)] = digest
             files += 1
@@ -561,6 +561,7 @@ def _store_parsed_list(
     source_path: str | None = None,
 ) -> int:
     """Сохранить разобранный список в target_lists* и вернуть list_id."""
+    del source_path  # совместимость сигнатуры: путь на диске больше не хранится
     content_hash = parsed["content_hash"]
     row = conn.execute(
         "SELECT id FROM target_lists WHERE content_hash = ?", (content_hash,)
@@ -600,15 +601,15 @@ def _store_parsed_list(
     values = (
         list_id, parsed["source_sha256"], parsed["size"], parsed["line_count"],
         parsed["item_count"], parsed["comment_count"], parsed["eol"],
-        1 if parsed["final_newline"] else 0, source_path or "", NOW(),
+        1 if parsed["final_newline"] else 0, NOW(),
     )
     if existing is None:
         conn.execute(
             """
             INSERT INTO target_list_files(
                 rel, list_id, source_sha256, size, line_count, item_count,
-                comment_count, eol, final_newline, source_path, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                comment_count, eol, final_newline, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (rel, *values),
         )
@@ -618,7 +619,7 @@ def _store_parsed_list(
             UPDATE target_list_files SET
                 list_id = ?, source_sha256 = ?, size = ?, line_count = ?,
                 item_count = ?, comment_count = ?, eol = ?, final_newline = ?,
-                source_path = ?, updated_at = ?
+                updated_at = ?
             WHERE rel = ?
             """,
             (*values, rel),
@@ -699,14 +700,14 @@ def _register_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str, Any]
             """
             INSERT INTO target_list_files(
                 rel, list_id, source_sha256, size, line_count, item_count,
-                comment_count, eol, final_newline, source_path, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                comment_count, eol, final_newline, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rel, list_id, parsed["source_sha256"], parsed["size"],
                 parsed["line_count"], parsed["item_count"],
                 parsed["comment_count"], parsed["eol"],
-                1 if parsed["final_newline"] else 0, str(path), NOW(),
+                1 if parsed["final_newline"] else 0, NOW(),
             ),
         )
         stats["target_list_files"] += 1
@@ -753,18 +754,18 @@ def sync_assets_and_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str
                 if row is None:
                     conn.execute(
                         """
-                        INSERT INTO asset_files(kind, rel, fs_path, blob_hash, updated_at)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO asset_files(kind, rel, blob_hash, updated_at)
+                        VALUES (?, ?, ?, ?)
                         """,
-                        (kind, rel, str(path), digest, NOW()),
+                        (kind, rel, digest, NOW()),
                     )
                 else:
                     conn.execute(
                         """
-                        UPDATE asset_files SET fs_path = ?, blob_hash = ?, updated_at = ?
+                        UPDATE asset_files SET blob_hash = ?, updated_at = ?
                         WHERE kind = ? AND rel = ?
                         """,
-                        (str(path), digest, NOW(), kind, rel),
+                        (digest, NOW(), kind, rel),
                     )
                 stats["asset_files_updated"] += 1
         if root.is_dir():
@@ -1849,6 +1850,35 @@ def store_preset_record(
         "UPDATE presets SET content_hash = ? WHERE id = ?",
         (sha256_text(rendered), preset_id),
     )
+    conn.execute("DELETE FROM preset_sources WHERE preset_id = ?", (preset_id,))
+    source_ids = set(hashes) | set(versions)
+    if origin:
+        source_ids.add(origin)
+    for sid in sorted(str(x) for x in source_ids if x):
+        src_hash = hashes.get(sid)
+        ver = versions.get(sid)
+        if not src_hash and isinstance(ver, dict):
+            src_hash = ver.get("hash")
+        if not src_hash and sid == origin:
+            src_hash = source_hash
+        if not src_hash and not ver and not source_text:
+            continue
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO preset_sources(
+                preset_id, source_id, source_path, source_hash,
+                version_json, checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                preset_id,
+                sid,
+                source_text if (sid == origin or len(source_ids) == 1) else None,
+                str(src_hash) if src_hash else None,
+                json.dumps(ver, ensure_ascii=False, sort_keys=True) if isinstance(ver, dict) else None,
+                now,
+            ),
+        )
     return preset_id, new_strategies
 
 

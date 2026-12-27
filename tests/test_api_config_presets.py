@@ -386,36 +386,37 @@ def test_presets_check_sync_and_stream(client, monkeypatch):
 
 def test_presets_preview_apply_and_import(client, monkeypatch):
     h = auth_header()
-    monkeypatch.setattr(presets_router, "read_preset",
-                        lambda name, set_id: {"name": name, "content": "--filter-tcp=443\n", "missing": []})
-    monkeypatch.setattr(presets_router, "convert_preset",
-                        lambda data, name: {"name": name, "global_lines": [], "ports": {"tcp": "443", "udp": ""},
-                                            "strategies": [{"name": "s", "lines": ["--filter-tcp=443"]}]})
+    from app import db_store
+    preview_ok = {
+        "name": "p1", "global_lines": [], "ports": {"tcp": "443", "udp": ""},
+        "strategies": [{"name": "s", "lines": ["--filter-tcp=443"]}],
+        "missing": [], "filename": "p1.txt", "report": {}, "backend": "sqlite",
+    }
+    monkeypatch.setattr(db_store, "preview_data",
+                        lambda name, set_id="local": dict(preview_ok))
     monkeypatch.setattr(main.dry_run, "validate", lambda g, opts: {"ok": True, "skipped": False})
     r = client.post("/api/presets/preview", json={"name": "p1", "set": "local"}, headers=h)
     assert r.status_code == 200 and r.json()["strategies"][0]["name"] == "s"
     assert r.json()["validation_lua"]["skipped"] is True
 
-    # ошибки _preview_preset
-    monkeypatch.setattr(presets_router, "read_preset",
-                        lambda name, set_id: {"name": name, "content": "x", "missing": ["a.txt", "b.txt"]})
+    # ошибки _preview_preset_db
+    monkeypatch.setattr(db_store, "preview_data",
+                        lambda name, set_id="local": {**preview_ok, "missing": ["a.txt", "b.txt"]})
     assert client.post("/api/presets/preview", json={"name": "p1"}, headers=h).status_code == 400
-    monkeypatch.setattr(presets_router, "read_preset",
-                        lambda name, set_id: (_ for _ in ()).throw(PresetError("bad")))
+    monkeypatch.setattr(db_store, "preview_data",
+                        lambda name, set_id="local": (_ for _ in ()).throw(PresetError("bad")))
     assert client.post("/api/presets/preview", json={"name": "p1"}, headers=h).status_code == 400
-    monkeypatch.setattr(presets_router, "read_preset",
-                        lambda name, set_id: {"name": name, "content": "x", "missing": []})
-    monkeypatch.setattr(presets_router, "convert_preset",
-                        lambda data, name: (_ for _ in ()).throw(PresetError("conv fail")))
-    assert client.post("/api/presets/preview", json={"name": "p1"}, headers=h).status_code == 400
-    monkeypatch.setattr(presets_router, "convert_preset",
-                        lambda data, name: {"global_lines": [], "ports": {"tcp": "443", "udp": ""},
-                                            "strategies": [{"name": "s", "lines": ["--filter-tcp=443"]}]})
+    monkeypatch.setattr(db_store, "preview_data",
+                        lambda name, set_id="local": dict(preview_ok))
     from app.strategies import serialize_strategy_set as real_serialize
     monkeypatch.setattr(presets_router, "serialize_strategy_set",
                         lambda s: (_ for _ in ()).throw(StrategyError("ser fail")))
     assert client.post("/api/presets/preview", json={"name": "p1"}, headers=h).status_code == 400
     monkeypatch.setattr(presets_router, "serialize_strategy_set", real_serialize)
+    monkeypatch.setattr(presets_router, "convert_preset",
+                        lambda data, name: {"name": name, "global_lines": [],
+                                            "ports": {"tcp": "443", "udp": ""},
+                                            "strategies": [{"name": "s", "lines": ["--filter-tcp=443"]}]})
 
     # apply: _preview_preset и _apply_strategy_set замоканы
     monkeypatch.setattr(presets_router, "_preview_preset", lambda name, set_id="local": dict(PREVIEW))

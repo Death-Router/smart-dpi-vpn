@@ -1,19 +1,21 @@
-"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (v4).
+"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (v5).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
 BLOB-ы, а списки целей (hostlist/ipset) импортируются в таблицы-справочники
 target_lists / target_list_items / target_list_files. В presets хранится
 исходный текст пресета (source_content) для редактирования и предпросмотра.
+Файловая система — только runtime-материализация, не источник данных.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -106,7 +108,6 @@ CREATE TABLE IF NOT EXISTS asset_files (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('lua', 'bin')),
     rel TEXT NOT NULL,
-    fs_path TEXT NOT NULL,
     blob_hash TEXT NOT NULL REFERENCES asset_blobs(hash),
     updated_at TEXT NOT NULL,
     UNIQUE (kind, rel)
@@ -143,7 +144,6 @@ CREATE TABLE IF NOT EXISTS target_list_files (
     comment_count INTEGER NOT NULL,
     eol TEXT NOT NULL DEFAULT 'lf',
     final_newline INTEGER NOT NULL DEFAULT 1,
-    source_path TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
@@ -270,6 +270,33 @@ CREATE TABLE IF NOT EXISTS preset_strategies (
     PRIMARY KEY (preset_id, position)
 );
 
+CREATE TABLE IF NOT EXISTS preset_sources (
+    preset_id INTEGER NOT NULL REFERENCES presets(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    source_path TEXT,
+    source_hash TEXT,
+    version_json TEXT,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (preset_id, source_id)
+);
+
+CREATE TABLE IF NOT EXISTS preset_revisions (
+    id INTEGER PRIMARY KEY,
+    set_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    content TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT 'delete'
+);
+
+CREATE TABLE IF NOT EXISTS list_revisions (
+    id INTEGER PRIMARY KEY,
+    rel TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    content TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT 'save'
+);
+
 CREATE TABLE IF NOT EXISTS working_strategies (
     position INTEGER PRIMARY KEY,
     strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE RESTRICT,
@@ -278,6 +305,9 @@ CREATE TABLE IF NOT EXISTS working_strategies (
 
 CREATE INDEX IF NOT EXISTS idx_presets_content_hash ON presets(content_hash);
 CREATE INDEX IF NOT EXISTS idx_preset_strategies_strategy ON preset_strategies(strategy_id);
+CREATE INDEX IF NOT EXISTS idx_preset_sources_source ON preset_sources(source_id);
+CREATE INDEX IF NOT EXISTS idx_preset_revisions_target ON preset_revisions(set_id, name);
+CREATE INDEX IF NOT EXISTS idx_list_revisions_target ON list_revisions(rel);
 CREATE INDEX IF NOT EXISTS idx_strategies_filter ON strategies(filter_id);
 CREATE INDEX IF NOT EXISTS idx_strategies_skeleton ON strategies(skeleton_id);
 CREATE INDEX IF NOT EXISTS idx_strategies_target ON strategies(target_id);
@@ -308,20 +338,112 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row["name"]) for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
+    """Убрать файловые пути из схемы и завести метаданные источников пресетов."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS preset_sources (
+            preset_id INTEGER NOT NULL REFERENCES presets(id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL,
+            source_path TEXT,
+            source_hash TEXT,
+            version_json TEXT,
+            checked_at TEXT NOT NULL,
+            PRIMARY KEY (preset_id, source_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_preset_sources_source
+            ON preset_sources(source_id);
+        CREATE TABLE IF NOT EXISTS preset_revisions (
+            id INTEGER PRIMARY KEY,
+            set_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            content TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT 'delete'
+        );
+        CREATE TABLE IF NOT EXISTS list_revisions (
+            id INTEGER PRIMARY KEY,
+            rel TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            content TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT 'save'
+        );
+        """
+    )
+    if "fs_path" in _columns(conn, "asset_files"):
+        conn.execute("ALTER TABLE asset_files DROP COLUMN fs_path")
+    if "source_path" in _columns(conn, "target_list_files"):
+        conn.execute("ALTER TABLE target_list_files DROP COLUMN source_path")
+    rows = conn.execute(
+        """
+        SELECT p.id, p.set_id, p.source_path, p.source_hash,
+               p.origin_modified, p.origin_builtin, p.imported_at, p.updated_at
+        FROM presets p JOIN preset_sets s ON s.id = p.set_id
+        WHERE s.kind = 'remote'
+          AND (p.source_hash IS NOT NULL OR p.source_path IS NOT NULL)
+        """
+    ).fetchall()
+    for row in rows:
+        version = {}
+        if row["origin_modified"]:
+            version["modified"] = row["origin_modified"]
+        if row["origin_builtin"]:
+            version["builtin"] = row["origin_builtin"]
+        if row["source_hash"]:
+            version["hash"] = row["source_hash"]
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO preset_sources(
+                preset_id, source_id, source_path, source_hash,
+                version_json, checked_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(row["id"]),
+                str(row["set_id"]),
+                row["source_path"],
+                row["source_hash"],
+                json.dumps(version, ensure_ascii=False, sort_keys=True) if version else None,
+                row["imported_at"] or row["updated_at"],
+            ),
+        )
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
+        (
+            SCHEMA_VERSION,
+            _now(),
+            "v5: DB-only storage; preset_sources metadata in SQLite",
+        ),
+    )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v4 (идемпотентно)."""
+    """Создать схему v5 (идемпотентно) и мигрировать v4."""
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
     ).fetchone()
-    if row is None:
+    version = int(row["version"]) if row is not None else None
+    if version is None:
         conn.execute(
             "INSERT INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
-            (SCHEMA_VERSION, _now(), "v4: source preset text + lists dictionaries + lua/bin blobs + runtime materialization"),
+            (
+                SCHEMA_VERSION,
+                _now(),
+                "v5: DB-only storage + runtime materialization",
+            ),
         )
-    elif int(row["version"]) != SCHEMA_VERSION:
+        return
+    if version == 4:
+        _migrate_v4_to_v5(conn)
+        return
+    if version != SCHEMA_VERSION:
         raise RuntimeError(
-            f"Несовместимая версия схемы: {row['version']} (ожидается {SCHEMA_VERSION})"
+            f"Несовместимая версия схемы: {version} (ожидается {SCHEMA_VERSION})"
         )
 
 

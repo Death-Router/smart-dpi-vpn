@@ -14,32 +14,51 @@ from pydantic import BaseModel
 
 from app import db_store
 from app import main as m
+from app import preset_import_db
+from app.preset_import_db import check_remote_db, sync_remote_db
 from app.presets import (
-    DATA_ROOT,
     MAX_PRESET_BYTES,
     MAX_ZIP_BYTES,
     PresetError,
     PresetNotFound,
-    check_remote_presets,
     convert_preset,
-    copy_preset,
-    delete_preset,
-    import_zip,
-    list_presets,
     list_remote_sources,
-    list_sets,
     normalize_set,
-    read_preset,
-    save_preset,
-    sync_remote_presets,
 )
-from app.presets import get_active as get_active_preset
 from app.routers.config import _apply_strategy_set
 from app.strategies import Strategy, StrategyError, StrategySet, serialize_strategy_set
 from app.validator import DryRunError
 
 router = APIRouter()
 logger = logging.getLogger("zapret2.web.presets")
+
+# Точки входа слоя хранения. Все операции идут только через SQLite.
+read_preset = db_store.read_preset
+save_preset = db_store.save_preset
+delete_preset = db_store.delete_preset
+copy_preset = db_store.copy_preset
+get_active_preset = db_store.get_active
+check_remote_presets = check_remote_db
+sync_remote_presets = sync_remote_db
+
+
+def _default_list_presets(set_id=None):
+    return db_store.presets_index(set_id)["presets"]
+
+
+def _default_list_sets():
+    return db_store.presets_index()["sets"]
+
+
+list_presets = _default_list_presets
+list_sets = _default_list_sets
+
+
+def import_zip(data, overwrite=False, validator=None, progress=None, set_id="local"):
+    return preset_import_db.import_zip_db(
+        data, overwrite=overwrite, validator=validator,
+        progress=progress, set_id=set_id,
+    )
 
 
 class PresetNamePayload(BaseModel):
@@ -147,76 +166,23 @@ def _preview_preset_db(name: str, set_id: str = "local") -> dict:
 
 
 def _preview_preset(name: str, set_id: str = "local") -> dict:
-    if db_store.enabled():
-        return _preview_preset_db(name, set_id)
-    try:
-        info = read_preset(name, set_id)
-    except PresetNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except PresetError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if info["missing"]:
-        raise HTTPException(
-            status_code=400,
-            detail="Не хватает файлов: "
-            + ", ".join(info["missing"][:20]),
-        )
-
-    try:
-        converted = convert_preset(info["content"].encode("utf-8"), name)
-    except PresetError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    candidate = StrategySet(
-        global_lines=converted["global_lines"],
-        strategies=[
-            Strategy(item["name"], item["lines"])
-            for item in converted["strategies"]
-        ],
-    )
-    try:
-        strategy_text = serialize_strategy_set(
-            StrategySet(global_lines=[], strategies=candidate.strategies)
-        )
-    except StrategyError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    try:
-        dry = m.dry_run.validate(
-            candidate.global_lines, strategy_text.splitlines()
-        )
-        # Предпросмотр не исполняет Lua из пресета: `--lua-init=@…` — это
-        # выполнение кода от root на роутере, а предпросмотр должен быть
-        # без побочных эффектов. Lua проверяется при применении/импорте.
-        lua = {
-            "ok": True,
-            "skipped": True,
-            "label": "lua-init",
-            "output": "в предпросмотре Lua не исполняется (проверка — при применении)",
-        }
-    except DryRunError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    return {
-        **converted,
-        "missing": info["missing"],
-        "validation": dry,
-        "validation_lua": lua,
-    }
+    return _preview_preset_db(name, set_id)
 
 
 @router.get("/api/presets")
 def presets_list(set_id: str = Query("", alias="set")) -> dict:
-    if db_store.enabled():
-        return db_store.presets_index(
-            normalize_set(set_id) if set_id else None
-        )
+    target_set = normalize_set(set_id) if set_id else None
+    if list_presets is _default_list_presets:
+        presets = db_store.presets_index(target_set)["presets"]
+    else:
+        presets = list_presets(target_set)
     return {
-        "presets": list_presets(normalize_set(set_id) if set_id else None),
+        "presets": presets,
         "sets": list_sets(),
         "active": get_active_preset(),
-        "data_root": str(DATA_ROOT),
+        "data_root": str(db_store.DATA_ROOT),
+        "db_path": str(db_store.DB_PATH),
+        "backend": "sqlite",
         "sources": list_remote_sources(),
     }
 
@@ -289,27 +255,19 @@ def preset_check_stream(payload: PresetCheckPayload) -> StreamingResponse:
     )
 
 
-def _db_sync_import(result: dict, default_set: str | None = None) -> dict:
-    if db_store.enabled():
-        target_set = result.get("set") or result.get("source") or default_set
-        db_store.sync_from_files(preset_set=target_set if isinstance(target_set, str) else None)
-    return result
-
-
 def _import_zip_and_db(
     data: bytes,
     overwrite: bool,
     set_id: str,
     progress: Callable[[dict], None] | None = None,
 ) -> dict:
-    result = import_zip(
+    return import_zip(
         data,
         overwrite,
         _validate_import_preset,
         progress=progress,
         set_id=set_id,
     )
-    return _db_sync_import(result, set_id)
 
 
 def _sync_remote_and_db(
@@ -317,13 +275,12 @@ def _sync_remote_and_db(
     overwrite: bool,
     progress: Callable[[dict], None] | None = None,
 ) -> dict:
-    result = sync_remote_presets(
+    return sync_remote_presets(
         source,
         overwrite,
-        _validate_import_preset,
+        validator=_validate_import_preset,
         progress=progress,
     )
-    return _db_sync_import(result, source)
 
 
 @router.post("/api/presets/import/stream")
@@ -367,8 +324,6 @@ async def preset_sync(payload: PresetSyncPayload) -> dict:
 @router.get("/api/presets/{name}")
 def preset_read(name: str, set_id: str = Query("local", alias="set")) -> dict:
     try:
-        if db_store.enabled():
-            return db_store.read_preset(name, set_id)
         return read_preset(name, set_id)
     except PresetNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -383,8 +338,6 @@ def preset_save(
     set_id: str = Query("local", alias="set"),
 ) -> dict:
     try:
-        if db_store.enabled():
-            return db_store.save_preset(name, payload.content, set_id)
         return save_preset(name, payload.content, set_id)
     except PresetNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -397,10 +350,7 @@ def preset_delete(
     name: str, set_id: str = Query("local", alias="set")
 ) -> dict:
     try:
-        if db_store.enabled():
-            db_store.delete_preset(name, set_id)
-        else:
-            delete_preset(name, set_id)
+        delete_preset(name, set_id)
         return {"ok": True, "deleted": name, "set": set_id}
     except PresetNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -411,10 +361,6 @@ def preset_delete(
 @router.post("/api/presets/copy")
 def preset_copy(payload: PresetCopyPayload) -> dict:
     try:
-        if db_store.enabled():
-            return db_store.copy_preset(
-                payload.name, payload.new_name, payload.set
-            )
         return copy_preset(payload.name, payload.new_name, payload.set)
     except PresetNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

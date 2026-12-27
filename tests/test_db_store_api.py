@@ -205,9 +205,10 @@ def test_presets_api_uses_sqlite(db_env, client):
     assert saved.status_code == 200
     assert saved.json()["content"] == "GAMMA_PRESET"
     assert saved.json()["strategies"] == 1
+    # DB — единственный источник: legacy-файл на диске не меняется.
     assert (db_env["data_root"] / "presets" / "local" / "Beta.txt").read_text(
         encoding="utf-8"
-    ) == "GAMMA_PRESET"
+    ) == "BETA_PRESET"
 
     copied = client.post(
         "/api/presets/copy",

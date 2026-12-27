@@ -43,10 +43,7 @@ from app.operations import (
     set_current_operation,
     start_operation,
 )
-from app.presets import (
-    DATA_ROOT,
-    list_presets,
-)
+from app.presets import DATA_ROOT
 from app.services import ServicesMonitor
 from app.split import Settings as SplitSettings
 from app.split import SplitMonitor
@@ -123,7 +120,6 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await run_in_threadpool(db_store.ensure_ready)
     except Exception:  # noqa: BLE001 - не должен мешать старту панели
         logger.exception("не удалось подготовить SQLite-БД zapret2")
-    await run_in_threadpool(list_presets)
     if db_store.enabled():
         await run_in_threadpool(db_store.presets_index)
     xray.start_background_refresh()

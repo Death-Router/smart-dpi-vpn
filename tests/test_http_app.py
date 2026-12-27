@@ -341,8 +341,31 @@ def test_sync_stream_endpoint_streams_progress(client, monkeypatch):
     assert events[-1]["data"]["imported"][0]["name"] == "x"
 
 
-def test_presets_api_scopes_by_set(client):
-    presets.save_preset("api-set-check", "--name=x\n", "zui")
+def test_presets_api_scopes_by_set(client, tmp_path, monkeypatch):
+    from app import db, db_reference, db_store
+
+    db_path = tmp_path / "zapret2.sqlite3"
+    conn = db.connect(db_path)
+    try:
+        db.init_schema(conn)
+        with db.transaction(conn):
+            db_reference.seed_reference(conn)
+    finally:
+        conn.close()
+    monkeypatch.setattr(db_store, "DB_PATH", db_path)
+    monkeypatch.setattr(db_store, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(db_store, "MATERIALIZE_DIR", tmp_path / "current_strategy")
+    monkeypatch.setattr(
+        db_store,
+        "convert_preset",
+        lambda data, name: {
+            "global_lines": [],
+            "strategies": [{"name": name, "lines": ["--filter-tcp=443"]}],
+            "ports": {"tcp": "443", "udp": ""},
+            "report": "",
+        },
+    )
+    db_store.save_preset("api-set-check", "--filter-tcp=443\n", "zui")
 
     listing = client.get("/api/presets", headers=auth_header()).json()
     ids = {item["id"] for item in listing["presets"]}

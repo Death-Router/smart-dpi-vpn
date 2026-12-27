@@ -7,7 +7,7 @@
 
 import inspect
 
-from app import main
+from app import db_store, main
 from app.routers import presets as presets_router
 
 
@@ -29,22 +29,19 @@ def test_preview_does_not_execute_preset_lua(monkeypatch):
     validator = RecordingValidator()
     monkeypatch.setattr(main, "dry_run", validator)
     monkeypatch.setattr(
-        presets_router,
-        "read_preset",
-        lambda name, set_id=None: {
-            "content": "--lua-init=@lua/test.lua\n--filter-tcp=443\n",
-            "missing": [],
-        },
-    )
-    monkeypatch.setattr(
-        presets_router,
-        "convert_preset",
-        lambda data, filename: {
+        db_store,
+        "preview_data",
+        lambda name, set_id="local": {
+            "id": f"{set_id}/{name}",
+            "set": set_id,
+            "name": name,
             "filename": "test.txt",
             "global_lines": ["--lua-init=@lua/test.lua"],
             "strategies": [{"name": "s1", "lines": ["--filter-tcp=443"]}],
-            "ports": [],
+            "ports": {"tcp": "443", "udp": ""},
+            "missing": [],
             "report": "",
+            "backend": "sqlite",
         },
     )
 

@@ -1,11 +1,12 @@
 """Сервисный слой SQLite-БД zapret2 для API и рабочего режима.
 
-Файловые пресеты/списки остаются источником для импорта и совместимости,
-но при наличии БД v4 API читает и изменяет данные через SQLite, а рабочий
-набор материализуется в current_strategy.<generation>.
+SQLite v5 — единственный источник пресетов, списков, lua/bin-ассетов и
+рабочего набора. Файловая система используется только для производной
+runtime-материализации в current_strategy.<generation>.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -67,33 +68,43 @@ def _schema_version(path: Path) -> int | None:
 
 
 def enabled() -> bool:
-    """Использовать ли SQLite в API/рабочем режиме."""
-    mode = (os.getenv("ZAPRET_DB_MODE") or "auto").strip().lower()
-    if mode in ("0", "off", "legacy", "false", "no"):
-        return False
-    if mode in ("1", "on", "db", "required", "true"):
-        return DB_PATH.is_file()
+    """Готова ли SQLite v5 (используется только для служебных проверок)."""
     return _schema_version(DB_PATH) == db.SCHEMA_VERSION
 
 
+def _secure_db_files() -> None:
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.chmod(str(DB_PATH) + suffix, 0o600)
+        except OSError:
+            pass
+
+
 def ensure_ready() -> bool:
-    """Подготовить БД v4 при старте (миграция существующей v3 или пустой установки)."""
-    mode = (os.getenv("ZAPRET_DB_MODE") or "auto").strip().lower()
-    if mode in ("0", "off", "legacy", "false", "no"):
-        return False
+    """Подготовить БД v5 при старте: миграция v4 на месте или legacy-импорт."""
     if _schema_version(DB_PATH) == db.SCHEMA_VERSION:
         return True
-    preset_root = DATA_ROOT / "presets"
-    if not preset_root.is_dir():
-        return False
-    force = mode in ("1", "on", "db", "required", "true")
-    production = (os.getenv("CONTROL_MODE") or "").strip().lower() != "mock"
-    if not force and not production and not DB_PATH.exists():
-        return False
     with _ENSURE_LOCK:
-        if _schema_version(DB_PATH) == db.SCHEMA_VERSION:
+        version = _schema_version(DB_PATH)
+        if version == db.SCHEMA_VERSION:
             return True
-        logger.info("Создаю/обновляю SQLite-БД zapret2 v%d: %s", db.SCHEMA_VERSION, DB_PATH)
+        if version == 4:
+            logger.info("Мигрирую SQLite-БД zapret2 v4 -> v%d: %s", db.SCHEMA_VERSION, DB_PATH)
+            conn = _connect()
+            try:
+                db.init_schema(conn)
+                db_migrate.materialize_working(conn, MATERIALIZE_DIR)
+            finally:
+                conn.close()
+            _secure_db_files()
+            _invalidate_cache()
+            return _schema_version(DB_PATH) == db.SCHEMA_VERSION
+        # Переходный bootstrap: создание БД из legacy-каталога файлов.
+        # После миграции на v5 этот путь больше не используется API.
+        preset_root = DATA_ROOT / "presets"
+        if not preset_root.is_dir():
+            return False
+        logger.info("Создаю SQLite-БД zapret2 v%d из legacy-файлов: %s", db.SCHEMA_VERSION, DB_PATH)
         config_path = Path(os.getenv("ZAPRET_CONFIG_PATH", "/host/opt/zapret2/config"))
         db_migrate.migrate_presets(
             data_root=DATA_ROOT,
@@ -102,6 +113,7 @@ def ensure_ready() -> bool:
             replace=True,
             materialize_dir=MATERIALIZE_DIR,
         )
+        _secure_db_files()
         _invalidate_cache()
         return _schema_version(DB_PATH) == db.SCHEMA_VERSION
 
@@ -167,8 +179,6 @@ def _active_ref(conn) -> str | None:
 
 
 def get_active() -> str | None:
-    if not enabled():
-        return preset_mod.get_active()
     conn = _connect()
     try:
         return _active_ref(conn)
@@ -179,9 +189,6 @@ def get_active() -> str | None:
 def set_active(ref: str | None) -> None:
     if not ref:
         clear_active()
-        return
-    if not enabled():
-        preset_mod.set_active(ref)
         return
     target_set, target_name = preset_mod._split_preset_ref(ref)
     conn = _connect()
@@ -202,9 +209,6 @@ def set_active(ref: str | None) -> None:
 
 
 def clear_active() -> None:
-    if not enabled():
-        preset_mod.clear_active()
-        return
     conn = _connect()
     try:
         with db.transaction(conn):
@@ -400,15 +404,6 @@ def _convert(name: str, content: str) -> dict:
     return convert_preset(data, name)
 
 
-def _write_preset_file(set_id: str, name: str, content: str) -> None:
-    try:
-        preset_mod.save_preset(name, content, set_id)
-    except PresetNotFound:
-        raise
-    except PresetError:
-        raise
-
-
 def _upsert_preset(
     conn,
     *,
@@ -443,6 +438,47 @@ def _upsert_preset(
     return preset_id
 
 
+def _preset_meta(conn, row) -> dict:
+    """Собрать meta пресета из строки presets + таблицы preset_sources."""
+    meta: dict = {
+        "source": row["source_path"],
+        "description": row["description"] or "",
+    }
+    hashes: dict[str, str] = {}
+    versions: dict[str, dict] = {}
+    for src in conn.execute(
+        "SELECT source_id, source_path, source_hash, version_json FROM preset_sources WHERE preset_id = ?",
+        (int(row["id"]),),
+    ):
+        sid = str(src["source_id"])
+        if src["source_hash"]:
+            hashes[sid] = str(src["source_hash"])
+        if src["version_json"]:
+            try:
+                value = json.loads(src["version_json"])
+                if isinstance(value, dict):
+                    versions[sid] = value
+            except ValueError:
+                pass
+        if src["source_path"] and not meta.get("source"):
+            meta["source"] = src["source_path"]
+    if hashes:
+        meta["source_hashes"] = hashes
+    if versions:
+        meta["source_versions"] = versions
+    if row["set_id"] in hashes or row["set_id"] in versions:
+        meta["origin"] = row["set_id"]
+    elif len(hashes) == 1 and len(versions) <= 1:
+        meta["origin"] = next(iter(hashes))
+    if row["source_hash"]:
+        meta["source_hash"] = row["source_hash"]
+    if row["origin_modified"]:
+        meta["origin_modified"] = row["origin_modified"]
+    if row["origin_builtin"]:
+        meta["origin_builtin"] = row["origin_builtin"]
+    return meta
+
+
 def save_preset(name: str, content: str, set_id: str | None = None) -> dict:
     target_set, target_name = preset_mod._split_preset_ref(name, set_id)
     safe_name = _safe_preset_name(target_name)
@@ -455,10 +491,7 @@ def save_preset(name: str, content: str, set_id: str | None = None) -> dict:
         ).fetchone()
         meta: dict = {}
         if existing is not None:
-            meta = {
-                "source": existing["source_path"],
-                "description": existing["description"] or "",
-            }
+            meta = _preset_meta(conn, existing)
         with db.transaction(conn):
             _upsert_preset(
                 conn, set_id=target_set, name=safe_name,
@@ -467,7 +500,6 @@ def save_preset(name: str, content: str, set_id: str | None = None) -> dict:
     finally:
         conn.close()
     _invalidate_cache()
-    _write_preset_file(target_set, safe_name, content)
     return read_preset(safe_name, target_set)
 
 
@@ -477,10 +509,19 @@ def delete_preset(name: str, set_id: str | None = None) -> None:
     conn = _connect()
     try:
         row = _find_preset_row(conn, safe_name, target_set)
+        content = row["source_content"] or _rendered_preset(conn, int(row["id"]))
+        now = _now()
         with db.transaction(conn):
             conn.execute(
+                """
+                INSERT INTO preset_revisions(set_id, name, created_at, content, reason)
+                VALUES (?, ?, ?, ?, 'delete')
+                """,
+                (target_set, safe_name, now, content),
+            )
+            conn.execute(
                 "UPDATE presets SET deleted_at = ?, updated_at = ? WHERE id = ?",
-                (_now(), _now(), int(row["id"])),
+                (now, now, int(row["id"])),
             )
             conn.execute(
                 "DELETE FROM app_state WHERE key = 'active_preset_id' AND value = ?",
@@ -489,10 +530,6 @@ def delete_preset(name: str, set_id: str | None = None) -> None:
     finally:
         conn.close()
     _invalidate_cache()
-    try:
-        preset_mod.delete_preset(safe_name, target_set)
-    except PresetNotFound:
-        pass
 
 
 def copy_preset(name: str, new_name: str, set_id: str | None = None) -> dict:
@@ -510,11 +547,12 @@ def copy_preset(name: str, new_name: str, set_id: str | None = None) -> dict:
             raise PresetError(f"Пресет уже существует: {new_name}")
         content = source["source_content"] or _rendered_preset(conn, int(source["id"]))
         conv = _convert(safe_new, content)
-        meta = {
+        meta = _preset_meta(conn, source)
+        meta.update({
             "source": source["source_path"],
             "copied_from": f"{target_set}/{safe_source}",
             "imported_at": _now(),
-        }
+        })
         with db.transaction(conn):
             _upsert_preset(
                 conn, set_id=target_set, name=safe_new,
@@ -523,10 +561,6 @@ def copy_preset(name: str, new_name: str, set_id: str | None = None) -> dict:
     finally:
         conn.close()
     _invalidate_cache()
-    try:
-        preset_mod.copy_preset(safe_source, safe_new, target_set)
-    except (PresetNotFound, PresetError):
-        _write_preset_file(target_set, safe_new, content)
     return read_preset(safe_new, target_set)
 
 
@@ -605,8 +639,6 @@ def preset_for_apply(name: str, set_id: str | None = None) -> dict:
 
 def sync_working_from_config(config_content: str) -> bool:
     """Синхронизировать working_* из текста /opt/zapret2/config."""
-    if not enabled():
-        return False
     model = ConfigModel(config_content)
     entry = model.by_name.get("NFQWS2_OPT")
     if entry is None:
@@ -837,48 +869,75 @@ def _sync_list_bytes(conn, rel: str, data: bytes, source_path: str | None) -> in
     return list_id
 
 
-def _list_source_path(name: str) -> Path:
-    return Path(DATA_ROOT) / "lists" / name
+def _validate_list_input(content: str) -> bytes:
+    if "\x00" in content:
+        raise ListError("Список содержит нулевые байты")
+    data = content.encode("utf-8")
+    if len(data) > lists_mod.MAX_LIST_BYTES:
+        raise ListError("Список слишком большой (максимум 5 МБ)")
+    return data
 
 
 def save_list(name: str, content: str, force: bool = False) -> dict:
-    result = lists_mod.save_list(name, content, force=force)
-    safe = result["name"]
+    safe = _safe_list_name(name)
+    data = _validate_list_input(content)
     conn = _connect()
     try:
+        row = _list_row(conn, safe)
+        original = _list_content(conn, row)
+        if original == content:
+            return {**_list_payload(conn, row), "changed": False, "backup": None}
+        validation = lists_mod.validate_content(content)
+        if not validation["ok"] and not force:
+            raise ListValidationError(validation)
+        now = _now()
         with db.transaction(conn):
-            _sync_list_bytes(
-                conn, safe, result["content"].encode("utf-8"),
-                str(_list_source_path(safe)),
+            conn.execute(
+                """
+                INSERT INTO list_revisions(rel, created_at, content, reason)
+                VALUES (?, ?, ?, 'save')
+                """,
+                (safe, now, original),
             )
-        if result.get("changed"):
-            try:
-                refresh_materialized_working()
-            except Exception as exc:  # noqa: BLE001
-                raise ListError(
-                    f"Список сохранён, но не материализован: {exc}"
-                ) from exc
+            conn.execute(
+                """
+                DELETE FROM list_revisions
+                WHERE rel = ? AND id NOT IN (
+                    SELECT id FROM list_revisions WHERE rel = ?
+                    ORDER BY id DESC LIMIT 10
+                )
+                """,
+                (safe, safe),
+            )
+            _sync_list_bytes(conn, safe, data, None)
+        try:
+            refresh_materialized_working()
+        except Exception as exc:  # noqa: BLE001
+            raise ListError(
+                f"Список сохранён, но не материализован: {exc}"
+            ) from exc
         payload = _list_payload(conn, _list_row(conn, safe))
     finally:
         conn.close()
     _invalidate_cache()
-    return {
-        **payload,
-        "changed": bool(result.get("changed")),
-        "backup": result.get("backup"),
-    }
+    return {**payload, "changed": True, "backup": None}
 
 
 def create_list(name: str, content: str = "") -> dict:
-    result = lists_mod.create_list(name, content)
-    safe = result["name"]
+    safe = _safe_list_name(name)
+    data = _validate_list_input(content)
+    validation = lists_mod.validate_content(content)
+    if not validation["ok"]:
+        raise ListValidationError(validation)
     conn = _connect()
     try:
+        exists = conn.execute(
+            "SELECT 1 FROM target_list_files WHERE rel = ?", (safe,)
+        ).fetchone()
+        if exists is not None:
+            raise ListError(f"Список уже существует: {safe}")
         with db.transaction(conn):
-            _sync_list_bytes(
-                conn, safe, result["content"].encode("utf-8"),
-                str(_list_source_path(safe)),
-            )
+            _sync_list_bytes(conn, safe, data, None)
         payload = _list_payload(conn, _list_row(conn, safe))
     finally:
         conn.close()
@@ -887,16 +946,20 @@ def create_list(name: str, content: str = "") -> dict:
 
 
 def copy_list(name: str, new_name: str) -> dict:
-    result = lists_mod.copy_list(name, new_name)
-    safe = result["name"]
+    safe_source = _safe_list_name(name)
+    safe_target = _safe_list_name(new_name)
     conn = _connect()
     try:
+        source_row = _list_row(conn, safe_source)
+        exists = conn.execute(
+            "SELECT 1 FROM target_list_files WHERE rel = ?", (safe_target,)
+        ).fetchone()
+        if exists is not None:
+            raise ListError(f"Список уже существует: {safe_target}")
+        content = _list_content(conn, source_row)
         with db.transaction(conn):
-            _sync_list_bytes(
-                conn, safe, result["content"].encode("utf-8"),
-                str(_list_source_path(safe)),
-            )
-        payload = _list_payload(conn, _list_row(conn, safe))
+            _sync_list_bytes(conn, safe_target, content.encode("utf-8"), None)
+        payload = _list_payload(conn, _list_row(conn, safe_target))
     finally:
         conn.close()
     _invalidate_cache()
@@ -908,8 +971,16 @@ def delete_list(name: str) -> None:
     conn = _connect()
     try:
         row = _list_row(conn, safe)
-        lists_mod.delete_list(safe)
+        content = _list_content(conn, row)
+        now = _now()
         with db.transaction(conn):
+            conn.execute(
+                """
+                INSERT INTO list_revisions(rel, created_at, content, reason)
+                VALUES (?, ?, ?, 'delete')
+                """,
+                (safe, now, content),
+            )
             conn.execute("DELETE FROM target_list_files WHERE id = ?", (int(row["id"]),))
             conn.execute(
                 "DELETE FROM target_lists WHERE id NOT IN (SELECT list_id FROM target_list_files)"
