@@ -52,6 +52,15 @@ class MigrationError(RuntimeError):
     """Ошибка первичной миграции."""
 
 
+def _secure_db_files(db_path: Path) -> None:
+    """Ограничить права на файлы SQLite (DB + WAL/SHM) до 0600."""
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.chmod(str(db_path) + suffix, 0o600)
+        except OSError:
+            pass
+
+
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1880,6 +1889,7 @@ def migrate_presets(
     conn: sqlite3.Connection | None = None
     try:
         conn = db.connect(db_path)
+        _secure_db_files(db_path)
         db.init_schema(conn)
         report: dict[str, Any] = {
             "db": str(db_path),
@@ -2105,6 +2115,7 @@ def migrate_presets(
                 candidate_current = db_path.with_name(db_path.name + ".config.current_strategy")
                 candidate_current.write_text(rendered_current, encoding="utf-8")
                 report["materialization"]["config_path"] = str(candidate_current)
+        _secure_db_files(db_path)
         return report
     finally:
         if conn is not None:
