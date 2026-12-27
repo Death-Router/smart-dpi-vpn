@@ -935,6 +935,24 @@ def test_dns_servers_ui_and_api_present():
     assert "1.1.1.1" in vpn_core_js  # подсказка добавления DNS
 
 
+def test_preset_edit_back_lives_in_preset_header():
+    html = INDEX.read_text(encoding="utf-8")
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    js = (STATIC / "js" / "presets.js").read_text(encoding="utf-8")
+    wire = (STATIC / "js" / "wire.js").read_text(encoding="utf-8")
+    subtitle = html.index('id="preset-subtitle"')
+    edit_head = html.index('id="preset-edit-head"')
+    actions = html.index('class="view-head-actions"', subtitle)
+    assert subtitle < edit_head < actions
+    block = html[edit_head:actions]
+    assert 'id="btn-preset-back"' in block and "← К списку" in block
+    assert "export async function cancelPresetEdit()" in js
+    assert 'editHead.classList.toggle("hidden", presetView !== "edit")' in js
+    assert js.count('textContent = "← К списку"') == 1  # только в preview-действиях
+    assert '$("btn-preset-back").addEventListener("click", cancelPresetEdit)' in wire
+    assert ".preset-edit-head.hidden" in css
+
+
 def test_strategy_edit_controls_live_in_strategy_header():
     html = INDEX.read_text(encoding="utf-8")
     css = STYLE_CSS.read_text(encoding="utf-8")

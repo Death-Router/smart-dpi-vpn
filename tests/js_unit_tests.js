@@ -753,7 +753,7 @@ test('renderPresetList / renderPresetPreview / renderPresetEdit', async () => {
   eq(byTag(edit, 'LABEL')[0].htmlFor, 'preset-content');
   eq(byId(edit, 'preset-content').value, '--filter-tcp=443\n');
   ok(byClass(edit, 'param-hint')[0].textContent.includes('Пути к lua/bin/lists уже нормализованы'));
-  eq(byTag(edit, 'BUTTON').map((b) => b.textContent).join('|'), '← К списку|Сохранить');
+  eq(byTag(edit, 'BUTTON').map((b) => b.textContent).join('|'), 'Сохранить');
   eq(elements['preset-status'].textContent, 'не хватает файлов: hostlist.txt');
 });
 

@@ -18,9 +18,9 @@ import {
   openListModal, renderListList, setListFilter,
 } from "./lists.js";
 import {
-  closeNetDialog, closePresetModal, importNetGithub, importNetZip, loadPresets,
-  openNetDialog, openPresetModal, presetBusy, presetEditDirty, presetView,
-  renderPresetList, setPresetFilter, updateNetOverwriteHint,
+  cancelPresetEdit, closeNetDialog, closePresetModal, importNetGithub, importNetZip,
+  loadPresets, openNetDialog, openPresetModal, presetBusy, presetEditDirty,
+  presetView, renderPresetList, setPresetFilter, updateNetOverwriteHint,
 } from "./presets.js";
 import {
   cancelStrategyEdit, closeStrategyModal, createStrategy, openStrategyModal,
@@ -160,6 +160,8 @@ setupStrategyDrop($("strategy-body"));
 $("btn-open-presets").addEventListener("click", openPresetModal);
 
 $("btn-preset-close").addEventListener("click", closePresetModal);
+
+$("btn-preset-back").addEventListener("click", cancelPresetEdit);
 
 $("btn-preset-close-foot").addEventListener("click", closePresetModal);
 

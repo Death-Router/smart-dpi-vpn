@@ -275,6 +275,20 @@ export function renderPresetPreview() {
     body.append(wrap);
   }
 
+export async function cancelPresetEdit() {
+    if (
+      presetEditDirty() &&
+      !(await confirmDialog("Отменить несохранённые изменения?", {
+        title: "Несохранённые изменения",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    presetView = "list";
+    renderPresetModal();
+  }
+
 export function renderPresetEdit() {
     const body = $("preset-body");
     body.innerHTML = "";
@@ -286,23 +300,6 @@ export function renderPresetEdit() {
 
     const wrap = document.createElement("div");
     wrap.className = "strategy-edit";
-
-    const back = document.createElement("button");
-    back.className = "btn small";
-    back.textContent = "← К списку";
-    back.addEventListener("click", async () => {
-      if (
-        presetEditDirty() &&
-        !(await confirmDialog("Отменить несохранённые изменения?", {
-          title: "Несохранённые изменения",
-          danger: true,
-        }))
-      ) {
-        return;
-      }
-      presetView = "list";
-      renderPresetModal();
-    });
 
     const label = document.createElement("label");
     label.textContent =
@@ -328,7 +325,7 @@ export function renderPresetEdit() {
     save.addEventListener("click", savePresetEdit);
     actions.append(save);
 
-    wrap.append(back, label, textarea, hint, actions);
+    wrap.append(label, textarea, hint, actions);
     body.append(wrap);
   }
 
@@ -339,6 +336,8 @@ export function renderPresetModal() {
     if (tabs) {
       tabs.style.display = presetView === "edit" ? "none" : "";
     }
+    const editHead = $("preset-edit-head");
+    if (editHead) editHead.classList.toggle("hidden", presetView !== "edit");
     if (presetView !== "edit") renderPresetTabs();
     const updateButton = $("btn-net-update");
     if (updateButton) {
