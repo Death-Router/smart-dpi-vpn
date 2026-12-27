@@ -962,10 +962,13 @@ def test_schema_description_lives_in_schema_header_after_path():
     nav = re.search(r'id="config-subnav".*?</div>', html, re.S).group(0)
     assert "config.default" not in nav
     head = re.search(
-        r'<h2 id="schema-title">.*?</p>', html, re.S
+        r'<h2 id="schema-title">.*?</div>\s*<div class="view-head-actions"',
+        html, re.S,
     ).group(0)
     assert head.index('id="schema-path"') < head.index('id="schema-description"')
+    assert head.index('id="schema-description"') < head.index('id="schema-tabs"')
     assert "Все параметры по группам, с подсказками и описаниями из config.default" in head
+    assert html.count('id="schema-tabs"') == 1
 
 
 def test_submenus_share_unified_style_and_active_state():

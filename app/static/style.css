@@ -656,9 +656,18 @@
   .view-head-main {
     display: flex;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: 10px;
     min-width: 0;
     margin-right: auto;
+  }
+  .view-head-main > .view-tabs {
+    flex: 0 1 auto;
+    align-self: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0;
+    border-bottom: 0;
   }
   .view-head h2 { margin: 0; font-size: 17px; white-space: nowrap; }
   .view-head .subtitle {
