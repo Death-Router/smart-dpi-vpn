@@ -1,7 +1,9 @@
 // upgrades.js — часть фронтенда Smart DPI VPN (ES-модуль; импортируется из wire.js и других модулей).
 // --- версии движков (zapret2/AWG/VLESS/SmartDNS) в шапке ----------------
 
-import { $, api, confirmDialog, log, refresh, showToast } from "./core.js";
+import {
+  $, api, confirmDialog, log, refresh, setPanelRestarting, showToast,
+} from "./core.js";
 import { loadVersion } from "./backups.js";
 
 export async function loadAwgVersions() {
@@ -292,13 +294,16 @@ export function stopUpgradesPoll() {
 
 export function waitPanelReload() {
     if (upgradesReloadTimer) return;
+    setPanelRestarting(true);
     const started = Date.now();
     upgradesReloadTimer = setInterval(async () => {
       // старую панель не перезагружаем: ждём, пока новая поднимется и сбросит
       // project_update (иначе окно обновлений будет открываться по кругу)
+      const elapsed = Math.round((Date.now() - started) / 1000);
       if (Date.now() - started > 15 * 60 * 1000) {
         clearInterval(upgradesReloadTimer);
         upgradesReloadTimer = null;
+        setPanelRestarting(false);
         upgradesStatusText(
           "панель не перезапустилась за 15 минут — проверьте журнал обновления"
         );
@@ -308,11 +313,18 @@ export function waitPanelReload() {
       try {
         state = await api("/api/upgrades/status");
       } catch (error) {
-        return; // панель перезапускается
+        // панель перезапускается: показываем, что ожидание живое
+        upgradesStatusText("панель перезапускается… ждём " + elapsed + " с");
+        return;
       }
-      if (state && state.project_update) return;
+      if (state && state.project_update) {
+        upgradesStatusText("панель перезапускается… ждём " + elapsed + " с");
+        return;
+      }
       clearInterval(upgradesReloadTimer);
       upgradesReloadTimer = null;
+      upgradesStatusText("новая панель отвечает — перезагружаю страницу…");
+      setPanelRestarting(false);
       setTimeout(() => location.reload(), 800);
     }, 3000);
   }

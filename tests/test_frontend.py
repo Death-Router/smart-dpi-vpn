@@ -380,6 +380,8 @@ def test_panel_reload_waits_for_new_panel():
     assert "/api/health" not in body
     assert "state.project_update" in body
     assert "location.reload" in body
+    assert "setPanelRestarting(true)" in body
+    assert "панель перезапускается… ждём" in body
 
 
 def test_manual_check_forces_refresh():

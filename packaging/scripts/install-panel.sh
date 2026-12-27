@@ -293,14 +293,21 @@ fi
 cd "$DIR"
 docker compose up -d --no-build || { echo "docker compose up не удался"; exit 1; }
 
+PANEL_CONTAINER=$(grep -E '^CONTAINER_NAME=' "$DIR/.env" | cut -d= -f2)
 echo -n "ждём готовности"
-for i in $(seq 1 45); do
-    state=$(docker inspect --format '{{.State.Health.Status}}' "$(grep -E '^CONTAINER_NAME=' "$DIR/.env" | cut -d= -f2)" 2>/dev/null)
-    [ "$state" = healthy ] && { echo " — healthy"; break; }
+healthy=0
+for i in $(seq 1 150); do
+    state=$(docker inspect --format '{{.State.Health.Status}}' "$PANEL_CONTAINER" 2>/dev/null)
+    [ "$state" = healthy ] && { healthy=1; echo " — healthy"; break; }
     echo -n "."
     sleep 2
 done
 echo
+if [ "$healthy" != 1 ]; then
+    echo "ОШИБКА: панель не стала healthy за 300 с (state=${state:-unknown})" >&2
+    docker logs --tail 40 "$PANEL_CONTAINER" >&2 2>/dev/null || true
+    exit 1
+fi
 
 scheme=http
 [ -n "$TLS_CERT" ] && scheme=https

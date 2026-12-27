@@ -5,7 +5,9 @@ import json
 import sqlite3
 from pathlib import Path
 
-from app import db, db_reference
+import pytest
+
+from app import db, db_migrate, db_reference, db_store
 from app.config_model import encode_assignment
 from app.db_migrate import (
     _replace_asset_root,
@@ -88,6 +90,104 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 5
+    finally:
+        conn.close()
+
+
+def test_helper_error_branches(tmp_path, monkeypatch):
+    assert parse_directive_line("") is None
+    assert parse_directive_line("# comment") is None
+    with pytest.raises(db_migrate.MigrationError):
+        parse_directive_line("filter-tcp=443")
+    with pytest.raises(db_migrate.MigrationError):
+        split_lua_call("")
+    assert split_lua_call("fake::repeats=2") == (
+        "fake", [("", None), ("repeats", "2")],
+    )
+
+    class NoRowId:
+        lastrowid = None
+
+    with pytest.raises(db_migrate.MigrationError, match="lastrowid"):
+        db_migrate._lastrowid(NoRowId())  # type: ignore[arg-type]
+
+    def bad_chmod(*args, **kwargs):
+        raise OSError("chmod denied")
+
+    monkeypatch.setattr(db_migrate.os, "chmod", bad_chmod)
+    db_migrate._secure_db_files(tmp_path / "db.sqlite3")
+
+
+def test_migrate_parallel_and_fast_mode(tmp_path):
+    data_root = tmp_path / "data"
+    for sub in ("lua", "bin", "lists", "presets/local", "managed"):
+        (data_root / sub).mkdir(parents=True)
+    for name in ("Alpha", "Beta", "Gamma", "Bad"):
+        (data_root / "presets" / "local" / f"{name}.txt").write_text(
+            f"raw {name}", encoding="utf-8"
+        )
+
+    def fake_convert(data: bytes, _name: str) -> dict:
+        label = data.decode("utf-8").split()[-1]
+        if label == "Bad":
+            raise ValueError("битый пресет")
+        return {
+            "global_lines": [],
+            "strategies": [{"name": label, "lines": ["--filter-tcp=443"]}],
+            "ports": {"tcp": "443", "udp": ""},
+            "report": "ok",
+        }
+
+    db_path = tmp_path / "fast.sqlite3"
+    materialize_dir = tmp_path / "current_strategy"
+    report = migrate_presets(
+        data_root=data_root,
+        config_path=tmp_path / "missing.config",
+        db_path=db_path,
+        replace=True,
+        convert_fn=fake_convert,
+        materialize_dir=materialize_dir,
+        verify=False,
+        workers=3,
+    )
+    assert len(report["errors"]) == 1
+    assert report["errors"][0]["preset"] == "local/Bad"
+    assert "ValueError: битый пресет" in report["errors"][0]["error"]
+    assert report["presets"] == 3
+    assert report["preset_strategies_occurrences"] == 3
+    assert report["verification"] == {"skipped": True}
+    assert report["asset_verification"] == {"skipped": True}
+    assert report["list_verification"] == {"skipped": True}
+    assert report["missing_assets"] == []
+    assert (materialize_dir / "manifest.json").exists()
+    assert not (tmp_path / "fast.sqlite3.config.generated").exists()
+    conn = sqlite3.connect(db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM presets").fetchone()[0] == 3
+    finally:
+        conn.close()
+
+
+def test_ensure_ready_creates_empty_v5_db_without_legacy_files(tmp_path, monkeypatch):
+    data_root = tmp_path / "data"
+    (data_root / "presets" / "local").mkdir(parents=True)
+    (data_root / "presets" / "local" / "Legacy.txt").write_text("legacy", encoding="utf-8")
+    db_path = tmp_path / "db.sqlite3"
+    monkeypatch.setattr(db_store, "DATA_ROOT", data_root)
+    monkeypatch.setattr(db_store, "DB_PATH", db_path)
+    monkeypatch.setattr(db_store, "MATERIALIZE_DIR", data_root / "current_strategy")
+    monkeypatch.setenv("CONTROL_MODE", "nsenter")
+
+    def forbidden_migrate(**kwargs):
+        raise AssertionError("legacy-файлы не должны импортироваться в рабочую v5-БД")
+
+    monkeypatch.setattr(db_store.db_migrate, "migrate_presets", forbidden_migrate)
+    assert db_store.ensure_ready() is True
+    conn = sqlite3.connect(db_path)
+    try:
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 5
+        assert conn.execute("SELECT COUNT(*) FROM presets").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM nfqws2_options").fetchone()[0] > 0
     finally:
         conn.close()
 

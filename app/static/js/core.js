@@ -27,7 +27,16 @@ export const UNIT_LABELS = {
 
 // --- тосты и диалоги -------------------------------------------------
 
+let panelRestarting = false;
+
+export function setPanelRestarting(value) {
+    panelRestarting = Boolean(value);
+  }
+
 export function showToast(message, kind = "info") {
+    // Во время ожидания перезапуска панели фоновые опросы закономерно падают
+    // с Failed to fetch — не засыпаем пользователя красными тостами.
+    if (panelRestarting && kind === "err") return;
     const wrap = $("toasts");
     if (!wrap) return;
     const el = document.createElement("div");

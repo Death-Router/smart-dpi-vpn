@@ -1046,6 +1046,20 @@ test('renderServices: строки служб, vpn-core, индикаторы и
   eq(elements['services-indicators'].children.length, 0);
 });
 
+test('showToast: подавление ошибок во время перезапуска панели', () => {
+  const toasts = document.getElementById('toasts');
+  toasts.textContent = "";
+  G.setPanelRestarting(true);
+  G.showToast("Smart VPN: Failed to fetch", "err");
+  eq(toasts.children.length, 0);
+  G.showToast("обычное уведомление", "ok");
+  eq(toasts.children.length, 1);
+  G.setPanelRestarting(false);
+  G.showToast("ошибка после рестарта", "err");
+  eq(toasts.children.length, 2);
+  toasts.textContent = "";
+});
+
 test('api: окно длительной операции (>1с), лог команд, быстрый вызов и ошибка', async () => {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -118,7 +119,7 @@ def ensure_ready() -> bool:
         return False
 
 
-def _connect():
+def _connect() -> sqlite3.Connection:
     return db.connect(DB_PATH)
 
 
@@ -134,7 +135,7 @@ def _safe_preset_name(name: str) -> str:
     return preset_mod._safe_name(name)
 
 
-def _find_preset_row(conn, name: str, set_id: str | None):
+def _find_preset_row(conn: sqlite3.Connection, name: str, set_id: str | None) -> sqlite3.Row:
     target_set, target_name = preset_mod._split_preset_ref(name, set_id)
     safe_name = _safe_preset_name(target_name)
     row = conn.execute(
@@ -150,7 +151,7 @@ def _find_preset_row(conn, name: str, set_id: str | None):
     return row
 
 
-def _list_sets(conn) -> list[dict]:
+def _list_sets(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         """
         SELECT s.id, s.title,
@@ -165,7 +166,7 @@ def _list_sets(conn) -> list[dict]:
     ]
 
 
-def _active_ref(conn) -> str | None:
+def _active_ref(conn: sqlite3.Connection) -> str | None:
     row = conn.execute(
         """
         SELECT p.set_id, p.name
@@ -217,13 +218,13 @@ def clear_active() -> None:
         conn.close()
 
 
-def _rendered_preset(conn, preset_id: int) -> str:
+def _rendered_preset(conn: sqlite3.Connection, preset_id: int) -> str:
     return db_migrate.render_preset(
         conn, preset_id, data_root=db_migrate._data_root_stored(conn, None)
     )
 
 
-def _asset_exists(conn, ref: dict) -> bool:
+def _asset_exists(conn: sqlite3.Connection, ref: dict) -> bool:
     kind = ref["kind"]
     rel = ref["rel"]
     if kind == "windivert":
@@ -237,7 +238,7 @@ def _asset_exists(conn, ref: dict) -> bool:
     ).fetchone() is not None
 
 
-def _missing_for_text(conn, text: str) -> list[str]:
+def _missing_for_text(conn: sqlite3.Connection, text: str) -> list[str]:
     missing: list[str] = []
     for ref in preset_mod.asset_refs(text):
         if ref["kind"] == "windivert" or ref.get("optional"):
@@ -254,7 +255,7 @@ def _db_token() -> int:
 
 
 def _preset_missing(
-    conn, row, token: int | None = None
+    conn: sqlite3.Connection, row: sqlite3.Row, token: int | None = None
 ) -> tuple[str, list[str]]:
     stamp = _db_token() if token is None else token
     cache_key = (
@@ -331,7 +332,9 @@ def presets_index(set_id: str | None = None) -> dict:
         conn.close()
 
 
-def _asset_details(conn, refs: list[dict]) -> tuple[list[dict], list[str]]:
+def _asset_details(
+    conn: sqlite3.Connection, refs: list[dict]
+) -> tuple[list[dict], list[str]]:
     details: list[dict] = []
     missing: list[str] = []
     for ref in refs:
@@ -405,7 +408,7 @@ def _convert(name: str, content: str) -> dict:
 
 
 def _upsert_preset(
-    conn,
+    conn: sqlite3.Connection,
     *,
     set_id: str,
     name: str,
@@ -937,7 +940,7 @@ def _safe_list_name(name: str) -> str:
     return lists_mod._safe_name(name)
 
 
-def _list_row(conn, name: str):
+def _list_row(conn: sqlite3.Connection, name: str) -> sqlite3.Row:
     safe = _safe_list_name(name)
     row = conn.execute(
         """
@@ -954,7 +957,7 @@ def _list_row(conn, name: str):
     return row
 
 
-def _list_content(conn, row) -> str:
+def _list_content(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
     items = conn.execute(
         "SELECT raw_text FROM target_list_items WHERE list_id = ? ORDER BY position",
         (int(row["list_id"]),),
@@ -964,7 +967,7 @@ def _list_content(conn, row) -> str:
     )
 
 
-def _list_payload(conn, row) -> dict:
+def _list_payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     content = _list_content(conn, row)
     data = content.encode("utf-8")
     return {
@@ -1018,7 +1021,9 @@ def read_list(name: str) -> dict:
         conn.close()
 
 
-def _sync_list_bytes(conn, rel: str, data: bytes, source_path: str | None) -> int:
+def _sync_list_bytes(
+    conn: sqlite3.Connection, rel: str, data: bytes, source_path: str | None
+) -> int:
     parsed = db_migrate._parse_list_file(data, rel)
     list_id = db_migrate._store_parsed_list(conn, rel, parsed, source_path)
     conn.execute(

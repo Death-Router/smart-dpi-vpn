@@ -404,5 +404,20 @@ DoT, «TSPU-детектор» заменён на «VPN-ядро», «XRAY» �
 `8.8.2` - миграция SQLite выставляет права 0600 на `zapret2.sqlite3` и
 `-wal`/`-shm` (включая автопересборку БД при старте панели); на роутере
 права уже исправлены (PATCH).
-Далее: UI/багфикс → `8.8.3`, новый функционал → `8.9.0`,
+`8.8.3` — фикс «зависшего» обновления через панель: первичная миграция
+SQLite v4 (390 пресетов, 476k строк списков) занимала ~2 мин и блокировала
+старт панели; healthcheck был unhealthy, `install-panel.sh` ждал 90 с и всё
+равно печатал «Готово», а браузер висел с `Failed to fetch`. В
+`db_migrate.migrate_presets` добавлены `verify=False` (стартовый
+`ensure_ready` не дублирует verify_database/asset_refs/list_content и
+candidate-конфиги) и `workers` (параллельная конвертация пресетов через
+`ThreadPoolExecutor`); `_classify_list_item` не вызывает `ipaddress` для
+доменных строк; `db_store.ensure_ready` передаёт `verify=False`,
+`workers=min(4, cpu)` и логирует время; `install-panel.sh` ждёт healthy до
+300 с и падает с кодом 1 + хвостом `docker logs` при неудаче;
+`waitPanelReload` показывает «ждём N с» и на время рестарта подавляет
+ошибные тосты (`setPanelRestarting`); исправлены mypy-ошибки в
+`db_migrate.py`/`db_store.py`; тесты `test_db_migration.py`,
+`test_frontend.py`, `test_scripts.py`, `js_unit_tests.js` (PATCH).
+Далее: UI/багфикс → `8.8.4`, новый функционал → `8.9.0`,
 добавление/удаление модуля → `9.0.0`.
