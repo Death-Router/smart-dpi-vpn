@@ -42,6 +42,12 @@ TUN_IF = "vless0"
 # RFC 2544 (198.18.0.0/15) — стандартный диапазон для туннельных интерфейсов.
 TUN_ADDR = "198.18.0.1/30"
 SOCKS_PORT = 10809
+# Локальный DNS (SmartDNS из dns-config.py). sing-box резолвит адрес
+# сервера-исходящего сам, поэтому задаём DNS явно: не зависим от
+# systemd-resolved и link-DNS (8.8.8.8/1.1.1.1 на LAN могут быть закрыты DPI).
+LOCAL_DNS_TAG = "local"
+LOCAL_DNS_HOST = "127.0.0.1"
+LOCAL_DNS_PORT = 5300
 MAX_SUB_BYTES = 4 * 1024 * 1024
 SUB_TIMEOUT = 20
 VLESS_SOCKS = os.getenv("VLESS_SOCKS", "127.0.0.1:10809")
@@ -724,8 +730,8 @@ def load_outbound(source: str) -> dict:
         raise ToolError(f"не JSON и не vless://: {exc}") from exc
     if isinstance(data, dict) and "outbounds" in data:
         return xray_outbound_to_singbox(data)
-    if data.get("type") != "vless":
-        raise ToolError("в файле не vless-outbound")
+    if data.get("type") not in ("vless", "hysteria2"):
+        raise ToolError("в файле не vless/hysteria2-outbound")
     return data
 
 
@@ -753,7 +759,18 @@ def build_config(outbound: dict) -> dict:
             },
         ],
         "outbounds": [outbound],
-        "route": {"final": "proxy"},
+        "route": {"final": "proxy", "default_domain_resolver": LOCAL_DNS_TAG},
+        "dns": {
+            "servers": [
+                {
+                    "tag": LOCAL_DNS_TAG,
+                    "type": "udp",
+                    "server": LOCAL_DNS_HOST,
+                    "server_port": LOCAL_DNS_PORT,
+                },
+            ],
+            "final": LOCAL_DNS_TAG,
+        },
     }
 
 

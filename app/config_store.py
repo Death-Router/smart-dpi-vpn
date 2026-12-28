@@ -134,7 +134,8 @@ class ConfigStore:
             except OSError:
                 pass
 
-    def _check_syntax(self, data: bytes) -> None:
+    @staticmethod
+    def _check_syntax(data: bytes) -> None:
         try:
             handle = tempfile.NamedTemporaryFile(  # noqa: SIM115
                 "wb", prefix="zapret-config-", suffix=".sh", delete=False
@@ -218,7 +219,7 @@ class DBConfigStore:
             return self._read_locked()
 
     def _check_syntax(self, data: bytes) -> None:
-        ConfigStore._check_syntax(self, data)
+        ConfigStore._check_syntax(data)
 
     def _write_runtime(self, content: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

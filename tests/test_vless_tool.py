@@ -90,7 +90,21 @@ def test_build_config_has_tun_and_socks():
         f"vless://{UUID}@1.2.3.4:443?security=reality&pbk=key&sni=www.icloud.com"
     )
     config = tool.build_config(outbound)
-    assert config["route"] == {"final": "proxy"}
+    assert config["route"] == {
+        "final": "proxy",
+        "default_domain_resolver": "local",
+    }
+    assert config["dns"] == {
+        "servers": [
+            {
+                "tag": "local",
+                "type": "udp",
+                "server": "127.0.0.1",
+                "server_port": 5300,
+            },
+        ],
+        "final": "local",
+    }
     tun, socks = config["inbounds"]
     assert tun["type"] == "tun"
     assert tun["interface_name"] == tool.TUN_IF == "vless0"
@@ -168,9 +182,22 @@ def test_load_outbound_from_vless_file(tmp_path):
     assert outbound["tls"]["enabled"] is True
 
 
+def test_load_outbound_accepts_hysteria2_json(tmp_path):
+    path = tmp_path / "outbound.json"
+    path.write_text(
+        json.dumps({"type": "hysteria2", "tag": "proxy", "server": "1.2.3.4"}),
+        encoding="utf-8",
+    )
+    outbound = tool.load_outbound(str(path))
+    assert outbound["type"] == "hysteria2"
+    cfg = tool.build_config(outbound)
+    assert cfg["outbounds"] == [outbound]
+    assert cfg["route"]["default_domain_resolver"] == "local"
+
+
 def test_load_outbound_rejects_other_json(tmp_path):
     path = tmp_path / "bad.json"
-    path.write_text('{"type": "hysteria2"}', encoding="utf-8")
+    path.write_text('{"type": "shadowsocks"}', encoding="utf-8")
     with pytest.raises(tool.ToolError):
         tool.load_outbound(str(path))
 

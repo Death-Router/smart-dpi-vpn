@@ -5,7 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main, presets
+from app import main
 from app.routers import presets as presets_router
 from app.update import UpdateError
 

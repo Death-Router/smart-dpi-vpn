@@ -1,11 +1,8 @@
 """Покрытие второго раунда: split, vpn_settings, backups, updates, registry, upgrades."""
 from __future__ import annotations
 
-import io
 import json
-import shutil
 import subprocess
-import tarfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -14,7 +11,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import backups as backups_mod
 from app import main
 from app import split as split_mod
 from app import upgrades as upg

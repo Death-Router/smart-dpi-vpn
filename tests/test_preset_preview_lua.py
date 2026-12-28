@@ -8,7 +8,6 @@
 import inspect
 
 from app import db_store, main
-from app.routers import presets as presets_router
 
 
 class RecordingValidator:

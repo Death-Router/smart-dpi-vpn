@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app import db_store
 from app import main as m
 from app.backups import (
     BackupError,
@@ -23,7 +24,6 @@ from app.backups import (
 from app.config_model import ConfigModel
 from app.config_store import ConfigError, ConfigNotFound
 from app.control import ControlError
-from app import db_store
 from app.presets import clear_active as _file_clear_active
 
 

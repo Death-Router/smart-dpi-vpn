@@ -12,9 +12,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app import db_store
+from app import db_store, preset_import_db
 from app import main as m
-from app import preset_import_db
 from app.preset_import_db import check_remote_db, sync_remote_db
 from app.presets import (
     MAX_PRESET_BYTES,
@@ -42,11 +41,11 @@ check_remote_presets = check_remote_db
 sync_remote_presets = sync_remote_db
 
 
-def _default_list_presets(set_id=None):
+def _default_list_presets(set_id: str | None = None) -> list[dict]:
     return db_store.presets_index(set_id)["presets"]
 
 
-def _default_list_sets():
+def _default_list_sets() -> list[dict]:
     return db_store.presets_index()["sets"]
 
 
@@ -54,7 +53,13 @@ list_presets = _default_list_presets
 list_sets = _default_list_sets
 
 
-def import_zip(data, overwrite=False, validator=None, progress=None, set_id="local"):
+def import_zip(
+    data: bytes,
+    overwrite: bool = False,
+    validator: Callable[[str, str], None] | None = None,
+    progress: Callable[[dict], None] | None = None,
+    set_id: str = "local",
+) -> dict:
     return preset_import_db.import_zip_db(
         data, overwrite=overwrite, validator=validator,
         progress=progress, set_id=set_id,

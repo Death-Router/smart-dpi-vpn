@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from app import db, db_migrate, db_store
+from app import db_migrate, db_store
 from app import presets as preset_mod
 
 KINDS = ("lua", "bin", "lists")
@@ -57,7 +57,7 @@ def _validate_asset_rel(kind: str, rel: str) -> str:
     return posix.as_posix()
 
 
-def _asset_hash(conn, kind: str, rel: str) -> str | None:
+def _asset_hash(conn: sqlite3.Connection, kind: str, rel: str) -> str | None:
     if kind == "lists":
         row = conn.execute(
             "SELECT source_sha256 FROM target_list_files WHERE rel = ?", (rel,)
@@ -73,7 +73,7 @@ def _asset_hash(conn, kind: str, rel: str) -> str | None:
     return str(row["blob_hash"]) if row is not None else None
 
 
-def _asset_bytes(conn, kind: str, rel: str) -> bytes | None:
+def _asset_bytes(conn: sqlite3.Connection, kind: str, rel: str) -> bytes | None:
     if kind == "lists":
         row = conn.execute(
             """
@@ -108,7 +108,7 @@ def _planned_hash(planned: dict[tuple[str, str], bytes], kind: str, rel: str) ->
 
 
 def _plan_asset(
-    conn,
+    conn: sqlite3.Connection,
     planned: dict[tuple[str, str], bytes],
     kind: str,
     rel: str,
@@ -155,7 +155,7 @@ def _plan_asset(
 
 
 def _stage_asset(
-    conn, stage_root: Path, stage_cache: set[tuple[str, str]],
+    conn: sqlite3.Connection, stage_root: Path, stage_cache: set[tuple[str, str]],
     planned: dict[tuple[str, str], bytes], kind: str, rel: str,
 ) -> None:
     key = (kind, rel)
@@ -174,7 +174,7 @@ def _stage_asset(
 
 
 def _prepare_preset(
-    conn,
+    conn: sqlite3.Connection,
     *,
     name: str,
     rel: str,
@@ -183,7 +183,7 @@ def _prepare_preset(
     planned: dict[tuple[str, str], bytes],
     source_root: str,
     origin: str,
-    existing,
+    existing: sqlite3.Row | None,
     overwrite: bool,
     validator: Callable[[str, str], None] | None,
     stage_root: Path,
@@ -298,7 +298,9 @@ def _prepare_preset(
     }, None
 
 
-def _update_source_meta_only(conn, preset_id: int, meta: dict[str, Any]) -> None:
+def _update_source_meta_only(
+    conn: sqlite3.Connection, preset_id: int, meta: dict[str, Any]
+) -> None:
     """Обновить метаданные источника для уже существующего пресета."""
     now = db_store._now()
     origin = str(meta.get("origin") or "")

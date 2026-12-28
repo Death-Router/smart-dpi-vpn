@@ -1,9 +1,6 @@
 """DB-only конфиг и бэкапы: SQLite-документ, ревизии, SQLite-снимки."""
 from __future__ import annotations
 
-import sqlite3
-from pathlib import Path
-
 import pytest
 
 from app import backups, db, db_reference, db_store

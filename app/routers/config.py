@@ -26,8 +26,10 @@ def clear_active_preset() -> None:
 def set_active_preset(ref: str | None) -> None:
     if db_store.enabled():
         db_store.set_active(ref)
-    else:
+    elif ref:
         _file_set_active(ref)
+    else:
+        _file_clear_active()
 from app.strategies import (
     Strategy,
     StrategyError,

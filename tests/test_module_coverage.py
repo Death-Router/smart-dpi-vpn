@@ -8,7 +8,7 @@ import types
 
 import pytest
 
-from app import backups, healthcheck, serve
+from app import healthcheck, serve
 from app.config_store import ConfigError, ConfigNotFound, ConfigStore
 from app.control import ControlError, ServiceControl, Settings
 from app.validator import DryRunError, DryRunValidator

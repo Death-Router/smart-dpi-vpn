@@ -441,7 +441,7 @@ def _upsert_preset(
     return preset_id
 
 
-def _preset_meta(conn, row) -> dict:
+def _preset_meta(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     """Собрать meta пресета из строки presets + таблицы preset_sources."""
     meta: dict = {
         "source": row["source_path"],
@@ -805,7 +805,7 @@ def save_config_document(
                     """,
                     (key, now, old["content"], reason),
                 )
-                revision_id = int(cur.lastrowid)
+                revision_id = int(cur.lastrowid or 0)
                 conn.execute(
                     """
                     DELETE FROM document_revisions
@@ -854,7 +854,7 @@ def create_config_revision(content: str, *, key: str = "config", reason: str = "
                 """,
                 (key, now, content, reason),
             )
-            revision_id = int(cur.lastrowid)
+            revision_id = int(cur.lastrowid or 0)
             conn.execute(
                 """
                 DELETE FROM document_revisions

@@ -338,6 +338,18 @@ EOF
     if [ "$transport" = vless ]; then
         systemctl disable amneziawg >/dev/null 2>&1 || true
         systemctl stop amneziawg 2>/dev/null || true
+        # Пересобрать config.json из outbound.json новым vless-tool: в старых
+        # конфигах не было явного DNS (sing-box не резолвил сервер без
+        # systemd-resolved/link-DNS). outbound.json — источник истины.
+        if [ -f /var/lib/amnezia/vless/outbound.json ] && [ -x /usr/local/sbin/vless-tool.py ]; then
+            if python3 /usr/local/sbin/vless-tool.py build \
+                --outbound-file /var/lib/amnezia/vless/outbound.json \
+                --config /var/lib/amnezia/vless/config.json >/dev/null 2>&1; then
+                log "VLESS: sing-box config.json пересобран (DNS SmartDNS явно)"
+            else
+                warn "VLESS: не удалось пересобрать config.json из outbound.json"
+            fi
+        fi
         if [ -f /var/lib/amnezia/vless/config.json ]; then
             systemctl enable vless-client >/dev/null 2>&1 || true
             systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал"

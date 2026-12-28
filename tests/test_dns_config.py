@@ -297,6 +297,8 @@ def _fake_policy_env(
                         else ["1.1.1.1", "1.0.0.1"]),
         "runtime": list(old_configured if old_configured is not None
                         else ["1.1.1.1", "1.0.0.1"]),
+        "lan_netplan": ["8.8.8.8", "1.1.1.1"],
+        "lan_runtime": ["8.8.8.8", "1.1.1.1"],
         "dot_runtime": "yes",
         "rule": rule,
         "route": route,
@@ -309,18 +311,33 @@ def _fake_policy_env(
         cmd = [str(c) for c in cmd]
         state["calls"].append(cmd)
         if cmd[:2] == [dc.NETPLAN_BIN, "get"]:
-            return cp(0, "".join(f"- {ip}\n" for ip in state["netplan"]))
+            key = cmd[2] if len(cmd) > 2 else ""
+            ips = state["lan_netplan"] if key.startswith("ethernets.lan0.") else state["netplan"]
+            return cp(0, "".join(f"- {ip}\n" for ip in ips))
         if cmd[:2] == [dc.NETPLAN_BIN, "set"]:
             arg = cmd[2]
-            prefix = "ethernets.wan0.nameservers.addresses="
-            if arg == prefix + "NULL":
+            lan_prefix = "ethernets.lan0.nameservers.addresses="
+            wan_prefix = "ethernets.wan0.nameservers.addresses="
+            if arg.startswith(lan_prefix):
+                if arg == lan_prefix + "NULL":
+                    state["lan_netplan"] = []
+                else:
+                    raw = arg[len(lan_prefix):].strip("[]")
+                    state["lan_netplan"] = [
+                        part.strip().strip('"') for part in raw.split(",") if part.strip()
+                    ]
+                return cp(0)
+            if arg == wan_prefix + "NULL":
                 state["netplan"] = []
                 return cp(0)
-            raw = arg[len(prefix):].strip("[]")
+            raw = arg[len(wan_prefix):].strip("[]")
             state["netplan"] = [part.strip().strip('"') for part in raw.split(",") if part.strip()]
             return cp(0)
         if cmd[:2] == [dc.RESOLVECTL_BIN, "dns"]:
-            state["runtime"] = list(cmd[3:])
+            if len(cmd) > 2 and cmd[2] == "lan0":
+                state["lan_runtime"] = [arg for arg in cmd[3:] if arg]
+            else:
+                state["runtime"] = list(cmd[3:])
             return cp(0)
         if cmd[:2] == [dc.RESOLVECTL_BIN, "dnsovertls"]:
             if len(cmd) > 3:
@@ -454,6 +471,8 @@ def test_init_and_activate_apply_smartdns_and_resolved(tmp_path, monkeypatch):
     assert "DNS=127.0.0.1:5300" in dropin and "DNSOverTLS=no" in dropin
     assert state["netplan"] == []
     assert state["runtime"] == ["127.0.0.1:5300"]
+    assert state["lan_netplan"] == []
+    assert state["lan_runtime"] == []
     assert state["dot_runtime"] == "no"
     assert any(c[:3] == [dc.SYSTEMCTL_BIN, "restart", "dnsmasq"] for c in state["calls"])
     assert out["policy"]["ok"] is True and out["policy_restored"] is False
@@ -537,6 +556,8 @@ def test_activate_rolls_back_when_smartdns_not_ready(tmp_path, monkeypatch):
     assert not Path(dc.SMARTDNS_DROPIN).exists()
     assert state["netplan"] == ["1.1.1.1", "1.0.0.1"]
     assert state["runtime"] == ["1.1.1.1", "1.0.0.1"]
+    assert state["lan_netplan"] == ["8.8.8.8", "1.1.1.1"]
+    assert state["lan_runtime"] == ["8.8.8.8", "1.1.1.1"]
     saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
     assert saved.get("active_id") != mine["id"]
 

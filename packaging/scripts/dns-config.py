@@ -549,6 +549,20 @@ def detect_wan() -> str:
     return wan
 
 
+def detect_lan() -> str:
+    """LAN-интерфейс из split.env (пусто, если не задан/некорректен)."""
+    try:
+        for line in SPLIT_ENV.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if line.startswith("LAN_IF="):
+                value = line.split("=", 1)[1].split("#", 1)[0].strip().strip("'\"")
+                if value and re.fullmatch(r"[A-Za-z0-9_.@:-]{1,32}", value):
+                    return value
+    except OSError:
+        pass
+    return ""
+
+
 def read_upstream() -> list[str]:
     for path in (RESOLV_RUN, Path("/etc/resolv.conf")):
         servers: list[str] = []
@@ -1237,6 +1251,9 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
         raise DnsConfigError("нужен root")
 
     wan = detect_wan()
+    lan = detect_lan()
+    if lan == wan:
+        lan = ""
     transport = read_transport()
     old_conf = _read_text(SMARTDNS_CONF)
     desired_conf = render_smartdns_config(
@@ -1244,6 +1261,7 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
     )
     old_dropin = _read_text(SMARTDNS_DROPIN)
     old_configured = netplan_get_dns(wan)
+    old_lan_configured = netplan_get_dns(lan) if lan else []
     old_dot = _resolved_dot()
     backup = backup_netplan()
     warnings: list[str] = []
@@ -1270,6 +1288,14 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
                 _run([RESOLVECTL_BIN, "revert", wan], timeout=10.0)
             if old_dot in ("yes", "no"):
                 _run([RESOLVECTL_BIN, "dnsovertls", wan, old_dot], timeout=10.0)
+            if lan:
+                if old_lan_configured:
+                    netplan_set_dns(lan, old_lan_configured)
+                    _run([RESOLVECTL_BIN, "dns", lan, *old_lan_configured], timeout=15.0)
+                    _run([RESOLVECTL_BIN, "default-route", lan, "yes"], timeout=10.0)
+                else:
+                    _run([RESOLVECTL_BIN, "dns", lan, ""], timeout=10.0)
+                    _run([RESOLVECTL_BIN, "default-route", lan, "false"], timeout=10.0)
             _run([RESOLVECTL_BIN, "flush-caches"], timeout=10.0)
             _run([SYSTEMCTL_BIN, "restart", "dnsmasq"], timeout=20.0)
         except Exception:  # noqa: BLE001
@@ -1299,6 +1325,25 @@ def apply_profile(entry: dict[str, Any]) -> dict[str, Any]:
             _write_text(SMARTDNS_DROPIN, dropin)
         if old_configured:
             netplan_set_dns(wan, [])
+        # LAN-интерфейс не должен отдавать systemd-resolved публичный DNS
+        # (8.8.8.8/1.1.1.1 из netplan могут быть закрыты DPI): иначе resolved
+        # шлёт часть запросов мимо SmartDNS и они зависают.
+        if lan:
+            if old_lan_configured:
+                try:
+                    netplan_set_dns(lan, [])
+                except DnsConfigError as exc:
+                    warnings.append(f"DNS LAN ({lan}) в netplan не очищен: {exc}")
+            for cmd in (
+                ["dns", lan, ""],
+                ["domain", lan, ""],
+                ["default-route", lan, "false"],
+            ):
+                proc = _run([RESOLVECTL_BIN, *cmd], timeout=10.0)
+                if proc.returncode != 0:
+                    warnings.append(
+                        f"resolvectl {cmd[0]} для {lan} не сработал"
+                    )
 
         listen = f"{SMARTDNS_LISTEN_HOST}:{SMARTDNS_LISTEN_PORT}"
         proc = _run([RESOLVECTL_BIN, "dns", wan, listen], timeout=15.0)
