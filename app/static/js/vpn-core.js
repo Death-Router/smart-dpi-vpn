@@ -727,8 +727,7 @@ function updateDnsImportControls() {
   const busy = dnsImportBusy;
   for (const id of ["dns-import-load", "dns-import-apply", "dns-import-reload",
                     "dns-import-check", "dns-import-check-all",
-                    "dns-import-settings-btn", "dns-import-close",
-                    "dns-import-cancel"]) {
+                    "dns-import-close", "dns-import-cancel"]) {
     const el = $(id);
     if (el) el.disabled = busy;
   }
@@ -833,12 +832,6 @@ export function resetDnsImportDefaults() {
   if ($("dns-import-test-domain")) $("dns-import-test-domain").value = "iana.org";
   if ($("dns-import-concurrency")) $("dns-import-concurrency").value = "15";
   if ($("dns-import-status")) $("dns-import-status").textContent = "Настройки сброшены";
-}
-
-export function showDnsImportSettings() {
-  if (dnsImportBusy) return;
-  if ($("dns-import-results-pane")) $("dns-import-results-pane").hidden = true;
-  if ($("dns-import-settings-pane")) $("dns-import-settings-pane").hidden = false;
 }
 
 export async function loadDnsImportList() {

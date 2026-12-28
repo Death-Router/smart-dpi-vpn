@@ -838,8 +838,7 @@ def test_dns_servers_ui_and_api_present():
                   "dns-import-info", "dns-import-list", "dns-import-mark-all",
                   "dns-import-result-status", "dns-import-apply",
                   "dns-import-reload", "dns-import-check",
-                  "dns-import-check-all", "dns-import-settings-btn",
-                  "dns-import-close",
+                  "dns-import-check-all", "dns-import-close",
                   "btn-dns-servers-refresh", "dns-monitor-info",
                   "dns-add-overlay", "dns-add-form", "dns-add-name",
                   "dns-add-protocol", "dns-add-servers", "dns-add-hint",
@@ -849,6 +848,7 @@ def test_dns_servers_ui_and_api_present():
                   "dns-log-overlay", "dns-log-title", "dns-log-subtitle",
                   "dns-log-body", "dns-log-close"):
         assert f'id="{ident}"' in html, ident
+    assert 'dns-import-settings-btn' not in html
     assert 'id="level-dns"' not in html and 'id="btn-lvl-dns"' not in html
     dns_pane = html[html.index('id="panel-dns"'):html.index('id="panel-split"')]
     assert 'id="dns-servers-list"' in dns_pane

@@ -40,7 +40,7 @@ import {
   addDnsServer, checkDraftDnsServer, checkDnsImportEntries, closeAddDnsServer,
   closeDnsImport, closeDnsLog, fitCurrent, importDnsMarked, loadDnsImportList,
   loadDnsServers, loadSplit, openAddDnsServer, openDnsImport,
-  resetDnsImportDefaults, selectCommonView, selectSource, showDnsImportSettings,
+  resetDnsImportDefaults, selectCommonView, selectSource,
   showPane, splitCheck, syncDnsAddHint, toggleDnsImportMarkAll,
   updateSplitLogTimer,
 } from "./vpn-core.js";
@@ -376,8 +376,6 @@ $("dns-import-load")?.addEventListener("click", loadDnsImportList);
 $("dns-import-reload")?.addEventListener("click", loadDnsImportList);
 
 $("dns-import-reset")?.addEventListener("click", resetDnsImportDefaults);
-
-$("dns-import-settings-btn")?.addEventListener("click", showDnsImportSettings);
 
 $("dns-import-mark-all")?.addEventListener("change", toggleDnsImportMarkAll);
 
