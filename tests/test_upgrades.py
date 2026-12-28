@@ -418,7 +418,8 @@ def test_runner_streams_component_log(tmp_path, monkeypatch):
     assert "[zapret2] шаг 2" in log
 
 
-def test_runner_stops_on_error(tmp_path, monkeypatch):
+def test_runner_continues_after_component_error(tmp_path, monkeypatch):
+    """Ошибка VLESS не должна отменять обновление проекта из той же пачки."""
     zapret_available(monkeypatch)
     monkeypatch.setattr(up, "_latest_singbox", lambda: "1.16.0")
     updater = FakeUpdater(error=up.UpgradeError("скачивание не удалось"))
@@ -430,7 +431,19 @@ def test_runner_stops_on_error(tmp_path, monkeypatch):
     assert "скачивание" in status["error"]
     states = {item["id"]: item["state"] for item in status["components"]}
     assert states["zapret2"] == "error"
-    assert states["vless"] == "queued"
+    assert states["vless"] == "done"
+
+
+def test_runner_rejects_apply_while_project_restarting(tmp_path, monkeypatch):
+    """Пока идёт обновление проекта, новый запуск не должен затирать флаг."""
+    make_runner(tmp_path, monkeypatch)
+    up.STATE_PATH.write_text(
+        json.dumps({"running": False, "project_update": True}),
+        encoding="utf-8",
+    )
+    runner = up.UpgradeRunner(FakeControl(), FakeUpdater(), FakeAwgUpdater(), FakeXray())
+    with pytest.raises(up.UpgradeError, match="обновление проекта уже выполняется"):
+        runner.start(["vless"])
 
 
 def test_runner_zapret2_skips_when_actual(tmp_path, monkeypatch):

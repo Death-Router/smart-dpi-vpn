@@ -185,6 +185,17 @@ def test_update_project_loads_build_env_config_and_exports_it():
         assert key in template
 
 
+def test_install_vless_verifies_sha256_from_release_api():
+    """В новых релизах sing-box нет checksums.txt — берём digest актива из API."""
+    text = (ROOT / "packaging" / "scripts" / "install-vless.sh").read_text(encoding="utf-8")
+    assert "--sha256" in text
+    assert "releases/tags/v${VERSION}" in text
+    assert 'asset.get("digest")' in text
+    assert "checksums.txt" in text
+    assert "в релизе sing-box" in text
+    assert 'find "$TMP" -maxdepth 2 -name sing-box' in text
+
+
 def test_update_project_accepts_local_source_tar():
     """--source-tar отменяет скачивание с GitHub для полностью офлайн-обновления."""
     text = (ROOT / "packaging" / "scripts" / "update-project.sh").read_text(encoding="utf-8")

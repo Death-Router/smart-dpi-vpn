@@ -362,8 +362,13 @@ class UpgradeRunner:
         if not ids:
             raise UpgradeError("не выбран ни один компонент")
         with self._lock:
-            if self.status().get("running"):
+            current = self.status()
+            if current.get("running"):
                 raise UpgradeError("обновление уже выполняется")
+            if current.get("project_update"):
+                raise UpgradeError(
+                    "обновление проекта уже выполняется — панель перезапускается"
+                )
             ordered = [item for item in RUN_ORDER if item in ids]
             state = {
                 "running": True,
@@ -471,6 +476,7 @@ class UpgradeRunner:
             self._save(data)
 
     def _run(self, components: list[str], force: bool = False) -> None:
+        errors: list[str] = []
         try:
             for comp_id in components:
                 self._set_component(comp_id, "running", "обновление…")
@@ -483,19 +489,28 @@ class UpgradeRunner:
                 except Exception as exc:  # noqa: BLE001
                     self._set_component(comp_id, "error", str(exc))
                     self._log(f"{comp_id}: ошибка: {exc}")
-                    self._update(running=False, finished_at=_now(), error=str(exc))
-                    return
+                    errors.append(f"{comp_id}: {exc}")
+                    # Ошибка одного компонента не должна отменять остальные:
+                    # иначе упавший VLESS блокирует обновление проекта.
+                    continue
                 self._set_component(comp_id, state, detail)
                 if state == "started":
                     # проект перезапустит панель; running уже снят
                     self._log(f"{comp_id}: {detail}")
+                    if errors:
+                        self._update(error="; ".join(errors))
                     return
                 if state == "skipped":
                     self._log(f"{comp_id}: пропущено — {detail}")
                 else:
                     self._log(f"{comp_id}: готово {detail}")
-            self._update(running=False, finished_at=_now(), error=None)
-            self._log("выбранные компоненты обработаны")
+            if errors:
+                message = "; ".join(errors)
+                self._update(running=False, finished_at=_now(), error=message)
+                self._log(f"завершено с ошибками: {message}")
+            else:
+                self._update(running=False, finished_at=_now(), error=None)
+                self._log("выбранные компоненты обработаны")
         except Exception as exc:  # noqa: BLE001
             self._update(running=False, finished_at=_now(), error=str(exc))
             self._log(f"общая ошибка: {exc}")
