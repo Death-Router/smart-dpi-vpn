@@ -334,13 +334,14 @@ def test_registry_auto_refresh_loop_and_ping_servers(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
     called: list[tuple] = []
     real_ping = vr.ping_servers
+    monkeypatch.setattr(vr, "nightly_if_due", lambda run_host, now=None: None)
     monkeypatch.setattr(vr, "due_sources", lambda now=None: [{"id": "sub-1"}])
 
     def fake_refresh(sid, run_host, now=None):
         called.append(("refresh", sid))
         raise RuntimeError("boom")
 
-    def fake_ping(run_host, now=None, timeout=None):
+    def fake_ping(run_host, now=None, timeout=None, include_hysteria2=True):
         called.append(("ping", timeout))
         raise RuntimeError("ping fail")
 

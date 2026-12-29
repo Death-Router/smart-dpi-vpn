@@ -116,6 +116,8 @@ def test_extended_settings_defaults_validation(tmp_path):
     assert "rambler.ru" in d["skip_suffixes"] and "ad-tech.ru" in d["skip_suffixes"]
     assert d["missing_retention_days"] == 14 and d["default_auto_refresh_hours"] == 12
     assert d["ping_timeout"] == 2.0 and d["ping_interval_min"] == 5
+    assert d["hy2_ping_timeout"] == 6.0
+    assert d["nightly_maintenance"] is True and d["nightly_hour"] == 4
     assert d["failover_after"] == 2 and d["failover_interval"] == 60.0
     assert d["failover_tries"] == 3 and d["failover_cooldown"] == 120.0
     assert d["min_speed_mbps"] == 1.5 and d["xray_ping_interval"] == 300.0
@@ -130,6 +132,7 @@ def test_extended_settings_defaults_validation(tmp_path):
         "skip_suffixes": ["Ozon.ru", "wildberries.ru", "ozon.ru"],
         "missing_retention_days": 30, "default_auto_refresh_hours": 6,
         "ping_timeout": 3.5, "ping_interval_min": 10,
+        "hy2_ping_timeout": 8, "nightly_maintenance": False, "nightly_hour": 2,
         "failover_after": 4, "failover_interval": 90, "failover_tries": 5,
         "failover_cooldown": 300, "min_speed_mbps": 5, "xray_ping_interval": 120,
         "xray_ping_timeout": 4, "speed_ttl": 3600, "buffer_bytes": 32768,
@@ -140,12 +143,16 @@ def test_extended_settings_defaults_validation(tmp_path):
     assert saved["l4_cycle_sec"] == 60 and saved["max_targets"] == 80
     assert saved["skip_suffixes"] == ["ozon.ru", "wildberries.ru"]
     assert saved["missing_retention_days"] == 30 and saved["default_auto_refresh_hours"] == 6
+    assert saved["hy2_ping_timeout"] == 8.0 and saved["nightly_maintenance"] is False
+    assert saved["nightly_hour"] == 2
     assert saved["buffer_bytes"] == 32768 and saved["probe_returns"] is True
     assert saved["health_url"] == "https://example.com/"
     for bad in ({"domain_ttl": 1}, {"ip_ttl": 999999}, {"l4_enabled": "x"},
                 {"health_url": "ftp://x"}, {"skip_suffixes": ["bad dom!"]},
                 {"buffer_bytes": 1}, {"failover_after": 0}, {"missing_retention_days": 999},
-                {"probe_returns": "maybe"}, {"max_targets": 2}):
+                {"probe_returns": "maybe"}, {"max_targets": 2},
+                {"hy2_ping_timeout": 0.5}, {"nightly_hour": 24},
+                {"nightly_maintenance": "maybe"}):
         with pytest.raises(ValueError):
             vs.save_settings(bad, p)
 

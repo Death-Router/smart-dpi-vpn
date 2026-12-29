@@ -650,7 +650,8 @@ def test_vpn_settings_expose_ttl_l4_failover_and_advanced():
            "set-l4-enabled", "set-l4-cycle-sec", "set-l4-fail-n", "set-l4-bare-fail-n",
            "set-l4-ok-n", "set-l4-hopeless-n", "set-l4-probe-timeout",
            "set-missing-retention-days", "set-default-auto-refresh-hours",
-           "set-ping-timeout", "set-ping-interval-min", "set-failover-after",
+           "set-ping-timeout", "set-ping-interval-min", "set-hy2-ping-timeout",
+           "set-nightly-hour", "set-nightly-enabled", "set-failover-after",
            "set-failover-interval", "set-min-speed-mbps",
            "set-buffer-bytes", "set-log-max-bytes", "set-xray-ping-interval",
            "set-xray-ping-timeout", "set-speed-ttl", "set-failover-tries",
@@ -661,6 +662,7 @@ def test_vpn_settings_expose_ttl_l4_failover_and_advanced():
         assert ident in script, ident
     assert 'class="vpn-advanced"' in html
     for key in ("domain_ttl", "l4_enabled", "skip_suffixes", "missing_retention_days",
+                "hy2_ping_timeout", "nightly_maintenance", "nightly_hour",
                 "failover_after", "buffer_bytes", "health_url"):
         assert key in script, key
 

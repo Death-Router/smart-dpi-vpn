@@ -36,6 +36,9 @@ class VpnSettingsUpdate(BaseModel):
     default_auto_refresh_hours: int | None = None
     ping_timeout: float | None = None
     ping_interval_min: int | None = None
+    hy2_ping_timeout: float | None = None
+    nightly_maintenance: bool | None = None
+    nightly_hour: int | None = None
     failover_after: int | None = None
     failover_interval: float | None = None
     failover_tries: int | None = None

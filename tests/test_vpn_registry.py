@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -978,3 +979,86 @@ def test_registry_snapshot_is_atomic_and_mirrors_kept(tmp_path, monkeypatch):
     vr.add_subscription("https://sub.example/second")
     srcs = json.loads((vdir / "sources.json").read_text(encoding="utf-8"))["sources"]
     assert len(srcs) == 2
+
+
+def test_ping_servers_includes_hysteria2_and_hides_source_url(tmp_path, monkeypatch):
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+    vr.migrate_from_xray(now=NOW)
+    sid = next(s["id"] for s in vr.payload()["sources"] if s["kind"] == "subscription")
+    vr.merge_subscription(sid, [
+        {"index": 0, "name": "DE#1", "supported": True, "server": "203.0.113.10",
+         "port": 443, "transport": "grpc", "security": "reality"},
+        {"index": 1, "name": "NL#2", "supported": True, "server": "203.0.113.11",
+         "port": 443, "transport": "tcp", "security": "reality"},
+        {"index": 2, "name": "HY2", "supported": True, "server": "hy.example",
+         "port": 8443, "protocol": "hysteria2"},
+    ], now=NOW + 10)
+    seen = {}
+
+    def run_host(tool, args, timeout=None):
+        vpn_dir = tmp_path / "var/lib/amnezia/vpn"
+        data = json.loads((vpn_dir / "ping_list.json").read_text(encoding="utf-8"))
+        seen["entries"] = data["entries"]
+        seen["args"] = list(args)
+        seen["raw_list"] = (vpn_dir / "ping_list.json").read_text(encoding="utf-8")
+        seen["temp_exists"] = (vpn_dir / "ping-sub-0.url.tmp").is_file()
+        results = {str(e["index"]): {"ok": True, "ms": 100 + int(e["index"])}
+                   for e in data["entries"]}
+        return completed(stdout=json.dumps({"at": NOW + 20, "results": results}))
+
+    res = vr.ping_servers(run_host, now=NOW + 20, timeout=1.5)
+    assert res == {"pinged": 3, "at": NOW + 20}
+    hy = [e for e in seen["entries"] if e.get("protocol") == "hysteria2"]
+    assert len(hy) == 1
+    assert hy[0]["entry_index"] == 2 and hy[0]["hwid"] == ""
+    assert hy[0]["source"] == "/var/lib/amnezia/vpn/ping-sub-0.url.tmp"
+    assert seen["temp_exists"] is True
+    assert not (tmp_path / "var/lib/amnezia/vpn/ping-sub-0.url.tmp").exists()
+    assert "sub.example" not in seen["raw_list"]
+    assert "--hy2-timeout" in seen["args"]
+    servers = {s["id"]: s for s in vr.payload(now=NOW + 20)["servers"]}
+    hy2 = servers["hysteria2:hy.example:8443"]
+    assert hy2["ping"] == 102 and hy2["ping_at"] == NOW + 20
+    # include_hysteria2=False оставляет только TCP-серверы
+    res2 = vr.ping_servers(run_host, now=NOW + 30, timeout=1.5, include_hysteria2=False)
+    assert res2["pinged"] == 2
+    assert all(e.get("protocol") != "hysteria2" for e in seen["entries"])
+
+
+def test_nightly_maintenance_refreshes_all_and_runs_once_a_day(tmp_path, monkeypatch):
+    from app import vpn_settings as vset
+
+    make_env_with_link(tmp_path, monkeypatch)
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+    vr.migrate_from_xray(now=NOW)
+    servers, sources = vr._load()
+    sub_sid = next(sid for sid, src in sources.items() if src.get("kind") == "subscription")
+    sources[sub_sid]["auto_refresh_hours"] = 0  # даже выключенная авто-подписка обновляется ночью
+    vr._save(servers, sources)
+    calls: list[tuple] = []
+    monkeypatch.setattr(vr, "refresh_subscription",
+                        lambda sid, run_host, now=None: calls.append(("refresh", sid, now)) or {"ok": True})
+    monkeypatch.setattr(vr, "ping_servers",
+                        lambda run_host, now=None, timeout=None, include_hysteria2=True:
+                        calls.append(("ping", include_hysteria2, now)) or {"pinged": 3, "at": now})
+    monkeypatch.setattr(vr, "prune", lambda now=None: calls.append(("prune", now)) or 1)
+    settings_file = tmp_path / "var/lib/amnezia/vpn/settings.json"
+    vset.save_settings({"nightly_maintenance": True, "nightly_hour": 4}, settings_file)
+    ts = time.mktime((2026, 12, 29, 4, 5, 0, 0, 0, -1))
+    assert vr.nightly_due(ts - 3600) is False  # 03:05 — ещё рано
+    assert vr.nightly_due(ts) is True
+    result = vr.nightly_if_due(object(), now=ts)
+    assert result is not None
+    assert ("refresh", sub_sid, ts) in calls
+    assert ("ping", True, ts) in calls
+    assert ("prune", ts) in calls
+    assert all(c[0] != "refresh" or c[1] == sub_sid for c in calls)
+    assert result["refreshed"] == [sub_sid]
+    assert vr.nightly_due(ts + 3600) is False  # в этот день уже было
+    assert vr.nightly_if_due(object(), now=ts + 3600) is None
+    assert (tmp_path / "var/lib/amnezia/vpn/nightly.json").is_file()
+    next_day = ts + 86400
+    assert vr.nightly_due(next_day) is True
+    vset.save_settings({"nightly_maintenance": False}, settings_file)
+    assert vr.nightly_due(next_day) is False

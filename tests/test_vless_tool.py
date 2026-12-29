@@ -400,6 +400,84 @@ def test_cmd_ping_json(tmp_path, capsys, monkeypatch):
     assert isinstance(payload["at"], int)
 
 
+def test_cmd_ping_hysteria2_resolves_outbound_from_source(tmp_path, capsys, monkeypatch):
+    entries = [
+        {"index": 0, "name": "TCP", "supported": True, "server": "1.1.1.1", "port": 443},
+        {"index": 1, "name": "HY2", "supported": True, "server": "hy.example", "port": 8443,
+         "protocol": "hysteria2", "source": "/tmp/sub.url", "entry_index": 7,
+         "hwid": "test-hwid"},
+        {"index": 2, "name": "HY2-missing-source", "supported": True,
+         "server": "hy2.example", "port": 8443, "protocol": "hysteria2"},
+    ]
+    src = tmp_path / "ping_list.json"
+    src.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+    sub_entries = [
+        {"index": 7, "name": "HY2", "supported": True, "protocol": "hysteria2",
+         "outbound": {"type": "hysteria2", "tag": "proxy", "server": "hy.example",
+                      "server_port": 8443}},
+    ]
+    loaded = []
+    probed = []
+    monkeypatch.setattr(tool, "tcp_ping", lambda host, port, timeout: {"ok": True, "ms": 5})
+    monkeypatch.setattr(tool, "load_subscription",
+                        lambda source, hwid=None: loaded.append((source, hwid)) or sub_entries)
+    monkeypatch.setattr(tool, "hysteria2_ping",
+                        lambda outbound, timeout: probed.append((outbound["server"], timeout))
+                        or {"ok": True, "ms": 777})
+
+    class Args:
+        source = str(src)
+        json = True
+        timeout = 2.0
+        hy2_timeout = 5.0
+        concurrency = 1
+        gap = 0.0
+        limit = 0
+
+    assert tool.cmd_ping(Args()) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["results"]["0"] == {"ok": True, "ms": 5}
+    assert payload["results"]["1"] == {"ok": True, "ms": 777}
+    assert payload["results"]["2"]["ok"] is False
+    assert loaded == [("/tmp/sub.url", "test-hwid")]
+    assert probed == [("hy.example", 5.0)]
+
+
+def test_hysteria2_ping_uses_singbox_tools_fetch(tmp_path, monkeypatch):
+    binary = tmp_path / "sing-box"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(tool, "SINGBOX_BIN", str(binary))
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = list(cmd)
+        cfg = json.loads(Path(cmd[cmd.index("-c") + 1]).read_text(encoding="utf-8"))
+        seen["cfg"] = cfg
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(tool.subprocess, "run", fake_run)
+    outbound = {"type": "hysteria2", "tag": "proxy", "server": "hy.example",
+                "server_port": 8443}
+    result = tool.hysteria2_ping(outbound, 2.5)
+    assert result["ok"] is True and isinstance(result["ms"], int)
+    assert seen["cfg"]["outbounds"] == [outbound]
+    assert "inbounds" not in seen["cfg"]
+    assert seen["cfg"]["route"]["default_domain_resolver"] == "local"
+    assert seen["cmd"][:4] == [str(binary), "tools", "fetch", "-c"]
+    assert "-o" in seen["cmd"] and "proxy" in seen["cmd"]
+    assert seen["cmd"][-1] == tool.HY2_PROBE_URL
+
+    def timeout_run(*args, **kwargs):
+        raise subprocess.TimeoutExpired("sing-box", 2.5)
+
+    monkeypatch.setattr(tool.subprocess, "run", timeout_run)
+    assert tool.hysteria2_ping(outbound, 2.5) == {
+        "ok": False, "ms": None, "error": "Timeout",
+    }
+    monkeypatch.setattr(tool, "SINGBOX_BIN", str(tmp_path / "missing-sing-box"))
+    assert tool.hysteria2_ping(outbound, 2.5)["error"] == "sing-box not found"
+
+
 def test_resolve_ip_passthrough_and_domain(monkeypatch):
     assert tool.resolve_ip("1.2.3.4") == "1.2.3.4"
 

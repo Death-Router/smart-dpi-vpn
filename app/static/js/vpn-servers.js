@@ -213,7 +213,8 @@ export function renderVpnRegistry(data) {
         ping.className = "vpn-tile-ping";
         ping.textContent = "Пинг: " + (typeof s.ping === "number" ? s.ping + " мс"
           : (s.ping === null && s.ping_at ? "нет ответа" : "—"));
-        if (typeof s.ping === "number") ping.classList.add(s.ping <= 120 ? "ok" : "warn");
+        if (typeof s.ping === "number") ping.classList.add(
+          s.ping <= (s.protocol === "hysteria2" ? 1500 : 120) ? "ok" : "warn");
         const badge = document.createElement("span");
         badge.className = "vpn-tile-state state-" + state;
         badge.textContent = state === "active" ? "активен"

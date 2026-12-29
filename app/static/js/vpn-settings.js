@@ -57,6 +57,8 @@ export const VPN_SETTINGS_NUM = [
     ["set-default-auto-refresh-hours", "default_auto_refresh_hours", "автообновление 1..48 ч", 1, 48, true],
     ["set-ping-timeout", "ping_timeout", "таймаут пинга 0.5..10 с", 0.5, 10, false],
     ["set-ping-interval-min", "ping_interval_min", "интервал пингов 1..60 мин", 1, 60, true],
+    ["set-hy2-ping-timeout", "hy2_ping_timeout", "таймаут Hysteria2 1..20 с", 1, 20, false],
+    ["set-nightly-hour", "nightly_hour", "ночное обслуживание 0..23 ч", 0, 23, true],
     ["set-failover-after", "failover_after", "failover_after 1..10", 1, 10, true],
     ["set-failover-interval", "failover_interval", "интервал health 15..600 с", 15, 600, false],
     ["set-min-speed-mbps", "min_speed_mbps", "мин. скорость 0..100", 0, 100, false],
@@ -75,6 +77,7 @@ export const VPN_SETTINGS_NUM = [
 export const VPN_SETTINGS_BOOL = [
     ["set-l4-enabled", "l4_enabled"],
     ["set-probe-returns", "probe_returns"],
+    ["set-nightly-enabled", "nightly_maintenance"],
   ];
 
 export const VPN_SETTINGS_TEXT = [

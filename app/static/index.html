@@ -237,6 +237,12 @@
               <label title="Как часто пинговать серверы реестра, минут (1..60)">интервал пингов, мин
                 <input type="number" id="set-ping-interval-min" min="1" max="60" step="1" />
               </label>
+              <label title="Таймаут проверки Hysteria2 через sing-box, секунд (1..20)">таймаут Hysteria2, с
+                <input type="number" id="set-hy2-ping-timeout" min="1" max="20" step="0.5" />
+              </label>
+              <label title="Час ночного обслуживания по местному времени (0..23): обновление подписок и пинги">ночное обслуживание, час
+                <input type="number" id="set-nightly-hour" min="0" max="23" step="1" />
+              </label>
               <label title="Сбоев health подряд до переключения VLESS (1..10)">сбоев до переключения
                 <input type="number" id="set-failover-after" min="1" max="10" step="1" />
               </label>
@@ -246,6 +252,9 @@
               <label title="Минимальная скорость сервера для выбора, Мбит/с (0..100)">мин. скорость, Мбит/с
                 <input type="number" id="set-min-speed-mbps" min="0" max="100" step="0.5" />
               </label>
+            </div>
+            <div class="vpn-setting-options">
+              <label class="check"><input type="checkbox" id="set-nightly-enabled" /> ночное обслуживание (раз в сутки: обновить подписки и проверить серверы)</label>
             </div>
           </div>
           <details class="vpn-advanced">

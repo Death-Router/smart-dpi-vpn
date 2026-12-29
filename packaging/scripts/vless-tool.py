@@ -48,6 +48,12 @@ SOCKS_PORT = 10809
 LOCAL_DNS_TAG = "local"
 LOCAL_DNS_HOST = "127.0.0.1"
 LOCAL_DNS_PORT = 5300
+# Hysteria2 — QUIC/UDP, поэтому проверяем реальным sing-box-запросом через
+# outbound (tools fetch), а не TCP-коннектом. Запускаем такие пробы редко и
+# последовательно, чтобы не создавать флуд на серверы.
+SINGBOX_BIN = os.getenv("VLESS_SINGBOX_BIN", "/opt/sing-box/sing-box")
+HY2_PROBE_URL = os.getenv("VLESS_PROBE_URL", "https://www.google.com/generate_204")
+HY2_PING_GAP = float(os.getenv("VLESS_HY2_PING_GAP", "0.3"))
 MAX_SUB_BYTES = 4 * 1024 * 1024
 SUB_TIMEOUT = 20
 VLESS_SOCKS = os.getenv("VLESS_SOCKS", "127.0.0.1:10809")
@@ -961,8 +967,46 @@ def tcp_ping(host: str, port: int, timeout: float) -> dict:
     return {"ok": True, "ms": round((time.monotonic() - started) * 1000)}
 
 
+def build_probe_config(outbound: dict) -> dict:
+    """Конфиг sing-box без inbounds для tools fetch (проверка через outbound)."""
+    cfg = build_config(outbound)
+    cfg.pop("inbounds", None)
+    return cfg
+
+
+def hysteria2_ping(outbound: dict, timeout: float) -> dict:
+    """Проверить Hysteria2-сервер реальным QUIC-запросом через sing-box tools fetch."""
+    started = ping_started()
+    binary = Path(SINGBOX_BIN)
+    if not binary.is_file():
+        return {"ok": False, "ms": None, "error": "sing-box not found"}
+    try:
+        cfg = build_probe_config(outbound)
+    except ToolError as exc:
+        return {"ok": False, "ms": None, "error": str(exc)[:120]}
+    with tempfile.TemporaryDirectory(prefix="vless-hy2-ping-") as tmp:
+        cfg_path = Path(tmp) / "probe.json"
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+        os.chmod(cfg_path, 0o600)
+        try:
+            proc = subprocess.run(
+                [str(binary), "tools", "fetch", "-c", str(cfg_path),
+                 "-o", "proxy", HY2_PROBE_URL],
+                capture_output=True,
+                timeout=max(0.5, float(timeout)),
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "ms": None, "error": "Timeout"}
+        except OSError as exc:
+            return {"ok": False, "ms": None, "error": type(exc).__name__}
+        if proc.returncode != 0:
+            return {"ok": False, "ms": None, "error": f"probe rc={proc.returncode}"}
+    return {"ok": True, "ms": round((ping_started() - started) * 1000)}
+
+
 def cmd_ping(args: Any) -> int:
-    """TCP-пинг серверов: соединение на server:port, без ICMP и без трафика."""
+    """TCP-пинг VLESS-серверов и QUIC-проверка Hysteria2 через sing-box."""
     source = args.source
     try:
         data = json.loads(_read_text(source))
@@ -983,16 +1027,58 @@ def cmd_ping(args: Any) -> int:
     if args.limit and args.limit > 0:
         targets = targets[: args.limit]
     results: dict[str, dict] = {}
+    tcp_targets = [e for e in targets if e.get("protocol") != "hysteria2"]
+    hy2_targets = [e for e in targets if e.get("protocol") == "hysteria2"]
     workers = max(1, min(args.concurrency, 8))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {}
-        for entry in targets:
+        for entry in tcp_targets:
             futures[pool.submit(
                 tcp_ping, str(entry["server"]), int(entry["port"]), args.timeout
             )] = str(entry.get("index"))
             time.sleep(args.gap)  # не долбим все серверы одновременно
         for future in concurrent.futures.as_completed(futures):
             results[futures[future]] = future.result()
+    hy2_timeout = float(getattr(args, "hy2_timeout", 0) or 0) or max(float(args.timeout), 4.0)
+    source_cache: dict[tuple[str, str], list[dict]] = {}
+    source_errors: dict[tuple[str, str], str] = {}
+    probed = 0
+    for entry in hy2_targets:
+        key = str(entry.get("index"))
+        src_path = str(entry.get("source") or "")
+        hwid = str(entry.get("hwid") or "")
+        entry_index = entry.get("entry_index")
+        if not src_path or entry_index is None:
+            results[key] = {"ok": False, "ms": None, "error": "нет источника"}
+            continue
+        try:
+            wanted = int(entry_index)
+        except (TypeError, ValueError):
+            results[key] = {"ok": False, "ms": None, "error": "некорректный индекс"}
+            continue
+        cache_key = (src_path, hwid)
+        if cache_key not in source_cache and cache_key not in source_errors:
+            try:
+                source_cache[cache_key] = load_subscription(src_path, hwid=hwid or None)
+            except Exception as exc:  # noqa: BLE001 - ошибка подписки не роняет остальные
+                source_errors[cache_key] = type(exc).__name__
+        if cache_key in source_errors:
+            results[key] = {"ok": False, "ms": None, "error": source_errors[cache_key]}
+            continue
+        item = next((
+            x for x in source_cache[cache_key]
+            if x.get("index") == wanted
+            and x.get("supported")
+            and str(x.get("protocol") or "").lower() == "hysteria2"
+            and isinstance(x.get("outbound"), dict)
+        ), None)
+        if item is None:
+            results[key] = {"ok": False, "ms": None, "error": "Hysteria2 не найден"}
+            continue
+        if probed:
+            time.sleep(HY2_PING_GAP)
+        results[key] = hysteria2_ping(item["outbound"], hy2_timeout)
+        probed += 1
     payload = {"at": int(time.time()), "results": results}
     if args.json:
         print(json.dumps(payload, ensure_ascii=False))
@@ -1098,6 +1184,8 @@ def main() -> int:
     p.add_argument("source", help="subscription.json или URL/файл подписки")
     p.add_argument("--json", action="store_true", help="машиночитаемый вывод")
     p.add_argument("--timeout", type=float, default=2.0, help="таймаут соединения, с")
+    p.add_argument("--hy2-timeout", type=float, default=0.0,
+                   help="таймаут QUIC-проверки Hysteria2, с (0 = max(timeout, 4))")
     p.add_argument("--concurrency", type=int, default=2, help="параллельных проверок")
     p.add_argument("--gap", type=float, default=0.05, help="пауза между запусками, с")
     p.add_argument("--limit", type=int, default=0, help="проверить не более N серверов")

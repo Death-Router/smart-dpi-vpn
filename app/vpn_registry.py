@@ -1428,81 +1428,247 @@ def due_sources(now: float | None = None) -> list[dict]:
     return due
 
 
+def _nightly_state_path() -> Path:
+    return _vpn_dir() / "nightly.json"
+
+
+def nightly_due(now: float | None = None) -> bool:
+    """Пора ли запускать ночное обслуживание (раз в сутки после nightly_hour)."""
+    if not bool(_tunable("nightly_maintenance", True)):
+        return False
+    now_i = _now(now)
+    lt = time.localtime(now_i)
+    if lt.tm_hour < int(_tunable("nightly_hour", 4)):
+        return False
+    state = _read_json(_nightly_state_path(), {})
+    today = time.strftime("%Y-%m-%d", lt)
+    if state.get("date") == today:
+        return False
+    last = int(state.get("last_run") or 0)
+    if last and now_i - last < 6 * 3600:
+        return False
+    return True
+
+
+def run_nightly_maintenance(run_host: Any, now: float | None = None) -> dict:
+    """Ночное обслуживание: обновить все подписки, почистить missing и
+    проверить серверы (включая Hysteria2). Не чаще раза в сутки."""
+    now_i = _now(now)
+    state: dict[str, Any] = {
+        "last_run": now_i,
+        "date": time.strftime("%Y-%m-%d", time.localtime(now_i)),
+        "started_at": int(time.time()),
+    }
+    _write_json(_nightly_state_path(), state)
+    _, sources = _load()
+    refreshed: list[str] = []
+    errors: dict[str, str] = {}
+    for sid, src in sorted(sources.items()):
+        if src.get("kind") != "subscription" or not src.get("url"):
+            continue
+        try:
+            refresh_subscription(sid, run_host, now=now_i)
+            refreshed.append(sid)
+        except Exception as exc:  # noqa: BLE001 - сбой одной подписки не срывает ночь
+            errors[sid] = str(exc)[:300]
+    removed = 0
+    try:
+        removed = prune(now=now_i)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ping = ping_servers(run_host, now=now_i, include_hysteria2=True)
+    except Exception as exc:  # noqa: BLE001
+        ping = {"error": str(exc)[:300]}
+    state.update({
+        "refreshed": refreshed,
+        "refresh_errors": errors,
+        "pruned": removed,
+        "ping": ping,
+        "finished_at": int(time.time()),
+    })
+    _write_json(_nightly_state_path(), state)
+    return state
+
+
+def nightly_if_due(run_host: Any, now: float | None = None) -> dict | None:
+    if not nightly_due(now):
+        return None
+    return run_nightly_maintenance(run_host, now=now)
+
+
+def _init_nightly_state() -> None:
+    """Не запускать ночное обслуживание сразу после старта днём.
+
+    Если файла состояния ещё нет, считаем сегодняшнюю ночь уже «закрытой»
+    при старте после nightly_hour; до наступления часа — ждём ближайший час.
+    """
+    path = _nightly_state_path()
+    if path.is_file():
+        return
+    now_i = _now()
+    lt = time.localtime(now_i)
+    hour = int(_tunable("nightly_hour", 4))
+    if lt.tm_hour >= hour:
+        date = time.strftime("%Y-%m-%d", lt)
+    else:
+        date = time.strftime("%Y-%m-%d", time.localtime(now_i - 86400))
+    _write_json(path, {"date": date, "last_run": 0, "initialized_at": now_i})
+
+
 def auto_refresh_loop(run_host: Any, stop_event: threading.Event,
                       start_delay: float = 60.0, tick: float = 300.0) -> None:
+    if stop_event.is_set():
+        return
+    _init_nightly_state()
     if stop_event.wait(start_delay):
         return
     last_ping = 0.0
     while not stop_event.is_set():
+        ping_iv = max(60, int(_tunable("ping_interval_min", 5)) * 60)
         try:
-            for src in due_sources():
-                try:
-                    refresh_subscription(src["id"], run_host)
-                except Exception:  # noqa: BLE001 - ошибка сохраняется в last_error
-                    pass
-            ping_iv = max(60, int(_tunable("ping_interval_min", 5)) * 60)
-            now_t = time.time()
-            if now_t - last_ping >= ping_iv:
-                try:
-                    ping_servers(run_host, timeout=float(_tunable("ping_timeout", 2.0)))
-                except Exception:  # noqa: BLE001 - пинги не критичны
-                    pass
-                last_ping = now_t
+            nightly = nightly_if_due(run_host)
         except Exception:  # noqa: BLE001
-            pass
+            nightly = None
+        if nightly is not None:
+            last_ping = time.time()
+        else:
+            try:
+                for src in due_sources():
+                    try:
+                        refresh_subscription(src["id"], run_host)
+                    except Exception:  # noqa: BLE001 - ошибка сохраняется в last_error
+                        pass
+                now_t = time.time()
+                if now_t - last_ping >= ping_iv:
+                    try:
+                        ping_servers(
+                            run_host,
+                            timeout=float(_tunable("ping_timeout", 2.0)),
+                            include_hysteria2=False,
+                        )
+                    except Exception:  # noqa: BLE001 - пинги не критичны
+                        pass
+                    last_ping = now_t
+            except Exception:  # noqa: BLE001
+                pass
         if stop_event.wait(max(15.0, min(tick, ping_iv))):
             return
 
 
-def ping_servers(run_host: Any, now: float | None = None, timeout: float | None = None) -> dict:
-    """TCP-пинг всех серверов реестра через vless-tool (результаты в записи).
+def _hy2_probe_target(rec: dict, sources: dict[str, dict]) -> tuple[str, dict, int] | None:
+    """Найти источник подписки и индекс Hysteria2-сервера в нём."""
+    refs = rec.get("refs") or {}
+    for ref_sid, ref in refs.items():
+        src = sources.get(str(ref_sid)) or {}
+        if src.get("kind") != "subscription" or not src.get("url"):
+            continue
+        index = (ref or {}).get("index")
+        if index is None:
+            continue
+        try:
+            idx = int(index)
+        except (TypeError, ValueError):
+            continue
+        return str(ref_sid), src, idx
+    return None
+
+
+def ping_servers(run_host: Any, now: float | None = None, timeout: float | None = None,
+                 include_hysteria2: bool = True) -> dict:
+    """Пинг серверов реестра: TCP для VLESS, QUIC-проверка для Hysteria2.
 
     Пинг идёт долго (до десятков секунд на большой подписке), поэтому
     реестр нельзя сохранять из снимка, сделанного до запуска: иначе
     одновременное определение страны/избранное/активация потеряются.
-    Обновляем только ping/ping_at поверх свежих данных.
+    Обновляем только ping/ping_at поверх свежих данных. Hysteria2 проверяем
+    последовательно (vless-tool сам делает паузу между пробами), чтобы не
+    создавать лишнюю нагрузку на серверы.
     """
     now = _now(now)
     if timeout is None:
         timeout = float(_tunable("ping_timeout", 2.0))
-    with _LOCK:
-        servers, _ = _load()
-        targets = [rec for rec in servers.values()
-                   if rec.get("enabled", True) and rec.get("state") != "missing"
-                   and rec.get("protocol", "vless") == "vless"]
-        entries = []
-        by_index: dict[str, str] = {}
-        for i, rec in enumerate(targets):
-            entries.append({"index": i, "name": rec.get("name") or rec["id"],
-                            "supported": True, "server": rec["host"],
-                            "port": int(rec["port"])})
-            by_index[str(i)] = rec["id"]
-        list_path = _vpn_dir() / "ping_list.json"
-        _write_json(list_path, {"url": "", "entries": entries})
-    host_path = "/var/lib/amnezia/vpn/ping_list.json"
-    proc = run_host("python3", ["/usr/local/sbin/vless-tool.py", "ping", host_path,
-                                "--json", "--timeout", str(timeout)], timeout=120)
-    if proc.returncode != 0:
-        raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
-                           or "vless-tool ping не удался")
-    data = json.loads(proc.stdout or "{}")
-    results = data.get("results") or {}
-    at = int(data.get("at") or now)
-    updated = 0
-    with _LOCK:
-        servers, sources = _load()
-        for key, sid in by_index.items():
-            item = results.get(key) or results.get(key.lstrip("0")) or {}
-            rec = servers.get(sid)
-            if rec is None:
-                continue
-            rec["ping"] = (int(item["ms"])
-                           if item.get("ok") is True
-                           and isinstance(item.get("ms"), (int, float)) else None)
-            rec["ping_at"] = at
-            updated += 1
-        _save(servers, sources)
-    return {"pinged": updated, "at": at}
+    hy2_timeout = float(_tunable("hy2_ping_timeout", 6.0))
+    temp_files: list[Path] = []
+    try:
+        with _LOCK:
+            servers, sources = _load()
+            targets = [rec for rec in servers.values()
+                       if rec.get("enabled", True) and rec.get("state") != "missing"
+                       and rec.get("protocol", "vless") == "vless"]
+            hy2_targets: list[tuple[dict, str, int, str]] = []
+            if include_hysteria2:
+                source_args: dict[str, tuple[str, str]] = {}
+                for rec in servers.values():
+                    if not (rec.get("enabled", True) and rec.get("state") != "missing"
+                            and rec.get("protocol") == "hysteria2"):
+                        continue
+                    found = _hy2_probe_target(rec, sources)
+                    if found is None:
+                        continue
+                    ref_sid, src, idx = found
+                    if ref_sid not in source_args:
+                        url = str(src.get("url") or "")
+                        hwid = str(src.get("hwid") or "")
+                        if url.startswith(("http://", "https://")):
+                            tmp = _write_secret_tmp(
+                                f"ping-sub-{len(source_args)}.url.tmp", url
+                            )
+                            temp_files.append(tmp)
+                            src_arg = _host_vpn_file(tmp.name)
+                        else:
+                            src_arg = url
+                        source_args[ref_sid] = (src_arg, hwid)
+                    src_arg, hwid = source_args[ref_sid]
+                    hy2_targets.append((rec, src_arg, idx, hwid))
+            entries = []
+            by_index: dict[str, str] = {}
+            for i, rec in enumerate(targets):
+                entries.append({"index": i, "name": rec.get("name") or rec["id"],
+                                "supported": True, "server": rec["host"],
+                                "port": int(rec["port"])})
+                by_index[str(i)] = rec["id"]
+            for rec, src_arg, idx, hwid in hy2_targets:
+                i = len(entries)
+                entries.append({
+                    "index": i, "name": rec.get("name") or rec["id"],
+                    "supported": True, "server": rec["host"],
+                    "port": int(rec["port"]), "protocol": "hysteria2",
+                    "source": src_arg, "entry_index": idx, "hwid": hwid,
+                })
+                by_index[str(i)] = rec["id"]
+            list_path = _vpn_dir() / "ping_list.json"
+            _write_json(list_path, {"url": "", "entries": entries})
+        host_path = "/var/lib/amnezia/vpn/ping_list.json"
+        proc = run_host("python3", [
+            "/usr/local/sbin/vless-tool.py", "ping", host_path,
+            "--json", "--timeout", str(timeout),
+            "--hy2-timeout", str(hy2_timeout),
+        ], timeout=240)
+        if proc.returncode != 0:
+            raise RuntimeError(((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+                               or "vless-tool ping не удался")
+        data = json.loads(proc.stdout or "{}")
+        results = data.get("results") or {}
+        at = int(data.get("at") or now)
+        updated = 0
+        with _LOCK:
+            servers, sources = _load()
+            for key, sid in by_index.items():
+                item = results.get(key) or results.get(key.lstrip("0")) or {}
+                rec = servers.get(sid)
+                if rec is None:
+                    continue
+                rec["ping"] = (int(item["ms"])
+                               if item.get("ok") is True
+                               and isinstance(item.get("ms"), (int, float)) else None)
+                rec["ping_at"] = at
+                updated += 1
+            _save(servers, sources)
+        return {"pinged": updated, "at": at}
+    finally:
+        for path in temp_files:
+            _unlink_quiet(path)
 
 
 def detect_server_country(sid_server: str, run_host: Any) -> dict:

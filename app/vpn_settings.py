@@ -58,6 +58,9 @@ DEFAULTS: dict = {
     "default_auto_refresh_hours": 12,
     "ping_timeout": 2.0,
     "ping_interval_min": 5,
+    "hy2_ping_timeout": 6.0,
+    "nightly_maintenance": True,
+    "nightly_hour": 4,
     # VLESS failover / пинги / скорость (xray.py)
     "failover_after": 2,
     "failover_interval": 60.0,
@@ -104,6 +107,8 @@ RANGES: dict[str, tuple[type, float, float]] = {
     "default_auto_refresh_hours": (int, 1, 48),
     "ping_timeout": (float, 0.5, 10.0),
     "ping_interval_min": (int, 1, 60),
+    "hy2_ping_timeout": (float, 1.0, 20.0),
+    "nightly_hour": (int, 0, 23),
     "failover_after": (int, 1, 10),
     "failover_interval": (float, 15.0, 600.0),
     "failover_tries": (int, 1, 10),
@@ -118,7 +123,7 @@ RANGES: dict[str, tuple[type, float, float]] = {
     "probe_timeout": (int, 1, 30),
     "geoip_update_days": (int, 1, 90),
 }
-BOOL_KEYS = {"l4_enabled", "probe_returns"}
+BOOL_KEYS = {"l4_enabled", "probe_returns", "nightly_maintenance"}
 TEXT_KEYS = {"health_url"}
 LIST_KEYS = {"skip_suffixes", "skip_countries"}
 
