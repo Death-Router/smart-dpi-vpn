@@ -311,6 +311,68 @@ def test_activate_vless_subscription_passes_hwid(tmp_path, monkeypatch):
     assert "--hwid" in sw[0] and hwid in sw[0]
 
 
+def test_failover_uses_registry_hwid_and_next_candidate(tmp_path, monkeypatch):
+    """Watchdog: мёртвый активный сервер → пробуем резервы реестра, HWID передаём."""
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    hwid = "77c129b8-1234-5678-9abc-def012345678"
+    sid = vr.add_subscription("https://geodema.example/sub/hwid", "Geodema", 6, hwid=hwid)
+    vr.merge_subscription(sid, [
+        {"index": 109, "name": "Hy2-DEAD", "supported": True, "protocol": "hysteria2",
+         "server": "203.0.113.77", "port": 8445, "transport": "quic"},
+        {"index": 2, "name": "FR-GOOD", "supported": True, "protocol": "vless",
+         "server": "203.0.113.88", "port": 443, "transport": "tcp",
+         "security": "reality"},
+    ], now=NOW)
+    (vdir / "active").write_text("sub/Hy2-DEAD\n", encoding="utf-8")
+    (vdir / "active-meta.json").write_text(json.dumps(
+        {"name": "Hy2-DEAD", "server": "203.0.113.77", "port": 8445}), encoding="utf-8")
+    vr.sync_active_from_xray(now=NOW)
+    servers, sources = vr._load()
+    servers["vless:203.0.113.10:443"].update({"ping": 1, "ping_at": NOW})
+    servers["vless:203.0.113.88:443"].update({"ping": 10, "ping_at": NOW})
+    vr._save(servers, sources)
+
+    calls = []
+
+    def run_host(tool, args, timeout=None):
+        calls.append((tool, list(args)))
+        if tool == "bash" and args and args[0].endswith("vless-switch.sh"):
+            idx = args[args.index("--index") + 1]
+            if idx == "0":
+                return completed(returncode=1, stderr="ошибка: VLESS не прошёл проверку")
+            if idx == "2":
+                (vdir / "active").write_text("sub/FR-GOOD\n", encoding="utf-8")
+                (vdir / "active-meta.json").write_text(json.dumps(
+                    {"name": "FR-GOOD", "server": "203.0.113.88", "port": 443}),
+                    encoding="utf-8")
+                return completed(stdout="транспорт переключён на VLESS (sub/FR-GOOD)\n")
+        return completed(stdout="up\n")
+
+    res = vr.failover(run_host, failed_code="000", now=NOW + 10)
+    assert res["ok"] is True
+    assert res["to"] == "vless:203.0.113.88:443"
+    assert res["to_name"] == "FR-GOOD"
+    assert any("DE#1" in item for item in res["tried"])
+    switch_calls = [a for t, a in calls if t == "bash" and a and a[0].endswith("vless-switch.sh")]
+    assert len(switch_calls) == 2
+    assert "--hwid" in switch_calls[1] and hwid in switch_calls[1]
+    payload = {s["id"]: s for s in vr.payload(now=NOW + 10)["servers"]}
+    assert payload["vless:203.0.113.88:443"]["state"] == "active"
+    assert payload["hysteria2:203.0.113.77:8445"]["state"] == "reserve"
+
+
+def test_failover_noop_when_vpn_deactivated(tmp_path, monkeypatch):
+    vdir, _ = make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    (vdir / "active").write_text("off\n", encoding="utf-8")
+    calls = []
+    res = vr.failover(lambda *a, **k: calls.append((a, k)) or completed(), now=NOW)
+    assert res["ok"] is False
+    assert "выключен" in res["error"]
+    assert calls == []
+
+
 AWG_SAMPLE = """[Interface]
 PrivateKey = cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MDA=
 Address = 10.9.0.33/32

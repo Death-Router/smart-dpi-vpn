@@ -418,6 +418,71 @@ def test_failover_retries_next_candidate(tmp_path, monkeypatch):
     assert result["tried"]
 
 
+def test_failover_delegates_to_registry_backend(tmp_path, monkeypatch):
+    """Watchdog переключает через реестр (свежие серверы + HWID подписок)."""
+    write_state(tmp_path)
+    seen: list = []
+
+    def backend(probe):
+        seen.append(probe)
+        return {
+            "ok": True,
+            "to": "vless:203.0.113.88:443",
+            "to_name": "🇩🇪 ⚡ Германия",
+            "tried": ["DE#1: не поднялся"],
+        }
+
+    mgr = XrayManager(FakeControl(), tmp_path, failover_backend=backend)
+    switched: list = []
+    monkeypatch.setattr(mgr, "switch", lambda index: switched.append(index) or {})
+    result = mgr.failover({"ok": False, "code": "000"})
+    assert result["ok"] is True
+    assert result["to"] == "🇩🇪 ⚡ Германия"
+    assert result["index"] == "vless:203.0.113.88:443"
+    assert switched == []
+    assert seen == [{"ok": False, "code": "000"}]
+    health = mgr.health()
+    assert health["fails"] == 0 and health["last_error"] is None
+    assert health["last_failover"]["from"] == "DE#1"
+    assert health["last_failover"]["to"] == "🇩🇪 ⚡ Германия"
+
+
+def test_failover_registry_error_is_reported(tmp_path, monkeypatch):
+    write_state(tmp_path)
+    mgr = XrayManager(
+        FakeControl(), tmp_path,
+        failover_backend=lambda probe: {
+            "ok": False, "error": "нет резервных серверов",
+            "tried": ["NL#1: нет трафика"],
+        },
+    )
+    switched: list = []
+    monkeypatch.setattr(mgr, "switch", lambda index: switched.append(index) or {})
+    result = mgr.failover({"ok": False})
+    assert result["ok"] is False
+    assert result["error"] == "нет резервных серверов"
+    assert result["tried"] == ["NL#1: нет трафика"]
+    assert switched == []
+    assert mgr.health()["last_error"] == "нет резервных серверов"
+
+
+def test_failover_falls_back_to_legacy_if_registry_raises(tmp_path, monkeypatch):
+    entries = [server(0, "DE#1"), server(2, "NL#1")]
+    write_servers(tmp_path, entries)
+    mgr = XrayManager(
+        FakeControl(), tmp_path,
+        failover_backend=lambda probe: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    mgr._pings = {"2": {"ok": True, "ms": 10}}
+    mgr._pings_at = int(time.time())
+    switched: list[int] = []
+    monkeypatch.setattr(mgr, "switch", lambda index: switched.append(index) or {})
+    monkeypatch.setattr(mgr, "probe", lambda force=False: {"ok": True, "code": "204"})
+    result = mgr.failover({"ok": False})
+    assert result["ok"] is True
+    assert switched == [2]
+
+
 def test_failover_all_candidates_fail(tmp_path, monkeypatch):
     entries = [server(0, "DE#1"), server(2, "NL#1")]
     write_servers(tmp_path, entries)

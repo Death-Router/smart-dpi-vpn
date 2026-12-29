@@ -62,9 +62,13 @@ class XrayError(RuntimeError):
 
 
 class XrayManager:
-    def __init__(self, control: Any, host_root: Path) -> None:
+    def __init__(self, control: Any, host_root: Path,
+                 failover_backend: Any = None) -> None:
         self.control = control
         self.host_root = Path(host_root)
+        # Необязательный делегат автопереключения (реестр VPN-серверов):
+        # умеет HWID-подписки и свежие списки серверов.
+        self.failover_backend = failover_backend
         self.state = self.host_root / "var/lib/amnezia/vless"
         self.premium_state = self.host_root / "var/lib/amnezia/vpn"
         self.list_path = self.state / "subscription.json"
@@ -473,6 +477,57 @@ class XrayManager:
                 # пользователь нажал «Отключить» — не воскрешаем туннель
                 return {"ok": False, "error": "VPN выключен пользователем"}
             active = self.active_name()
+            if self.failover_backend is not None:
+                try:
+                    delegated = self.failover_backend(failed_probe)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("XRAY: failover через реестр упал: %s", exc)
+                    delegated = None
+                if isinstance(delegated, dict):
+                    if delegated.get("ok"):
+                        now_ts = int(time.time())
+                        to_name = str(
+                            delegated.get("to_name")
+                            or delegated.get("name")
+                            or delegated.get("to")
+                            or "—"
+                        )
+                        to_id = delegated.get("to")
+                        self._set_health(
+                            fails=0,
+                            last_error=None,
+                            last_failover={
+                                "from": active,
+                                "to": to_name,
+                                "index": to_id,
+                                "at": now_ts,
+                                "failed_code": (failed_probe or {}).get("code"),
+                                "mbit": None,
+                            },
+                        )
+                        logger.warning(
+                            "XRAY: авто-переключение %s → %s (реестр)",
+                            active, to_name,
+                        )
+                        return {
+                            "ok": True,
+                            "from": active,
+                            "to": to_name,
+                            "index": to_id,
+                            "tried": delegated.get("tried") or [],
+                            "mbit": None,
+                        }
+                    error = str(delegated.get("error") or "нет рабочего сервера")
+                    self._set_health(last_error=error)
+                    logger.error(
+                        "XRAY: авто-переключение не удалось (реестр): %s", error
+                    )
+                    return {
+                        "ok": False,
+                        "from": active,
+                        "tried": delegated.get("tried") or [],
+                        "error": error,
+                    }
             pings = self.pings()
             if not pings.get("results") or not pings.get("at") or \
                     time.time() - int(pings["at"]) > self._tune("xray_ping_interval", PING_INTERVAL):

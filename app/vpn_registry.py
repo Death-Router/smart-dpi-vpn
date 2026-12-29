@@ -32,6 +32,7 @@ from app.fsutil import atomic_write_bytes
 
 MISSING_RETENTION_DAYS = 14
 _LOCK = threading.RLock()
+_FAILOVER_LOCK = threading.Lock()
 _AUTO_STOP: threading.Event | None = None
 _AUTO_THREAD: threading.Thread | None = None
 _VLESS_RE = re.compile(r"^vless://[^\s]+@[^\s]+:\d+", re.I)
@@ -981,6 +982,108 @@ def _activate_vless_raw(sid_server: str, run_host: Any) -> dict:
         result["fallback"] = True
         result["message"] = f"автоподбор: переключено на {actual} ({message})"
     return result
+
+
+def _fresh_ping(rec: dict, now: int, ttl: int) -> int | None:
+    """Свежий TCP-пинг сервера из реестра (устаревший не учитываем)."""
+    ping = rec.get("ping")
+    at = rec.get("ping_at")
+    if isinstance(ping, bool) or not isinstance(ping, (int, float)):
+        return None
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
+        return None
+    if now - int(at) > ttl:
+        return None
+    return int(ping)
+
+
+def failover(run_host: Any, *, failed_code: str | None = None,
+             tries: int | None = None, now: float | None = None) -> dict:
+    """Автопереключение на рабочий резервный сервер реестра.
+
+    Использует источники реестра (включая HWID подписок) и vless-switch,
+    который проверяет реальный трафик через новый конфиг. Вызывается
+    watchdog'ом XrayManager при отказе активного сервера.
+    """
+    if _vless_off_flag():
+        return {"ok": False, "error": "VPN выключен пользователем"}
+    if not _FAILOVER_LOCK.acquire(blocking=False):
+        return {"ok": False, "error": "переключение уже выполняется"}
+    try:
+        try:
+            sync_active_from_xray(now=now)
+        except Exception:  # noqa: BLE001 - синхронизация best-effort
+            pass
+        now_i = _now(now)
+        if tries is None:
+            tries = int(_tunable("failover_tries", 3))
+        tries = max(1, min(int(tries or 1), 20))
+        ping_ttl = max(3600, int(float(_tunable("xray_ping_interval", 300)) * 4))
+        servers, _ = _load()
+        active = next((r for r in servers.values() if r.get("state") == "active"), None)
+        active_id = active.get("id") if active else None
+        active_name = active.get("name") if active else None
+        candidates: list[tuple[tuple[Any, ...], dict]] = []
+        for rec in servers.values():
+            if rec.get("state") != "reserve" or not rec.get("enabled", True):
+                continue
+            if rec.get("missing_since") or not rec.get("refs"):
+                continue
+            if rec.get("protocol") not in ("vless", "hysteria2"):
+                continue
+            ping = _fresh_ping(rec, now_i, ping_ttl)
+            key = (
+                0 if rec.get("favorite") else 1,
+                ping if ping is not None else 10**9,
+                0 if rec.get("protocol") == "vless" else 1,
+                str(rec.get("name") or rec.get("id") or ""),
+            )
+            candidates.append((key, rec))
+        candidates.sort(key=lambda item: item[0])
+        if not candidates:
+            return {
+                "ok": False, "from": active_id, "from_name": active_name,
+                "tried": [], "error": "нет резервных серверов",
+            }
+        tried: list[str] = []
+        result: dict = {}
+        _switch_quiesce(run_host)
+        try:
+            for _, rec in candidates[:tries]:
+                cand_id = str(rec.get("id") or "")
+                name = str(rec.get("name") or cand_id)
+                try:
+                    activated = _activate_vless_raw(cand_id, run_host)
+                except Exception as exc:  # noqa: BLE001 - пробуем следующий
+                    detail = str(exc).strip() or "не удалось переключиться"
+                    tried.append(f"{name}: {detail}")
+                    continue
+                actual = str((activated or {}).get("active") or cand_id)
+                actual_rec = _load()[0].get(actual) or rec
+                actual_name = str(actual_rec.get("name") or name)
+                result = {
+                    "ok": True,
+                    "from": active_id,
+                    "from_name": active_name,
+                    "to": actual,
+                    "to_name": actual_name,
+                    "name": actual_name,
+                    "tried": tried,
+                    "at": int(time.time()),
+                    "failed_code": failed_code,
+                }
+                break
+            else:
+                error = "; ".join(tried) if tried else "нет рабочего сервера"
+                result = {
+                    "ok": False, "from": active_id, "from_name": active_name,
+                    "tried": tried, "error": error,
+                }
+        finally:
+            result["resume"] = _switch_resume(run_host)
+        return result
+    finally:
+        _FAILOVER_LOCK.release()
 
 
 def _public_server(rec: dict, now: int) -> dict:
