@@ -19,11 +19,15 @@ from app.vpn.models import (
     server_id,
 )
 from app.vpn.storage import (
+    _MIGRATION_STATE_KEY,
+    _archive_legacy_registry_files,
     _host_vpn_file,
-    _is_xray_placeholder_registry,
+    _import_legacy_source_contents,
     _load,
     _load_deleted,
+    _placeholder_source_ids,
     _prefix,
+    _read_app_state_json,
     _read_json,
     _read_legacy_registry_files,
     _retention_days,
@@ -36,8 +40,27 @@ from app.vpn.storage import (
     _vless_dir,
     _vless_off_flag,
     _vpn_dir,
+    _write_app_state_json,
     _write_secret_tmp,
 )
+
+
+def _merge_legacy_deleted(legacy_deleted: dict | None) -> None:
+    if legacy_deleted is None:
+        return
+    current = _load_deleted()
+    for rid, val in legacy_deleted.items():
+        if not isinstance(val, dict):
+            continue
+        item = current.setdefault(str(rid), {"sources": [], "deleted_at": 0})
+        for sid in val.get("sources") or []:
+            if sid not in item["sources"]:
+                item["sources"].append(sid)
+        item["deleted_at"] = max(
+            int(item.get("deleted_at") or 0),
+            int(val.get("deleted_at") or 0),
+        )
+    _save_deleted(current)
 
 
 def migrate_from_xray(now: float | None = None) -> dict:
@@ -46,33 +69,78 @@ def migrate_from_xray(now: float | None = None) -> dict:
     Сначала берём полноценный JSON-реестр прошлой версии (registry.json или
     зеркала servers/sources) — в нём все подписки, HWID и активный сервер.
     Только если его нет, импортируем старые subscription.json/link.*.
-    Уже существующий реестр, созданный ошибочной миграцией лишь из
-    subscription.json, заменяем данными из registry.json.
+    Ошибочную миграцию 9.6.6 из одного subscription.json исправляем, сохраняя
+    источники, добавленные пользователем после неё.
     """
     now = _now(now)
     with _LOCK:
         servers, sources = _load()
-        legacy_servers, legacy_sources, legacy_deleted = _read_legacy_registry_files()
-        if servers and not _is_xray_placeholder_registry(servers, sources):
+        if _read_app_state_json(_MIGRATION_STATE_KEY) is not None:
+            _import_legacy_source_contents(sources)
             return {"migrated": False, "servers": len(servers)}
+        placeholder_ids = _placeholder_source_ids(sources)
+        if servers and not placeholder_ids:
+            # Нормальный реестр без маркера (например, уже восстановленный 9.6.7).
+            _write_app_state_json(_MIGRATION_STATE_KEY, {
+                "version": 1, "migrated": False, "at": now,
+            })
+            _import_legacy_source_contents(sources)
+            _archive_legacy_registry_files()
+            return {"migrated": False, "servers": len(servers)}
+        legacy_servers, legacy_sources, legacy_deleted = _read_legacy_registry_files()
         if legacy_servers and legacy_sources:
+            if servers and placeholder_ids:
+                # Убираем только артефакты ошибочной миграции, не трогая
+                # источники/серверы, добавленные пользователем.
+                for sid in placeholder_ids:
+                    sources.pop(sid, None)
+                for rid in list(servers):
+                    rec = servers[rid]
+                    refs = rec.get("refs") or {}
+                    for sid in placeholder_ids:
+                        refs.pop(sid, None)
+                    if refs:
+                        rec["refs"] = refs
+                    else:
+                        servers.pop(rid, None)
+            kept_active = any(rec.get("state") == "active" for rec in servers.values())
+            for sid, src in legacy_sources.items():
+                if isinstance(src, dict):
+                    sources[str(sid)] = dict(src)
+            for rid, rec in legacy_servers.items():
+                if not isinstance(rec, dict):
+                    continue
+                item = dict(rec)
+                if kept_active and item.get("state") == "active":
+                    item["state"] = "reserve"
+                servers[str(rid)] = item
             seen_active = False
-            for rec in legacy_servers.values():
+            for rec in servers.values():
                 if rec.get("state") != "active":
                     continue
                 if seen_active:
                     rec["state"] = "reserve"
                 else:
                     seen_active = True
-            _save(legacy_servers, legacy_sources)
-            if legacy_deleted is not None:
-                _save_deleted(legacy_deleted)
+            _save(servers, sources)
+            _merge_legacy_deleted(legacy_deleted)
+            _import_legacy_source_contents(sources)
+            _archive_legacy_registry_files()
+            _write_app_state_json(_MIGRATION_STATE_KEY, {
+                "version": 1, "migrated": True, "at": now,
+            })
             return {
                 "migrated": True,
-                "servers": len(legacy_servers),
-                "sources": len(legacy_sources),
+                "servers": len(servers),
+                "sources": len(sources),
             }
         if servers:
+            # placeholder-миграция без registry.json: оставляем как есть,
+            # но больше не перечитываем legacy-файлы на каждом запросе.
+            _write_app_state_json(_MIGRATION_STATE_KEY, {
+                "version": 1, "migrated": False, "at": now,
+            })
+            _import_legacy_source_contents(sources)
             return {"migrated": False, "servers": len(servers)}
         vdir = _vless_dir()
         sub = _read_json(vdir / "subscription.json", {})
@@ -155,6 +223,10 @@ def migrate_from_xray(now: float | None = None) -> dict:
             for rec in actives[1:]:
                 rec["state"] = "reserve"
         _save(servers, sources)
+        _write_app_state_json(_MIGRATION_STATE_KEY, {
+            "version": 1, "migrated": bool(servers), "at": now,
+        })
+        _import_legacy_source_contents(sources)
         return {"migrated": bool(servers), "servers": len(servers), "sources": len(sources)}
 
 

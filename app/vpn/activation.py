@@ -472,15 +472,24 @@ def sync_active_from_xray(now: float | None = None) -> dict:
             target = next((r["id"] for r in servers.values() if sid in (r.get("refs") or {})), None)
     elif active.startswith("sub/"):
         name = active.split("/", 1)[1]
-        for rec in servers.values():
-            refs = rec.get("refs") or {}
-            if any((ref or {}).get("name") == name for ref in refs.values()):
-                target = rec["id"]
-                break
-        if target is None and meta:
-            hp = (str(meta.get("server") or ""), meta.get("port"))
+        if meta:
+            host = str(meta.get("server") or "").strip()
+            port = meta.get("port")
+            if host and port is not None:
+                for rec in servers.values():
+                    if str(rec.get("host") or "").strip() != host:
+                        continue
+                    try:
+                        same_port = int(rec.get("port")) == int(port)
+                    except (TypeError, ValueError):
+                        same_port = str(rec.get("port")) == str(port)
+                    if same_port:
+                        target = rec["id"]
+                        break
+        if target is None:
             for rec in servers.values():
-                if rec.get("host") == hp[0] and rec.get("port") == hp[1]:
+                refs = rec.get("refs") or {}
+                if any((ref or {}).get("name") == name for ref in refs.values()):
                     target = rec["id"]
                     break
     if target:

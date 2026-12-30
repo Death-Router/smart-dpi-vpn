@@ -137,6 +137,18 @@ def test_migration_prefers_legacy_registry_json_with_sources_and_active(
     assert vr.migrate_from_xray(now=NOW + 20)["migrated"] is False
 
 
+def _clear_migration_marker(tmp_path):
+    db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute(
+            "DELETE FROM app_state WHERE key='vpn_legacy_registry_migration'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_migration_repairs_placeholder_from_legacy_registry(tmp_path, monkeypatch):
     """Ошибочная миграция только из subscription.json заменяется registry.json."""
     make_env(tmp_path, monkeypatch)
@@ -144,6 +156,8 @@ def test_migration_repairs_placeholder_from_legacy_registry(tmp_path, monkeypatc
     assert first["servers"] == 2
     _, sources = vr._load()
     assert [s["label"] for s in sources.values()] == ["XRAY подписка"]
+    # 9.6.6 не оставляла маркер миграции
+    _clear_migration_marker(tmp_path)
 
     vpn = tmp_path / "var/lib/amnezia/vpn"
     vpn.mkdir(parents=True, exist_ok=True)
@@ -159,6 +173,36 @@ def test_migration_repairs_placeholder_from_legacy_registry(tmp_path, monkeypatc
         "vless:203.0.113.88:443": "active",
     }
     assert vr.migrate_from_xray(now=NOW + 6)["migrated"] is False
+    assert list(vpn.glob("registry.json.imported-*")), "старый JSON убран в архив"
+
+
+def test_migration_repair_keeps_sources_added_after_bad_migration(
+    tmp_path, monkeypatch
+):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    _clear_migration_marker(tmp_path)
+    user_sid = vr.add_subscription("https://user.example/sub", "My VPN", 6)
+    vr.merge_subscription(user_sid, [{
+        "index": 0, "name": "USER#1", "supported": True,
+        "server": "203.0.113.99", "port": 443,
+    }], now=NOW)
+
+    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn.mkdir(parents=True, exist_ok=True)
+    legacy, _ = _legacy_registry_fixture()
+    (vpn / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+    repaired = vr.migrate_from_xray(now=NOW + 5)
+    assert repaired["migrated"] is True
+    data = vr.payload(now=NOW + 5)
+    labels = {s["label"] for s in data["sources"]}
+    assert {"Geodema Network", "My VPN", "FuryNet AWG · Германия"} <= labels
+    assert "XRAY подписка" not in labels
+    ids = {s["id"] for s in data["servers"]}
+    assert "vless:203.0.113.99:443" in ids
+    assert "vless:203.0.113.10:443" not in ids
+    assert "vless:203.0.113.88:443" in ids
 
 
 def test_migration_reads_split_legacy_mirrors(tmp_path, monkeypatch):
@@ -177,6 +221,131 @@ def test_migration_reads_split_legacy_mirrors(tmp_path, monkeypatch):
     assert res == {"migrated": True, "servers": 2, "sources": 2}
     _, sources = vr._load()
     assert sources["sub-geodema"]["hwid"] == hwid
+
+
+def test_migration_does_not_reread_legacy_json_after_marker(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+
+    def boom():
+        raise AssertionError("legacy JSON не должен читаться после миграции")
+
+    monkeypatch.setattr("app.vpn.registry._read_legacy_registry_files", boom)
+    assert vr.migrate_from_xray(now=NOW + 1)["migrated"] is False
+
+
+def test_migration_stores_awg_and_yaml_source_contents(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir.mkdir(parents=True)
+    vpn = tmp_path / "var/lib/amnezia/vpn"
+    (vpn / "awg").mkdir(parents=True)
+    (vpn / "subscriptions").mkdir(parents=True)
+    awg_text = AWG_SAMPLE
+    yaml_text = "proxies:\n  - name: test\n"
+    (vpn / "awg" / "fury.conf").write_text(awg_text, encoding="utf-8")
+    (vpn / "subscriptions" / "abc.yaml").write_text(yaml_text, encoding="utf-8")
+    legacy = {
+        "version": 2,
+        "sources": {
+            "awg-fury": {
+                "id": "awg-fury", "kind": "awg_config", "label": "AWG",
+                "config_file": "awg/fury.conf", "created_at": NOW,
+                "last_refresh": NOW, "last_error": None, "auto_refresh_hours": 0,
+            },
+            "sub-yaml": {
+                "id": "sub-yaml", "kind": "subscription", "label": "YAML",
+                "url": "file:///var/lib/amnezia/vpn/subscriptions/abc.yaml",
+                "created_at": NOW, "last_refresh": NOW,
+                "last_error": None, "auto_refresh_hours": 0,
+            },
+        },
+        "servers": {
+            "awg:198.51.100.5:51820": {
+                "id": "awg:198.51.100.5:51820", "protocol": "awg",
+                "host": "198.51.100.5", "port": 51820, "name": "AWG",
+                "transport": "amneziawg", "security": "awg",
+                "favorite": False, "enabled": True, "state": "reserve",
+                "refs": {"awg-fury": {}},
+            },
+        },
+    }
+    (vpn / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+    res = vr.migrate_from_xray(now=NOW)
+    assert res["migrated"] is True
+    assert vr._read_source_content("awg-fury") == awg_text
+    assert vr._read_source_content("sub-yaml") == yaml_text
+    (vpn / "awg" / "fury.conf").unlink()
+    (vpn / "subscriptions" / "abc.yaml").unlink()
+    vr.materialize_source_contents()
+    assert (vpn / "awg" / "fury.conf").read_text(encoding="utf-8") == awg_text
+    assert (vpn / "subscriptions" / "abc.yaml").read_text(encoding="utf-8") == yaml_text
+
+
+def test_migration_backfills_contents_for_existing_db(tmp_path, monkeypatch):
+    """БД уже восстановлена 9.6.7 без содержимого — 9.6.8 добирает из файлов."""
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir.mkdir(parents=True)
+    vpn = tmp_path / "var/lib/amnezia/vpn"
+    (vpn / "awg").mkdir(parents=True)
+    awg_text = AWG_SAMPLE
+    (vpn / "awg" / "fury.conf").write_text(awg_text, encoding="utf-8")
+    servers = {
+        "awg:198.51.100.5:51820": {
+            "id": "awg:198.51.100.5:51820", "protocol": "awg",
+            "host": "198.51.100.5", "port": 51820, "name": "AWG",
+            "state": "reserve", "refs": {"awg-fury": {}},
+        },
+    }
+    sources = {
+        "awg-fury": {
+            "id": "awg-fury", "kind": "awg_config", "label": "AWG",
+            "config_file": "awg/fury.conf", "auto_refresh_hours": 0,
+        },
+    }
+    vr._save(servers, sources)
+    assert vr._read_source_content("awg-fury") is None
+
+    res = vr.migrate_from_xray(now=NOW)
+    assert res["migrated"] is False
+    assert vr._read_source_content("awg-fury") == awg_text
+
+
+def test_sync_active_prefers_meta_host_port_over_duplicate_name(
+    tmp_path, monkeypatch
+):
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    servers, sources = vr._load()
+    first = next(iter(servers.values()))
+    second = dict(first)
+    second.update({
+        "id": "vless:203.0.113.20:443", "host": "203.0.113.20", "port": 443,
+        "name": "Same name", "state": "reserve", "refs": {"sub-dup": {"index": 1, "name": "Same name"}},
+    })
+    first.update({
+        "id": first["id"], "host": "203.0.113.10", "port": 443,
+        "name": "Same name", "state": "reserve",
+        "refs": {"sub-dup": {"index": 0, "name": "Same name"}},
+    })
+    servers["vless:203.0.113.20:443"] = second
+    sources["sub-dup"] = {
+        "id": "sub-dup", "kind": "subscription", "label": "Dup",
+        "url": "https://dup.example/sub", "auto_refresh_hours": 0,
+    }
+    vr._save(servers, sources)
+    vdir = tmp_path / "var/lib/amnezia/vless"
+    (vdir / "active").write_text("sub/Same name\n", encoding="utf-8")
+    (vdir / "active-meta.json").write_text(json.dumps({
+        "name": "Same name", "server": "203.0.113.20", "port": 443,
+    }), encoding="utf-8")
+    act = vr.sync_active_from_xray(now=NOW + 1)
+    assert act["active"] == "vless:203.0.113.20:443"
+    states = {s["id"]: s["state"] for s in vr.payload(now=NOW + 1)["servers"]}
+    assert states["vless:203.0.113.20:443"] == "active"
+    assert states[first["id"]] == "reserve"
 
 
 def test_new_subscription_preserves_old_as_missing_and_keeps_country(tmp_path, monkeypatch):

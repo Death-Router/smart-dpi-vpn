@@ -22,6 +22,8 @@ def _prefix() -> Path:
 
 _HOST_VPN_DIR = "/var/lib/amnezia/vpn"
 _NIGHTLY_STATE_KEY = "vpn_nightly_state"
+_MIGRATION_STATE_KEY = "vpn_legacy_registry_migration"
+_CONTENTS_STATE_KEY = "vpn_legacy_source_contents_imported"
 
 
 def _db_path() -> Path:
@@ -512,6 +514,106 @@ def _is_xray_placeholder_registry(servers: dict, sources: dict) -> bool:
         return False
     labels = {str((src or {}).get("label") or "") for src in sources.values()}
     return bool(labels) and labels <= {"XRAY подписка", "Ручная ссылка"}
+
+
+def _placeholder_source_ids(sources: dict) -> set[str]:
+    """Источники-артефакты миграции 9.6.6 из одного subscription.json."""
+    return {
+        str(sid) for sid, src in sources.items()
+        if isinstance(src, dict) and str(src.get("label") or "") == "XRAY подписка"
+    }
+
+
+def _read_app_state_json(key: str) -> dict | None:
+    try:
+        with _LOCK:
+            conn = _db_connect()
+            try:
+                value = storage.get_state(conn, key)
+            finally:
+                conn.close()
+    except Exception:  # noqa: BLE001 - состояние миграции best-effort
+        return None
+    if not value:
+        return None
+    try:
+        data = json.loads(value)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_app_state_json(key: str, data: dict) -> None:
+    with _LOCK:
+        conn = _db_connect()
+        try:
+            storage.set_state(conn, key, json.dumps(data, ensure_ascii=False, sort_keys=True))
+        finally:
+            conn.close()
+
+
+def _import_legacy_source_contents(sources: dict) -> int:
+    """Перенести содержимое AWG/YAML-файлов в vpn_source_contents (один раз).
+
+    В 9.6.6/9.6.7 содержимое источников оставалось только на диске, а новый
+    код активации AWG читает его из SQLite. После успешного переноса ставим
+    маркер в app_state, чтобы не читать файлы на каждом запросе.
+    """
+    if not sources:
+        return 0
+    with _LOCK:
+        conn = _db_connect()
+        try:
+            if storage.get_state(conn, _CONTENTS_STATE_KEY) is not None:
+                return 0
+            existing = {
+                str(row["source_id"])
+                for row in conn.execute("SELECT source_id FROM vpn_source_contents")
+            }
+            imported = 0
+            for sid, src in sources.items():
+                sid = str(sid)
+                if not isinstance(src, dict) or sid in existing:
+                    continue
+                path = _source_content_path(src)
+                if path is None or not path.is_file():
+                    continue
+                try:
+                    content = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeError):
+                    continue
+                if not content.strip():
+                    continue
+                _put_source_content_row(conn, sid, content)
+                _materialize_source_content(src, content)
+                imported += 1
+            storage.set_state(
+                conn,
+                _CONTENTS_STATE_KEY,
+                json.dumps({"imported": imported, "at": _db_now()}, ensure_ascii=False),
+            )
+            return imported
+        finally:
+            conn.close()
+
+
+def _archive_legacy_registry_files() -> None:
+    """Убрать старые JSON-зеркала реестра после успешного импорта в SQLite.
+
+    Они больше не обновляются и при пересоздании БД вернули бы устаревший
+    снимок. Переименовываем (не удаляем), чтобы оставалась возможность
+    ручного восстановления.
+    """
+    vpn_dir = _vpn_dir()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for name in ("registry.json", "servers.json", "sources.json", "deleted.json"):
+        path = vpn_dir / name
+        if not path.is_file():
+            continue
+        try:
+            path.replace(vpn_dir / f"{name}.imported-{stamp}")
+        except OSError:
+            pass
 
 
 def _load() -> tuple[dict, dict]:
