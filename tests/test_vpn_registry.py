@@ -348,6 +348,41 @@ def test_sync_active_prefers_meta_host_port_over_duplicate_name(
     assert states[first["id"]] == "reserve"
 
 
+def test_sync_active_meta_distinguishes_same_host_port_names(tmp_path, monkeypatch):
+    """Один host:port под разными именами (Balancer-*): выбор по имени из meta."""
+    make_env(tmp_path, monkeypatch)
+    vr.migrate_from_xray(now=NOW)
+    servers, sources = vr._load()
+    first = next(iter(servers.values()))
+    first.update({
+        "id": first["id"], "host": "136.234.179.84", "port": 443,
+        "name": "Balancer-FI-tw", "state": "reserve",
+        "refs": {"sub-bal": {"index": 0, "name": "Balancer-FI-tw"}},
+    })
+    second = dict(first)
+    second.update({
+        "id": "vless:136.234.179.84:443#pl",
+        "name": "Balancer-PL-tw", "state": "reserve",
+        "refs": {"sub-bal": {"index": 1, "name": "Balancer-PL-tw"}},
+    })
+    servers["vless:136.234.179.84:443#pl"] = second
+    sources["sub-bal"] = {
+        "id": "sub-bal", "kind": "subscription", "label": "Bal",
+        "url": "https://bal.example/sub", "auto_refresh_hours": 0,
+    }
+    vr._save(servers, sources)
+    vdir = tmp_path / "var/lib/amnezia/vless"
+    (vdir / "active").write_text("sub/Balancer-PL-tw\n", encoding="utf-8")
+    (vdir / "active-meta.json").write_text(json.dumps({
+        "name": "Balancer-PL-tw", "server": "136.234.179.84", "port": 443,
+    }), encoding="utf-8")
+    act = vr.sync_active_from_xray(now=NOW + 1)
+    assert act["active"] == "vless:136.234.179.84:443#pl"
+    states = {s["id"]: s["state"] for s in vr.payload(now=NOW + 1)["servers"]}
+    assert states["vless:136.234.179.84:443#pl"] == "active"
+    assert states[first["id"]] == "reserve"
+
+
 def test_new_subscription_preserves_old_as_missing_and_keeps_country(tmp_path, monkeypatch):
     vdir, entries = make_env(tmp_path, monkeypatch)
     vr.migrate_from_xray(now=NOW)
