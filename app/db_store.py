@@ -1,6 +1,6 @@
 """Сервисный слой SQLite-БД zapret2 для API и рабочего режима.
 
-SQLite v5 — единственный источник пресетов, списков, lua/bin-ассетов и
+SQLite v6 — единственный источник пресетов, списков, lua/bin-ассетов, DNS-реестра и
 рабочего набора. Файловая система используется только для производной
 runtime-материализации в current_strategy.<generation>.
 """
@@ -69,7 +69,7 @@ def _schema_version(path: Path) -> int | None:
 
 
 def enabled() -> bool:
-    """Готова ли SQLite v5 (используется только для служебных проверок)."""
+    """Готова ли SQLite v6 (используется только для служебных проверок)."""
     return _schema_version(DB_PATH) == db.SCHEMA_VERSION
 
 
@@ -82,19 +82,21 @@ def _secure_db_files() -> None:
 
 
 def ensure_ready() -> bool:
-    """Подготовить БД v5 при старте: миграция v4 на месте или legacy-импорт."""
+    """Подготовить БД v6 при старте: миграция v4/v5 на месте или legacy-импорт."""
     if _schema_version(DB_PATH) == db.SCHEMA_VERSION:
         return True
     with _ENSURE_LOCK:
         version = _schema_version(DB_PATH)
         if version == db.SCHEMA_VERSION:
             return True
-        if version == 4:
-            logger.info("Мигрирую SQLite-БД zapret2 v4 -> v%d: %s", db.SCHEMA_VERSION, DB_PATH)
+        if version in (4, 5):
+            logger.info("Мигрирую SQLite-БД zapret2 v%d -> v%d: %s",
+                        version, db.SCHEMA_VERSION, DB_PATH)
             conn = _connect()
             try:
                 db.init_schema(conn)
-                db_migrate.materialize_working(conn, MATERIALIZE_DIR)
+                if version == 4:
+                    db_migrate.materialize_working(conn, MATERIALIZE_DIR)
             finally:
                 conn.close()
             _secure_db_files()
@@ -934,6 +936,58 @@ def get_config_revision(revision_id: int) -> dict | None:
         conn.close()
 
 
+# --- DNS-реестр (таблица dns_servers, schema v6) ---------------------------
+
+def dns_registry_ready() -> bool:
+    """Есть ли в SQLite таблица DNS-реестра (для индикатора активного DNS)."""
+    if not Path(DB_PATH).is_file():
+        return False
+    try:
+        conn = _connect()
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dns_servers'"
+        ).fetchone()
+        return row is not None
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
+
+
+def dns_active_profile() -> dict | None:
+    """Активный DNS-профиль из SQLite (id/name/protocol) или None."""
+    if not Path(DB_PATH).is_file():
+        return None
+    try:
+        conn = _connect()
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        row = conn.execute(
+            "SELECT value FROM app_state WHERE key = 'dns_active_id'"
+        ).fetchone()
+        if row is None:
+            return None
+        srv = conn.execute(
+            "SELECT id, name, protocol FROM dns_servers WHERE id = ?",
+            (str(row["value"]),),
+        ).fetchone()
+        if srv is None:
+            return None
+        return {
+            "id": str(srv["id"]),
+            "name": str(srv["name"]),
+            "protocol": str(srv["protocol"]),
+        }
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
 # --- списки ---------------------------------------------------------------
 
 def _safe_list_name(name: str) -> str:
@@ -1156,6 +1210,7 @@ def delete_list(name: str) -> None:
 # Публичные исключения для роутеров.
 __all__ = [
     "DB_PATH", "DATA_ROOT", "MATERIALIZE_DIR",
+    "dns_registry_ready", "dns_active_profile",
     "ListError", "ListNotFound", "ListValidationError",
     "PresetError", "PresetNotFound",
     "clear_active", "copy_list", "copy_preset", "create_list", "delete_list",

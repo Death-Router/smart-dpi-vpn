@@ -1,4 +1,4 @@
-"""SQLite-хранилище справочников, стратегий и пресетов zapret2 (v5).
+"""SQLite-хранилище справочников, стратегий, пресетов zapret2 и DNS-реестра (v6).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -27,6 +27,20 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 CREATE TABLE IF NOT EXISTS app_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dns_servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    protocol TEXT NOT NULL,
+    servers_json TEXT NOT NULL,
+    host_ip TEXT NOT NULL DEFAULT '',
+    pins_json TEXT NOT NULL DEFAULT '[]',
+    dnssec INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    last_check_json TEXT,
     updated_at TEXT NOT NULL
 );
 
@@ -450,8 +464,37 @@ def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
+    """v6: реестр DNS-серверов в том же SQLite (dns_servers + app_state)."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS dns_servers (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            servers_json TEXT NOT NULL,
+            host_ip TEXT NOT NULL DEFAULT '',
+            pins_json TEXT NOT NULL DEFAULT '[]',
+            dnssec INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            last_check_json TEXT,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
+        (
+            SCHEMA_VERSION,
+            _now(),
+            "v6: DNS registry in SQLite",
+        ),
+    )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v5 (идемпотентно) и мигрировать v4."""
+    """Создать схему v6 (идемпотентно) и мигрировать v4/v5."""
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
@@ -463,13 +506,16 @@ def init_schema(conn: sqlite3.Connection) -> None:
             (
                 SCHEMA_VERSION,
                 _now(),
-                "v5: DB-only storage + runtime materialization",
+                "v6: DB-only storage + runtime materialization + DNS registry",
             ),
         )
         return
     if version == 4:
         _migrate_v4_to_v5(conn)
-        return
+        version = 5
+    if version == 5:
+        _migrate_v5_to_v6(conn)
+        version = SCHEMA_VERSION
     if version != SCHEMA_VERSION:
         raise RuntimeError(
             f"Несовместимая версия схемы: {version} (ожидается {SCHEMA_VERSION})"

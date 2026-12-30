@@ -607,3 +607,51 @@ def test_install_sh_enables_and_starts_new_services():
     assert "systemctl enable vpn-dns-proxy" in text
     assert "systemctl restart vpn-dns-proxy" in text
     assert "systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer" in text
+
+
+def test_v2_dns_indicator_prefers_sqlite_registry(tmp_path, monkeypatch):
+    from app import db, db_store
+
+    db_path = tmp_path / "zapret2.sqlite3"
+    conn = db.connect(db_path)
+    try:
+        db.init_schema(conn)
+        with db.transaction(conn):
+            conn.execute(
+                """
+                INSERT INTO dns_servers(
+                    id, name, protocol, servers_json, host_ip, pins_json,
+                    dnssec, sort_order, created_at, last_check_json, updated_at
+                ) VALUES (?, ?, ?, ?, '', '[]', 0, 0, 1, NULL, ?)
+                """,
+                ("dns-db", "DB DNS", "doh", '["https://dns.google/dns-query"]',
+                 "2026-12-30T00:00:00+00:00"),
+            )
+            conn.execute(
+                """
+                INSERT INTO app_state(key, value, updated_at)
+                VALUES ('dns_active_id', 'dns-db', '2026-12-30T00:00:00+00:00')
+                """
+            )
+    finally:
+        conn.close()
+    monkeypatch.setattr(db_store, "DB_PATH", db_path)
+    assert db_store.dns_registry_ready() is True
+    assert db_store.dns_active_profile() == {
+        "id": "dns-db", "name": "DB DNS", "protocol": "doh",
+    }
+    host = _V2Host(
+        settings={"fail_policy": "closed", "dns_mode": "direct"},
+        smart_dns_active=True,
+        dns_servers={"active_id": "json-old", "servers": [
+            {"id": "json-old", "name": "JSON Old", "protocol": "udp"},
+        ]},
+    )
+    monitor = ServicesMonitor(host, xray_status=_v2_xray)
+    state = monitor._dns_state()
+    assert state["engine"] == "smartdns"
+    assert state["protocol"] == "doh" and state["name"] == "DB DNS"
+    ind = {i["key"]: i for i in monitor.status()["bottom_indicators"]}["dns"]
+    assert ind["ok"] is True
+    assert "DoH" in ind["detail"] and "DB DNS" in ind["detail"]
+    assert "JSON Old" not in ind["detail"]

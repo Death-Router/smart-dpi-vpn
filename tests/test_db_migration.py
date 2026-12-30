@@ -73,6 +73,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         }
         for table in (
             "schema_meta", "app_state", "value_domains", "value_domain_items",
+            "dns_servers",
             "nfqws2_options", "winws2_source_options", "lua_desync_functions",
             "lua_desync_params", "asset_blobs", "asset_files", "target_lists",
             "target_list_items", "target_list_files", "global_sets",
@@ -89,7 +90,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 5
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 6
     finally:
         conn.close()
 
@@ -168,7 +169,7 @@ def test_migrate_parallel_and_fast_mode(tmp_path):
         conn.close()
 
 
-def test_ensure_ready_creates_empty_v5_db_without_legacy_files(tmp_path, monkeypatch):
+def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatch):
     data_root = tmp_path / "data"
     (data_root / "presets" / "local").mkdir(parents=True)
     (data_root / "presets" / "local" / "Legacy.txt").write_text("legacy", encoding="utf-8")
@@ -185,9 +186,43 @@ def test_ensure_ready_creates_empty_v5_db_without_legacy_files(tmp_path, monkeyp
     assert db_store.ensure_ready() is True
     conn = sqlite3.connect(db_path)
     try:
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 5
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 6
         assert conn.execute("SELECT COUNT(*) FROM presets").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM nfqws2_options").fetchone()[0] > 0
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dns_servers'"
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def test_migrate_v4_and_v5_schema_chain_to_v6(tmp_path):
+    conn = db.connect(tmp_path / "old.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                note TEXT
+            );
+            CREATE TABLE app_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO schema_meta(version, applied_at, note)
+            VALUES (5, '2026-12-29T00:00:00+00:00', 'v5');
+            INSERT INTO app_state(key, value, updated_at)
+            VALUES ('keep_me', '1', '2026-12-29T00:00:00+00:00');
+        """)
+        db.init_schema(conn)
+        assert conn.execute(
+            "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
+        ).fetchone()[0] == 6
+        assert conn.execute("SELECT value FROM app_state WHERE key='keep_me'").fetchone()[0] == "1"
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dns_servers'"
+        ).fetchone()
     finally:
         conn.close()
 

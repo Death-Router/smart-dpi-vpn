@@ -35,6 +35,7 @@ import random
 import re
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -54,7 +55,32 @@ NETPLAN_BIN = os.getenv("NETPLAN_BIN", "/usr/sbin/netplan")
 RESOLVECTL_BIN = os.getenv("RESOLVECTL_BIN", "resolvectl")
 IP_BIN = os.getenv("IP_BIN", "ip")
 SYSTEMCTL_BIN = os.getenv("SYSTEMCTL_BIN", "systemctl")
+# Реестр DNS-серверов хранится в общей SQLite-БД панели (schema v6+).
+# SERVERS_FILE оставлен только как источник одноразовой миграции старого JSON.
+ZAPRET_DATA_ROOT = Path(os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2"))
+DB_PATH = Path(os.getenv("DNS_DB_PATH", os.getenv(
+    "ZAPRET_DB_PATH", str(ZAPRET_DATA_ROOT / "zapret2.sqlite3"))))
 SERVERS_FILE = Path(os.getenv("DNS_SERVERS_FILE", "/var/lib/amnezia/vpn/dns-servers.json"))
+DNS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS dns_servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    protocol TEXT NOT NULL,
+    servers_json TEXT NOT NULL,
+    host_ip TEXT NOT NULL DEFAULT '',
+    pins_json TEXT NOT NULL DEFAULT '[]',
+    dnssec INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    last_check_json TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
 
 SMARTDNS_BIN = Path(os.getenv("SMARTDNS_BIN", "/opt/smartdns/smartdns"))
 SMARTDNS_CONF = Path(os.getenv("SMARTDNS_CONF", "/etc/smart-dns/smartdns.conf"))
@@ -1100,63 +1126,213 @@ def _normalize_stored_entry(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _load_servers() -> dict[str, Any]:
+def _db_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+
+
+def _db_connect() -> sqlite3.Connection:
+    try:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(DB_PATH), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        names = {
+            str(row[0]) for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name IN ('dns_servers', 'app_state')"
+            )
+        }
+        if len(names) < 2:
+            conn.executescript(DNS_SCHEMA_SQL)
+        return conn
+    except (OSError, sqlite3.Error) as exc:
+        raise DnsConfigError(f"не удалось открыть БД DNS: {exc}") from exc
+
+
+def _seed_servers_data() -> dict[str, Any]:
+    now = int(time.time())
+    seeded: list[dict[str, Any]] = []
+    for name, ips in DEFAULT_PROFILES:
+        try:
+            norm = validate_endpoints("dot", list(ips))
+        except DnsConfigError:
+            continue
+        seeded.append({
+            "id": _profile_id("dot", norm),
+            "name": name,
+            "protocol": "dot",
+            "servers": norm,
+            "host_ip": "",
+            "pins": [],
+            "dnssec": False,
+            "created_at": now,
+            "last_check": None,
+        })
+    return {"version": 2, "servers": seeded}
+
+
+def _read_legacy_servers_file() -> dict[str, Any]:
     data: dict[str, Any] = {}
     try:
         raw = json.loads(SERVERS_FILE.read_text(encoding="utf-8"))
-        if isinstance(raw, dict) and isinstance(raw.get("servers"), list):
-            entries: list[dict[str, Any]] = []
-            for item in raw["servers"]:
-                if not isinstance(item, dict):
-                    continue
-                try:
-                    entries.append(_normalize_stored_entry(item))
-                except DnsConfigError:
-                    continue
-            if entries:
-                data = {"version": 2, "servers": entries}
-                active_id = raw.get("active_id")
-                if isinstance(active_id, str) and any(e["id"] == active_id for e in entries):
-                    data["active_id"] = active_id
     except (OSError, ValueError):
-        data = {}
+        return data
+    if not isinstance(raw, dict) or not isinstance(raw.get("servers"), list):
+        return data
+    entries: list[dict[str, Any]] = []
+    for item in raw["servers"]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            entries.append(_normalize_stored_entry(item))
+        except DnsConfigError:
+            continue
+    if entries:
+        data = {"version": 2, "servers": entries}
+        active_id = raw.get("active_id")
+        if isinstance(active_id, str) and any(e["id"] == active_id for e in entries):
+            data["active_id"] = active_id
+    return data
+
+
+def _read_db_servers(conn: sqlite3.Connection) -> dict[str, Any]:
+    rows = conn.execute(
+        """
+        SELECT id, name, protocol, servers_json, host_ip, pins_json,
+               dnssec, created_at, last_check_json
+        FROM dns_servers ORDER BY sort_order, id
+        """
+    ).fetchall()
+    entries: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            raw = {
+                "id": row["id"],
+                "name": row["name"],
+                "protocol": row["protocol"],
+                "servers": json.loads(row["servers_json"] or "[]"),
+                "host_ip": row["host_ip"] or "",
+                "pins": json.loads(row["pins_json"] or "[]"),
+                "dnssec": bool(row["dnssec"]),
+                "created_at": int(row["created_at"] or 0),
+                "last_check": (
+                    json.loads(row["last_check_json"])
+                    if row["last_check_json"] else None
+                ),
+            }
+        except (TypeError, ValueError):
+            continue
+        try:
+            entries.append(_normalize_stored_entry(raw))
+        except DnsConfigError:
+            continue
+    if not entries:
+        return {"version": 2, "servers": []}
+    data: dict[str, Any] = {"version": 2, "servers": entries}
+    row = conn.execute(
+        "SELECT value FROM app_state WHERE key = 'dns_active_id'"
+    ).fetchone()
+    active_id = row["value"] if row is not None else None
+    if isinstance(active_id, str) and any(e["id"] == active_id for e in entries):
+        data["active_id"] = active_id
+    return data
+
+
+def _write_db_servers(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    now = _db_now()
+    entries = [e for e in (data.get("servers") or []) if isinstance(e, dict)]
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            ids: list[str] = []
+            for position, entry in enumerate(entries):
+                entry_id = str(entry.get("id") or "")
+                if not entry_id:
+                    continue
+                ids.append(entry_id)
+                last_check = entry.get("last_check")
+                conn.execute(
+                    """
+                    INSERT INTO dns_servers(
+                        id, name, protocol, servers_json, host_ip, pins_json,
+                        dnssec, sort_order, created_at, last_check_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        protocol = excluded.protocol,
+                        servers_json = excluded.servers_json,
+                        host_ip = excluded.host_ip,
+                        pins_json = excluded.pins_json,
+                        dnssec = excluded.dnssec,
+                        sort_order = excluded.sort_order,
+                        created_at = excluded.created_at,
+                        last_check_json = excluded.last_check_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        entry_id,
+                        str(entry.get("name") or entry_id),
+                        str(entry.get("protocol") or "dot"),
+                        json.dumps(entry.get("servers") or [], ensure_ascii=False),
+                        str(entry.get("host_ip") or ""),
+                        json.dumps(entry.get("pins") or [], ensure_ascii=False),
+                        1 if entry.get("dnssec") else 0,
+                        position,
+                        int(entry.get("created_at") or 0),
+                        json.dumps(last_check, ensure_ascii=False)
+                        if isinstance(last_check, dict) else None,
+                        now,
+                    ),
+                )
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                conn.execute(
+                    f"DELETE FROM dns_servers WHERE id NOT IN ({marks})", ids
+                )
+            else:
+                conn.execute("DELETE FROM dns_servers")
+            active_id = data.get("active_id")
+            if isinstance(active_id, str) and active_id in ids:
+                conn.execute(
+                    """
+                    INSERT INTO app_state(key, value, updated_at)
+                    VALUES ('dns_active_id', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value = excluded.value,
+                        updated_at = excluded.updated_at
+                    """,
+                    (active_id, now),
+                )
+            else:
+                conn.execute("DELETE FROM app_state WHERE key = 'dns_active_id'")
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    except sqlite3.Error as exc:
+        raise DnsConfigError(f"не удалось сохранить реестр DNS: {exc}") from exc
+
+
+def _load_servers() -> dict[str, Any]:
+    conn = _db_connect()
+    try:
+        data = _read_db_servers(conn)
+    finally:
+        conn.close()
     if not data.get("servers"):
-        now = int(time.time())
-        seeded = []
-        for name, ips in DEFAULT_PROFILES:
-            try:
-                norm = validate_endpoints("dot", list(ips))
-            except DnsConfigError:
-                continue
-            seeded.append({
-                "id": _profile_id("dot", norm),
-                "name": name,
-                "protocol": "dot",
-                "servers": norm,
-                "host_ip": "",
-                "pins": [],
-                "dnssec": False,
-                "created_at": now,
-                "last_check": None,
-            })
-        data = {"version": 2, "servers": seeded}
+        legacy = _read_legacy_servers_file()
+        data = legacy if legacy.get("servers") else _seed_servers_data()
+        _save_servers(data)
     return data
 
 
 def _save_servers(data: dict[str, Any]) -> None:
+    conn = _db_connect()
     try:
-        SERVERS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = SERVERS_FILE.with_name(
-            SERVERS_FILE.name + f".{os.getpid()}.tmp"
-        )
-        tmp.write_text(
-            json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, SERVERS_FILE)
-    except OSError as exc:
-        raise DnsConfigError(f"не удалось сохранить реестр DNS: {exc}") from exc
+        _write_db_servers(conn, data)
+    finally:
+        conn.close()
 
 
 def _entry_from_legacy_ips(values: list[str]) -> dict[str, Any] | None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import sqlite3
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -279,6 +280,7 @@ def _fake_policy_env(
         ("SPLIT_ENV", split), ("TRANSPORT_FILE", transport), ("RESOLV_RUN", resolv),
         ("NETPLAN_DIR", netplan_dir), ("BACKUP_DIR", tmp_path / "backups"),
         ("SERVERS_FILE", tmp_path / "dns-servers.json"),
+        ("DB_PATH", tmp_path / "zapret2.sqlite3"),
         ("VLESS_ROUTE_UP", str(tmp_path / "vless-route-up.sh") if vless_up
          else str(tmp_path / "nope")),
         ("SMARTDNS_BIN", bin_path), ("SMARTDNS_CONF", conf_path),
@@ -435,13 +437,17 @@ def test_registry_seeds_migrates_adds_deletes_with_active_guard(tmp_path, monkey
     assert all(s["id"] != mine["id"] for s in after["servers"])
     assert after["counts"]["total"] == 4
 
-    # Миграция старого формата (ips без protocol) сохраняет id и даёт DoT.
+    # Старый JSON (ips без protocol) мигрирует в SQLite при пустой БД,
+    # сохраняя id и активный профиль; после миграции JSON не читается.
+    for suffix in ("", "-wal", "-shm"):
+        Path(str(dc.DB_PATH) + suffix).unlink(missing_ok=True)
     old = {
         "version": 1,
         "servers": [
             {"id": "dns-old1", "name": "Старый", "ips": ["208.67.222.222", "208.67.220.220"],
              "created_at": 1, "last_check": None},
         ],
+        "active_id": "dns-old1",
     }
     Path(dc.SERVERS_FILE).write_text(json.dumps(old), encoding="utf-8")
     migrated = dc.list_profiles()
@@ -450,6 +456,16 @@ def test_registry_seeds_migrates_adds_deletes_with_active_guard(tmp_path, monkey
     assert entry["protocol"] == "dot"
     assert entry["servers"] == ["208.67.222.222", "208.67.220.220"]
     assert entry["ips"] == ["208.67.222.222", "208.67.220.220"]
+    assert migrated["active_id"] == "dns-old1"
+    assert Path(dc.DB_PATH).is_file()
+    saved = dc._load_servers()
+    assert any(s["id"] == "dns-old1" for s in saved["servers"])
+    assert saved["active_id"] == "dns-old1"
+    old["servers"][0]["name"] = "JSON-не-источник"
+    Path(dc.SERVERS_FILE).write_text(json.dumps(old), encoding="utf-8")
+    again = dc._load_servers()
+    old_entry = next(s for s in again["servers"] if s["id"] == "dns-old1")
+    assert old_entry["name"] == "Старый"
 
 
 def test_init_and_activate_apply_smartdns_and_resolved(tmp_path, monkeypatch):
@@ -476,8 +492,18 @@ def test_init_and_activate_apply_smartdns_and_resolved(tmp_path, monkeypatch):
     assert state["dot_runtime"] == "no"
     assert any(c[:3] == [dc.SYSTEMCTL_BIN, "restart", "dnsmasq"] for c in state["calls"])
     assert out["policy"]["ok"] is True and out["policy_restored"] is False
-    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    saved = dc._load_servers()
     assert saved["active_id"] == active["id"]
+    assert not Path(dc.SERVERS_FILE).exists()
+    conn = sqlite3.connect(dc.DB_PATH)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM dns_servers").fetchone()[0] >= 4
+        row = conn.execute(
+            "SELECT value FROM app_state WHERE key = 'dns_active_id'"
+        ).fetchone()
+        assert row and row[0] == active["id"]
+    finally:
+        conn.close()
 
     added = dc.add_profile("DoH Cloudflare", "doh",
                            ["https://cloudflare-dns.com/dns-query"])
@@ -516,7 +542,7 @@ def test_profile_host_ip_pins_dnssec_are_stored_and_applied(tmp_path, monkeypatc
         "server-https https://dns.adguard-dns.com:8443/dns-query "
         "-host-ip 94.140.14.14 -spki-pin " + pin
     ) in conf
-    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    saved = dc._load_servers()
     entry = next(s for s in saved["servers"] if s["id"] == tile["id"])
     assert entry["host_ip"] == "94.140.14.14:8443"
     assert entry["pins"] == [pin] and entry["dnssec"] is True
@@ -558,7 +584,7 @@ def test_activate_rolls_back_when_smartdns_not_ready(tmp_path, monkeypatch):
     assert state["runtime"] == ["1.1.1.1", "1.0.0.1"]
     assert state["lan_netplan"] == ["8.8.8.8", "1.1.1.1"]
     assert state["lan_runtime"] == ["8.8.8.8", "1.1.1.1"]
-    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    saved = dc._load_servers()
     assert saved.get("active_id") != mine["id"]
 
 
@@ -613,7 +639,7 @@ def test_check_unchecked_profiles_only_missing(tmp_path, monkeypatch):
     tiles = {s["name"]: s for s in out["servers"]}
     assert tiles["Яндекс DNS"]["last_check"]["at"] == 1
     assert tiles["Cloudflare DNS"]["last_check"]["at"] == 42
-    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    saved = dc._load_servers()
     assert all(s["last_check"] for s in saved["servers"])
     calls.clear()
     again = dc.check_unchecked_profiles()
@@ -659,7 +685,7 @@ def test_probe_profile_aggregates_and_check_stores_result(tmp_path, monkeypatch)
     tile = next(s for s in checked["servers"] if s["id"] == google["id"])
     assert tile["last_check"]["at"] == 123 and tile["last_check"]["ok"] is True
     assert checked["message"] == "Проверка DNS (DoT): OK"
-    saved = json.loads(Path(dc.SERVERS_FILE).read_text(encoding="utf-8"))
+    saved = dc._load_servers()
     saved_tile = next(s for s in saved["servers"] if s["id"] == google["id"])
     assert saved_tile["last_check"]["ms"] == 20
 
