@@ -125,8 +125,11 @@ EOF
     install -m 0755 "$DIR/scripts/vless-switch.sh" /usr/local/sbin/vless-switch.sh
     install -m 0755 "$DIR/scripts/vless-off.sh" /usr/local/sbin/vless-off.sh
     install -m 0755 "$DIR/scripts/vless-tool.py" /usr/local/sbin/vless-tool.py
+    install -m 0644 "$DIR/scripts/sdv_vless_parse.py" /usr/local/sbin/sdv_vless_parse.py
     install -m 0755 "$DIR/scripts/dns-monitor.py" /usr/local/sbin/dns-monitor.py
     install -m 0755 "$DIR/scripts/dns-config.py" /usr/local/sbin/dns-config.py
+    install -m 0644 "$DIR/scripts/sdv_dns_protocol.py" /usr/local/sbin/sdv_dns_protocol.py
+    install -m 0644 "$DIR/scripts/sdv_dns_stamps.py" /usr/local/sbin/sdv_dns_stamps.py
     install -m 0755 "$DIR/scripts/vless-exit-geo.sh" /usr/local/sbin/vless-exit-geo.sh
     # нужен панели для обновления движка VLESS (кнопка «Обновления» → VLESS)
     install -m 0755 "$DIR/scripts/install-vless.sh" /usr/local/sbin/install-vless.sh

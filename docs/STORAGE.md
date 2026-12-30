@@ -14,6 +14,11 @@ host-скриптов, либо runtime-состояние/логи.
 - `app/db_store.py` — фасад SQLite-сервисов zapret2 (ядро и пресеты);
   доменные секции вынесены в `app/db_documents.py` (конфиг-документы и
   ревизии), `app/db_dns.py` (DNS-реестр), `app/db_lists.py` (списки целей).
+- `app/presets.py` — фасад файлового слоя пресетов zapret2; подмодули:
+  `app/presets_common.py` (исключения и proxy настроек),
+  `app/presets_assets.py` (ссылки на ассеты, конвертация, ZIP, версии),
+  `app/presets_transfer.py` (импорт дерева/ZIP), `app/presets_remote.py`
+  (загрузка и синхронизация удалённых источников).
 - `app/storage.py` — общие пути (`host_prefix`, `db_path`), `connect()` и
   операции `app_state` (`get_state` / `set_state`).
 - `app/materialize.py` — единая точка материализации VPN-файлов из БД; её
@@ -67,3 +72,9 @@ host-скриптов, либо runtime-состояние/логи.
 `vpn-core` и `retry-relay`: чтение `settings.json`, числовая валидация,
 atomic-write, `state_lock`, чтение списков. Устанавливается в
 `/usr/local/sbin/sdv_host_common.py`.
+
+Скрипты host-слоя также разбиты на переиспользуемые модули, которые
+устанавливаются рядом с CLI в `/usr/local/sbin/`:
+`sdv_dns_protocol.py` (валидация DNS-протоколов/адресов и рендер SmartDNS),
+`sdv_dns_stamps.py` (разбор `sdns://` и списков резолверов),
+`sdv_vless_parse.py` (разбор VLESS/Xray/Clash и проверка адресов).
