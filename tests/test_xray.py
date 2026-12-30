@@ -704,6 +704,101 @@ def test_switch_to_link_without_saved_url(tmp_path):
     assert control.calls == []
 
 
+def test_xray_speed_probe_and_fresh_speed_errors(tmp_path):
+    write_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl(result=(0, "not-a-number", "")))
+    res = mgr.measure_speed()
+    assert res["ok"] is False and res["mbit"] is None
+    assert mgr.bench()["name"] == "DE#1"
+    mgr2 = make_manager(tmp_path, FakeControl(raise_on={"curl"}))
+    assert mgr2.measure_speed()["ok"] is False
+    assert mgr2._fresh_speed(None, {}) is None
+    assert mgr2._fresh_speed("DE#1", {"DE#1": {"mbit": "x", "at": 1}}) is None
+    assert mgr2._fresh_speed("DE#1", {"DE#1": {"mbit": 1, "at": 1}}) is None
+    assert mgr2._fresh_speed("DE#1", {"DE#1": {"mbit": 2.5, "at": int(time.time())}}) == 2.5
+
+
+def test_xray_failover_vpn_off_backend_error_and_link_branches(tmp_path):
+    write_state(tmp_path, active="off")
+    mgr = make_manager(tmp_path, FakeControl())
+    res = mgr.failover()
+    assert res["ok"] is False and "VPN" in res["error"]
+
+    state = tmp_path / "var/lib/amnezia/vless"
+    (state / "active").write_text("link\n", encoding="utf-8")
+    (state / "outbound.json").write_text(
+        json.dumps({"type": "vless", "server": "5.6.7.8", "server_port": 443,
+                    "tls": {"enabled": True}}),
+        encoding="utf-8",
+    )
+    mgr2 = make_manager(tmp_path, FakeControl())
+    assert mgr2._link_info()["security"] == "tls"
+    (state / "outbound.json").write_text("not json", encoding="utf-8")
+    assert mgr2._link_info() is None
+
+
+def test_xray_servers_invalid_and_health_disabled(tmp_path):
+    state = tmp_path / "var/lib/amnezia/vless"
+    state.mkdir(parents=True)
+    (state / "subscription.json").write_text("not json", encoding="utf-8")
+    mgr = make_manager(tmp_path, FakeControl())
+    assert mgr.servers() == []
+    mgr._health["enabled"] = False
+    assert mgr.health_check()["enabled"] is False
+    assert mgr.configured() is False
+
+
+def test_xray_probe_cache_measure_success_and_save_speed(tmp_path):
+    write_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl(result=(0, "204", "")))
+    probed = mgr.probe(force=True)
+    assert probed["ok"] is True and probed["code"] == "204"
+    assert mgr.cached_probe()["code"] == "204"
+    assert mgr.probe()["code"] == "204"
+
+    mgr2 = make_manager(tmp_path, FakeControl(result=(0, "1250000", "")))
+    speed = mgr2.measure_speed()
+    assert speed["ok"] is True and speed["mbit"] == 10.0
+    mgr2._save_speed(None, speed)
+    mgr2._save_speed("DE#1", speed)
+    assert mgr2.speeds()["DE#1"]["mbit"] == 10.0
+
+
+def test_xray_health_check_vpn_off_and_disabled(tmp_path):
+    write_state(tmp_path, active="off")
+    mgr = make_manager(tmp_path, FakeControl())
+    state = mgr.health_check()
+    assert state["fails"] == 0 and state["last_error"] is None
+    mgr._health["enabled"] = False
+    assert mgr.health_check()["enabled"] is False
+
+
+def test_xray_failover_invalid_candidate_indices(tmp_path):
+    write_state(tmp_path)
+    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["entries"] += [
+        {"index": None, "name": "NoIndex", "supported": True},
+        {"index": "bad", "name": "BadIndex", "supported": True},
+    ]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    mgr = make_manager(tmp_path, FakeControl())
+    res = mgr.failover()
+    assert res["ok"] is False
+    assert any("NoIndex" in t for t in res["tried"])
+    assert any("BadIndex" in t for t in res["tried"])
+
+
+def test_xray_run_error_paths(tmp_path):
+    write_state(tmp_path)
+    mgr = make_manager(tmp_path, FakeControl(raise_on={"bash"}))
+    with pytest.raises(XrayError):
+        mgr.switch(0)
+    mgr2 = make_manager(tmp_path, FakeControl(result=(2, "", "")))
+    with pytest.raises(XrayError):
+        mgr2.switch(0)
+
+
 def test_xray_tunables_from_settings_loader(tmp_path):
     write_state(tmp_path)
     mgr = XrayManager(

@@ -40,7 +40,5 @@ source = ["app"]
 omit = ["app/__init__.py"]
 
 [tool.coverage.report]
-# Текущий фактический baseline ~87.3% (много legacy-кода миграций/пресетов).
-# Повышать по мере выноса/удаления legacy, не блокируя остальные проверки CI.
-fail_under = 87
+fail_under = 90
 skip_covered = true
