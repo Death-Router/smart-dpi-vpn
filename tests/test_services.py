@@ -504,7 +504,7 @@ def test_v2_rows_three_main_blocks():
 def test_v2_vpn_core_protocols_lists_policy():
     settings = {"fail_policy": "closed", "dns_mode": "vpn_for_targets"}
     monitor = ServicesMonitor(_V2Host(settings=settings, domains="a.example\nb.example\n"),
-                              xray_status=_v2_xray)
+                              xray_status=_v2_xray, settings_loader=lambda: settings)
     core = monitor.status()["vpn_core"]
     assert core["timer"]["unit"] == "vpn-core.timer"
     assert core["timer"]["state"] == "active"
@@ -535,7 +535,7 @@ def test_v2_settings_loader_takes_precedence_over_host_file():
 def test_v2_bottom_indicators_dns_hold_wan_panel():
     settings = {"fail_policy": "closed", "dns_mode": "vpn_for_targets"}
     monitor = ServicesMonitor(_V2Host(settings=settings, domains="a.example\nb.example\n"),
-                              xray_status=_v2_xray)
+                              xray_status=_v2_xray, settings_loader=lambda: settings)
     ind = {i["key"]: i for i in monitor.status()["bottom_indicators"]}
     assert list(ind) == ["dns", "hold", "wan", "panel"]
     assert ind["dns"]["label"] == "DNS" and ind["dns"]["ok"] is True
@@ -572,12 +572,16 @@ def test_v2_dns_indicator_uses_active_smartdns_profile(monkeypatch):
 
 
 def test_v2_hold_indicator_when_holding_and_open():
-    host = _V2Host(policy={"hold": True, "healthy": False})
-    ind = {i["key"]: i for i in ServicesMonitor(host, xray_status=_v2_xray).status()["bottom_indicators"]}
+    host = _V2Host(policy={"hold": True, "healthy": False}, )
+    ind = {i["key"]: i for i in ServicesMonitor(
+        host, xray_status=_v2_xray, settings_loader=lambda: host.settings
+    ).status()["bottom_indicators"]}
     assert ind["hold"]["ok"] is False
     assert "удержан" in ind["hold"]["detail"]
     host2 = _V2Host(settings={"fail_policy": "open", "dns_mode": "direct"})
-    ind2 = {i["key"]: i for i in ServicesMonitor(host2, xray_status=_v2_xray).status()["bottom_indicators"]}
+    ind2 = {i["key"]: i for i in ServicesMonitor(
+        host2, xray_status=_v2_xray, settings_loader=lambda: host2.settings
+    ).status()["bottom_indicators"]}
     assert ind2["hold"]["ok"] is None
     assert "fail-open" in ind2["hold"]["detail"]
     assert "напрямую" in ind2["dns"]["detail"]

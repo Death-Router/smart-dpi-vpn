@@ -1,17 +1,19 @@
-"""FastAPI-приложение для управления сервисом zapret2.
+"""FastAPI-приложение для управления роутером zapret2.
 
-Bootstrap: настройки, зависимости (control/xray/updates/...), middleware и
-включение HTTP-роутеров из app/routers/*. Сами эндпоинты — в роутерах по доменам.
+Bootstrap: настройки, зависимости (AppContext), middleware и подключение
+HTTP-роутеров из app/routers/*. Роутеры получают зависимости через
+app.context.proxy, не импортируя app.main.
 """
-
 from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 import time
+import types
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -25,9 +27,9 @@ from fastapi.staticfiles import StaticFiles
 
 from app import db_store
 from app import materialize as materialize_store
-from app import vpn_lists as vpn_lists_store  # noqa: F401 - контекст для app.routers
+from app import vpn_lists as vpn_lists_store
 from app import vpn_registry as vpn_registry_store
-from app import vpn_settings as vpn_settings_store  # noqa: F401 - контекст для app.routers
+from app import vpn_settings as vpn_settings_store
 from app.auth import (
     AuthConfigError,
     is_authorized,
@@ -35,6 +37,12 @@ from app.auth import (
 )
 from app.awg_update import AwgUpdater
 from app.config_store import DBConfigStore
+from app.context import (
+    AppContext,
+    reset_current_context,
+    set_current_context,
+    set_default_context,
+)
 from app.control import ServiceControl, Settings
 from app.operations import (
     finish_operation,
@@ -62,7 +70,7 @@ logger = logging.getLogger("zapret2.web")
 
 _READ_CHUNK = 1024 * 1024
 _MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
-# Загрузка ZIP-пресетов (MAX_ZIP_BYTES=100 МиБ в presets.py) + multipart-обвязка.
+# Ограничение ZIP-архивов (MAX_ZIP_BYTES=100 МБ в presets.py) + multipart-загрузка.
 _MAX_UPLOAD_BODY_BYTES = 101 * 1024 * 1024
 _UPLOAD_PATHS = {
     "/api/presets/convert",
@@ -81,99 +89,11 @@ HOST_ROOT = Path(os.getenv("HOST_ROOT", "/host"))
 _auth_lock = threading.Lock()
 _auth_failures: dict[str, list[float]] = {}
 
-
-
 try:
     AUTH = load_auth_settings(os.environ, default_data_root=DATA_ROOT)
 except AuthConfigError as exc:
     raise SystemExit(f"zapret2-web: {exc}") from None
 CONFIG_PATH = os.getenv("ZAPRET_CONFIG_PATH", "/host/opt/zapret2/config")
-
-settings = Settings.from_env()
-control = ServiceControl(settings)
-split = SplitMonitor(control.run_host, SplitSettings.from_env())
-xray = XrayManager(
-    control,
-    HOST_ROOT,
-    failover_backend=lambda probe: vpn_registry_store.failover(
-        control.run_host, failed_code=(probe or {}).get("code")
-    ),
-    settings_loader=vpn_settings_store.load_settings,
-)
-services = ServicesMonitor(
-    control.run_host,
-    xray_status=lambda: xray.indicator(),
-    settings_loader=vpn_settings_store.load_settings,
-)
-config_store = DBConfigStore(CONFIG_PATH)
-dry_run = DryRunValidator(control)
-updater = Updater(control, dry_run)
-awg_updater = AwgUpdater(control)
-upgrades = UpgradeRunner(control, updater, awg_updater, xray)
-
-
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    logger.info(
-        "Сервис: %s, режим управления: %s", settings.service, control.mode
-    )
-    logger.info("Конфиг: %s", config_store.display_path)
-    logger.info("Обновление zapret2: %s", updater.install_dir)
-    if not AUTH.enabled:
-        logger.warning("WEB_AUTH_DISABLED=1 — авторизация отключена")
-    # после обновления проекта флаг «панель перезапускается» остаётся в
-    # состоянии; новая панель должна его сбросить, иначе окно обновлений
-    # открывается на каждой загрузке страницы
-    try:
-        upgrades.clear_project_update()
-    except Exception:  # noqa: BLE001 - не должен мешать старту панели
-        logger.exception("не удалось сбросить флаг обновления проекта")
-    try:
-        await run_in_threadpool(db_store.ensure_ready)
-    except Exception:  # noqa: BLE001 - не должен мешать старту панели
-        logger.exception("не удалось подготовить SQLite-БД zapret2")
-    if db_store.enabled():
-        try:
-            if hasattr(config_store, "ensure_initialized"):
-                await run_in_threadpool(config_store.ensure_initialized)
-        except Exception:  # noqa: BLE001
-            logger.exception("не удалось инициализировать конфиг из БД")
-        try:
-            await run_in_threadpool(db_store.ensure_materialized_runtime)
-        except Exception:  # noqa: BLE001
-            logger.exception("не удалось восстановить current_strategy из БД")
-        await run_in_threadpool(db_store.presets_index)
-        try:
-            materialized = await run_in_threadpool(materialize_store.materialize_vpn_host_files)
-            for name, error in (materialized.get("errors") or {}).items():
-                logger.error("не удалось материализовать %s из БД: %s", name, error)
-        except Exception:  # noqa: BLE001
-            logger.exception("не удалось материализовать VPN-файлы из БД")
-    xray.start_background_refresh()
-    xray.start_health_watchdog()
-    vpn_registry_store.start_auto_refresh(control.run_host, nightly_extra=upgrades.nightly_check)
-    yield
-    vpn_registry_store.stop_auto_refresh()
-    xray.stop_background_refresh()
-    xray.stop_health_watchdog()
-    await run_in_threadpool(updater.wait_for_shutdown)
-
-
-app = FastAPI(title="smart-dpi-vpn", version=WEB_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-_STATIC_DIR = BASE_DIR / "static"
-static_files = StaticFiles(directory=str(_STATIC_DIR))
-
-
-@app.get("/static/v/{version}/{path:path}", include_in_schema=False)
-async def versioned_static(version: str, path: str, request: Request) -> Response:
-    """Статика с версией в пути: ES-модули импортируют друг друга по
-    относительным URL и получают новый URL при каждом обновлении панели."""
-    if version != WEB_VERSION:
-        return Response(status_code=404)
-    return await static_files.get_response(path, request.scope)
-
-
-app.mount("/static", static_files, name="static")
 
 
 def _client_key(request: Request) -> str:
@@ -199,8 +119,8 @@ def _is_auth_rate_limited(client: str, now: float) -> bool:
 
 def _record_auth_failure(client: str, now: float) -> None:
     with _auth_lock:
-        # Чистим протухшие записи и вытесняем только самый старый ключ, а не
-        # всю таблицу: иначе счётчики всех клиентов сбрасываются разом.
+        # Зачищаем окно и храним только свежие записи, чтобы таблица
+        # неудачных попыток не разрасталась при потоке запросов.
         for key in list(_auth_failures):
             _recent_auth_failures(key, now)
         if client not in _auth_failures and len(_auth_failures) >= _AUTH_MAX_TRACKED_IPS:
@@ -231,14 +151,12 @@ def _same_origin(url: str, host: str) -> bool:
     return parsed.netloc.lower() == host
 
 
-@app.middleware("http")
 async def request_guard(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     if request.method in _MUTATING_METHODS:
         sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-        # Разрешаем только same-origin (свой UI) и none (прямой переход);
-        # cross-site и same-site (чужой поддомен/порт) — CSRF.
+        # Внешний сайт (cross-site) и same-site чужого происхождения - CSRF.
         if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
             return Response("Forbidden (cross-site request)", status_code=403)
         host = (request.headers.get("host") or "").strip().lower()
@@ -247,7 +165,7 @@ async def request_guard(
             if not _same_origin(origin, host):
                 return Response("Forbidden (invalid origin)", status_code=403)
         else:
-            # Старые браузеры могут не прислать Origin — проверяем Referer.
+            # Старые браузеры могут не слать Origin - проверяем Referer.
             referer = (request.headers.get("referer") or "").strip()
             if referer and not _same_origin(referer, host):
                 return Response("Forbidden (invalid referer)", status_code=403)
@@ -261,8 +179,8 @@ async def request_guard(
     else:
         body_limit = _MAX_JSON_BODY_BYTES
 
-    # chunked/неизвестная Transfer-Encoding обходит лимит по Content-Length;
-    # для изменяющих запросов требуем обычный Content-Length.
+    # chunked/переменный Transfer-Encoding не имеет Content-Length;
+    # для изменяющих запросов требуем Content-Length.
     transfer_encoding = (request.headers.get("transfer-encoding") or "").strip().lower()
     if (transfer_encoding and transfer_encoding != "identity"
             and request.method in _MUTATING_METHODS):
@@ -285,14 +203,13 @@ async def request_guard(
     return await call_next(request)
 
 
-@app.middleware("http")
 async def operation_trace(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Журнал длительной операции, если клиент передал X-Operation-Id.
+    """Журнал длительных операций, если передан X-Operation-Id.
 
-    Middleware стоит внутри basic_auth, поэтому неавторизованные запросы
-    операции не создают; команды пишет control._run через ContextVar.
+    Middleware стоит после basic_auth, поэтому авторизованные операции
+    видны в журнале; control._run читает id через ContextVar.
     """
     op_id = request.headers.get("x-operation-id")
     if (
@@ -307,7 +224,7 @@ async def operation_trace(
         try:
             response = await call_next(request)
         except Exception as exc:
-            log_operation(f"ошибка: {exc}", "err")
+            log_operation(f"Ошибка: {exc}", "err")
             finish_operation(op_id, "error", str(exc))
             raise
         if response.status_code >= 400:
@@ -320,21 +237,17 @@ async def operation_trace(
         reset_current_operation(token)
 
 
-@app.middleware("http")
 async def basic_auth(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    # /api/health открыт для HEALTHCHECK контейнера.
-    with _auth_lock:
-        current_auth = AUTH
+    # /api/health нужен для HEALTHCHECK контейнера.
+    ctx: AppContext = request.app.state.ctx
+    current_auth = ctx.auth
     if current_auth.enabled and request.url.path != "/api/health":
         client = _client_key(request)
         now = time.monotonic()
         header = request.headers.get("authorization")
         if is_authorized(header, current_auth):
-            # Верные креды принимаем всегда, даже если лимит для этого адреса
-            # исчерпан чужими/старыми ошибками (за docker-proxy все клиенты
-            # видят один IP — иначе 15 ошибок кого угодно блокировали бы вход).
             _clear_auth_failures(client)
         else:
             limited = bool(header) and _is_auth_rate_limited(client, now)
@@ -356,7 +269,6 @@ async def basic_auth(
     return await call_next(request)
 
 
-@app.middleware("http")
 async def security_headers(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -365,8 +277,6 @@ async def security_headers(
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     if request.url.path.startswith("/static/"):
-        # Без версии в URL браузер мог держать старый JS/CSS после обновления
-        # панели (эвристический кэш). Перевалидируем статику по ETag каждый раз.
         response.headers.setdefault("Cache-Control", "no-cache")
     response.headers.setdefault(
         "Content-Security-Policy",
@@ -376,7 +286,72 @@ async def security_headers(
     )
     return response
 
-# --- HTTP-роутеры по доменам ------------------------------------------------
+
+async def bind_context(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    ctx: AppContext = request.app.state.ctx
+    token = set_current_context(ctx)
+    try:
+        return await call_next(request)
+    finally:
+        reset_current_context(token)
+
+
+def make_lifespan(ctx: AppContext) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        logger.info(
+            "Сервис: %s, режим управления: %s", ctx.settings.service, ctx.control.mode
+        )
+        logger.info("Конфиг: %s", ctx.config_store.display_path)
+        logger.info("Обновление zapret2: %s", ctx.updater.install_dir)
+        if not ctx.auth.enabled:
+            logger.warning("WEB_AUTH_DISABLED=1 - авторизация отключена")
+        # После перезапуска проекта флаг «проект обновляется» снимаем в
+        # памяти; иначе экран обновления мог бы зависнуть до следующей ошибки.
+        try:
+            ctx.upgrades.clear_project_update()
+        except Exception:  # noqa: BLE001 - не ломаем старт из-за флага
+            logger.exception("Не удалось снять флаг обновления проекта")
+        try:
+            await run_in_threadpool(db_store.ensure_ready)
+        except Exception:  # noqa: BLE001 - не ломаем старт из-за БД
+            logger.exception("Не удалось подготовить SQLite-БД zapret2")
+        if db_store.enabled():
+            try:
+                if hasattr(ctx.config_store, "ensure_initialized"):
+                    await run_in_threadpool(ctx.config_store.ensure_initialized)
+            except Exception:  # noqa: BLE001
+                logger.exception("Не удалось инициализировать конфиг из БД")
+            try:
+                await run_in_threadpool(db_store.ensure_materialized_runtime)
+            except Exception:  # noqa: BLE001
+                logger.exception("Не удалось материализовать current_strategy из БД")
+            await run_in_threadpool(db_store.presets_index)
+            try:
+                materialized = await run_in_threadpool(
+                    materialize_store.materialize_vpn_host_files
+                )
+                for name, error in (materialized.get("errors") or {}).items():
+                    logger.error("Не удалось материализовать %s из БД: %s", name, error)
+            except Exception:  # noqa: BLE001
+                logger.exception("Не удалось материализовать VPN-файлы из БД")
+        ctx.xray.start_background_refresh()
+        ctx.xray.start_health_watchdog()
+        ctx.vpn_registry_store.start_auto_refresh(
+            ctx.control.run_host, nightly_extra=ctx.upgrades.nightly_check
+        )
+        yield
+        ctx.vpn_registry_store.stop_auto_refresh()
+        ctx.xray.stop_background_refresh()
+        ctx.xray.stop_health_watchdog()
+        await run_in_threadpool(ctx.updater.wait_for_shutdown)
+
+    return lifespan
+
+
+# --- HTTP-роуты по доменам --------------------------------------------------
 
 from app.routers import awg as awg_router
 from app.routers import backups as backups_router
@@ -391,7 +366,7 @@ from app.routers import vpn_servers as vpn_servers_router
 from app.routers import vpn_settings as vpn_settings_router
 from app.routers import xray as xray_router
 
-for _router_module in (
+_ROUTER_MODULES = (
     system_router,
     split_router,
     updates_router,
@@ -404,11 +379,144 @@ for _router_module in (
     presets_router,
     lists_router,
     backups_router,
-):
-    app.include_router(_router_module.router)
+)
 
-# Совместимость: тесты и внешние импорты по-прежнему могут брать эти имена из app.main.
-from app.routers.presets import _preview_preset, preset_apply  # noqa: F401
-from app.routers.system import index  # noqa: F401
-from app.routers.updates import _check_cache  # noqa: F401
-from app.routers.vpn_servers import VpnSourceCreate, vpn_sources_add  # noqa: F401
+_STATIC_DIR = BASE_DIR / "static"
+
+
+def build_default_context() -> AppContext:
+    settings_obj = Settings.from_env()
+    control_obj = ServiceControl(settings_obj)
+    split_obj = SplitMonitor(control_obj.run_host, SplitSettings.from_env())
+    xray_obj = XrayManager(
+        control_obj,
+        HOST_ROOT,
+        failover_backend=lambda probe: vpn_registry_store.failover(
+            control_obj.run_host, failed_code=(probe or {}).get("code")
+        ),
+        settings_loader=vpn_settings_store.load_settings,
+    )
+    services_obj = ServicesMonitor(
+        control_obj.run_host,
+        xray_status=lambda: xray_obj.indicator(),
+        settings_loader=vpn_settings_store.load_settings,
+    )
+    config_store_obj = DBConfigStore(CONFIG_PATH)
+    dry_run_obj = DryRunValidator(control_obj)
+    updater_obj = Updater(control_obj, dry_run_obj)
+    awg_updater_obj = AwgUpdater(control_obj)
+    upgrades_obj = UpgradeRunner(control_obj, updater_obj, awg_updater_obj, xray_obj)
+    return AppContext(
+        settings=settings_obj,
+        control=control_obj,
+        split=split_obj,
+        xray=xray_obj,
+        services=services_obj,
+        config_store=config_store_obj,
+        dry_run=dry_run_obj,
+        updater=updater_obj,
+        awg_updater=awg_updater_obj,
+        upgrades=upgrades_obj,
+        auth=AUTH,
+        auth_lock=_auth_lock,
+        host_root=HOST_ROOT,
+        index_file=INDEX_FILE,
+        read_chunk=_READ_CHUNK,
+        logger=logger,
+        vpn_registry_store=vpn_registry_store,
+        vpn_lists_store=vpn_lists_store,
+        vpn_settings_store=vpn_settings_store,
+        app_version=WEB_VERSION,
+    )
+
+
+def create_app(ctx: AppContext | None = None) -> FastAPI:
+    ctx = ctx or build_default_context()
+    if ctx.logger is None:
+        ctx.logger = logger
+    app_obj = FastAPI(
+        title="smart-dpi-vpn",
+        version=ctx.app_version or WEB_VERSION,
+        lifespan=make_lifespan(ctx),
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app_obj.state.ctx = ctx
+    ctx.app = app_obj
+    static_files = StaticFiles(directory=str(_STATIC_DIR))
+
+    @app_obj.get("/static/v/{version}/{path:path}", include_in_schema=False)
+    async def versioned_static(
+        version: str, path: str, request: Request
+    ) -> Response:
+        """Статика с версии в URL: ES-модули кэшируются на год, смена версии даёт новый URL."""
+        if version != WEB_VERSION:
+            return Response(status_code=404)
+        return await static_files.get_response(path, request.scope)
+
+    app_obj.mount("/static", static_files, name="static")
+
+    app_obj.middleware("http")(bind_context)
+    app_obj.middleware("http")(request_guard)
+    app_obj.middleware("http")(operation_trace)
+    app_obj.middleware("http")(basic_auth)
+    app_obj.middleware("http")(security_headers)
+    for module in _ROUTER_MODULES:
+        app_obj.include_router(module.router)
+    return app_obj
+
+
+context = build_default_context()
+set_default_context(context)
+app = create_app(context)
+
+# Алиасы для обратной совместимости тестов и внешних импортов; при
+# monkeypatch.setattr(main, ...) модульный __setattr__ ниже синхронизирует
+# соответствующее поле AppContext.
+settings = context.settings
+control = context.control
+split = context.split
+xray = context.xray
+services = context.services
+config_store = context.config_store
+dry_run = context.dry_run
+updater = context.updater
+awg_updater = context.awg_updater
+upgrades = context.upgrades
+AUTH = context.auth
+HOST_ROOT = context.host_root
+INDEX_FILE = context.index_file
+_READ_CHUNK = context.read_chunk
+
+
+class _MainModule(types.ModuleType):
+    """Синхронизирует monkeypatch main.<attr> с default AppContext."""
+
+    _ALIASES = {
+        "AUTH": "auth",
+        "_auth_lock": "auth_lock",
+        "HOST_ROOT": "host_root",
+        "INDEX_FILE": "index_file",
+        "_READ_CHUNK": "read_chunk",
+    }
+
+    def __setattr__(self, name: str, value: object) -> None:
+        ctx = self.__dict__.get("context")
+        if ctx is not None:
+            target = self._ALIASES.get(name, name)
+            if hasattr(ctx, target):
+                try:
+                    setattr(ctx, target, value)
+                except Exception:  # noqa: BLE001
+                    pass
+        super().__setattr__(name, value)
+
+
+sys.modules[__name__].__class__ = _MainModule
+
+# Совместимость: функции и классы, которые тесты/внешние вызовы берут из app.main.
+from app.routers.presets import _preview_preset, preset_apply  # noqa: E402,F401
+from app.routers.system import index  # noqa: E402,F401
+from app.routers.updates import _check_cache  # noqa: E402,F401
+from app.routers.vpn_servers import VpnSourceCreate, vpn_sources_add  # noqa: E402,F401

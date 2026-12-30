@@ -176,6 +176,7 @@ sudo packaging/install.sh uninstall [--keep-dns]
 app/                FastAPI + статика панели (zapret2 + Smart VPN + DNS)
   db.py             каноническая схема SQLite v8 и миграции
   storage.py        общие пути, подключение к БД и app_state
+  context.py        AppContext/DI для роутеров и create_app(ctx)
   materialize.py    единая материализация host-файлов из SQLite
   vpn/              пакет VPN-подсистемы (реестр, активация, пинг, scheduler)
   split.py          монитор/управление Smart VPN

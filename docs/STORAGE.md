@@ -6,6 +6,9 @@ host-скриптов, либо runtime-состояние/логи.
 
 ## Слои приложения
 
+- `app/context.py` — `AppContext` (все зависимости приложения), ContextVar и
+  proxy для роутеров; `main.create_app(ctx)` собирает FastAPI с переданным
+  контекстом и кладёт его в `app.state.ctx`. Роутеры не импортируют `app.main`.
 - `app/db.py` — единственное место со схемой SQLite (`SCHEMA_SQL`, миграции,
   `ensure_tables` для standalone-модулей/тестов).
 - `app/storage.py` — общие пути (`host_prefix`, `db_path`), `connect()` и
@@ -23,6 +26,8 @@ host-скриптов, либо runtime-состояние/логи.
   `app/vpn_registry.py` остаётся фасадом с прежним API.
 - `app/vpn_settings.py`, `app/vpn_lists.py` — настройки VPN и ручные списки:
   SQLite — источник истины, файлы материализуются для host-скриптов.
+  Панель (`services.py`, `xray.py`) читает настройки через DB-loader
+  `vpn_settings.load_settings()`; `settings.json` нужен только host-скриптам.
 
 ## Таблицы v8, добавленные к v5
 

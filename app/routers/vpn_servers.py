@@ -7,7 +7,7 @@ from collections.abc import Callable
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app import main as m
+from app.context import proxy as m
 from app.xray import XrayError
 
 router = APIRouter()

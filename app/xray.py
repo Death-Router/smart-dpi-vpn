@@ -12,7 +12,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -95,16 +94,14 @@ class XrayManager:
         self._watchdog_stop = threading.Event()
 
     def _tune(self, key: str, default: Any) -> Any:
-        """Параметр настроек VPN (через loader панели или файл в unit-тестах)."""
+        """Параметр настроек VPN из SQLite (или переданного settings_loader)."""
         try:
             if self.settings_loader is not None:
                 data = self.settings_loader()
             else:
-                data = json.loads(
-                    (self.host_root / "var/lib/amnezia/vpn/settings.json").read_text(
-                        encoding="utf-8"
-                    )
-                )
+                from app import vpn_settings
+
+                data = vpn_settings.load_settings()
             if not isinstance(data, dict) or key not in data:
                 return default
             val = data[key]
@@ -115,7 +112,7 @@ class XrayManager:
             if isinstance(default, float):
                 return float(val)
             return val
-        except (OSError, ValueError, TypeError, sqlite3.Error, RuntimeError):
+        except (ValueError, TypeError, RuntimeError):
             return default
 
     # --- состояние --------------------------------------------------------

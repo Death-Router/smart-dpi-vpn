@@ -7,10 +7,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import db_store
-from app import main as m
 from app.config_model import ConfigModel
 from app.config_schema import GROUPS, SchemaError, param_meta, validate_value
 from app.config_store import ConfigError, ConfigNotFound
+from app.context import proxy as m
 from app.control import ControlError
 from app.presets import clear_active as _file_clear_active
 from app.presets import set_active as _file_set_active

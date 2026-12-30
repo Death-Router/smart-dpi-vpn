@@ -8,7 +8,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app import db_store
-from app import main as m
 from app.backups import (
     BackupError,
     create_config_backup,
@@ -23,6 +22,7 @@ from app.backups import (
 )
 from app.config_model import ConfigModel
 from app.config_store import ConfigError, ConfigNotFound
+from app.context import proxy as m
 from app.control import ControlError
 from app.presets import clear_active as _file_clear_active
 

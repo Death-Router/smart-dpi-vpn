@@ -715,15 +715,16 @@ def test_xray_tunables_from_settings_loader(tmp_path):
     assert mgr._tune("missing_key", 42) == 42
 
 
-def test_xray_tunables_from_settings_file(tmp_path):
+def test_xray_tunables_from_db_settings(tmp_path, monkeypatch):
+    from app import vpn_settings
+
     write_state(tmp_path)
-    sdir = tmp_path / "var/lib/amnezia/vpn"
-    sdir.mkdir(parents=True, exist_ok=True)
-    (sdir / "settings.json").write_text(json.dumps({
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+    vpn_settings.save_settings({
         "failover_after": 4, "failover_interval": 90.0, "failover_tries": 5,
         "failover_cooldown": 300.0, "min_speed_mbps": 7.5, "speed_ttl": 1800,
         "xray_ping_interval": 120.0, "xray_ping_timeout": 4.0,
-    }), encoding="utf-8")
+    })
     mgr = make_manager(tmp_path, FakeControl())
     assert mgr._tune("failover_after", 2) == 4
     assert mgr._tune("failover_interval", 60.0) == 90.0

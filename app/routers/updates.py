@@ -9,7 +9,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app import main as m
+from app.context import proxy as m
 from app.control import ControlError
 from app.update import UpdateError, check_updates
 from app.upgrades import (

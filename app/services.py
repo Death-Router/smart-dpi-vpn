@@ -123,13 +123,16 @@ class ServicesMonitor:
     settings_loader: Callable[[], dict] | None = None
 
     def _settings(self) -> dict:
-        if self.settings_loader is not None:
-            try:
+        try:
+            if self.settings_loader is not None:
                 data = self.settings_loader()
-                return data if isinstance(data, dict) else {}
-            except Exception:  # noqa: BLE001 - индикаторы не должны падать
-                return {}
-        return self._read_host_json("/var/lib/amnezia/vpn/settings.json")
+            else:
+                from app import vpn_settings
+
+                data = vpn_settings.load_settings()
+            return data if isinstance(data, dict) else {}
+        except Exception:  # noqa: BLE001 - индикаторы не должны падать
+            return {}
 
     # --- чтение -----------------------------------------------------------
 

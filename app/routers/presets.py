@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app import db_store, preset_import_db
-from app import main as m
+from app.context import proxy as m
 from app.preset_import_db import check_remote_db, sync_remote_db
 from app.presets import (
     MAX_PRESET_BYTES,
@@ -99,7 +99,7 @@ async def read_upload(upload: UploadFile, limit: int) -> bytes:
     """Читать загрузку частями и прервать, как только она превысит limit."""
     chunks: list[bytes] = []
     total = 0
-    while chunk := await upload.read(m._READ_CHUNK):
+    while chunk := await upload.read(m.read_chunk):
         total += len(chunk)
         if total > limit:
             raise HTTPException(

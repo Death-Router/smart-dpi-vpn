@@ -11,8 +11,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app import main as m
 from app.auth import AuthSettings, PasswordValidationError, save_persisted_password
+from app.context import proxy as m
 from app.control import ALLOWED_ACTIONS, ControlError
 from app.operations import get_operation
 from app.presets import DATA_ROOT
@@ -58,10 +58,10 @@ class PasswordChangePayload(BaseModel):
 @router.get("/", include_in_schema=False)
 def index() -> Response:
     try:
-        html = m.INDEX_FILE.read_text(encoding="utf-8")
+        html = m.index_file.read_text(encoding="utf-8")
     except OSError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    html = html.replace("{{APP_VERSION}}", m.app.version)
+    html = html.replace("{{APP_VERSION}}", m.app_version)
     return Response(
         html,
         media_type="text/html; charset=utf-8",
@@ -359,8 +359,8 @@ def version_info() -> dict:
         "updater_available": True,
         "web_version": WEB_VERSION,
         "web_revision": revision(),
-        "user": m.AUTH.user,
-        "auth_enabled": m.AUTH.enabled,
+        "user": m.auth.user,
+        "auth_enabled": m.auth.enabled,
     }
     try:
         payload.update(m.control.version())
@@ -383,20 +383,20 @@ def services_action(unit: str, action: str) -> dict:
 
 @router.post("/api/auth/password")
 def auth_change_password(payload: PasswordChangePayload) -> dict:
-    with m._auth_lock:
-        if not m.AUTH.enabled:
+    with m.auth_lock:
+        if not m.auth.enabled:
             raise HTTPException(status_code=400, detail="Авторизация отключена")
         if not secrets.compare_digest(
             payload.current_password.encode("utf-8"),
-            m.AUTH.password.encode("utf-8"),
+            m.auth.password.encode("utf-8"),
         ):
             raise HTTPException(status_code=400, detail="Неверный текущий пароль")
         try:
             save_persisted_password(
                 DATA_ROOT,
-                m.AUTH.user,
+                m.auth.user,
                 payload.new_password,
-                host_env_path=m.HOST_ROOT / "opt" / "smart-dpi-vpn" / ".env",
+                host_env_path=m.host_root / "opt" / "smart-dpi-vpn" / ".env",
             )
         except PasswordValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -404,7 +404,7 @@ def auth_change_password(payload: PasswordChangePayload) -> dict:
             raise HTTPException(
                 status_code=500, detail=f"Не удалось сохранить пароль: {exc}"
             ) from exc
-        m.AUTH = AuthSettings(user=m.AUTH.user, password=payload.new_password)
-        user = m.AUTH.user
+        m.auth = AuthSettings(user=m.auth.user, password=payload.new_password)
+        user = m.auth.user
     m.logger.info("Пароль пользователя %s изменён через веб-интерфейс", user)
     return {"ok": True, "user": user}

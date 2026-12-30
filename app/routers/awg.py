@@ -4,9 +4,9 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app import main as m
 from app.awg_update import AwgUpdateError, installed_versions
 from app.awg_update import check as awg_check
+from app.context import proxy as m
 
 router = APIRouter()
 

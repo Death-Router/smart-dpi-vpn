@@ -7,14 +7,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_router_main_context_attributes_exist():
-    """Каждый m.<attr> из роутеров должен существовать в app.main.
+def test_router_context_attributes_exist():
+    """Каждый m.<attr> из роутеров должен существовать в AppContext."""
+    from app.context import AppContext
 
-    Ловит ситуацию, когда ruff удалил из main импорт, который нужен роутерам
-    через общий контекст (например vpn_lists_store / vpn_settings_store).
-    """
-    from app import main
-
+    ctx = AppContext()
     needed: set[str] = set()
     for path in (ROOT / "app" / "routers").glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -25,8 +22,8 @@ def test_router_main_context_attributes_exist():
                 and node.value.id == "m"
             ):
                 needed.add(node.attr)
-    missing = sorted(name for name in needed if not hasattr(main, name))
-    assert missing == [], f"нет в app.main: {missing}"
+    missing = sorted(name for name in needed if not hasattr(ctx, name))
+    assert missing == [], f"нет в AppContext: {missing}"
 
 
 def test_all_domains_have_routers_and_app_includes_them():
