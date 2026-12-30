@@ -70,13 +70,13 @@ Amnezia Premium удалена (`/var/lib/amnezia/premium/freeze`, запрос�
 ### VPN-блок — `/var/lib/amnezia/vpn/`
 | Файл | Назначение |
 |---|---|
-| `settings.json` | `{"fail_policy":"closed","dns_mode":"direct"}` — настройки из Smart VPN → Настройки |
+| `settings.json` | материализованные настройки из SQLite `vpn_settings` (Smart VPN → Настройки) |
 | `state.json` | `learned` (домены), `learned_ips`, `hopeless`, `events_offset`, `endpoints_added`, `l4` (кандидаты/цикл) |
 | `domains.txt` | домены для tunnel-first в relay (learned + ручные + L4-домены) |
 | `hopeless.txt` | домены, которые relay сразу закрывает (авто + ручные `/etc/amnezia/hopeless.txt`) |
-| `manual-domains.txt`, `manual-ips.txt` | ручные цели VPN-блока (редактируются в VPN-цели) |
+| `manual-domains.txt`, `manual-ips.txt` | материализованные ручные списки из SQLite `vpn_manual_lists` |
 | `policy-state.json` | `{policy, tunnel_dev, healthy, hold}` — для индикатора «Удержание» |
-| `servers.json`, `sources.json` | единый реестр серверов и источников (подписки/ручные ссылки), 0600 |
+| — | исторический снимок: реестр и источники теперь в SQLite (`vpn_servers`, `vpn_sources`, `vpn_source_contents`) |
 | `relay-learned.jsonl` | журнал learned-событий relay |
 | `ping_list.json` | временный список для `vless-tool ping` |
 

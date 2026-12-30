@@ -704,6 +704,17 @@ def test_switch_to_link_without_saved_url(tmp_path):
     assert control.calls == []
 
 
+def test_xray_tunables_from_settings_loader(tmp_path):
+    write_state(tmp_path)
+    mgr = XrayManager(
+        FakeControl(), tmp_path,
+        settings_loader=lambda: {"failover_after": 6, "speed_ttl": 900},
+    )
+    assert mgr._tune("failover_after", 2) == 6
+    assert mgr._tune("speed_ttl", 86400) == 900
+    assert mgr._tune("missing_key", 42) == 42
+
+
 def test_xray_tunables_from_settings_file(tmp_path):
     write_state(tmp_path)
     sdir = tmp_path / "var/lib/amnezia/vpn"

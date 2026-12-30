@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import ipaddress
 import json
 import logging
@@ -27,10 +26,21 @@ import subprocess
 import sys
 import time
 import urllib.request
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+_COMMON_DIR = Path(__file__).resolve().parent.parent / "vpn-common"
+if _COMMON_DIR.is_dir() and str(_COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(_COMMON_DIR))
+from sdv_host_common import (  # noqa: E402
+    atomic_write,
+    range_number,
+    read_lines,
+    read_settings_json,
+    state_lock,
+)
 
 LOG = logging.getLogger("vpn-core")
 SKIP_SUFFIXES = (
@@ -171,19 +181,6 @@ class CoreConfig:
         return cfg
 
 
-def read_lines(path: str) -> list[str]:
-    try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    out = []
-    for line in text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line:
-            out.append(line)
-    return out
-
-
 _DOMAIN_RE = re.compile(
     r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*"
     r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
@@ -204,55 +201,6 @@ def is_ignored(domain: str, suffixes: Iterable[str] = SKIP_SUFFIXES) -> bool:
     if not d:
         return False
     return any(d == s or d.endswith("." + s) for s in suffixes)
-
-
-def atomic_write(path: str, text: str) -> bool:
-    """Записать файл, только если содержимое изменилось."""
-    p = Path(path)
-    try:
-        if p.read_text(encoding="utf-8") == text:
-            return False
-    except OSError:
-        pass
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, p)
-    return True
-
-
-@contextlib.contextmanager
-def state_lock(state_file: str, timeout: float = 60.0) -> Iterator[None]:
-    """Межпроцессный замок state.json (state.json.lock, POSIX flock).
-
-    Панель (app/vpn_lists.py) берёт тот же замок, поэтому её удаление/очистка
-    списков не теряются, если в этот момент идёт цикл vpn-core.
-    На Windows (локальные dev-тесты) fcntl нет — остаётся threading-замок.
-    """
-    path = Path(str(state_file) + ".lock")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as handle:
-        try:
-            import fcntl
-        except ImportError:  # pragma: no cover - Windows dev
-            fcntl = None  # type: ignore[assignment]
-        if fcntl is not None:
-            deadline = time.monotonic() + timeout
-            while True:
-                try:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(
-                            f"state.json занят другим процессом (> {timeout:g} с)"
-                        ) from None
-                    time.sleep(0.05)
-        try:
-            yield
-        finally:
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class VpnCore:
@@ -1023,85 +971,65 @@ class VpnCore:
 
     def load_settings(self) -> dict:
         data: dict[str, Any] = {"fail_policy": "closed", "dns_mode": "direct"}
-        try:
-            raw = json.loads(Path(self.cfg.settings_file).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        raw = read_settings_json(self.cfg.settings_file)
+        if not raw:
             return data
-        if isinstance(raw, dict):
-            if raw.get("fail_policy") in ("closed", "open"):
-                data["fail_policy"] = raw["fail_policy"]
-            if raw.get("dns_mode") in ("direct", "vpn_for_targets"):
-                data["dns_mode"] = raw["dns_mode"]
-            # пороги классификации relay из панели (если заданы)
-            for key, kind, lo, hi in (
-                ("relay_learn_n", int, 1, 5),
-                ("relay_hopeless_n", int, 1, 5),
-                ("ok_n", int, 1, 10),
-            ):
-                if key not in raw:
-                    continue
-                try:
-                    num = float(raw[key])
-                except (TypeError, ValueError):
-                    continue
-                if num != num or num < lo or num > hi:
-                    continue
-                if kind is int and abs(num - round(num)) > 1e-9:
-                    continue
-                data[key] = int(round(num)) if kind is int else num
-            for key, _kind, lo, hi in (
-                ("domain_ttl", int, 600, 604800),
-                ("ip_ttl", int, 300, 86400),
-                ("hopeless_ttl", int, 600, 604800),
-                ("max_targets", int, 5, 500),
-                ("l4_cycle_sec", int, 10, 300),
-                ("l4_fail_n", int, 1, 10),
-                ("l4_bare_fail_n", int, 1, 20),
-                ("l4_ok_n", int, 1, 10),
-                ("l4_hopeless_n", int, 1, 10),
-                ("l4_probe_timeout", int, 1, 30),
-                ("probe_batch", int, 1, 50),
-                ("probe_timeout", int, 1, 30),
-            ):
-                if key not in raw:
-                    continue
-                try:
-                    num = float(raw[key])
-                except (TypeError, ValueError):
-                    continue
-                if num != num or num < lo or num > hi or abs(num - round(num)) > 1e-9:
-                    continue
-                data[key] = int(round(num))
-            for key in ("l4_enabled", "probe_returns"):
-                if key in raw:
-                    val = raw[key]
-                    if isinstance(val, bool):
-                        data[key] = val
-                    elif isinstance(val, str) and val.strip().lower() in ("1", "true", "yes", "on", "0", "false", "no", "off"):
-                        data[key] = val.strip().lower() in ("1", "true", "yes", "on")
-            if isinstance(raw.get("health_url"), str) and raw["health_url"].startswith(("http://", "https://")):
-                data["health_url"] = raw["health_url"].strip()
-            if isinstance(raw.get("skip_suffixes"), list):
-                doms = []
-                for item in raw["skip_suffixes"]:
-                    dom = str(item or "").strip().lower().lstrip(".")
-                    if dom and len(dom) <= 200 and all(c.isalnum() or c in ".-_" for c in dom):
-                        doms.append(dom)
-                data["skip_suffixes"] = doms[:200]
-            if isinstance(raw.get("skip_countries"), list):
-                codes: list[str] = []
-                for item in raw["skip_countries"]:
-                    code = str(item or "").strip().lower()
-                    if len(code) == 2 and code.isalpha() and code not in codes:
-                        codes.append(code)
-                data["skip_countries"] = codes[:50]
-            if "geoip_update_days" in raw:
-                try:
-                    days = int(raw["geoip_update_days"])
-                except (TypeError, ValueError):
-                    days = 0
-                if 1 <= days <= 90:
-                    data["geoip_update_days"] = days
+        if raw.get("fail_policy") in ("closed", "open"):
+            data["fail_policy"] = raw["fail_policy"]
+        if raw.get("dns_mode") in ("direct", "vpn_for_targets"):
+            data["dns_mode"] = raw["dns_mode"]
+        for key, lo, hi in (
+            ("relay_learn_n", 1, 5),
+            ("relay_hopeless_n", 1, 5),
+            ("ok_n", 1, 10),
+            ("domain_ttl", 600, 604800),
+            ("ip_ttl", 300, 86400),
+            ("hopeless_ttl", 600, 604800),
+            ("max_targets", 5, 500),
+            ("l4_cycle_sec", 10, 300),
+            ("l4_fail_n", 1, 10),
+            ("l4_bare_fail_n", 1, 20),
+            ("l4_ok_n", 1, 10),
+            ("l4_hopeless_n", 1, 10),
+            ("l4_probe_timeout", 1, 30),
+            ("probe_batch", 1, 50),
+            ("probe_timeout", 1, 30),
+        ):
+            if key in raw:
+                value = range_number(raw[key], lo, hi, integer=True)
+                if value is not None:
+                    data[key] = value
+        for key in ("l4_enabled", "probe_returns"):
+            if key in raw:
+                val = raw[key]
+                if isinstance(val, bool):
+                    data[key] = val
+                elif isinstance(val, str) and val.strip().lower() in (
+                    "1", "true", "yes", "on", "0", "false", "no", "off",
+                ):
+                    data[key] = val.strip().lower() in ("1", "true", "yes", "on")
+        if isinstance(raw.get("health_url"), str) and raw["health_url"].startswith(
+            ("http://", "https://")
+        ):
+            data["health_url"] = raw["health_url"].strip()
+        if isinstance(raw.get("skip_suffixes"), list):
+            doms = []
+            for item in raw["skip_suffixes"]:
+                dom = str(item or "").strip().lower().lstrip(".")
+                if dom and len(dom) <= 200 and all(c.isalnum() or c in ".-_" for c in dom):
+                    doms.append(dom)
+            data["skip_suffixes"] = doms[:200]
+        if isinstance(raw.get("skip_countries"), list):
+            codes: list[str] = []
+            for item in raw["skip_countries"]:
+                code = str(item or "").strip().lower()
+                if len(code) == 2 and code.isalpha() and code not in codes:
+                    codes.append(code)
+            data["skip_countries"] = codes[:50]
+        if "geoip_update_days" in raw:
+            days = range_number(raw["geoip_update_days"], 1, 90, integer=True)
+            if days is not None:
+                data["geoip_update_days"] = days
         return data
 
     def _dns_block(self, domains: list[str]) -> str:

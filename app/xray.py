@@ -12,8 +12,10 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -63,12 +65,14 @@ class XrayError(RuntimeError):
 
 class XrayManager:
     def __init__(self, control: Any, host_root: Path,
-                 failover_backend: Any = None) -> None:
+                 failover_backend: Any = None,
+                 settings_loader: Callable[[], dict] | None = None) -> None:
         self.control = control
         self.host_root = Path(host_root)
         # Необязательный делегат автопереключения (реестр VPN-серверов):
         # умеет HWID-подписки и свежие списки серверов.
         self.failover_backend = failover_backend
+        self.settings_loader = settings_loader
         self.state = self.host_root / "var/lib/amnezia/vless"
         self.premium_state = self.host_root / "var/lib/amnezia/vpn"
         self.list_path = self.state / "subscription.json"
@@ -91,10 +95,16 @@ class XrayManager:
         self._watchdog_stop = threading.Event()
 
     def _tune(self, key: str, default: Any) -> Any:
-        """Параметр из settings.json (панель настроек), иначе default."""
+        """Параметр настроек VPN (через loader панели или файл в unit-тестах)."""
         try:
-            data = json.loads(
-                (self.host_root / "var/lib/amnezia/vpn/settings.json").read_text(encoding="utf-8"))
+            if self.settings_loader is not None:
+                data = self.settings_loader()
+            else:
+                data = json.loads(
+                    (self.host_root / "var/lib/amnezia/vpn/settings.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
             if not isinstance(data, dict) or key not in data:
                 return default
             val = data[key]
@@ -105,7 +115,7 @@ class XrayManager:
             if isinstance(default, float):
                 return float(val)
             return val
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, sqlite3.Error, RuntimeError):
             return default
 
     # --- состояние --------------------------------------------------------

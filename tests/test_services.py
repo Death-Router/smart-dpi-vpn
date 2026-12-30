@@ -521,6 +521,17 @@ def test_v2_vpn_core_protocols_lists_policy():
     assert core["hold"] is False and core["tunnel_healthy"] is True
 
 
+def test_v2_settings_loader_takes_precedence_over_host_file():
+    host = _V2Host(settings={"fail_policy": "open", "dns_mode": "vpn_for_targets"})
+    monitor = ServicesMonitor(
+        host,
+        xray_status=_v2_xray,
+        settings_loader=lambda: {"fail_policy": "closed", "dns_mode": "direct"},
+    )
+    core = monitor.status()["vpn_core"]
+    assert core["fail_policy"] == "closed" and core["dns_mode"] == "direct"
+
+
 def test_v2_bottom_indicators_dns_hold_wan_panel():
     settings = {"fail_policy": "closed", "dns_mode": "vpn_for_targets"}
     monitor = ServicesMonitor(_V2Host(settings=settings, domains="a.example\nb.example\n"),

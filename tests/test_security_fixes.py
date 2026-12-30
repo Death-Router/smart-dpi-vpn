@@ -1,13 +1,12 @@
 import base64
-import os
-import tarfile
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import backups, main
+from app import main
 from app.config_model import encode_assignment
 from app.config_schema import SchemaError, validate_value
+from app.config_store import ConfigStore
 from app.strategies import (
     Strategy,
     StrategyError,
@@ -103,7 +102,7 @@ def test_strategies_endpoint_rejects_injected_ports_and_name(tmp_path, monkeypat
         'NFQWS2_PORTS_TCP=80,443\nNFQWS2_PORTS_UDP=443\nNFQWS2_OPT="--filter-tcp=443"\n',
         encoding="utf-8",
     )
-    monkeypatch.setattr(main, "config_store", main.ConfigStore(str(cfg)))
+    monkeypatch.setattr(main, "config_store", ConfigStore(str(cfg)))
 
     with TestClient(main.app) as client:
         bad_ports = client.put(
@@ -129,49 +128,3 @@ def test_strategies_endpoint_rejects_injected_ports_and_name(tmp_path, monkeypat
             headers=_auth_header(),
         )
         assert bad_name.status_code == 400
-
-
-def test_data_archive_excludes_auth_json_and_preserves_password_on_restore(
-    tmp_path, monkeypatch
-):
-    data_root = tmp_path / "data"
-    backup_root = tmp_path / "backups"
-    cfg_path = tmp_path / "config"
-    cfg_path.write_text('NFQWS2_OPT="--filter-tcp=443"\n', encoding="utf-8")
-
-    (data_root / "presets").mkdir(parents=True)
-    (data_root / "presets" / "p1.txt").write_text("--name=p1\n", encoding="utf-8")
-    (data_root / "managed").mkdir(parents=True)
-    auth_file = data_root / "managed" / "auth.json"
-    auth_file.write_text('{"password": "live-secret"}\n', encoding="utf-8")
-
-    monkeypatch.setattr(backups, "DATA_ROOT", data_root)
-    monkeypatch.setattr(backups, "BACKUP_ROOT", backup_root)
-    monkeypatch.setattr(backups, "CONFIG_PATH", cfg_path)
-
-    info = backups.create_data_archive()
-    archive_path = backup_root / info["data"]
-    assert archive_path.is_file()
-    if os.name == "posix":
-        assert oct(archive_path.stat().st_mode & 0o777) == "0o600"
-
-    with tarfile.open(archive_path, "r:gz") as tar:
-        names = tar.getnames()
-    assert not any(name.endswith("managed/auth.json") for name in names)
-
-    # Имитируем старый архив, содержащий чужой auth.json, и проверяем восстановление
-    extracted = tmp_path / "extracted"
-    (extracted / "zapret2" / "presets").mkdir(parents=True)
-    (extracted / "zapret2" / "presets" / "restored.txt").write_text(
-        "--name=restored\n", encoding="utf-8"
-    )
-    (extracted / "zapret2" / "managed").mkdir(parents=True)
-    (extracted / "zapret2" / "managed" / "auth.json").write_text(
-        '{"password": "stale-password"}\n', encoding="utf-8"
-    )
-
-    backups.replace_data_root(extracted)
-    assert (data_root / "presets" / "restored.txt").is_file()
-    assert auth_file.read_text(encoding="utf-8") == '{"password": "live-secret"}\n'
-    if os.name == "posix":
-        assert oct(auth_file.stat().st_mode & 0o777) == "0o600"

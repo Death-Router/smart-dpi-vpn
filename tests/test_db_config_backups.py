@@ -146,6 +146,19 @@ def test_data_snapshot_retention_prunes_old_pairs(db_env, monkeypatch):
     assert not (backups.BACKUP_ROOT / "config-20200101-000000").exists()
 
 
+def test_data_archive_same_timestamp_collision(db_env, monkeypatch):
+    cfg = db_env["config"]
+    cfg.write_text('FWTYPE=nftables\nNFQWS2_OPT="--filter-tcp=443"\n', encoding="utf-8")
+    store = DBConfigStore(str(cfg))
+    store.ensure_initialized()
+    monkeypatch.setattr(backups, "_now", lambda: "20261125-120000")
+    first = backups.create_data_archive()
+    second = backups.create_data_archive()
+    assert first["data"] != second["data"]
+    assert (backups.BACKUP_ROOT / first["data"]).is_file()
+    assert (backups.BACKUP_ROOT / second["data"]).is_file()
+
+
 def test_replace_data_root_rejects_invalid_snapshot(db_env, tmp_path):
     bad = tmp_path / "bad.sqlite3"
     bad.write_text("not sqlite", encoding="utf-8")

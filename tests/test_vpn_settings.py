@@ -195,6 +195,26 @@ def test_settings_db_mode_migrates_persists_and_materializes(tmp_path, monkeypat
         assert stat.S_IMODE(p.stat().st_mode) == 0o600
 
 
+def test_settings_db_cache_reused_and_invalidated(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+    calls: list[int] = []
+    real = vs._merged_from_db
+
+    def counting() -> dict:
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(vs, "_merged_from_db", counting)
+    vs.invalidate_cache()
+    assert vs.load_settings()["fail_policy"] == "closed"
+    assert vs.load_settings()["fail_policy"] == "closed"
+    assert len(calls) == 1
+    vs.save_settings({"fail_policy": "open"})
+    assert vs.load_settings()["fail_policy"] == "open"
+    assert len(calls) == 2
+    vs.invalidate_cache()
+
+
 def test_geoip_settings_defaults_and_validation(tmp_path):
     p = tmp_path / "settings.json"
     d = vs.load_settings(p)

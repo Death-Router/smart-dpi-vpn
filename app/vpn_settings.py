@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app import storage
 from app.fsutil import atomic_write_bytes
 
 # Сериализует read-modify-write settings.json между потоками панели:
@@ -130,60 +130,25 @@ LIST_KEYS = {"skip_suffixes", "skip_countries"}
 
 
 _MIGRATION_KEY = "vpn_settings_db_v1"
-_SETTINGS_SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS app_state (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS vpn_settings (
-    key TEXT PRIMARY KEY,
-    value_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-"""
+_CACHE_KEY: tuple[object, ...] | None = None
+_CACHE_DATA: dict = {}
 
 
 def settings_path() -> Path:
-    prefix = (os.getenv("VPN_SETTINGS_PREFIX") or "/host").rstrip("/")
-    return Path(prefix) / "var/lib/amnezia/vpn/settings.json"
+    return storage.host_prefix("VPN_SETTINGS_PREFIX") / "var/lib/amnezia/vpn/settings.json"
 
 
 def _db_path() -> Path:
-    explicit = (os.getenv("VPN_SETTINGS_DB_PATH") or "").strip()
-    if explicit:
-        return Path(explicit)
-    prefix = (os.getenv("VPN_SETTINGS_PREFIX") or "").strip()
-    if prefix:
-        return Path(prefix.rstrip("/")) / "var/lib/zapret2/zapret2.sqlite3"
-    return Path(os.getenv("ZAPRET_DB_PATH", str(
-        Path(os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2")) / "zapret2.sqlite3"
-    )))
-
-
-def _db_now() -> str:
-    import time
-    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    return storage.db_path(
+        prefix_env="VPN_SETTINGS_PREFIX",
+        explicit_env="VPN_SETTINGS_DB_PATH",
+    )
 
 
 def _db_connect() -> sqlite3.Connection:
-    path = _db_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA foreign_keys = ON")
-        names = {
-            str(row[0]) for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN "
-                "('app_state', 'vpn_settings')"
-            )
-        }
-        if len(names) < 2:
-            conn.executescript(_SETTINGS_SCHEMA_SQL)
-        return conn
-    except (OSError, sqlite3.Error) as exc:
+        return storage.connect(_db_path(), tables=("app_state", "vpn_settings"))
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
         raise RuntimeError(f"не удалось открыть БД настроек VPN: {exc}") from exc
 
 
@@ -298,16 +263,13 @@ def _put_setting(conn: sqlite3.Connection, key: str, value: object) -> None:
         "INSERT INTO vpn_settings(key, value_json, updated_at) VALUES (?, ?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, "
         "updated_at = excluded.updated_at",
-        (key, json.dumps(value, ensure_ascii=False), _db_now()),
+        (key, json.dumps(value, ensure_ascii=False), storage.now_iso()),
     )
 
 
 def _ensure_legacy_import(conn: sqlite3.Connection, *,
                           import_legacy: bool = True) -> None:
-    row = conn.execute(
-        "SELECT value FROM app_state WHERE key = ?", (_MIGRATION_KEY,)
-    ).fetchone()
-    if row is not None:
+    if storage.get_state(conn, _MIGRATION_KEY) is not None:
         return
     if import_legacy:
         raw: object = {}
@@ -326,11 +288,7 @@ def _ensure_legacy_import(conn: sqlite3.Connection, *,
                 if isinstance(DEFAULTS[key], list):
                     val = list(val)
                 _put_setting(conn, key, val)
-    conn.execute(
-        "INSERT INTO app_state(key, value, updated_at) VALUES (?, '1', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
-        (_MIGRATION_KEY, _db_now()),
-    )
+    storage.set_state(conn, _MIGRATION_KEY, "1")
 
 
 def _read_db_overrides(conn: sqlite3.Connection) -> dict:
@@ -362,20 +320,48 @@ def _merged_from_db() -> dict:
         conn.close()
 
 
+def _clone(data: dict) -> dict:
+    return {k: (list(v) if isinstance(v, list) else v) for k, v in data.items()}
+
+
+def _cache_key() -> tuple[object, ...]:
+    path = _db_path()
+    parts: list[object] = [str(path)]
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            stat = Path(str(path) + suffix).stat()
+            parts.extend((stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            parts.extend((0, 0))
+    return tuple(parts)
+
+
+def invalidate_cache() -> None:
+    global _CACHE_KEY, _CACHE_DATA
+    _CACHE_KEY = None
+    _CACHE_DATA = {}
+
+
 def load_settings(path: str | Path | None = None) -> dict:
+    global _CACHE_KEY, _CACHE_DATA
     if path is not None:
         return _load_file(Path(path))
     p = settings_path()
+    key = _cache_key()
+    if _CACHE_KEY == key and _CACHE_DATA:
+        return _clone(_CACHE_DATA)
     try:
         data = _merged_from_db()
     except (OSError, sqlite3.Error, RuntimeError):
         return _load_file(p)
+    _CACHE_KEY = _cache_key()
+    _CACHE_DATA = _clone(data)
     if not p.is_file():
         try:
             _write_file(p, data)
         except OSError:
             pass
-    return data
+    return _clone(data)
 
 
 def materialize() -> dict:
@@ -383,6 +369,7 @@ def materialize() -> dict:
     with _LOCK:
         data = _merged_from_db()
         _write_file(settings_path(), data)
+        invalidate_cache()
     return data
 
 
@@ -442,6 +429,7 @@ def save_settings(updates: dict, path: str | Path | None = None) -> dict:
         finally:
             conn.close()
         _write_file(settings_path(), merged)
+        invalidate_cache()
     return merged
 
 

@@ -485,11 +485,9 @@ def replace_data_root(extracted: Path) -> None:
     except (OSError, sqlite3.Error) as exc:
         raise BackupError(f"Не удалось восстановить конфиг: {exc}") from exc
     try:
-        from app import vpn_lists, vpn_registry, vpn_settings
+        from app import materialize
 
-        vpn_settings.materialize()
-        vpn_lists.materialize()
-        vpn_registry.materialize_source_contents()
+        materialize.materialize_vpn_host_files(strict=True)
     except Exception as exc:  # noqa: BLE001
         raise BackupError(
             f"Не удалось материализовать VPN-данные после восстановления: {exc}"

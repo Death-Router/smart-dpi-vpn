@@ -1113,6 +1113,39 @@ def test_legacy_source_files_imported_to_sqlite_once(tmp_path, monkeypatch):
     assert path.read_text(encoding="utf-8") == content
 
 
+def test_save_writes_only_changed_registry_rows(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    sid = vr.add_subscription("https://sub.example/inc", "Inc", 6)
+    vr.merge_subscription(sid, _sub_entries(), now=NOW + 1)
+    db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("UPDATE vpn_servers SET updated_at = 'old-s'")
+        conn.execute("UPDATE vpn_sources SET updated_at = 'old-s'")
+        conn.commit()
+    finally:
+        conn.close()
+    servers, sources = vr._load()
+    vr._save(servers, sources)
+    conn = sqlite3.connect(db)
+    try:
+        assert {r[0] for r in conn.execute("SELECT updated_at FROM vpn_servers")} == {"old-s"}
+        assert {r[0] for r in conn.execute("SELECT updated_at FROM vpn_sources")} == {"old-s"}
+    finally:
+        conn.close()
+    target = "vless:203.0.113.10:443"
+    servers[target]["ping"] = 42
+    servers[target]["ping_at"] = NOW + 2
+    vr._save(servers, sources)
+    conn = sqlite3.connect(db)
+    try:
+        rows = dict(conn.execute("SELECT id, updated_at FROM vpn_servers"))
+        assert rows[target] != "old-s"
+        assert rows["vless:203.0.113.11:443"] == "old-s"
+    finally:
+        conn.close()
+
+
 def test_nightly_json_migrates_to_sqlite_once(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
     vdir = tmp_path / "var/lib/amnezia/vpn"

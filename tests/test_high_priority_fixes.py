@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import backups, main, presets
+from app import main, presets
 from app.auth import load_auth_settings, save_persisted_password
 from app.config_model import ConfigModel
+from app.config_store import ConfigStore
 from app.strategies import parse_strategy_options, serialize_strategy_set
 from app.update import UpdateError, Updater, _Txn
 from app.validator import DryRunError, DryRunValidator
@@ -20,35 +21,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def _auth_header(user: str = "admin", password: str = "test-password-123") -> dict:
     token = base64.b64encode(f"{user}:{password}".encode()).decode()
     return {"Authorization": f"Basic {token}"}
-
-
-def test_restore_preset_from_trash_does_not_double_txt_suffix(tmp_path, monkeypatch):
-    data_root = tmp_path / "data"
-    presets_dir = data_root / "presets"
-    trash_dir = data_root / "managed" / "trash"
-    presets_dir.mkdir(parents=True)
-    trash_dir.mkdir(parents=True)
-
-    trash_file = trash_dir / "20261125-120000-my-preset.txt"
-    trash_file.write_text("--name=s1\n--filter-tcp=443\n", encoding="utf-8")
-
-    monkeypatch.setattr(presets, "DATA_ROOT", data_root)
-    monkeypatch.setattr(presets, "PRESETS_DIR", presets_dir)
-    monkeypatch.setattr(presets, "MANAGED_DIR", data_root / "managed")
-    monkeypatch.setattr(presets, "TRASH_DIR", trash_dir)
-    monkeypatch.setattr(backups, "DATA_ROOT", data_root)
-    monkeypatch.setattr(backups, "PRESET_TRASH", trash_dir)
-
-    listing = backups.list_backups()
-    assert listing["preset_trash"][0]["target"] == "my-preset"
-
-    result = backups.restore_preset(trash_file.name)
-    assert result == {"restored": "local/my-preset"}
-    assert (presets_dir / "local" / "my-preset.txt").is_file()
-    assert not (presets_dir / "my-preset.txt.txt").exists()
-
-    with pytest.raises(backups.BackupError, match="уже существует"):
-        backups.restore_preset(trash_file.name)
 
 
 def test_config_model_multiline_roundtrip_and_disable_reenable():
@@ -252,7 +224,7 @@ def test_config_writes_blocked_during_update_and_detect_concurrent_edit(
 ):
     cfg = tmp_path / "config"
     cfg.write_text('NFQWS2_OPT="--filter-tcp=443"\n', encoding="utf-8")
-    monkeypatch.setattr(main, "config_store", main.ConfigStore(str(cfg)))
+    monkeypatch.setattr(main, "config_store", ConfigStore(str(cfg)))
 
     # 1) Во время обновления запись конфига отклоняется с 409
     monkeypatch.setattr(main.updater, "status", lambda: {"running": True})

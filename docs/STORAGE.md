@@ -1,0 +1,53 @@
+# Хранение данных и границы модулей
+
+Актуально для SQLite schema **v8**. Источник истины — `/var/lib/zapret2/zapret2.sqlite3`.
+Файлы на хосте в `/var/lib/amnezia/...` — либо материализованные копии для
+host-скриптов, либо runtime-состояние/логи.
+
+## Слои приложения
+
+- `app/db.py` — единственное место со схемой SQLite (`SCHEMA_SQL`, миграции,
+  `ensure_tables` для standalone-модулей/тестов).
+- `app/storage.py` — общие пути (`host_prefix`, `db_path`), `connect()` и
+  операции `app_state` (`get_state` / `set_state`).
+- `app/materialize.py` — единая точка материализации VPN-файлов из БД; её
+  вызывают старт панели и восстановление из бэкапа.
+- `app/vpn/` — VPN-подсистема:
+  - `common.py` — константы и мелкие helpers;
+  - `storage.py` — SQLite VPN-реестра, legacy-импорт, source contents;
+  - `models.py` — id/модели и публичный `payload`;
+  - `registry.py` — источники, подписки, prune, refresh;
+  - `activation.py` — VLESS/AWG, failover, синхронизация с Xray;
+  - `scheduler.py` — ночное обслуживание и автообновление;
+  - `ping.py` — пинг VLESS/Hysteria2, GeoIP, скорость.
+  `app/vpn_registry.py` остаётся фасадом с прежним API.
+- `app/vpn_settings.py`, `app/vpn_lists.py` — настройки VPN и ручные списки:
+  SQLite — источник истины, файлы материализуются для host-скриптов.
+
+## Таблицы v8, добавленные к v5
+
+| Таблица | Назначение |
+|---|---|
+| `dns_servers` | профили SmartDNS, активный профиль в `app_state.dns_active_id` |
+| `vpn_servers`, `vpn_server_refs` | VPN-серверы и их привязки к источникам |
+| `vpn_sources` | подписки, ручные ссылки, AWG-конфиги (метаданные) |
+| `vpn_source_contents` | содержимое загруженных YAML/AWG (материализуется в файлы) |
+| `vpn_settings` | переопределения настроек VPN (JSON-значения) |
+| `vpn_manual_lists` | ручные домены/IP |
+| `vpn_deleted_servers`, `vpn_deleted_sources` | tombstone удалённых вручную серверов |
+
+## Что остаётся файлами
+
+- Runtime-материализация: `settings.json`, `manual-domains.txt`,
+  `manual-ips.txt`, `subscriptions/*.yaml`, `awg/*.conf`, `/var/lib/amnezia/vless/*`.
+- Runtime-состояние/кэши: `state.json`, `policy-state.json`, `geo/status.json`,
+  `relay-learned.jsonl`, `/run/retry-relay*`.
+- Секреты и системная конфигурация: `/opt/smart-dpi-vpn/secrets`, `.env`,
+  сертификаты, `/etc/amnezia/split.env`.
+
+## Host-утилиты
+
+`tools/vpn-common/sdv_host_common.py` — общие stdlib-функции для
+`vpn-core` и `retry-relay`: чтение `settings.json`, числовая валидация,
+atomic-write, `state_lock`, чтение списков. Устанавливается в
+`/usr/local/sbin/sdv_host_common.py`.

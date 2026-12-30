@@ -24,6 +24,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from app import db_store
+from app import materialize as materialize_store
 from app import vpn_lists as vpn_lists_store  # noqa: F401 - контекст для app.routers
 from app import vpn_registry as vpn_registry_store
 from app import vpn_settings as vpn_settings_store  # noqa: F401 - контекст для app.routers
@@ -97,8 +98,13 @@ xray = XrayManager(
     failover_backend=lambda probe: vpn_registry_store.failover(
         control.run_host, failed_code=(probe or {}).get("code")
     ),
+    settings_loader=vpn_settings_store.load_settings,
 )
-services = ServicesMonitor(control.run_host, xray_status=lambda: xray.indicator())
+services = ServicesMonitor(
+    control.run_host,
+    xray_status=lambda: xray.indicator(),
+    settings_loader=vpn_settings_store.load_settings,
+)
 config_store = DBConfigStore(CONFIG_PATH)
 dry_run = DryRunValidator(control)
 updater = Updater(control, dry_run)
@@ -137,15 +143,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         except Exception:  # noqa: BLE001
             logger.exception("не удалось восстановить current_strategy из БД")
         await run_in_threadpool(db_store.presets_index)
-        for name, materialize in (
-            ("VPN-настройки", vpn_settings_store.materialize),
-            ("ручные списки VPN", vpn_lists_store.materialize),
-            ("VPN-источники", vpn_registry_store.materialize_source_contents),
-        ):
-            try:
-                await run_in_threadpool(materialize)
-            except Exception:  # noqa: BLE001
-                logger.exception("не удалось материализовать %s из БД", name)
+        try:
+            materialized = await run_in_threadpool(materialize_store.materialize_vpn_host_files)
+            for name, error in (materialized.get("errors") or {}).items():
+                logger.error("не удалось материализовать %s из БД: %s", name, error)
+        except Exception:  # noqa: BLE001
+            logger.exception("не удалось материализовать VPN-файлы из БД")
     xray.start_background_refresh()
     xray.start_health_watchdog()
     vpn_registry_store.start_auto_refresh(control.run_host, nightly_extra=upgrades.nightly_check)

@@ -3,14 +3,15 @@
 Единая панель управления роутером Ubuntu: zapret2 (обход DPI) + Smart VPN v2
 (прозрачный retry, VPN-ядро и реестр серверов).
 
-> **Актуальное состояние (27.12.2026, v8.8.3):** см.
-> **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)** — актуальная карта:
-> сервисы, списки, реестры VPN и DNS, API, настройки.
+> **Актуальное состояние:** см. **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)**
+> (карта сервисов, списков, реестров VPN и DNS, API, настроек) и
+> **[docs/STORAGE.md](docs/STORAGE.md)** (SQLite schema v8, пакет `app/vpn/`,
+> материализация файлов и границы данных).
 >
 > Кратко: **zapret2** — первый контур; **retry-relay + watchdog** прозрачно
 > повторяют LAN TCP 80/443 через туннель, если direct/zapret не дал ответа;
 > **vpn-core** ведёт learned/hopeless-списки, L4-детектор UDP/QUIC, fail-closed
-> удержание и DNS-режим; **реестр VPN-серверов** (`servers.json`/`sources.json`)
+> удержание и DNS-режим; **реестр VPN-серверов** (SQLite schema v8)
 > управляет подписками, ручными ссылками, AWG и Clash/Mihomo YAML (VLESS,
 > Hysteria2): плитки, фильтры/поиск, пинги/скорость/страны, автопереключение;
 > **DNS-ядро SmartDNS** (`127.0.0.1:5300`) применяет активный DNS-профиль из
@@ -27,8 +28,9 @@
 > снимки (v1.1.0 и ранее); [`docs/presentation.html`](docs/presentation.html) —
 > презентация-снимок от 24.12.2026 (часть схем — до SmartDNS и новой вкладки
 > DNS); [`docs/db-schema-presentation.html`](docs/db-schema-presentation.html) —
-> схема SQLite v4 для стратегий, пресетов и списков zapret2 (используется API/UI
-> и рабочим применением с 8.8.2). Версия и правила — [docs/VERSIONING.md](docs/VERSIONING.md).
+> историческая схема SQLite v4 для zapret2 (актуальная схема — в
+> [`docs/STORAGE.md`](docs/STORAGE.md) и `app/db.py`). Версия и правила —
+> [docs/VERSIONING.md](docs/VERSIONING.md).
 >
 Идея: **в VPN уходит только то, что не открывается напрямую** (дурение
 бессильно или ответа нет), всё остальное — напрямую с реальным IP.
@@ -41,10 +43,10 @@
   hostlist/ipset, бэкапы и восстановление.
 
 ### Smart VPN
-- **реестр серверов** (`servers.json` / `sources.json`): подписки https/file,
+- **реестр серверов** (SQLite `vpn_*` таблицы): подписки https/file,
   ручные `vless://`-ссылки, AmneziaWG `.conf`, Clash/Mihomo YAML (VLESS/WS,
-  Hysteria2); «Добавить AWG/YAML» загружает файл с компьютера; пропавшие из
-  подписки серверы хранятся 14 дней (★ — бессрочно);
+  Hysteria2); содержимое загруженных YAML/AWG хранится в БД и материализуется
+  в файлы; пропавшие из подписки серверы хранятся 14 дней (★ — бессрочно);
 - плитки серверов: страна по-русски, подписка, пинг, ★, «Подключить» ↔
   «Отключить», удалить; фильтр по подпискам и поиск по значениям плиток;
 - активный транспорт один: `vless` (sing-box, TUN `vless0`: VLESS+REALITY,
@@ -55,8 +57,9 @@
 - **vpn-core** (таймер 10 с): learned (TTL 6 ч) / learned_ips (1 ч) /
   hopeless (24 ч), L4-детектор UDP/QUIC, лимиты и skip_suffixes,
   GeoIP-исключения (RU/BY/KZ), fail_policy closed/open и удержание, DNS-режим;
-- настройки VPN-блока, таймаутов, L4, пингов и failover — в панели и
-  `settings.json`; пинги/скорость/страны; автопереключение VLESS.
+- настройки VPN-блока, таймаутов, L4, пингов и failover — в БД (`vpn_settings`)
+  с материализацией `settings.json` для host-скриптов; пинги/скорость/страны;
+  автопереключение VLESS.
 
 ### DNS (SmartDNS)
 - DNS-цепочка: `dnsmasq → systemd-resolved → SmartDNS (127.0.0.1:5300)` →
@@ -74,8 +77,8 @@
   `warn` подозрительно янтарный, `down` ошибка красный); при входе на вкладку
   автопроверка только плиток без `last_check`;
 - SmartDNS — статический `Release48.5` в `/opt/smartdns/smartdns` (не apt),
-  конфиг `/etc/smart-dns/smartdns.conf`, реестр DNS
-  `/var/lib/amnezia/vpn/dns-servers.json`; обновления — в «Обновлениях
+  конфиг `/etc/smart-dns/smartdns.conf`, реестр DNS — таблица `dns_servers` в
+  SQLite; обновления — в «Обновлениях
   компонентов» (GitHub release + digest sha256, socks-fallback, атомарная
   замена бинарника);
 - SmartDNS без DNSCrypt/ODoH/anonymized relay и локальной валидации DNSSEC;
@@ -143,7 +146,7 @@ SmartDNS (`install-smartdns.sh`, Release48.5 с проверкой sha256; пр�
 GitHub-релиза только под x86_64 (на другой архитектуре DNS остаётся на
 резервной цепочке `resolved → DoT`).
 
-Секреты хранятся только на роутере (`/var/lib/amnezia/vpn/*.json`, YAML-подписки — 0600);
+Секреты хранятся только на роутере (SQLite-БД и материализованные файлы — 0600);
 в git секретов нет.
 
 ## Управление
@@ -171,6 +174,10 @@ sudo packaging/install.sh uninstall [--keep-dns]
 
 ```
 app/                FastAPI + статика панели (zapret2 + Smart VPN + DNS)
+  db.py             каноническая схема SQLite v8 и миграции
+  storage.py        общие пути, подключение к БД и app_state
+  materialize.py    единая материализация host-файлов из SQLite
+  vpn/              пакет VPN-подсистемы (реестр, активация, пинг, scheduler)
   split.py          монитор/управление Smart VPN
   main.py           bootstrap: настройки, зависимости, middleware, include_router
   routers/          HTTP-роутеры по доменам (system, split, vpn_*, config, presets, lists, backups, updates, awg, xray)
@@ -179,9 +186,10 @@ app/                FastAPI + статика панели (zapret2 + Smart VPN +
 packaging/          роутерная часть (install.sh, nft-шаблон, юниты, dns-config.py/dns-monitor.py)
   files/            systemd-юниты (включая smart-dns.service), nft-шаблон, дефолтные списки
   scripts/          установка зависимостей, zapret2, docker, панели, SmartDNS, VLESS, AWG
-tools/              vpn-core, retry-relay, vpn-dns-proxy, конвертер пресетов
+tools/              vpn-core, retry-relay, vpn-common (sdv_host_common.py), vpn-dns-proxy
 docs/INSTALL.md     подробная инструкция установки
-docs/CURRENT-STATE-7.md  актуальная карта проекта
+docs/STORAGE.md     SQLite v8, границы модулей и материализация файлов
+docs/CURRENT-STATE-7.md  карта проекта и сервисов
 docs/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (историческая выжимка)
 scripts/            сборка/деплой образа
 tests/              pytest (API, парсеры, валидация, фронтенд-гарды)

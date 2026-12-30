@@ -27,6 +27,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+_COMMON_DIR = Path(__file__).resolve().parent.parent / "vpn-common"
+if _COMMON_DIR.is_dir() and str(_COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(_COMMON_DIR))
+from sdv_host_common import (  # noqa: E402
+    range_number,
+    read_lines,
+    read_settings_json,
+)
+
 LOG = logging.getLogger("retry-relay")
 StreamPair = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 AttemptResult = tuple[asyncio.StreamReader, asyncio.StreamWriter, bytes]
@@ -172,17 +181,11 @@ def normalize_domain(value: str) -> str:
 
 
 def load_domain_file(path: str) -> list[str]:
-    try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    entries = []
-    for line in text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line:
-            domain = normalize_domain(line)
-            if domain:
-                entries.append(domain)
+    entries: list[str] = []
+    for line in read_lines(path):
+        domain = normalize_domain(line)
+        if domain:
+            entries.append(domain)
     return entries
 
 
@@ -377,13 +380,10 @@ class Relay:
             return "closed"
         cache = self._policy_cache
         if cache["mtime"] != mtime:
-            value = "closed"
-            try:
-                data = json.loads(Path(path).read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("fail_policy") in ("closed", "open"):
-                    value = data["fail_policy"]
-            except (OSError, ValueError):
-                pass
+            data = read_settings_json(path)
+            value = data.get("fail_policy", "closed")
+            if value not in ("closed", "open"):
+                value = "closed"
             cache.update(mtime=mtime, value=value)
         return cache["value"]
 
@@ -722,31 +722,23 @@ def build_config(args: argparse.Namespace) -> RelayConfig:
     )
     # таймауты/интервал возврата из settings.json (панель «Настройки»);
     # CLI-аргументы остаются как есть, файл лишь уточняет значения.
-    path = args.settings_file
-    if path:
-        try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = None
-        if isinstance(data, dict):
-            for key, attr, lo, hi in (
-                ("relay_connect_timeout", "connect_timeout", 1.0, 15.0),
-                ("relay_first_byte_timeout", "first_byte_timeout", 1.0, 20.0),
-                ("relay_socks_timeout", "socks_timeout", 1.0, 15.0),
-                ("relay_initial_read_timeout", "initial_read_timeout", 0.5, 10.0),
-                ("relay_direct_retry_interval", "direct_retry_interval", 10.0, 600.0),
-                ("buffer_bytes", "buffer_bytes", 4096.0, 65536.0),
-                ("log_max_bytes", "log_max_bytes", 65536.0, 20971520.0),
-            ):
-                raw_value = data.get(key)
-                if raw_value is None:
-                    continue
-                try:
-                    num = float(raw_value)
-                except (TypeError, ValueError):
-                    continue
-                if num == num and lo <= num <= hi:
-                    setattr(cfg, attr, int(round(num)) if attr in ("buffer_bytes", "log_max_bytes") else num)
+    data = read_settings_json(args.settings_file)
+    for key, attr, lo, hi in (
+        ("relay_connect_timeout", "connect_timeout", 1.0, 15.0),
+        ("relay_first_byte_timeout", "first_byte_timeout", 1.0, 20.0),
+        ("relay_socks_timeout", "socks_timeout", 1.0, 15.0),
+        ("relay_initial_read_timeout", "initial_read_timeout", 0.5, 10.0),
+        ("relay_direct_retry_interval", "direct_retry_interval", 10.0, 600.0),
+        ("buffer_bytes", "buffer_bytes", 4096.0, 65536.0),
+        ("log_max_bytes", "log_max_bytes", 65536.0, 20971520.0),
+    ):
+        raw_value = data.get(key)
+        if raw_value is None:
+            continue
+        integer = attr in ("buffer_bytes", "log_max_bytes")
+        value = range_number(raw_value, lo, hi, integer=integer)
+        if value is not None:
+            setattr(cfg, attr, value)
     return cfg
 
 

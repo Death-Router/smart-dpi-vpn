@@ -1,13 +1,12 @@
 import base64
-import io
-import tarfile
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import backups, control, lists, main, presets
+from app import control, lists, main, presets
 from app.config_schema import SchemaError, validate_value
+from app.config_store import ConfigStore
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -176,52 +175,12 @@ def test_preset_import_rolls_back_assets_when_missing_or_validator_fails(
     assert not (data_root / "lua" / "rollback.lua").exists()
 
 
-def test_data_archive_collision_counter_and_restore_validates_before_stop(
-    tmp_path, monkeypatch
-):
-    data_root = tmp_path / "data"
-    backup_root = tmp_path / "backups"
-    cfg_path = tmp_path / "config"
-    (data_root / "presets").mkdir(parents=True)
-    (data_root / "presets" / "a.txt").write_text("--name=a\n", encoding="utf-8")
-    cfg_path.write_text('NFQWS2_OPT="--filter-tcp=443"\n', encoding="utf-8")
-
-    monkeypatch.setattr(backups, "DATA_ROOT", data_root)
-    monkeypatch.setattr(backups, "BACKUP_ROOT", backup_root)
-    monkeypatch.setattr(backups, "CONFIG_PATH", cfg_path)
-    monkeypatch.setattr(backups, "_now", lambda: "20261125-120000")
-
-    first = backups.create_data_archive()
-    second = backups.create_data_archive()
-    assert first["data"] != second["data"]
-    assert (backup_root / first["data"]).is_file()
-    assert (backup_root / second["data"]).is_file()
-
-    # Архив без каталога zapret2 отклоняется и не останавливает сервис
-    broken_name = "data-20261125-120001.tar.gz"
-    with tarfile.open(backup_root / broken_name, "w:gz") as tar:
-        info = tarfile.TarInfo("wrong-root/file.txt")
-        info.size = 3
-        tar.addfile(info, io.BytesIO(b"abc"))
-
-    actions: list[str] = []
-    monkeypatch.setattr(main.control, "action", lambda a: actions.append(a))
-    with TestClient(main.app) as client:
-        resp = client.post(
-            "/api/backups/data/restore",
-            json={"filename": broken_name, "confirm": "RESTORE"},
-            headers=_auth_header(),
-        )
-        assert resp.status_code == 400
-    assert actions == []
-
-
 def test_csrf_body_limit_and_auth_rate_limit_and_active_preset_clear(
     tmp_path, monkeypatch
 ):
     cfg = tmp_path / "config"
     cfg.write_text('NFQWS2_OPT="--filter-tcp=443"\n', encoding="utf-8")
-    monkeypatch.setattr(main, "config_store", main.ConfigStore(str(cfg)))
+    monkeypatch.setattr(main, "config_store", ConfigStore(str(cfg)))
 
     with TestClient(main.app) as client:
         # 1) CSRF: cross-site Sec-Fetch-Site и чужой Origin блокируются

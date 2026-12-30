@@ -13,7 +13,6 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
-import os
 import re
 import sqlite3
 import threading
@@ -22,6 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from app import storage
 from app.fsutil import atomic_write_bytes
 
 DOMAIN_TTL = 21600
@@ -33,7 +33,7 @@ _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?
 
 
 def _prefix() -> Path:
-    return Path((os.getenv("VPN_LISTS_PREFIX") or "/host").rstrip("/"))
+    return storage.host_prefix("VPN_LISTS_PREFIX")
 
 
 def _vpn_dir() -> Path:
@@ -41,18 +41,6 @@ def _vpn_dir() -> Path:
 
 
 _MIGRATION_KEY = "vpn_manual_lists_db_v1"
-_LISTS_SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS app_state (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS vpn_manual_lists (
-    name TEXT PRIMARY KEY,
-    content TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-"""
 
 
 def _state_path() -> Path:
@@ -72,39 +60,18 @@ def _manual_hopeless_path() -> Path:
 
 
 def _db_path() -> Path:
-    explicit = (os.getenv("VPN_LISTS_DB_PATH") or "").strip()
-    if explicit:
-        return Path(explicit)
-    prefix = (os.getenv("VPN_LISTS_PREFIX") or "").strip()
-    if prefix:
-        return Path(prefix.rstrip("/")) / "var/lib/zapret2/zapret2.sqlite3"
-    return Path(os.getenv("ZAPRET_DB_PATH", str(
-        Path(os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2")) / "zapret2.sqlite3"
-    )))
-
-
-def _db_now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+    return storage.db_path(
+        prefix_env="VPN_LISTS_PREFIX",
+        explicit_env="VPN_LISTS_DB_PATH",
+    )
 
 
 def _db_connect() -> sqlite3.Connection:
-    path = _db_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA foreign_keys = ON")
-        names = {
-            str(row[0]) for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN "
-                "('app_state', 'vpn_manual_lists')"
-            )
-        }
-        if len(names) < 2:
-            conn.executescript(_LISTS_SCHEMA_SQL)
-        return conn
-    except (OSError, sqlite3.Error) as exc:
+        return storage.connect(
+            _db_path(), tables=("app_state", "vpn_manual_lists")
+        )
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
         raise RuntimeError(f"не удалось открыть БД ручных списков VPN: {exc}") from exc
 
 
@@ -137,25 +104,18 @@ def _put_list_row(conn: sqlite3.Connection, name: str, content: str) -> None:
         "INSERT INTO vpn_manual_lists(name, content, updated_at) VALUES (?, ?, ?) "
         "ON CONFLICT(name) DO UPDATE SET content = excluded.content, "
         "updated_at = excluded.updated_at",
-        (name, content, _db_now()),
+        (name, content, storage.now_iso()),
     )
 
 
 def _ensure_legacy_import(conn: sqlite3.Connection, *,
                           import_legacy: bool = True) -> None:
-    row = conn.execute(
-        "SELECT value FROM app_state WHERE key = ?", (_MIGRATION_KEY,)
-    ).fetchone()
-    if row is not None:
+    if storage.get_state(conn, _MIGRATION_KEY) is not None:
         return
     if import_legacy:
         _put_list_row(conn, "domains", _read_file_text(_manual_domains_path()))
         _put_list_row(conn, "ips", _read_file_text(_manual_ips_path()))
-    conn.execute(
-        "INSERT INTO app_state(key, value, updated_at) VALUES (?, '1', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
-        (_MIGRATION_KEY, _db_now()),
-    )
+    storage.set_state(conn, _MIGRATION_KEY, "1")
 
 
 def _read_list_rows(conn: sqlite3.Connection) -> dict[str, str]:

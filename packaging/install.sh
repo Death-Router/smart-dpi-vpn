@@ -142,6 +142,7 @@ EOF
         install -m 0600 "$F/smart-dpi-update.env" /etc/default/smart-dpi-update
     fi
     # прототип прозрачного retry: юнит ставится ВЫКЛЮЧЕННЫМ, перехват не включается
+    install -m 0644 "$DIR/../tools/vpn-common/sdv_host_common.py" /usr/local/sbin/sdv_host_common.py
     install -m 0755 "$DIR/../tools/retry-relay/retry_relay.py" /usr/local/sbin/retry-relay.py
     install -m 0755 "$DIR/scripts/retry-relay-nft.sh" /usr/local/sbin/retry-relay-nft.sh
     install -m 0755 "$DIR/scripts/retry-relay-watchdog.sh" /usr/local/sbin/retry-relay-watchdog.sh

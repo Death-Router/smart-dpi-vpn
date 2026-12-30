@@ -120,6 +120,16 @@ class ServicesError(RuntimeError):
 class ServicesMonitor:
     run_host: Callable[..., object]  # control.run_host(tool, args, timeout=None)
     xray_status: Callable[[], dict] | None = None  # XrayManager.indicator
+    settings_loader: Callable[[], dict] | None = None
+
+    def _settings(self) -> dict:
+        if self.settings_loader is not None:
+            try:
+                data = self.settings_loader()
+                return data if isinstance(data, dict) else {}
+            except Exception:  # noqa: BLE001 - индикаторы не должны падать
+                return {}
+        return self._read_host_json("/var/lib/amnezia/vpn/settings.json")
 
     # --- чтение -----------------------------------------------------------
 
@@ -325,7 +335,7 @@ class ServicesMonitor:
                     "active": transport == "awg", "detail": awg_detail})
 
         state = self._read_host_json("/var/lib/amnezia/vpn/state.json")
-        settings = self._read_host_json("/var/lib/amnezia/vpn/settings.json")
+        settings = self._settings()
         policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
         learned_raw = state.get("learned")
         learned: dict = learned_raw if isinstance(learned_raw, dict) else {}
@@ -431,7 +441,7 @@ class ServicesMonitor:
         }
 
     def _bottom_indicators(self) -> list[dict]:
-        settings = self._read_host_json("/var/lib/amnezia/vpn/settings.json")
+        settings = self._settings()
         dns_mode = settings.get("dns_mode")
         if dns_mode not in ("direct", "vpn_for_targets"):
             dns_mode = "direct"

@@ -228,8 +228,10 @@ sudo /usr/local/sbin/panel-guard.sh remove  # снять правило (нап�
 
 ## 6. Серверы VPN (реестр подписок и ссылок)
 
-Amnezia Premium удалена; серверы ведутся в едином реестре панели
-(`/var/lib/amnezia/vpn/servers.json` и `sources.json`).
+Amnezia Premium удалена; серверы, источники, их содержимое, настройки VPN и
+ручные списки хранятся в SQLite (`/var/lib/zapret2/zapret2.sqlite3`, schema v8),
+а файлы в `/var/lib/amnezia/vpn/` материализуются из БД. Подробности —
+[STORAGE.md](STORAGE.md).
 
 > **Порядок важен.** Роутерную часть (`/etc/amnezia/split.env`, сервисы)
 > ставит [§7](#7-установка-роутерной-части), панель — §5. На новой машине
@@ -255,12 +257,12 @@ Amnezia Premium удалена; серверы ведутся в едином р
 ### Состояние
 
 ```
-/var/lib/amnezia/vpn/registry.json      # единый атомарный снимок реестра (600)
-/var/lib/amnezia/vpn/servers.json       # серверы реестра (зеркало)
-/var/lib/amnezia/vpn/sources.json       # подписки/ссылки (секреты, 600)
-/var/lib/amnezia/vpn/deleted.json       # tombstone удалённых серверов подписок
-/var/lib/amnezia/vpn/settings.json      # настройки VPN-блока
-/var/lib/amnezia/vpn/subscriptions/     # загруженные YAML (600)
+/var/lib/zapret2/zapret2.sqlite3        # источник истины: реестр, source contents, настройки, списки
+/var/lib/amnezia/vpn/settings.json      # материализованные настройки VPN-блока (600)
+/var/lib/amnezia/vpn/manual-domains.txt # материализованные ручные домены (600)
+/var/lib/amnezia/vpn/manual-ips.txt     # материализованные ручные IP (600)
+/var/lib/amnezia/vpn/subscriptions/     # материализованные YAML из vpn_source_contents (600)
+/var/lib/amnezia/vpn/awg/               # материализованные AWG-конфиги (600)
 /var/lib/amnezia/vpn/transport          # awg | vless
 /var/lib/amnezia/vless/config.json      # sing-box конфиг (600)
 ```

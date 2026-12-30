@@ -435,6 +435,29 @@ CREATE INDEX IF NOT EXISTS idx_vpn_sources_kind ON vpn_sources(kind);
 """
 
 
+def ensure_tables(conn: sqlite3.Connection, names: tuple[str, ...]) -> None:
+    """Создать отсутствующие таблицы из канонического SCHEMA_SQL.
+
+    Используется standalone-модулями/тестами, когда полный init_schema ещё
+    не выполнялся; не трогает schema_meta и не создаёт весь набор таблиц.
+    """
+    wanted = set(names)
+    existing = {
+        str(row[0])
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    missing = wanted - existing
+    if not missing:
+        return
+    for statement in SCHEMA_SQL.split(";"):
+        stmt = statement.strip()
+        if not stmt.startswith("CREATE TABLE IF NOT EXISTS "):
+            continue
+        table_name = stmt.split()[5].strip('"`[]')
+        if table_name in missing:
+            conn.execute(stmt)
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     """Открыть SQLite-файл с нужными PRAGMA."""
     db_path = Path(path)
