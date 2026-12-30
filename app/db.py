@@ -1,4 +1,4 @@
-"""SQLite-хранилище zapret2 (пресеты/списки/стратегии), DNS и VPN-реестра (v7).
+"""SQLite-хранилище zapret2 (пресеты/списки/стратегии), DNS и VPN-данных (v8).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -102,6 +102,25 @@ CREATE TABLE IF NOT EXISTS vpn_deleted_sources (
     server_id TEXT NOT NULL REFERENCES vpn_deleted_servers(server_id) ON DELETE CASCADE,
     source_id TEXT NOT NULL,
     PRIMARY KEY (server_id, source_id)
+);
+
+CREATE TABLE IF NOT EXISTS vpn_source_contents (
+    source_id TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    content_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vpn_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vpn_manual_lists (
+    name TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS value_domains (
@@ -621,15 +640,47 @@ def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
         (
-            SCHEMA_VERSION,
+            7,
             _now(),
             "v7: VPN registry in SQLite",
         ),
     )
 
 
+def _migrate_v7_to_v8(conn: sqlite3.Connection) -> None:
+    """v8: содержимое VPN-источников, настройки и ручные списки в SQLite."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS vpn_source_contents (
+            source_id TEXT PRIMARY KEY,
+            content TEXT NOT NULL,
+            content_hash TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vpn_settings (
+            key TEXT PRIMARY KEY,
+            value_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vpn_manual_lists (
+            name TEXT PRIMARY KEY,
+            content TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
+        (
+            SCHEMA_VERSION,
+            _now(),
+            "v8: VPN source contents, settings and manual lists in SQLite",
+        ),
+    )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v7 (идемпотентно) и мигрировать v4/v5/v6."""
+    """Создать схему v8 (идемпотентно) и мигрировать v4/v5/v6/v7."""
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
@@ -641,7 +692,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
             (
                 SCHEMA_VERSION,
                 _now(),
-                "v7: DB-only storage + DNS and VPN registries",
+                "v8: DB-only storage + DNS and VPN data",
             ),
         )
         return
@@ -653,6 +704,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
         version = 6
     if version == 6:
         _migrate_v6_to_v7(conn)
+        version = 7
+    if version == 7:
+        _migrate_v7_to_v8(conn)
         version = SCHEMA_VERSION
     if version != SCHEMA_VERSION:
         raise RuntimeError(

@@ -76,6 +76,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
             "dns_servers",
             "vpn_servers", "vpn_server_refs", "vpn_sources",
             "vpn_deleted_servers", "vpn_deleted_sources",
+            "vpn_source_contents", "vpn_settings", "vpn_manual_lists",
             "nfqws2_options", "winws2_source_options", "lua_desync_functions",
             "lua_desync_params", "asset_blobs", "asset_files", "target_lists",
             "target_list_items", "target_list_files", "global_sets",
@@ -92,7 +93,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 7
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 8
     finally:
         conn.close()
 
@@ -188,7 +189,7 @@ def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatc
     assert db_store.ensure_ready() is True
     conn = sqlite3.connect(db_path)
     try:
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 7
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 8
         assert conn.execute("SELECT COUNT(*) FROM presets").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM nfqws2_options").fetchone()[0] > 0
         assert conn.execute(
@@ -201,8 +202,8 @@ def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatc
         conn.close()
 
 
-@pytest.mark.parametrize("old_version", [5, 6])
-def test_migrate_schema_chain_to_v7(tmp_path, old_version):
+@pytest.mark.parametrize("old_version", [5, 6, 7])
+def test_migrate_schema_chain_to_v8(tmp_path, old_version):
     conn = db.connect(tmp_path / "old.sqlite3")
     try:
         conn.executescript(f"""
@@ -240,10 +241,11 @@ def test_migrate_schema_chain_to_v7(tmp_path, old_version):
         db.init_schema(conn)
         assert conn.execute(
             "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
-        ).fetchone()[0] == 7
+        ).fetchone()[0] == 8
         assert conn.execute("SELECT value FROM app_state WHERE key='keep_me'").fetchone()[0] == "1"
         for table in ("dns_servers", "vpn_servers", "vpn_server_refs", "vpn_sources",
-                      "vpn_deleted_servers", "vpn_deleted_sources"):
+                      "vpn_deleted_servers", "vpn_deleted_sources",
+                      "vpn_source_contents", "vpn_settings", "vpn_manual_lists"):
             assert conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
             ).fetchone()

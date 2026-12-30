@@ -72,6 +72,7 @@ _HOST_VPN_DIR = "/var/lib/amnezia/vpn"
 _MIGRATION_KEY = "vpn_registry_db_v1"
 _NIGHTLY_MIGRATION_KEY = "vpn_nightly_db_v1"
 _NIGHTLY_STATE_KEY = "vpn_nightly_state"
+_SOURCE_CONTENT_MIGRATION_KEY = "vpn_source_contents_db_v1"
 
 _VPN_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS app_state (
@@ -134,6 +135,12 @@ CREATE TABLE IF NOT EXISTS vpn_deleted_sources (
     source_id TEXT NOT NULL,
     PRIMARY KEY (server_id, source_id)
 );
+CREATE TABLE IF NOT EXISTS vpn_source_contents (
+    source_id TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    content_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_vpn_server_refs_source ON vpn_server_refs(source_id);
 CREATE INDEX IF NOT EXISTS idx_vpn_sources_kind ON vpn_sources(kind);
 """
@@ -181,10 +188,10 @@ def _db_connect() -> sqlite3.Connection:
             str(row[0]) for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN "
                 "('app_state', 'vpn_servers', 'vpn_server_refs', 'vpn_sources', "
-                "'vpn_deleted_servers', 'vpn_deleted_sources')"
+                "'vpn_deleted_servers', 'vpn_deleted_sources', 'vpn_source_contents')"
             )
         }
-        if len(names) < 6:
+        if len(names) < 7:
             conn.executescript(_VPN_SCHEMA_SQL)
         return conn
     except (OSError, sqlite3.Error) as exc:
@@ -535,12 +542,14 @@ def _write_db(conn: sqlite3.Connection, servers: dict, sources: dict) -> None:
                         """,
                         (rid, str(ref_sid), entry_index, str(ref_map.get("name") or "")),
                     )
+            present: list[str] = []
             for position, src in enumerate(sources.values()):
                 if not isinstance(src, dict):
                     continue
                 sid = str(src.get("id") or "")
                 if not sid:
                     continue
+                present.append(sid)
                 conn.execute(
                     """
                     INSERT INTO vpn_sources(
@@ -563,6 +572,14 @@ def _write_db(conn: sqlite3.Connection, servers: dict, sources: dict) -> None:
                         position, now,
                     ),
                 )
+            if present:
+                placeholders = ",".join("?" for _ in present)
+                conn.execute(
+                    f"DELETE FROM vpn_source_contents WHERE source_id NOT IN ({placeholders})",
+                    present,
+                )
+            else:
+                conn.execute("DELETE FROM vpn_source_contents")
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -651,6 +668,137 @@ def _save_deleted(deleted: dict[str, dict]) -> None:
         _write_deleted_db(conn, deleted)
     finally:
         conn.close()
+
+
+def _source_content_path(src: dict) -> Path | None:
+    kind = str(src.get("kind") or "")
+    if kind == "subscription":
+        raw_url = str(src.get("url") or "")
+        if not raw_url.lower().startswith("file://"):
+            return None
+        try:
+            parsed = urlparse(raw_url)
+        except ValueError:
+            return None
+        if parsed.netloc not in ("", "localhost"):
+            return None
+        path = posixpath.normpath(unquote(parsed.path or ""))
+        if not path.startswith(_FILE_SUB_DIR) or path == _FILE_SUB_DIR.rstrip("/"):
+            return None
+        if any(part in ("..", "") for part in path[len(_FILE_SUB_DIR):].split("/")):
+            return None
+        if not path.lower().endswith((".yaml", ".yml")):
+            return None
+        return _prefix() / path.lstrip("/")
+    if kind == "awg_config":
+        rel = str(src.get("config_file") or "")
+        if not rel or rel.startswith("/") or ".." in rel.split("/"):
+            return None
+        return _vpn_dir() / rel
+    return None
+
+
+def _put_source_content_row(conn: sqlite3.Connection, sid: str, content: str) -> None:
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    conn.execute(
+        "INSERT INTO vpn_source_contents(source_id, content, content_hash, updated_at) "
+        "VALUES (?, ?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET "
+        "content = excluded.content, content_hash = excluded.content_hash, "
+        "updated_at = excluded.updated_at",
+        (sid, content, digest, _db_now()),
+    )
+
+
+def _ensure_source_contents_import(conn: sqlite3.Connection, *,
+                                  import_legacy: bool = True) -> None:
+    _ensure_legacy_import(conn)
+    row = conn.execute(
+        "SELECT value FROM app_state WHERE key = ?", (_SOURCE_CONTENT_MIGRATION_KEY,)
+    ).fetchone()
+    if row is not None:
+        return
+    if import_legacy:
+        _, sources = _read_db(conn)
+        for sid, src in sources.items():
+            path = _source_content_path(src)
+            if path is None:
+                continue
+            try:
+                content = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if content:
+                _put_source_content_row(conn, sid, content)
+    _set_app_state(conn, _SOURCE_CONTENT_MIGRATION_KEY, "1")
+
+
+def _materialize_source_content(src: dict, content: str) -> None:
+    path = _source_content_path(src)
+    if path is None:
+        return
+    atomic_write_bytes(path, content.encode("utf-8"), mode=0o600)
+
+
+def _store_source_content(sid: str, content: str) -> None:
+    with _LOCK:
+        conn = _db_connect()
+        try:
+            _ensure_source_contents_import(conn)
+            _, sources = _read_db(conn)
+            _put_source_content_row(conn, sid, content)
+            src = sources.get(sid)
+            if src is not None:
+                _materialize_source_content(src, content)
+        finally:
+            conn.close()
+
+
+def _read_source_content(sid: str) -> str | None:
+    conn = _db_connect()
+    try:
+        _ensure_source_contents_import(conn)
+        row = conn.execute(
+            "SELECT content FROM vpn_source_contents WHERE source_id = ?", (sid,)
+        ).fetchone()
+        if row is not None:
+            return str(row["content"])
+        _, sources = _read_db(conn)
+        src = sources.get(sid)
+        if src is None:
+            return None
+        path = _source_content_path(src)
+        if path is None:
+            return None
+        try:
+            content = path.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        _put_source_content_row(conn, sid, content)
+        return content
+    finally:
+        conn.close()
+
+
+def materialize_source_contents() -> dict:
+    """Материализовать YAML-подписки и AWG-конфиги из SQLite для host-утилит."""
+    with _LOCK:
+        conn = _db_connect()
+        try:
+            _ensure_source_contents_import(conn)
+            _, sources = _read_db(conn)
+            rows = conn.execute(
+                "SELECT source_id, content FROM vpn_source_contents"
+            ).fetchall()
+            count = 0
+            for row in rows:
+                src = sources.get(str(row["source_id"]))
+                if src is None:
+                    continue
+                _materialize_source_content(src, str(row["content"]))
+                count += 1
+        finally:
+            conn.close()
+    return {"source_contents": count}
 
 
 def server_id(protocol: str, host: str, port: int) -> str:
@@ -971,28 +1119,21 @@ def add_subscription(url: str, label: str = "", auto_refresh_hours: int | None =
 
 
 def add_uploaded_subscription(filename: str, content: str, label: str = "") -> str:
-    """Сохранить загруженный Clash/Mihomo YAML на роутере и добавить file:// источник.
+    """Сохранить загруженный Clash/Mihomo YAML в SQLite и добавить file:// источник.
 
-    Файл кладём в /var/lib/amnezia/vpn/subscriptions/<sha12>.yaml (0600), URL
-    источника — file:///… с путём, видимым хосту (vless-tool читает его сам)."""
+    Содержимое хранится в vpn_source_contents и материализуется в
+    /var/lib/amnezia/vpn/subscriptions/<sha12>.yaml (0600) для vless-tool."""
     content = content or ""
     if not re.search(r"(?m)^proxies\s*:", content):
         raise ValueError("это не Clash/Mihomo YAML: нет списка proxies")
     digest = hashlib.sha1(content.encode("utf-8")).hexdigest()[:12]
-    directory = _vpn_dir() / "subscriptions"
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{digest}.yaml"
-    try:
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(content, encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except OSError as exc:
-        raise RuntimeError(f"не удалось сохранить YAML: {exc}") from exc
+    path = _vpn_dir() / "subscriptions" / f"{digest}.yaml"
     rel = path.relative_to(_prefix()).as_posix()
     url = "file:///" + rel.lstrip("/")
     stem = os.path.splitext(os.path.basename(filename or ""))[0].strip()
-    return add_subscription(url, label.strip() or stem or "YAML подписка")
+    sid = add_subscription(url, label.strip() or stem or "YAML подписка")
+    _store_source_content(sid, content)
+    return sid
 
 
 def add_manual_link(link: str, name: str = "") -> str:
@@ -1032,6 +1173,9 @@ def remove_source(sid: str, now: float | None = None) -> dict:
         src = sources.pop(sid, None)
         if src is None:
             raise ValueError(f"неизвестный источник: {sid}")
+        uploaded_path = (
+            _source_content_path(src) if src.get("kind") == "subscription" else None
+        )
         removed = 0
         for rec_id in list(servers):
             rec = servers[rec_id]
@@ -1063,6 +1207,8 @@ def remove_source(sid: str, now: float | None = None) -> dict:
         if tomb_changed:
             _save_deleted(deleted)
         _save(servers, sources)
+        if uploaded_path is not None:
+            _unlink_quiet(uploaded_path)
         return {"removed_source": sid, "removed_servers": removed}
 
 
@@ -1651,10 +1797,6 @@ def add_awg_config(config_text: str, label: str = "") -> str:
     with _LOCK:
         servers, sources = _load()
         rel = f"awg/{sid}.conf"
-        path = _vpn_dir() / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        os.chmod(path, 0o600)
         sources[sid] = {
             "id": sid, "kind": "awg_config", "label": label, "config_file": rel,
             "created_at": _now(), "last_refresh": _now(), "last_error": None,
@@ -1672,6 +1814,7 @@ def add_awg_config(config_text: str, label: str = "") -> str:
             rec["state"] = "reserve"
         servers[rid] = rec
         _save(servers, sources)
+        _store_source_content(sid, text)
     return sid
 
 
@@ -1686,10 +1829,9 @@ def _activate_awg(sid_server: str, run_host: Any) -> dict:
                     if sources.get(sid, {}).get("kind") == "awg_config"), None)
     if not awg_sid:
         raise ValueError("у сервера нет AWG-источника")
-    try:
-        text = (_vpn_dir() / sources[awg_sid]["config_file"]).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(f"не читается AWG-конфиг: {exc}") from exc
+    text = _read_source_content(awg_sid)
+    if text is None:
+        raise RuntimeError("не читается AWG-конфиг")
     prefix = _prefix()
     transport_path = prefix / "var/lib/amnezia/vpn/transport"
     try:

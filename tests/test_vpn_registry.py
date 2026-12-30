@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -523,7 +525,7 @@ def test_registry_reads_tunables_from_settings(tmp_path, monkeypatch):
     vdir, _ = make_env(tmp_path, monkeypatch)
     monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
     vset.save_settings({"missing_retention_days": 2, "default_auto_refresh_hours": 6,
-                        "ping_timeout": 3.5, "ping_interval_min": 10}, tmp_path / "var/lib/amnezia/vpn/settings.json")
+                        "ping_timeout": 3.5, "ping_interval_min": 10})
     vr.migrate_from_xray(now=NOW)
     sid = vr.payload()["sources"][0]["id"]
     vr.merge_subscription(sid, [], now=NOW)  # оба сервера пропали
@@ -1031,6 +1033,86 @@ def test_legacy_registry_fields_and_tombstones_migrate_once(tmp_path, monkeypatc
     assert vr._load_deleted() == {}
 
 
+def test_uploaded_subscription_content_stored_and_rematerialized(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    content = (
+        "proxies:\n  - name: test\n    type: hysteria2\n    server: 203.0.113.9\n"
+        "    port: 8444\n    password: pw\n"
+    )
+    sid = vr.add_uploaded_subscription("upload.yaml", content, "Upload")
+    path = (
+        tmp_path / "var/lib/amnezia/vpn/subscriptions"
+        / f"{hashlib.sha1(content.encode('utf-8')).hexdigest()[:12]}.yaml"
+    )
+    assert path.read_text(encoding="utf-8") == content
+    db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
+    conn = sqlite3.connect(db)
+    try:
+        row = conn.execute(
+            "SELECT content, content_hash FROM vpn_source_contents WHERE source_id=?",
+            (sid,),
+        ).fetchone()
+        assert row is not None and row[0] == content
+        assert row[1] == hashlib.sha256(content.encode("utf-8")).hexdigest()
+    finally:
+        conn.close()
+    path.unlink()
+    assert vr.materialize_source_contents() == {"source_contents": 1}
+    assert path.read_text(encoding="utf-8") == content
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+    vr.remove_source(sid)
+    assert not path.exists()
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM vpn_source_contents").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_awg_content_stored_and_survives_file_loss(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    sid = vr.add_awg_config(AWG_SAMPLE, "FuryNet AWG")
+    path = tmp_path / "var/lib/amnezia/vpn/awg" / f"{sid}.conf"
+    assert path.is_file()
+    db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
+    conn = sqlite3.connect(db)
+    try:
+        row = conn.execute(
+            "SELECT content FROM vpn_source_contents WHERE source_id=?", (sid,)
+        ).fetchone()
+        assert row is not None and row[0].strip() == AWG_SAMPLE.strip()
+    finally:
+        conn.close()
+    path.unlink()
+    assert vr.materialize_source_contents() == {"source_contents": 1}
+    assert path.is_file()
+    path.unlink()
+    assert vr._read_source_content(sid) is not None
+
+
+def test_legacy_source_files_imported_to_sqlite_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    url = "file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml"
+    sid = vr.add_subscription(url, "Legacy")
+    path = tmp_path / "var/lib/amnezia/vpn/subscriptions/geodema.yaml"
+    path.parent.mkdir(parents=True)
+    content = "proxies:\n  - name: legacy\n"
+    path.write_text(content, encoding="utf-8")
+    assert vr.materialize_source_contents() == {"source_contents": 1}
+    conn = sqlite3.connect(tmp_path / "var/lib/zapret2/zapret2.sqlite3")
+    try:
+        row = conn.execute(
+            "SELECT content FROM vpn_source_contents WHERE source_id=?", (sid,)
+        ).fetchone()
+        assert row is not None and row[0] == content
+    finally:
+        conn.close()
+    path.write_text("changed", encoding="utf-8")
+    vr.materialize_source_contents()
+    assert path.read_text(encoding="utf-8") == content
+
+
 def test_nightly_json_migrates_to_sqlite_once(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
     vdir = tmp_path / "var/lib/amnezia/vpn"
@@ -1106,8 +1188,7 @@ def test_nightly_maintenance_refreshes_all_and_runs_once_a_day(tmp_path, monkeyp
                         lambda run_host, now=None, timeout=None, include_hysteria2=True:
                         calls.append(("ping", include_hysteria2, now)) or {"pinged": 3, "at": now})
     monkeypatch.setattr(vr, "prune", lambda now=None: calls.append(("prune", now)) or 1)
-    settings_file = tmp_path / "var/lib/amnezia/vpn/settings.json"
-    vset.save_settings({"nightly_maintenance": True, "nightly_hour": 4}, settings_file)
+    vset.save_settings({"nightly_maintenance": True, "nightly_hour": 4})
     ts = time.mktime((2026, 12, 29, 4, 5, 0, 0, 0, -1))
     assert vr.nightly_due(ts - 3600) is False  # 03:05 — ещё рано
     assert vr.nightly_due(ts) is True
@@ -1133,5 +1214,5 @@ def test_nightly_maintenance_refreshes_all_and_runs_once_a_day(tmp_path, monkeyp
     assert not (tmp_path / "var/lib/amnezia/vpn/nightly.json").exists()
     next_day = ts + 86400
     assert vr.nightly_due(next_day) is True
-    vset.save_settings({"nightly_maintenance": False}, settings_file)
+    vset.save_settings({"nightly_maintenance": False})
     assert vr.nightly_due(next_day) is False

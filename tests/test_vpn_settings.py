@@ -1,6 +1,10 @@
 """Тесты настроек VPN-ядра (app/vpn_settings.py)."""
 from __future__ import annotations
 
+import json
+import os
+import sqlite3
+import stat
 import sys
 from pathlib import Path
 
@@ -155,6 +159,40 @@ def test_extended_settings_defaults_validation(tmp_path):
                 {"nightly_maintenance": "maybe"}):
         with pytest.raises(ValueError):
             vs.save_settings(bad, p)
+
+
+def test_settings_db_mode_migrates_persists_and_materializes(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+    p = tmp_path / "var/lib/amnezia/vpn/settings.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(
+        json.dumps({"fail_policy": "open", "dns_mode": "vpn_for_targets"}),
+        encoding="utf-8",
+    )
+    loaded = vs.load_settings()
+    assert loaded["fail_policy"] == "open"
+    assert loaded["dns_mode"] == "vpn_for_targets"
+    saved = vs.save_settings({"relay_learn_n": 3})
+    assert saved["relay_learn_n"] == 3 and saved["fail_policy"] == "open"
+    db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
+    conn = sqlite3.connect(db)
+    try:
+        rows = dict(conn.execute("SELECT key, value_json FROM vpn_settings"))
+        assert json.loads(rows["relay_learn_n"]) == 3
+        assert json.loads(rows["fail_policy"]) == "open"
+        assert conn.execute(
+            "SELECT value FROM app_state WHERE key='vpn_settings_db_v1'"
+        ).fetchone()[0] == "1"
+    finally:
+        conn.close()
+    p.unlink()
+    assert vs.load_settings()["relay_learn_n"] == 3
+    assert p.is_file()
+    p.unlink()
+    vs.materialize()
+    assert json.loads(p.read_text(encoding="utf-8"))["relay_learn_n"] == 3
+    if os.name == "posix":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
 
 
 def test_geoip_settings_defaults_and_validation(tmp_path):

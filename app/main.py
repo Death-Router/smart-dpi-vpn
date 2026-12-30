@@ -137,6 +137,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         except Exception:  # noqa: BLE001
             logger.exception("не удалось восстановить current_strategy из БД")
         await run_in_threadpool(db_store.presets_index)
+        for name, materialize in (
+            ("VPN-настройки", vpn_settings_store.materialize),
+            ("ручные списки VPN", vpn_lists_store.materialize),
+            ("VPN-источники", vpn_registry_store.materialize_source_contents),
+        ):
+            try:
+                await run_in_threadpool(materialize)
+            except Exception:  # noqa: BLE001
+                logger.exception("не удалось материализовать %s из БД", name)
     xray.start_background_refresh()
     xray.start_health_watchdog()
     vpn_registry_store.start_auto_refresh(control.run_host, nightly_extra=upgrades.nightly_check)

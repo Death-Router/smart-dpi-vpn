@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 import time
@@ -91,6 +92,33 @@ def test_save_manual_validates_and_normalizes(tmp_path, monkeypatch):
         vl.save_manual("", "999.1.1.1")
     # при ошибке прежние файлы не тронуты
     assert "example.com" in (vpn / "manual-domains.txt").read_text(encoding="utf-8")
+
+
+def test_manual_lists_db_migrates_materializes_and_survives_file_loss(tmp_path, monkeypatch):
+    vpn = make_env(tmp_path, monkeypatch)
+    data = vl.load_lists(now=NOW)
+    assert data["manual_domains"] == ["Manual.Example"]
+    db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
+    conn = sqlite3.connect(db)
+    try:
+        rows = dict(conn.execute("SELECT name, content FROM vpn_manual_lists"))
+        assert "Manual.Example" in rows["domains"]
+        assert "198.51.100.7" in rows["ips"]
+        assert conn.execute(
+            "SELECT value FROM app_state WHERE key='vpn_manual_lists_db_v1'"
+        ).fetchone()[0] == "1"
+    finally:
+        conn.close()
+    vl.save_manual("example.com\nsub.example.org\n", "198.51.100.9\n")
+    assert vl.load_lists(now=NOW)["manual_domains"] == ["example.com", "sub.example.org"]
+    (vpn / "manual-domains.txt").unlink()
+    (vpn / "manual-ips.txt").unlink()
+    assert vl.load_lists(now=NOW)["manual_ips"] == ["198.51.100.9"]
+    res = vl.materialize()
+    assert res["manual_domains"] == ["example.com", "sub.example.org"]
+    assert res["manual_ips"] == ["198.51.100.9"]
+    assert "sub.example.org" in (vpn / "manual-domains.txt").read_text(encoding="utf-8")
+    assert "198.51.100.9" in (vpn / "manual-ips.txt").read_text(encoding="utf-8")
 
 
 def test_apply_core_runs_host_command():
