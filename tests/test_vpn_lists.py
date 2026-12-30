@@ -33,9 +33,13 @@ def make_env(tmp_path: Path, monkeypatch):
         "hopeless": {"dead.example": NOW + 3600},
     }
     (vpn / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    (vpn / "manual-domains.txt").write_text("Manual.Example\n# комментарий\n", encoding="utf-8")
-    (vpn / "manual-ips.txt").write_text("198.51.100.7\n", encoding="utf-8")
     (tmp_path / "etc/amnezia/hopeless.txt").write_text("manual-dead.example\n", encoding="utf-8")
+    conn = vl._db_connect()
+    try:
+        vl._put_list_row(conn, "domains", "Manual.Example\n# комментарий\n")
+        vl._put_list_row(conn, "ips", "198.51.100.7\n")
+    finally:
+        conn.close()
     return vpn
 
 
@@ -94,7 +98,7 @@ def test_save_manual_validates_and_normalizes(tmp_path, monkeypatch):
     assert "example.com" in (vpn / "manual-domains.txt").read_text(encoding="utf-8")
 
 
-def test_manual_lists_db_migrates_materializes_and_survives_file_loss(tmp_path, monkeypatch):
+def test_manual_lists_db_materializes_and_survives_file_loss(tmp_path, monkeypatch):
     vpn = make_env(tmp_path, monkeypatch)
     data = vl.load_lists(now=NOW)
     assert data["manual_domains"] == ["Manual.Example"]
@@ -104,9 +108,6 @@ def test_manual_lists_db_migrates_materializes_and_survives_file_loss(tmp_path, 
         rows = dict(conn.execute("SELECT name, content FROM vpn_manual_lists"))
         assert "Manual.Example" in rows["domains"]
         assert "198.51.100.7" in rows["ips"]
-        assert conn.execute(
-            "SELECT value FROM app_state WHERE key='vpn_manual_lists_db_v1'"
-        ).fetchone()[0] == "1"
     finally:
         conn.close()
     vl.save_manual("example.com\nsub.example.org\n", "198.51.100.9\n")

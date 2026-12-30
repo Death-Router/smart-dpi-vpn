@@ -212,7 +212,7 @@ def test_vpn_settings_geo_status(tmp_path, monkeypatch):
     vdir = tmp_path / "var/lib/amnezia/vpn"
     geo = vdir / "geo"
     geo.mkdir(parents=True)
-    (vdir / "settings.json").write_text(json.dumps({"skip_countries": ["ru"]}), encoding="utf-8")
+    vs.save_settings({"skip_countries": ["ru"]})
     status = vs.load_geo_status()
     assert status["enabled"] is True and status["codes"] == ["ru"]
     assert status["countries"] == {} and status["total_networks"] == 0

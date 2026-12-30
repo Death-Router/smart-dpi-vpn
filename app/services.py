@@ -407,17 +407,6 @@ class ServicesMonitor:
                 if active_profile:
                     protocol = str(active_profile.get("protocol") or "dot").lower()
                     name = str(active_profile.get("name") or "")
-            else:
-                # Совместимость со старыми установками/тестами до миграции JSON.
-                registry = self._read_host_json("/var/lib/amnezia/vpn/dns-servers.json")
-                active_id = registry.get("active_id") if isinstance(registry, dict) else None
-                servers = registry.get("servers") if isinstance(registry, dict) else None
-                if isinstance(servers, list) and isinstance(active_id, str):
-                    for entry in servers:
-                        if isinstance(entry, dict) and entry.get("id") == active_id:
-                            protocol = str(entry.get("protocol") or "dot").lower()
-                            name = str(entry.get("name") or "")
-                            break
             if protocol:
                 label = labels.get(protocol, protocol.upper())
                 detail = f"{label} · {name}" if name else label

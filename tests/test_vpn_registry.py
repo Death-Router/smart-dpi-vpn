@@ -952,85 +952,19 @@ def test_deleted_server_tombstone_cleared_with_source_removal(tmp_path, monkeypa
     assert vr._load_deleted() == {}
 
 
-def test_registry_stored_in_sqlite_and_legacy_json_not_rewritten(tmp_path, monkeypatch):
-    """Старый registry.json один раз импортируется в SQLite, а после
-    миграции JSON-зеркала больше не создаются и не меняются."""
+def test_registry_stored_in_sqlite_without_json_mirrors(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
     vdir = tmp_path / "var/lib/amnezia/vpn"
-    vdir.mkdir(parents=True)
-    reg = vdir / "registry.json"
-    legacy = {
-        "version": 2,
-        "servers": {},
-        "sources": {
-            "sub-legacy": {
-                "id": "sub-legacy", "kind": "subscription", "label": "Legacy",
-                "url": "https://legacy.example/sub", "created_at": 1,
-                "last_refresh": 2, "last_error": None, "auto_refresh_hours": 6,
-            },
-        },
-    }
-    reg.write_text(json.dumps(legacy), encoding="utf-8")
-    before = reg.read_text(encoding="utf-8")
-    data = vr.payload()
-    assert any(s["id"] == "sub-legacy" for s in data["sources"])
     sid = vr.add_subscription("https://sub.example/second")
     _, sources = vr._load()
-    assert {"sub-legacy", sid} <= set(sources)
+    assert sid in sources
     db_path = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
     assert db_path.is_file()
+    assert not (vdir / "server.json").exists()
     assert not (vdir / "servers.json").exists()
     assert not (vdir / "sources.json").exists()
+    assert not (vdir / "registry.json").exists()
     assert not (vdir / "deleted.json").exists()
-    assert reg.read_text(encoding="utf-8") == before
-
-
-def test_legacy_registry_fields_and_tombstones_migrate_once(tmp_path, monkeypatch):
-    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vpn"
-    vdir.mkdir(parents=True)
-    rid = "vless:198.51.100.7:443"
-    legacy = {
-        "version": 2,
-        "servers": {
-            rid: {
-                "id": rid, "protocol": "vless", "host": "198.51.100.7", "port": 443,
-                "name": "DE", "transport": "grpc", "security": "reality",
-                "country": "Германия", "country_code": "de", "exit_ip": "198.51.100.7",
-                "refs": {"sub-legacy": {"index": 1, "name": "DE"}},
-                "favorite": True, "enabled": True, "state": "active",
-                "first_seen": 10, "last_seen": 20, "missing_since": None,
-                "ping": 42, "ping_at": 30, "speed": 12.5, "speed_at": 40,
-            },
-        },
-        "sources": {
-            "sub-legacy": {
-                "id": "sub-legacy", "kind": "subscription", "label": "Legacy",
-                "url": "https://legacy.example/sub", "created_at": 1,
-                "last_refresh": 2, "last_error": "old err", "auto_refresh_hours": 6,
-                "hwid": "77c129b8-1234-5678-9abc-def012345678",
-            },
-        },
-    }
-    (vdir / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
-    (vdir / "deleted.json").write_text(json.dumps({"version": 1, "deleted": {
-        "vless:198.51.100.9:443": {"sources": ["sub-legacy"], "deleted_at": 55},
-    }}), encoding="utf-8")
-    servers, sources = vr._load()
-    rec = servers[rid]
-    assert rec["favorite"] is True and rec["state"] == "active"
-    assert rec["refs"]["sub-legacy"] == {"index": 1, "name": "DE"}
-    assert rec["ping"] == 42 and rec["speed"] == 12.5 and rec["country_code"] == "de"
-    src = sources["sub-legacy"]
-    assert src["hwid"].startswith("77c129b8") and src["last_error"] == "old err"
-    assert vr._load_deleted() == {
-        "vless:198.51.100.9:443": {"sources": ["sub-legacy"], "deleted_at": 55},
-    }
-    # Повторная запись не должна заново подтягивать старый JSON.
-    vr._save({}, {})
-    assert vr._load() == ({}, {})
-    vr._save_deleted({})
-    assert vr._load_deleted() == {}
 
 
 def test_uploaded_subscription_content_stored_and_rematerialized(tmp_path, monkeypatch):
@@ -1091,28 +1025,6 @@ def test_awg_content_stored_and_survives_file_loss(tmp_path, monkeypatch):
     assert vr._read_source_content(sid) is not None
 
 
-def test_legacy_source_files_imported_to_sqlite_once(tmp_path, monkeypatch):
-    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    url = "file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml"
-    sid = vr.add_subscription(url, "Legacy")
-    path = tmp_path / "var/lib/amnezia/vpn/subscriptions/geodema.yaml"
-    path.parent.mkdir(parents=True)
-    content = "proxies:\n  - name: legacy\n"
-    path.write_text(content, encoding="utf-8")
-    assert vr.materialize_source_contents() == {"source_contents": 1}
-    conn = sqlite3.connect(tmp_path / "var/lib/zapret2/zapret2.sqlite3")
-    try:
-        row = conn.execute(
-            "SELECT content FROM vpn_source_contents WHERE source_id=?", (sid,)
-        ).fetchone()
-        assert row is not None and row[0] == content
-    finally:
-        conn.close()
-    path.write_text("changed", encoding="utf-8")
-    vr.materialize_source_contents()
-    assert path.read_text(encoding="utf-8") == content
-
-
 def test_save_writes_only_changed_registry_rows(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
     sid = vr.add_subscription("https://sub.example/inc", "Inc", 6)
@@ -1146,17 +1058,13 @@ def test_save_writes_only_changed_registry_rows(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_nightly_json_migrates_to_sqlite_once(tmp_path, monkeypatch):
+def test_nightly_state_stored_in_sqlite(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
     vdir = tmp_path / "var/lib/amnezia/vpn"
-    vdir.mkdir(parents=True)
-    nightly = vdir / "nightly.json"
-    nightly.write_text(json.dumps({"date": "2026-12-30", "last_run": 123}), encoding="utf-8")
-    before = nightly.read_text(encoding="utf-8")
-    assert vr._read_nightly_state() == {"date": "2026-12-30", "last_run": 123}
+    assert vr._read_nightly_state() == {}
     vr._write_nightly_state({"date": "2026-12-31", "last_run": 456})
     assert vr._read_nightly_state() == {"date": "2026-12-31", "last_run": 456}
-    assert nightly.read_text(encoding="utf-8") == before
+    assert not (vdir / "nightly.json").exists()
 
 
 def test_ping_servers_includes_hysteria2_and_hides_source_url(tmp_path, monkeypatch):

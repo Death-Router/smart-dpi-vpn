@@ -279,7 +279,6 @@ def _fake_policy_env(
     for attr, value in (
         ("SPLIT_ENV", split), ("TRANSPORT_FILE", transport), ("RESOLV_RUN", resolv),
         ("NETPLAN_DIR", netplan_dir), ("BACKUP_DIR", tmp_path / "backups"),
-        ("SERVERS_FILE", tmp_path / "dns-servers.json"),
         ("DB_PATH", tmp_path / "zapret2.sqlite3"),
         ("VLESS_ROUTE_UP", str(tmp_path / "vless-route-up.sh") if vless_up
          else str(tmp_path / "nope")),
@@ -437,35 +436,14 @@ def test_registry_seeds_migrates_adds_deletes_with_active_guard(tmp_path, monkey
     assert all(s["id"] != mine["id"] for s in after["servers"])
     assert after["counts"]["total"] == 4
 
-    # Старый JSON (ips без protocol) мигрирует в SQLite при пустой БД,
-    # сохраняя id и активный профиль; после миграции JSON не читается.
+    # Пустая SQLite-БД заново засевается встроенными DoT-профилями.
     for suffix in ("", "-wal", "-shm"):
         Path(str(dc.DB_PATH) + suffix).unlink(missing_ok=True)
-    old = {
-        "version": 1,
-        "servers": [
-            {"id": "dns-old1", "name": "Старый", "ips": ["208.67.222.222", "208.67.220.220"],
-             "created_at": 1, "last_check": None},
-        ],
-        "active_id": "dns-old1",
-    }
-    Path(dc.SERVERS_FILE).write_text(json.dumps(old), encoding="utf-8")
-    migrated = dc.list_profiles()
-    entry = migrated["servers"][0]
-    assert entry["id"] == "dns-old1"
-    assert entry["protocol"] == "dot"
-    assert entry["servers"] == ["208.67.222.222", "208.67.220.220"]
-    assert entry["ips"] == ["208.67.222.222", "208.67.220.220"]
-    assert migrated["active_id"] == "dns-old1"
+    reseeded = dc.list_profiles()
+    assert [s["name"] for s in reseeded["servers"][:4]] == [
+        "Яндекс DNS", "Cloudflare DNS", "Google DNS", "Quad9",
+    ]
     assert Path(dc.DB_PATH).is_file()
-    saved = dc._load_servers()
-    assert any(s["id"] == "dns-old1" for s in saved["servers"])
-    assert saved["active_id"] == "dns-old1"
-    old["servers"][0]["name"] = "JSON-не-источник"
-    Path(dc.SERVERS_FILE).write_text(json.dumps(old), encoding="utf-8")
-    again = dc._load_servers()
-    old_entry = next(s for s in again["servers"] if s["id"] == "dns-old1")
-    assert old_entry["name"] == "Старый"
 
 
 def test_init_and_activate_apply_smartdns_and_resolved(tmp_path, monkeypatch):
@@ -494,7 +472,7 @@ def test_init_and_activate_apply_smartdns_and_resolved(tmp_path, monkeypatch):
     assert out["policy"]["ok"] is True and out["policy_restored"] is False
     saved = dc._load_servers()
     assert saved["active_id"] == active["id"]
-    assert not Path(dc.SERVERS_FILE).exists()
+    assert not (tmp_path / "dns-servers.json").exists()
     conn = sqlite3.connect(dc.DB_PATH)
     try:
         assert conn.execute("SELECT COUNT(*) FROM dns_servers").fetchone()[0] >= 4

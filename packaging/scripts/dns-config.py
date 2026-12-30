@@ -56,11 +56,9 @@ RESOLVECTL_BIN = os.getenv("RESOLVECTL_BIN", "resolvectl")
 IP_BIN = os.getenv("IP_BIN", "ip")
 SYSTEMCTL_BIN = os.getenv("SYSTEMCTL_BIN", "systemctl")
 # Реестр DNS-серверов хранится в общей SQLite-БД панели (schema v6+).
-# SERVERS_FILE оставлен только как источник одноразовой миграции старого JSON.
 ZAPRET_DATA_ROOT = Path(os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2"))
 DB_PATH = Path(os.getenv("DNS_DB_PATH", os.getenv(
     "ZAPRET_DB_PATH", str(ZAPRET_DATA_ROOT / "zapret2.sqlite3"))))
-SERVERS_FILE = Path(os.getenv("DNS_SERVERS_FILE", "/var/lib/amnezia/vpn/dns-servers.json"))
 DNS_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS dns_servers (
     id TEXT PRIMARY KEY,
@@ -1172,30 +1170,6 @@ def _seed_servers_data() -> dict[str, Any]:
     return {"version": 2, "servers": seeded}
 
 
-def _read_legacy_servers_file() -> dict[str, Any]:
-    data: dict[str, Any] = {}
-    try:
-        raw = json.loads(SERVERS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return data
-    if not isinstance(raw, dict) or not isinstance(raw.get("servers"), list):
-        return data
-    entries: list[dict[str, Any]] = []
-    for item in raw["servers"]:
-        if not isinstance(item, dict):
-            continue
-        try:
-            entries.append(_normalize_stored_entry(item))
-        except DnsConfigError:
-            continue
-    if entries:
-        data = {"version": 2, "servers": entries}
-        active_id = raw.get("active_id")
-        if isinstance(active_id, str) and any(e["id"] == active_id for e in entries):
-            data["active_id"] = active_id
-    return data
-
-
 def _read_db_servers(conn: sqlite3.Connection) -> dict[str, Any]:
     rows = conn.execute(
         """
@@ -1321,8 +1295,7 @@ def _load_servers() -> dict[str, Any]:
     finally:
         conn.close()
     if not data.get("servers"):
-        legacy = _read_legacy_servers_file()
-        data = legacy if legacy.get("servers") else _seed_servers_data()
+        data = _seed_servers_data()
         _save_servers(data)
     return data
 

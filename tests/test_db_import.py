@@ -10,7 +10,7 @@ import pytest
 
 from app import db_store, preset_import_db
 from app.config_model import encode_assignment
-from app.db_migrate import migrate_presets
+from app.legacy_presets import migrate_presets
 from app.strategies import Strategy, StrategySet, serialize_strategy_set
 
 

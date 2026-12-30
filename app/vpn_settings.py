@@ -129,7 +129,6 @@ TEXT_KEYS = {"health_url"}
 LIST_KEYS = {"skip_suffixes", "skip_countries"}
 
 
-_MIGRATION_KEY = "vpn_settings_db_v1"
 _CACHE_KEY: tuple[object, ...] | None = None
 _CACHE_DATA: dict = {}
 
@@ -231,25 +230,6 @@ def _merge_defaults(overrides: dict) -> dict:
     return data
 
 
-def _load_file(p: Path) -> dict:
-    data = _defaults()
-    try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return data
-    if isinstance(raw, dict):
-        for key in DEFAULTS:
-            if key in raw:
-                try:
-                    val = _validate_value(key, raw[key])
-                    if isinstance(DEFAULTS[key], list):
-                        val = list(val)
-                    data[key] = val
-                except ValueError:
-                    pass
-    return data
-
-
 def _write_file(p: Path, data: dict) -> None:
     atomic_write_bytes(
         p,
@@ -265,30 +245,6 @@ def _put_setting(conn: sqlite3.Connection, key: str, value: object) -> None:
         "updated_at = excluded.updated_at",
         (key, json.dumps(value, ensure_ascii=False), storage.now_iso()),
     )
-
-
-def _ensure_legacy_import(conn: sqlite3.Connection, *,
-                          import_legacy: bool = True) -> None:
-    if storage.get_state(conn, _MIGRATION_KEY) is not None:
-        return
-    if import_legacy:
-        raw: object = {}
-        try:
-            raw = json.loads(settings_path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-        if isinstance(raw, dict):
-            for key in DEFAULTS:
-                if key not in raw:
-                    continue
-                try:
-                    val = _validate_value(key, raw[key])
-                except ValueError:
-                    continue
-                if isinstance(DEFAULTS[key], list):
-                    val = list(val)
-                _put_setting(conn, key, val)
-    storage.set_state(conn, _MIGRATION_KEY, "1")
 
 
 def _read_db_overrides(conn: sqlite3.Connection) -> dict:
@@ -314,7 +270,6 @@ def _read_db_overrides(conn: sqlite3.Connection) -> dict:
 def _merged_from_db() -> dict:
     conn = _db_connect()
     try:
-        _ensure_legacy_import(conn)
         return _merge_defaults(_read_db_overrides(conn))
     finally:
         conn.close()
@@ -342,25 +297,17 @@ def invalidate_cache() -> None:
     _CACHE_DATA = {}
 
 
-def load_settings(path: str | Path | None = None) -> dict:
+def load_settings() -> dict:
     global _CACHE_KEY, _CACHE_DATA
-    if path is not None:
-        return _load_file(Path(path))
-    p = settings_path()
     key = _cache_key()
     if _CACHE_KEY == key and _CACHE_DATA:
         return _clone(_CACHE_DATA)
     try:
         data = _merged_from_db()
     except (OSError, sqlite3.Error, RuntimeError):
-        return _load_file(p)
+        return _defaults()
     _CACHE_KEY = _cache_key()
     _CACHE_DATA = _clone(data)
-    if not p.is_file():
-        try:
-            _write_file(p, data)
-        except OSError:
-            pass
     return _clone(data)
 
 
@@ -401,19 +348,11 @@ def validate_updates(updates: dict) -> dict:
     return {key: _validate_value(key, value) for key, value in updates.items()}
 
 
-def save_settings(updates: dict, path: str | Path | None = None) -> dict:
+def save_settings(updates: dict) -> dict:
     clean = validate_updates(updates)
-    if path is not None:
-        p = Path(path)
-        with _LOCK:
-            merged = _load_file(p)
-            merged.update(clean)
-            _write_file(p, merged)
-        return merged
     with _LOCK:
         conn = _db_connect()
         try:
-            _ensure_legacy_import(conn)
             conn.execute("BEGIN IMMEDIATE")
             try:
                 merged = _merge_defaults(_read_db_overrides(conn))

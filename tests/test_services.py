@@ -546,15 +546,18 @@ def test_v2_bottom_indicators_dns_hold_wan_panel():
     assert ind["panel"]["ok"] is True
 
 
-def test_v2_dns_indicator_uses_active_smartdns_profile():
+def test_v2_dns_indicator_uses_active_smartdns_profile(monkeypatch):
+    from app import db_store
+
     def ind(protocol):
         host = _V2Host(
             settings={"fail_policy": "closed", "dns_mode": "direct"},
             smart_dns_active=True,
-            dns_servers={"active_id": "d1", "servers": [
-                {"id": "d1", "name": "Google DNS", "protocol": protocol},
-            ]},
         )
+        monkeypatch.setattr(db_store, "dns_registry_ready", lambda: True)
+        monkeypatch.setattr(db_store, "dns_active_profile", lambda: {
+            "id": "d1", "name": "Google DNS", "protocol": protocol,
+        })
         return {i["key"]: i for i in ServicesMonitor(
             host, xray_status=_v2_xray
         ).status()["bottom_indicators"]}["dns"]

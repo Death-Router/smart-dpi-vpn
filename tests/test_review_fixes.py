@@ -188,11 +188,13 @@ def test_hopeless_backups_pruned_and_private(tmp_path):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-def test_vpn_settings_saved_private(tmp_path):
+def test_vpn_settings_saved_private(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
     p = tmp_path / "var/lib/amnezia/vpn/settings.json"
-    saved = vpn_settings.save_settings({"fail_policy": "open"}, p)
+    saved = vpn_settings.save_settings({"fail_policy": "open"})
     assert saved["fail_policy"] == "open"
-    assert vpn_settings.load_settings(p)["fail_policy"] == "open"
+    assert vpn_settings.load_settings()["fail_policy"] == "open"
+    assert p.is_file()
     if os.name == "posix":
         assert stat.S_IMODE(p.stat().st_mode) == 0o600
 

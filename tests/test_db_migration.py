@@ -13,11 +13,11 @@ from app.db_migrate import (
     _replace_asset_root,
     format_lua_call,
     materialize_working,
-    migrate_presets,
     parse_directive_line,
     render_working_nfqws2,
     split_lua_call,
 )
+from app.legacy_presets import migrate_presets
 from app.strategies import Strategy, StrategySet, serialize_strategy_set
 
 
@@ -182,10 +182,6 @@ def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatc
     monkeypatch.setattr(db_store, "MATERIALIZE_DIR", data_root / "current_strategy")
     monkeypatch.setenv("CONTROL_MODE", "nsenter")
 
-    def forbidden_migrate(**kwargs):
-        raise AssertionError("legacy-файлы не должны импортироваться в рабочую v5-БД")
-
-    monkeypatch.setattr(db_store.db_migrate, "migrate_presets", forbidden_migrate)
     assert db_store.ensure_ready() is True
     conn = sqlite3.connect(db_path)
     try:

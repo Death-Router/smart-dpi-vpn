@@ -15,9 +15,16 @@ sys.path.insert(0, str(ROOT))
 from app import vpn_settings as vs  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _settings_db_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+    vs.invalidate_cache()
+    yield
+    vs.invalidate_cache()
+
+
 def test_defaults_when_missing(tmp_path):
-    p = tmp_path / "settings.json"
-    d = vs.load_settings(p)
+    d = vs.load_settings()
     assert d["fail_policy"] == "closed" and d["dns_mode"] == "direct"
     assert d["relay_learn_n"] == 2 and d["relay_hopeless_n"] == 3 and d["relay_ok_n"] == 3
     assert d["relay_connect_timeout"] == 3.0 and d["relay_first_byte_timeout"] == 6.0
@@ -26,34 +33,33 @@ def test_defaults_when_missing(tmp_path):
 
 
 def test_save_validate_and_partial(tmp_path):
-    p = tmp_path / "settings.json"
-    saved = vs.save_settings({"fail_policy": "open"}, p)
+    saved = vs.save_settings({"fail_policy": "open"})
     assert saved["fail_policy"] == "open" and saved["dns_mode"] == "direct"
     assert saved["relay_learn_n"] == 2
-    saved = vs.save_settings({"dns_mode": "vpn_for_targets"}, p)
+    saved = vs.save_settings({"dns_mode": "vpn_for_targets"})
     assert saved["fail_policy"] == "open" and saved["dns_mode"] == "vpn_for_targets"
-    assert vs.load_settings(p) == saved
+    assert vs.load_settings() == saved
 
 
 def test_invalid_values_rejected(tmp_path):
     p = tmp_path / "settings.json"
     with pytest.raises(ValueError):
-        vs.save_settings({"fail_policy": "maybe"}, p)
+        vs.save_settings({"fail_policy": "maybe"})
     with pytest.raises(ValueError):
-        vs.save_settings({"dns_mode": "doh"}, p)
+        vs.save_settings({"dns_mode": "doh"})
     with pytest.raises(ValueError):
-        vs.save_settings({"unknown": "x"}, p)
+        vs.save_settings({"unknown": "x"})
     with pytest.raises(ValueError):
-        vs.save_settings({}, p)
+        vs.save_settings({})
     assert not p.exists()
 
 
 def test_load_ignores_corrupt_and_bad_values(tmp_path):
     p = tmp_path / "settings.json"
     p.write_text("{not json", encoding="utf-8")
-    assert vs.load_settings(p)["fail_policy"] == "closed"
+    assert vs.load_settings()["fail_policy"] == "closed"
     p.write_text('{"fail_policy":"bogus","dns_mode":"direct"}', encoding="utf-8")
-    assert vs.load_settings(p)["fail_policy"] == "closed"
+    assert vs.load_settings()["fail_policy"] == "closed"
 
 
 def test_apply_settings_runs_policy_and_core():
@@ -85,33 +91,31 @@ def test_apply_settings_best_effort_on_error():
 
 
 def test_numeric_settings_validated_and_partial(tmp_path):
-    p = tmp_path / "settings.json"
     saved = vs.save_settings({
         "relay_learn_n": 3, "relay_hopeless_n": 4, "relay_ok_n": 5,
         "relay_direct_retry_interval": 90,
         "relay_connect_timeout": 2.5, "relay_first_byte_timeout": 7,
         "relay_socks_timeout": 4.5, "relay_initial_read_timeout": 1.5,
-    }, p)
+    })
     assert saved["relay_learn_n"] == 3 and isinstance(saved["relay_learn_n"], int)
     assert saved["relay_hopeless_n"] == 4 and saved["relay_ok_n"] == 5
     assert saved["relay_direct_retry_interval"] == 90.0
     assert saved["relay_connect_timeout"] == 2.5 and saved["relay_initial_read_timeout"] == 1.5
-    loaded = vs.load_settings(p)
+    loaded = vs.load_settings()
     assert loaded["relay_learn_n"] == 3 and loaded["relay_first_byte_timeout"] == 7.0
     # частичное обновление не сбрасывает остальные
-    saved = vs.save_settings({"relay_learn_n": 2}, p)
+    saved = vs.save_settings({"relay_learn_n": 2})
     assert saved["relay_hopeless_n"] == 4 and saved["relay_connect_timeout"] == 2.5
     for bad in ({"relay_learn_n": 0}, {"relay_learn_n": 6}, {"relay_learn_n": 2.5},
                 {"relay_hopeless_n": 99}, {"relay_connect_timeout": 0.1},
                 {"relay_first_byte_timeout": "abc"}, {"relay_ok_n": True},
                 {"relay_socks_timeout": 100}):
         with pytest.raises(ValueError):
-            vs.save_settings(bad, p)
+            vs.save_settings(bad)
 
 
 def test_extended_settings_defaults_validation(tmp_path):
-    p = tmp_path / "settings.json"
-    d = vs.load_settings(p)
+    d = vs.load_settings()
     assert d["domain_ttl"] == 21600 and d["ip_ttl"] == 3600 and d["hopeless_ttl"] == 86400
     assert d["max_targets"] == 40 and d["l4_enabled"] is True and d["l4_cycle_sec"] == 30
     assert d["l4_fail_n"] == 2 and d["l4_bare_fail_n"] == 5 and d["l4_ok_n"] == 3
@@ -142,7 +146,7 @@ def test_extended_settings_defaults_validation(tmp_path):
         "xray_ping_timeout": 4, "speed_ttl": 3600, "buffer_bytes": 32768,
         "log_max_bytes": 1048576, "probe_batch": 10, "probe_timeout": 9,
         "probe_returns": True, "health_url": "https://example.com/",
-    }, p)
+    })
     assert saved["domain_ttl"] == 3600 and saved["l4_enabled"] is False
     assert saved["l4_cycle_sec"] == 60 and saved["max_targets"] == 80
     assert saved["skip_suffixes"] == ["ozon.ru", "wildberries.ru"]
@@ -158,21 +162,13 @@ def test_extended_settings_defaults_validation(tmp_path):
                 {"hy2_ping_timeout": 0.5}, {"nightly_hour": 24},
                 {"nightly_maintenance": "maybe"}):
         with pytest.raises(ValueError):
-            vs.save_settings(bad, p)
+            vs.save_settings(bad)
 
 
-def test_settings_db_mode_migrates_persists_and_materializes(tmp_path, monkeypatch):
-    monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
+def test_settings_db_mode_persists_and_materializes(tmp_path):
     p = tmp_path / "var/lib/amnezia/vpn/settings.json"
-    p.parent.mkdir(parents=True)
-    p.write_text(
-        json.dumps({"fail_policy": "open", "dns_mode": "vpn_for_targets"}),
-        encoding="utf-8",
-    )
-    loaded = vs.load_settings()
-    assert loaded["fail_policy"] == "open"
-    assert loaded["dns_mode"] == "vpn_for_targets"
-    saved = vs.save_settings({"relay_learn_n": 3})
+    saved = vs.save_settings({"fail_policy": "open", "dns_mode": "vpn_for_targets",
+                              "relay_learn_n": 3})
     assert saved["relay_learn_n"] == 3 and saved["fail_policy"] == "open"
     db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
     conn = sqlite3.connect(db)
@@ -180,16 +176,13 @@ def test_settings_db_mode_migrates_persists_and_materializes(tmp_path, monkeypat
         rows = dict(conn.execute("SELECT key, value_json FROM vpn_settings"))
         assert json.loads(rows["relay_learn_n"]) == 3
         assert json.loads(rows["fail_policy"]) == "open"
-        assert conn.execute(
-            "SELECT value FROM app_state WHERE key='vpn_settings_db_v1'"
-        ).fetchone()[0] == "1"
     finally:
         conn.close()
     p.unlink()
     assert vs.load_settings()["relay_learn_n"] == 3
-    assert p.is_file()
-    p.unlink()
+    assert not p.exists()
     vs.materialize()
+    assert p.is_file()
     assert json.loads(p.read_text(encoding="utf-8"))["relay_learn_n"] == 3
     if os.name == "posix":
         assert stat.S_IMODE(p.stat().st_mode) == 0o600
@@ -216,17 +209,16 @@ def test_settings_db_cache_reused_and_invalidated(tmp_path, monkeypatch):
 
 
 def test_geoip_settings_defaults_and_validation(tmp_path):
-    p = tmp_path / "settings.json"
-    d = vs.load_settings(p)
+    d = vs.load_settings()
     assert d["skip_countries"] == ["ru", "by", "kz"]
     assert "ru" in d["skip_suffixes"]
     assert d["geoip_update_days"] == 7
-    saved = vs.save_settings({"skip_countries": ["RU", " by ", "kz", "ru"], "geoip_update_days": 14}, p)
+    saved = vs.save_settings({"skip_countries": ["RU", " by ", "kz", "ru"], "geoip_update_days": 14})
     assert saved["skip_countries"] == ["ru", "by", "kz"] and saved["geoip_update_days"] == 14
-    saved = vs.save_settings({"skip_countries": []}, p)
+    saved = vs.save_settings({"skip_countries": []})
     assert saved["skip_countries"] == []  # GeoIP-исключения выключены
     for bad in ({"skip_countries": ["russia"]}, {"skip_countries": ["r1"]},
                 {"skip_countries": "ru, invalid"}, {"geoip_update_days": 0},
                 {"geoip_update_days": 100}):
         with pytest.raises(ValueError):
-            vs.save_settings(bad, p)
+            vs.save_settings(bad)

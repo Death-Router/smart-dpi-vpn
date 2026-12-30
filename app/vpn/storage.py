@@ -21,10 +21,7 @@ def _prefix() -> Path:
 
 
 _HOST_VPN_DIR = "/var/lib/amnezia/vpn"
-_MIGRATION_KEY = "vpn_registry_db_v1"
-_NIGHTLY_MIGRATION_KEY = "vpn_nightly_db_v1"
 _NIGHTLY_STATE_KEY = "vpn_nightly_state"
-_SOURCE_CONTENT_MIGRATION_KEY = "vpn_source_contents_db_v1"
 
 
 def _db_path() -> Path:
@@ -74,10 +71,6 @@ def _vpn_dir() -> Path:
     return _prefix() / "var/lib/amnezia/vpn"
 
 
-def _nightly_state_path() -> Path:
-    return _vpn_dir() / "nightly.json"
-
-
 def _vless_dir() -> Path:
     return _prefix() / "var/lib/amnezia/vless"
 
@@ -109,27 +102,6 @@ def _vless_off_flag() -> bool:
         return (_vless_dir() / "active").read_text(encoding="utf-8").strip().lower() == "off"
     except OSError:
         return False
-
-
-def _servers_path() -> Path:
-    return _vpn_dir() / "servers.json"
-
-
-def _sources_path() -> Path:
-    return _vpn_dir() / "sources.json"
-
-
-def _registry_path() -> Path:
-    """Старый снимок реестра (servers+sources) — только источник миграции.
-
-    После перехода на SQLite файл не обновляется; читается один раз, если
-    таблицы VPN-реестра ещё пусты."""
-    return _vpn_dir() / "registry.json"
-
-
-def _deleted_path() -> Path:
-    """Старый JSON tombstone-серверов — только источник миграции."""
-    return _vpn_dir() / "deleted.json"
 
 
 def _now(now: float | None = None) -> int:
@@ -175,96 +147,9 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def _legacy_files_mtime_ns() -> int:
-    """mtime более старого из зеркал; -1, если какого-то файла нет.
-
-    Нужен именно минимум: при штатной записи оба зеркала новее registry.json,
-    а если запись прервалась между ними — одно из зеркал старше снимка, и
-    читать надо согласованный registry.json."""
-    try:
-        return min(_servers_path().stat().st_mtime_ns,
-                   _sources_path().stat().st_mtime_ns)
-    except OSError:
-        return -1
-
-
-def _read_legacy_registry() -> tuple[dict, dict]:
-    servers = sources = None
-    # Канонический registry.json новее зеркал — читаем его; иначе зеркала.
-    try:
-        reg_mtime = _registry_path().stat().st_mtime_ns
-        reg = _read_json(_registry_path(), {})
-        if isinstance(reg, dict) and reg_mtime > _legacy_files_mtime_ns():
-            servers = reg.get("servers")
-            sources = reg.get("sources")
-    except OSError:
-        pass
-    if not (isinstance(servers, dict) and isinstance(sources, dict)):
-        servers = _read_json(_servers_path(), {}).get("servers")
-        sources = _read_json(_sources_path(), {}).get("sources")
-    return (servers if isinstance(servers, dict) else {},
-            sources if isinstance(sources, dict) else {})
-
-
-def _read_legacy_deleted() -> dict[str, dict]:
-    raw = _read_json(_deleted_path(), {}).get("deleted")
-    out: dict[str, dict] = {}
-    if not isinstance(raw, dict):
-        return out
-    for rid, val in raw.items():
-        if not isinstance(val, dict):
-            continue
-        sids = [str(x) for x in (val.get("sources") or []) if isinstance(x, str)]
-        out[str(rid)] = {"sources": sids, "deleted_at": int(val.get("deleted_at") or 0)}
-    return out
-
-
-def _mark_registry_migrated(conn: sqlite3.Connection) -> None:
-    conn.execute(
-        "INSERT INTO app_state(key, value, updated_at) VALUES (?, '1', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
-        (_MIGRATION_KEY, _db_now()),
-    )
-
-
-def _ensure_legacy_import(conn: sqlite3.Connection, *, import_legacy: bool = True) -> None:
-    row = conn.execute(
-        "SELECT value FROM app_state WHERE key = ?", (_MIGRATION_KEY,)
-    ).fetchone()
-    if row is not None:
-        return
-    if import_legacy:
-        servers, sources = _read_legacy_registry()
-        deleted = _read_legacy_deleted()
-        if servers or sources:
-            _write_db(conn, servers, sources)
-        if deleted:
-            _write_deleted_db(conn, deleted)
-    _mark_registry_migrated(conn)
-
-
-def _set_app_state(conn: sqlite3.Connection, key: str, value: str) -> None:
-    storage.set_state(conn, key, value)
-
-
-def _ensure_nightly_import(conn: sqlite3.Connection, *,
-                           import_legacy: bool = True) -> None:
-    if storage.get_state(conn, _NIGHTLY_MIGRATION_KEY) is not None:
-        return
-    if import_legacy:
-        legacy = _read_json(_nightly_state_path(), {})
-        if legacy:
-            _set_app_state(
-                conn, _NIGHTLY_STATE_KEY,
-                json.dumps(legacy, ensure_ascii=False, sort_keys=True),
-            )
-    _set_app_state(conn, _NIGHTLY_MIGRATION_KEY, "1")
-
-
 def _read_nightly_state() -> dict:
     conn = _db_connect()
     try:
-        _ensure_nightly_import(conn)
         row = conn.execute(
             "SELECT value FROM app_state WHERE key = ?", (_NIGHTLY_STATE_KEY,)
         ).fetchone()
@@ -282,8 +167,7 @@ def _read_nightly_state() -> dict:
 def _write_nightly_state(state: dict) -> None:
     conn = _db_connect()
     try:
-        _ensure_nightly_import(conn, import_legacy=False)
-        _set_app_state(
+        storage.set_state(
             conn, _NIGHTLY_STATE_KEY,
             json.dumps(state, ensure_ascii=False, sort_keys=True),
         )
@@ -577,7 +461,6 @@ def _load() -> tuple[dict, dict]:
     with _LOCK:
         conn = _db_connect()
         try:
-            _ensure_legacy_import(conn)
             return _read_db(conn)
         finally:
             conn.close()
@@ -587,7 +470,6 @@ def _save(servers: dict, sources: dict) -> None:
     with _LOCK:
         conn = _db_connect()
         try:
-            _ensure_legacy_import(conn, import_legacy=False)
             _write_db(conn, servers, sources)
         finally:
             conn.close()
@@ -596,7 +478,6 @@ def _save(servers: dict, sources: dict) -> None:
 def _load_deleted() -> dict[str, dict]:
     conn = _db_connect()
     try:
-        _ensure_legacy_import(conn)
         return _read_deleted_db(conn)
     finally:
         conn.close()
@@ -605,7 +486,6 @@ def _load_deleted() -> dict[str, dict]:
 def _save_deleted(deleted: dict[str, dict]) -> None:
     conn = _db_connect()
     try:
-        _ensure_legacy_import(conn, import_legacy=False)
         _write_deleted_db(conn, deleted)
     finally:
         conn.close()
@@ -650,26 +530,6 @@ def _put_source_content_row(conn: sqlite3.Connection, sid: str, content: str) ->
     )
 
 
-def _ensure_source_contents_import(conn: sqlite3.Connection, *,
-                                  import_legacy: bool = True) -> None:
-    _ensure_legacy_import(conn)
-    if storage.get_state(conn, _SOURCE_CONTENT_MIGRATION_KEY) is not None:
-        return
-    if import_legacy:
-        _, sources = _read_db(conn)
-        for sid, src in sources.items():
-            path = _source_content_path(src)
-            if path is None:
-                continue
-            try:
-                content = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            if content:
-                _put_source_content_row(conn, sid, content)
-    _set_app_state(conn, _SOURCE_CONTENT_MIGRATION_KEY, "1")
-
-
 def _materialize_source_content(src: dict, content: str) -> None:
     path = _source_content_path(src)
     if path is None:
@@ -681,7 +541,6 @@ def _store_source_content(sid: str, content: str) -> None:
     with _LOCK:
         conn = _db_connect()
         try:
-            _ensure_source_contents_import(conn)
             _, sources = _read_db(conn)
             _put_source_content_row(conn, sid, content)
             src = sources.get(sid)
@@ -694,25 +553,10 @@ def _store_source_content(sid: str, content: str) -> None:
 def _read_source_content(sid: str) -> str | None:
     conn = _db_connect()
     try:
-        _ensure_source_contents_import(conn)
         row = conn.execute(
             "SELECT content FROM vpn_source_contents WHERE source_id = ?", (sid,)
         ).fetchone()
-        if row is not None:
-            return str(row["content"])
-        _, sources = _read_db(conn)
-        src = sources.get(sid)
-        if src is None:
-            return None
-        path = _source_content_path(src)
-        if path is None:
-            return None
-        try:
-            content = path.read_text(encoding="utf-8")
-        except OSError:
-            return None
-        _put_source_content_row(conn, sid, content)
-        return content
+        return str(row["content"]) if row is not None else None
     finally:
         conn.close()
 
@@ -722,7 +566,6 @@ def materialize_source_contents() -> dict:
     with _LOCK:
         conn = _db_connect()
         try:
-            _ensure_source_contents_import(conn)
             _, sources = _read_db(conn)
             rows = conn.execute(
                 "SELECT source_id, content FROM vpn_source_contents"

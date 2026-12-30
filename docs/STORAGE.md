@@ -36,6 +36,14 @@ host-скриптов, либо runtime-состояние/логи.
 | `vpn_manual_lists` | ручные домены/IP |
 | `vpn_deleted_servers`, `vpn_deleted_sources` | tombstone удалённых вручную серверов |
 
+## Legacy
+
+Одноразовые импорты старых JSON/YAML/DNS-файлов удалены: схема v8 работает
+только с SQLite, старые файлы на роутере лежат в `/var/backups/amnezia-split/`.
+Одноразовый конвертер файловых пресетов вынесен из runtime в
+`app/legacy_presets.py` (CLI `scripts/migrate_presets_db.py`); `app/db_store.py`
+его не вызывает.
+
 ## Что остаётся файлами
 
 - Runtime-материализация: `settings.json`, `manual-domains.txt`,

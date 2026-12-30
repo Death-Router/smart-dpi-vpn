@@ -40,9 +40,6 @@ def _vpn_dir() -> Path:
     return _prefix() / "var/lib/amnezia/vpn"
 
 
-_MIGRATION_KEY = "vpn_manual_lists_db_v1"
-
-
 def _state_path() -> Path:
     return _vpn_dir() / "state.json"
 
@@ -92,13 +89,6 @@ def _read_lines(path: Path) -> list[str]:
     return _parse_lines(text)
 
 
-def _read_file_text(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
-
-
 def _put_list_row(conn: sqlite3.Connection, name: str, content: str) -> None:
     conn.execute(
         "INSERT INTO vpn_manual_lists(name, content, updated_at) VALUES (?, ?, ?) "
@@ -106,16 +96,6 @@ def _put_list_row(conn: sqlite3.Connection, name: str, content: str) -> None:
         "updated_at = excluded.updated_at",
         (name, content, storage.now_iso()),
     )
-
-
-def _ensure_legacy_import(conn: sqlite3.Connection, *,
-                          import_legacy: bool = True) -> None:
-    if storage.get_state(conn, _MIGRATION_KEY) is not None:
-        return
-    if import_legacy:
-        _put_list_row(conn, "domains", _read_file_text(_manual_domains_path()))
-        _put_list_row(conn, "ips", _read_file_text(_manual_ips_path()))
-    storage.set_state(conn, _MIGRATION_KEY, "1")
 
 
 def _read_list_rows(conn: sqlite3.Connection) -> dict[str, str]:
@@ -129,7 +109,6 @@ def _read_list_rows(conn: sqlite3.Connection) -> dict[str, str]:
 def _load_manual_db() -> tuple[list[str], list[str]]:
     conn = _db_connect()
     try:
-        _ensure_legacy_import(conn)
         rows = _read_list_rows(conn)
     finally:
         conn.close()
@@ -146,7 +125,6 @@ def materialize() -> dict:
     with _LOCK, _state_flock():
         conn = _db_connect()
         try:
-            _ensure_legacy_import(conn)
             rows = _read_list_rows(conn)
         finally:
             conn.close()
@@ -233,11 +211,7 @@ def load_lists(now: float | None = None) -> dict:
         except (TypeError, ValueError):
             exp = 0
         hopeless.append({"value": value, "expires_in": max(0, exp - int(now))})
-    try:
-        manual_domains, manual_ips = _load_manual_db()
-    except (OSError, sqlite3.Error, RuntimeError):
-        manual_domains = _read_lines(_manual_domains_path())
-        manual_ips = _read_lines(_manual_ips_path())
+    manual_domains, manual_ips = _load_manual_db()
     return {
         "learned": learned,
         "learned_ips": learned_ips,
@@ -320,7 +294,6 @@ def save_manual(domains_text: str, ips_text: str) -> dict:
     with _LOCK, _state_flock():
         conn = _db_connect()
         try:
-            _ensure_legacy_import(conn, import_legacy=False)
             conn.execute("BEGIN IMMEDIATE")
             try:
                 _put_list_row(conn, "domains", domains_content)

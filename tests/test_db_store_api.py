@@ -12,7 +12,7 @@ from app import lists as lists_mod
 from app import presets as preset_mod
 from app.config_model import ConfigModel, encode_assignment
 from app.config_store import ConfigStore
-from app.db_migrate import migrate_presets
+from app.legacy_presets import migrate_presets
 from app.presets import PresetError
 from app.strategies import Strategy, StrategySet, serialize_strategy_set
 
