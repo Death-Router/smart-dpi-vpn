@@ -23,6 +23,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -1450,9 +1451,11 @@ def nightly_due(now: float | None = None) -> bool:
     return True
 
 
-def run_nightly_maintenance(run_host: Any, now: float | None = None) -> dict:
-    """Ночное обслуживание: обновить все подписки, почистить missing и
-    проверить серверы (включая Hysteria2). Не чаще раза в сутки."""
+def run_nightly_maintenance(run_host: Any, now: float | None = None,
+                            extra: Callable[[], dict] | None = None) -> dict:
+    """Ночное обслуживание: обновить все подписки, почистить missing,
+    проверить серверы (включая Hysteria2) и обновления компонентов.
+    Не чаще раза в сутки."""
     now_i = _now(now)
     state: dict[str, Any] = {
         "last_run": now_i,
@@ -1480,6 +1483,12 @@ def run_nightly_maintenance(run_host: Any, now: float | None = None) -> dict:
         ping = ping_servers(run_host, now=now_i, include_hysteria2=True)
     except Exception as exc:  # noqa: BLE001
         ping = {"error": str(exc)[:300]}
+    upgrades: dict | None = None
+    if extra is not None:
+        try:
+            upgrades = extra()
+        except Exception as exc:  # noqa: BLE001 - проверка обновлений не срывает ночь
+            upgrades = {"error": str(exc)[:300]}
     state.update({
         "refreshed": refreshed,
         "refresh_errors": errors,
@@ -1487,14 +1496,17 @@ def run_nightly_maintenance(run_host: Any, now: float | None = None) -> dict:
         "ping": ping,
         "finished_at": int(time.time()),
     })
+    if upgrades is not None:
+        state["upgrades"] = upgrades
     _write_json(_nightly_state_path(), state)
     return state
 
 
-def nightly_if_due(run_host: Any, now: float | None = None) -> dict | None:
+def nightly_if_due(run_host: Any, now: float | None = None,
+                   extra: Callable[[], dict] | None = None) -> dict | None:
     if not nightly_due(now):
         return None
-    return run_nightly_maintenance(run_host, now=now)
+    return run_nightly_maintenance(run_host, now=now, extra=extra)
 
 
 def _init_nightly_state() -> None:
@@ -1517,7 +1529,8 @@ def _init_nightly_state() -> None:
 
 
 def auto_refresh_loop(run_host: Any, stop_event: threading.Event,
-                      start_delay: float = 60.0, tick: float = 300.0) -> None:
+                      start_delay: float = 60.0, tick: float = 300.0,
+                      nightly_extra: Callable[[], dict] | None = None) -> None:
     if stop_event.is_set():
         return
     _init_nightly_state()
@@ -1527,7 +1540,10 @@ def auto_refresh_loop(run_host: Any, stop_event: threading.Event,
     while not stop_event.is_set():
         ping_iv = max(60, int(_tunable("ping_interval_min", 5)) * 60)
         try:
-            nightly = nightly_if_due(run_host)
+            if nightly_extra is not None:
+                nightly = nightly_if_due(run_host, extra=nightly_extra)
+            else:
+                nightly = nightly_if_due(run_host)
         except Exception:  # noqa: BLE001
             nightly = None
         if nightly is not None:
@@ -1733,7 +1749,7 @@ def set_active_speed(result: dict, now: float | None = None) -> dict | None:
         return active
 
 
-def start_auto_refresh(run_host: Any) -> None:
+def start_auto_refresh(run_host: Any, nightly_extra: Callable[[], dict] | None = None) -> None:
     global _AUTO_STOP, _AUTO_THREAD
     if os.getenv("VPN_REGISTRY_AUTOREFRESH", "1") == "0":
         return
@@ -1741,7 +1757,7 @@ def start_auto_refresh(run_host: Any) -> None:
         return
     _AUTO_STOP = threading.Event()
     _AUTO_THREAD = threading.Thread(
-        target=auto_refresh_loop, args=(run_host, _AUTO_STOP),
+        target=auto_refresh_loop, args=(run_host, _AUTO_STOP, 60.0, 300.0, nightly_extra),
         name="vpn-registry-autorefresh", daemon=True,
     )
     _AUTO_THREAD.start()

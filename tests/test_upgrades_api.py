@@ -23,7 +23,10 @@ def auth_header() -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _reset_check_cache():
+def _reset_check_cache(tmp_path, monkeypatch):
+    from app import upgrades as up
+
+    monkeypatch.setattr(up, "CHECK_CACHE_PATH", tmp_path / "upgrades_check.json")
     main._check_cache.update({"at": 0.0, "data": None})
     yield
     main._check_cache.update({"at": 0.0, "data": None})
@@ -57,6 +60,41 @@ def test_status_delegates(client, monkeypatch):
     response = client.get("/api/upgrades/status", headers=auth_header())
     assert response.status_code == 200
     assert response.json()["running"] is False
+    assert response.json()["upgrades"]["available"] is False
+
+
+def test_status_reports_cached_updates_for_button(client, tmp_path, monkeypatch):
+    from app import upgrades as up
+
+    class FakeRunner:
+        def status(self):
+            return {"running": False, "components": [], "log": []}
+
+    monkeypatch.setattr(main, "upgrades", FakeRunner())
+    up.save_check_cache({
+        "items": [{"id": "project", "update_available": True}],
+        "checked_at": "2026-12-30T04:00:00+00:00",
+    }, 1000.0)
+    data = client.get("/api/upgrades/status", headers=auth_header()).json()
+    assert data["upgrades"]["available"] is True and data["upgrades"]["count"] == 1
+    assert data["upgrades"]["checked_at"] == "2026-12-30T04:00:00+00:00"
+
+
+def test_check_persists_cache_for_update_button(client, monkeypatch):
+    from app import upgrades as up
+
+    monkeypatch.setattr(
+        updates_router,
+        "check_all",
+        lambda control, xray: {
+            "items": [{"id": "vless", "update_available": True}],
+            "checked_at": "2026-12-30T04:00:00+00:00",
+        },
+    )
+    response = client.get("/api/upgrades/check", headers=auth_header())
+    assert response.status_code == 200
+    summary = up.check_cache_summary()
+    assert summary["available"] is True and summary["count"] == 1
 
 
 def test_apply_requires_confirmation(client):

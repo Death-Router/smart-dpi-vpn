@@ -139,7 +139,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await run_in_threadpool(db_store.presets_index)
     xray.start_background_refresh()
     xray.start_health_watchdog()
-    vpn_registry_store.start_auto_refresh(control.run_host)
+    vpn_registry_store.start_auto_refresh(control.run_host, nightly_extra=upgrades.nightly_check)
     yield
     vpn_registry_store.stop_auto_refresh()
     xray.stop_background_refresh()

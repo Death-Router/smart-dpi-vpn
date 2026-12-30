@@ -1558,6 +1558,22 @@
     flex: 0 0 auto;
     padding-left: 14px;
     padding-right: 14px;
+    border-color: rgba(63,185,80,.55);
+    background: rgba(63,185,80,.12);
+    color: var(--green);
+  }
+  #btn-upgrades:hover:not(:disabled) {
+    border-color: rgba(63,185,80,.85);
+    background: rgba(63,185,80,.22);
+  }
+  #btn-upgrades.has-updates {
+    border-color: rgba(248,81,73,.7);
+    background: rgba(248,81,73,.18);
+    color: #ff7b72;
+  }
+  #btn-upgrades.has-updates:hover:not(:disabled) {
+    border-color: var(--red);
+    background: rgba(248,81,73,.28);
   }
   .brand-title-row .subtitle {
     margin: 0; flex-wrap: nowrap; white-space: nowrap;

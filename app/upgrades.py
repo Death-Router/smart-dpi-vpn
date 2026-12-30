@@ -31,6 +31,7 @@ GITHUB_SMARTDNS = "pymumu/smartdns"
 SMARTDNS_ASSET = "smartdns-x86_64"
 USER_AGENT = "smart-dpi-vpn-panel/1"
 STATE_PATH = Path(os.getenv("UPGRADES_STATE", "/var/lib/zapret2/upgrades.json"))
+CHECK_CACHE_PATH = Path(os.getenv("UPGRADES_CHECK_CACHE", "/var/lib/zapret2/upgrades_check.json"))
 PROJECT_SCRIPT = "/usr/local/sbin/update-project.sh"
 SINGBOX_INSTALL = "/usr/local/sbin/install-vless.sh"
 # запасной путь: скрипт лежит в исходниках, если install.sh ещё не переустанавливали
@@ -277,6 +278,52 @@ def check_all(control: Any, xray: Any) -> dict:
     return {"items": items, "checked_at": _now()}
 
 
+def save_check_cache(data: dict, at: float | None = None) -> float:
+    """Сохранить результат проверки обновлений на диск (для бейджа Update)."""
+    stamp = float(time.time() if at is None else at)
+    try:
+        CHECK_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = CHECK_CACHE_PATH.with_name(CHECK_CACHE_PATH.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump({"at": stamp, "data": data}, fh, ensure_ascii=False)
+            fh.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CHECK_CACHE_PATH)
+    except OSError:
+        pass
+    return stamp
+
+
+def load_check_cache() -> tuple[dict | None, float]:
+    try:
+        raw = json.loads(CHECK_CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, 0.0
+    if not isinstance(raw, dict) or not isinstance(raw.get("data"), dict):
+        return None, 0.0
+    try:
+        at = float(raw.get("at") or 0.0)
+    except (TypeError, ValueError):
+        at = 0.0
+    return raw["data"], at
+
+
+def check_cache_summary() -> dict:
+    """Сводка последней проверки для кнопки Update (без походов в GitHub)."""
+    data, at = load_check_cache()
+    if not data:
+        return {"available": False, "count": 0, "checked_at": None, "age_sec": None}
+    items = [item for item in (data.get("items") or []) if isinstance(item, dict)]
+    count = sum(1 for item in items if item.get("update_available"))
+    age = int(max(0.0, time.time() - at)) if at else None
+    return {
+        "available": count > 0,
+        "count": count,
+        "checked_at": data.get("checked_at"),
+        "age_sec": age,
+    }
+
+
 class UpgradeRunner:
     def __init__(self, control: Any, updater: Any, awg_updater: Any, xray: Any) -> None:
         self.control = control
@@ -474,6 +521,23 @@ class UpgradeRunner:
                 f"{_now()} проверка обновлений: {summary}"
             )
             self._save(data)
+
+    def nightly_check(self) -> dict:
+        """Ночная проверка компонентов с записью в лог и дисковый кэш."""
+        started = self.check_log_start()
+        try:
+            data = check_all(self.control, self.xray)
+        except Exception:
+            if started:
+                self.check_log_result({"items": [{
+                    "id": "check", "label": "Проверка компонентов",
+                    "error": "Не удалось проверить GitHub",
+                }]})
+            raise
+        self.check_log_result(data)
+        if not any(item.get("error") for item in data.get("items") or []):
+            save_check_cache(data, time.time())
+        return data
 
     def _run(self, components: list[str], force: bool = False) -> None:
         errors: list[str] = []

@@ -12,7 +12,12 @@ from pydantic import BaseModel
 from app import main as m
 from app.control import ControlError
 from app.update import UpdateError, check_updates
-from app.upgrades import UpgradeError, check_all
+from app.upgrades import (
+    UpgradeError,
+    check_all,
+    check_cache_summary,
+    save_check_cache,
+)
 
 router = APIRouter()
 
@@ -136,15 +141,19 @@ def upgrades_check(refresh: bool = False) -> dict:
             pass
     # ошибки (в т.ч. лимит GitHub) не кэшируем — пусть можно повторить
     if not any(item.get("error") for item in data.get("items") or []):
+        stamp = time.time()
         with _check_cache_lock:
             _check_cache["data"] = data
-            _check_cache["at"] = time.time()
+            _check_cache["at"] = stamp
+        save_check_cache(data, stamp)
     return data
 
 
 @router.get("/api/upgrades/status")
 def upgrades_status() -> dict:
-    return m.upgrades.status()
+    data = m.upgrades.status()
+    data["upgrades"] = check_cache_summary()
+    return data
 
 
 @router.post("/api/upgrades/apply", status_code=202)

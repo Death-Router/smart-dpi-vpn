@@ -192,6 +192,64 @@ def test_check_all_returns_components(monkeypatch):
     assert data["checked_at"]
 
 
+def test_check_cache_roundtrip_and_summary(tmp_path, monkeypatch):
+    path = tmp_path / "upgrades_check.json"
+    monkeypatch.setattr(up, "CHECK_CACHE_PATH", path)
+    assert up.load_check_cache() == (None, 0.0)
+    summary = up.check_cache_summary()
+    assert summary["available"] is False and summary["count"] == 0
+    data = {
+        "items": [
+            {"id": "project", "update_available": True},
+            {"id": "vless", "update_available": False},
+            {"id": "awg", "error": "timeout"},
+        ],
+        "checked_at": "2026-12-30T04:00:00+00:00",
+    }
+    assert up.save_check_cache(data, 1000.0) == 1000.0
+    loaded, at = up.load_check_cache()
+    assert loaded == data and at == 1000.0
+    summary = up.check_cache_summary()
+    assert summary["available"] is True and summary["count"] == 1
+    assert summary["checked_at"] == "2026-12-30T04:00:00+00:00"
+    assert isinstance(summary["age_sec"], int)
+    path.write_text("{broken", encoding="utf-8")
+    assert up.load_check_cache() == (None, 0.0)
+
+
+def test_runner_nightly_check_logs_and_saves_cache(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch)
+    cache_path = tmp_path / "upgrades_check.json"
+    monkeypatch.setattr(up, "CHECK_CACHE_PATH", cache_path)
+    monkeypatch.setattr(up, "check_all", lambda control, xray: {
+        "items": [{"id": "project", "label": "Проект",
+                   "current": "abc1234", "latest": "def5678",
+                   "update_available": True, "detail": "", "error": None}],
+        "checked_at": "2026-12-30T04:00:00+00:00",
+    })
+    data = runner.nightly_check()
+    assert data["items"][0]["update_available"] is True
+    assert cache_path.is_file()
+    assert up.check_cache_summary()["available"] is True
+    logs = runner.status()["log"]
+    assert any("GitHub" in line for line in logs)
+    assert any("Проект" in line for line in logs)
+
+    # ошибка проверки не попадает в кэш для красной кнопки
+    cache_path.unlink()
+    monkeypatch.setattr(up, "check_all", lambda control, xray: {
+        "items": [{"id": "vless", "error": "GitHub недоступен"}],
+        "checked_at": "2026-12-30T04:01:00+00:00",
+    })
+    runner.nightly_check()
+    assert not cache_path.exists()
+    assert up.check_cache_summary()["available"] is False
+    monkeypatch.setattr(up, "check_all", lambda control, xray: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError, match="boom"):
+        runner.nightly_check()
+    assert any("Не удалось проверить GitHub" in line for line in runner.status()["log"])
+
+
 def make_runner(tmp_path, monkeypatch, control=None, updater=None):
     monkeypatch.setattr(up, "STATE_PATH", tmp_path / "upgrades.json")
     runner = up.UpgradeRunner(

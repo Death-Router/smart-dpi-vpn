@@ -33,8 +33,8 @@ import {
 } from "./system.js";
 import {
   closeUpgrades, applyUpgrades, checkUpgrades, loadAwgVersions,
-  loadSmartdnsVersion, loadXrayVersions, openUpgrades, renderUpgrades,
-  updateUpgradesApply, upgradesData,
+  loadSmartdnsVersion, loadUpgradesBadge, loadXrayVersions, openUpgrades,
+  renderUpgrades, updateUpgradesApply, upgradesData,
 } from "./upgrades.js";
 import {
   addDnsServer, checkDraftDnsServer, checkDnsImportEntries, closeAddDnsServer,
@@ -497,14 +497,9 @@ $("upgrades-list").addEventListener("change", (event) => {
     if (event.target && event.target.type === "checkbox") updateUpgradesApply();
   });
 
-(async () => {
-    try {
-      const state = await api("/api/upgrades/status");
-      if (state.running || state.project_update) openUpgrades();
-    } catch (error) {
-      // не критично
-    }
-  })();
+loadUpgradesBadge();
+
+setInterval(loadUpgradesBadge, 300000);
 
 loadAwgVersions();
 

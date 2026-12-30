@@ -1048,13 +1048,22 @@ def test_nightly_maintenance_refreshes_all_and_runs_once_a_day(tmp_path, monkeyp
     ts = time.mktime((2026, 12, 29, 4, 5, 0, 0, 0, -1))
     assert vr.nightly_due(ts - 3600) is False  # 03:05 — ещё рано
     assert vr.nightly_due(ts) is True
-    result = vr.nightly_if_due(object(), now=ts)
+    extra_calls = []
+    result = vr.nightly_if_due(
+        object(), now=ts,
+        extra=lambda: extra_calls.append(1) or {
+            "items": [{"id": "project", "update_available": True}],
+            "checked_at": "2026-12-29T01:05:00+00:00",
+        },
+    )
     assert result is not None
     assert ("refresh", sub_sid, ts) in calls
     assert ("ping", True, ts) in calls
     assert ("prune", ts) in calls
     assert all(c[0] != "refresh" or c[1] == sub_sid for c in calls)
     assert result["refreshed"] == [sub_sid]
+    assert extra_calls == [1]
+    assert result["upgrades"]["items"][0]["update_available"] is True
     assert vr.nightly_due(ts + 3600) is False  # в этот день уже было
     assert vr.nightly_if_due(object(), now=ts + 3600) is None
     assert (tmp_path / "var/lib/amnezia/vpn/nightly.json").is_file()

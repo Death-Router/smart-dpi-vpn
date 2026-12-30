@@ -135,6 +135,20 @@ def test_update_flow_functions_exist(name):
     assert re.search(rf"async function {name}\(", js_text())
 
 
+def test_update_button_color_reflects_available_updates():
+    script = js_text()
+    css = STYLE_CSS.read_text(encoding="utf-8")
+    assert "function renderUpgradesButton(" in script
+    assert "function upgradesHasUpdates(" in script
+    assert "function loadUpgradesBadge(" in script
+    assert 'classList.toggle("has-updates"' in script
+    assert "renderUpgradesButton(upgradesHasUpdates(upgradesData))" in script
+    assert "state.upgrades" in script and "loadUpgradesBadge" in script
+    assert "#btn-upgrades.has-updates" in css
+    assert "border-color: rgba(63,185,80,.55)" in css
+    assert "border-color: rgba(248,81,73,.7)" in css
+
+
 @pytest.mark.parametrize("fn", ["showToast", "confirmDialog", "promptDialog"])
 def test_dialog_helpers_exist(fn):
     assert re.search(rf"function {fn}\(", js_text())

@@ -82,9 +82,34 @@ export let upgradesRetryTimer = null;
 
 export let upgradesFinishedSeen = null;
 
+export function upgradesHasUpdates(data) {
+    return ((data && data.items) || []).some((item) => Boolean(item && item.update_available));
+  }
+
+export function renderUpgradesButton(hasUpdates) {
+    const btn = $("btn-upgrades");
+    if (!btn) return;
+    const available = Boolean(hasUpdates);
+    btn.classList.toggle("has-updates", available);
+    btn.title = available
+      ? "Есть обновления компонентов — откройте окно Update"
+      : "Обновления компонентов актуальны";
+  }
+
+export async function loadUpgradesBadge() {
+    try {
+      const state = await api("/api/upgrades/status");
+      const info = (state && state.upgrades) || {};
+      renderUpgradesButton(Boolean(info.available));
+      if (state.running || state.project_update) openUpgrades();
+    } catch (error) {
+      renderUpgradesButton(false);
+    }
+  }
+
 export function upgradesInfo(text) {
     const el = $("upgrades-info");
-    if (el) el.textContent = text || "—";
+    if (el) el.textContent = text || "-";
   }
 
 export function upgradesStatusText(text) {
@@ -266,6 +291,7 @@ export async function checkUpgrades(force = false) {
     const logPoller = setInterval(refreshUpgradesLog, 800);
     try {
       upgradesData = await api("/api/upgrades/check" + (force ? "?refresh=1" : ""));
+      renderUpgradesButton(upgradesHasUpdates(upgradesData));
       renderUpgrades();
       upgradesInfo(upgradesInfoText(upgradesData));
     } catch (error) {
