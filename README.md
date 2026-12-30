@@ -23,11 +23,11 @@
 > только health и versions. HTTP-роутеры — `app/routers/*`, фронтенд —
 > `app/static/js/*`.
 >
-> Документы [`docs/CURRENT-STATE.md`](docs/CURRENT-STATE.md) и
-> [`docs/DEVELOPMENT-SUMMARY.md`](docs/DEVELOPMENT-SUMMARY.md) — исторические
-> снимки (v1.1.0 и ранее); [`docs/presentation.html`](docs/presentation.html) —
+> Документы [`docs/archive/CURRENT-STATE.md`](docs/archive/CURRENT-STATE.md) и
+> [`docs/archive/DEVELOPMENT-SUMMARY.md`](docs/archive/DEVELOPMENT-SUMMARY.md) — исторические
+> снимки (v1.1.0 и ранее); [`docs/archive/presentation.html`](docs/archive/presentation.html) —
 > презентация-снимок от 24.12.2026 (часть схем — до SmartDNS и новой вкладки
-> DNS); [`docs/db-schema-presentation.html`](docs/db-schema-presentation.html) —
+> DNS); [`docs/archive/db-schema-presentation.html`](docs/archive/db-schema-presentation.html) —
 > историческая схема SQLite v4 для zapret2 (актуальная схема — в
 > [`docs/STORAGE.md`](docs/STORAGE.md) и `app/db.py`). Версия и правила —
 > [docs/VERSIONING.md](docs/VERSIONING.md).
@@ -107,8 +107,8 @@
 Текущее состояние — **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)**.
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
 Презентация-снимок проекта со схемами (24.12.2026; часть схем — до SmartDNS и
-вкладки DNS) — **[docs/presentation.html](docs/presentation.html)** (Ctrl+P → PDF).
-Историческая выжимка по архитектуре и урокам — **[docs/DEVELOPMENT-SUMMARY.md](docs/DEVELOPMENT-SUMMARY.md)**.
+вкладки DNS) — **[docs/archive/presentation.html](docs/archive/presentation.html)** (Ctrl+P → PDF).
+Историческая выжимка по архитектуре и урокам — **[docs/archive/DEVELOPMENT-SUMMARY.md](docs/archive/DEVELOPMENT-SUMMARY.md)**.
 Архитектура VPN-блока — **[docs/VPN-BLOCK-ARCHITECTURE.md](docs/VPN-BLOCK-ARCHITECTURE.md)**,
 **[docs/RETRY-RELAY.md](docs/RETRY-RELAY.md)**, **[docs/VPN-CORE.md](docs/VPN-CORE.md)**
 (статус и актуальные детали — в каждом документе вверху).
@@ -191,7 +191,7 @@ tools/              vpn-core, retry-relay, vpn-common (sdv_host_common.py), vpn-
 docs/INSTALL.md     подробная инструкция установки
 docs/STORAGE.md     SQLite v8, границы модулей и материализация файлов
 docs/CURRENT-STATE-7.md  карта проекта и сервисов
-docs/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (историческая выжимка)
+docs/archive/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (историческая выжимка)
 scripts/            сборка/деплой образа
 tests/              pytest (API, парсеры, валидация, фронтенд-гарды)
 ```

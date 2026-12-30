@@ -136,6 +136,7 @@ EOF
     install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
     install -m 0755 "$DIR/scripts/panel-guard.sh" /usr/local/sbin/panel-guard.sh
+    install -m 0755 "$DIR/scripts/prune-old-backups.sh" /usr/local/sbin/prune-old-backups.sh
     # шаблон настроек сборки панели (зеркала/прокси); пользовательский не затираем
     install -d -m 0755 /etc/default
     if [ ! -f /etc/default/smart-dpi-update ]; then
@@ -383,6 +384,9 @@ EOF
     else
         warn "SmartDNS не установлен — используется прежняя цепочка dnsmasq→resolved→DoT"
     fi
+    # Ограничить старые ручные/миграционные бэкапы; ошибки очистки не критичны.
+    [ -x /usr/local/sbin/prune-old-backups.sh ] && \
+        /usr/local/sbin/prune-old-backups.sh || true
     log "готово. Диагностика: $0 check"
 }
 

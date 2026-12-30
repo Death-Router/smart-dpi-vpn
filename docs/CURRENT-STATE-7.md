@@ -5,8 +5,8 @@
 
 Это актуальная карта проекта после серии изменений 20–26.12.2026.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
-исторический — [CURRENT-STATE.md](CURRENT-STATE.md); ещё более старые описания —
-[DEVELOPMENT-SUMMARY.md](DEVELOPMENT-SUMMARY.md).
+исторический — [CURRENT-STATE.md](archive/CURRENT-STATE.md); ещё более старые описания —
+[DEVELOPMENT-SUMMARY.md](archive/DEVELOPMENT-SUMMARY.md).
 
 ## Архитектура (кратко)
 
@@ -215,7 +215,7 @@
   `dry-run` и Lua-init — rc 0, расхождений списков 0, missing assets 0.
   В версии 8.8.2 API/UI переключены на SQLite v4; версия панели поднята
   `8.7.14 → 8.8.2` (MINOR).
-- **Презентация схемы:** [db-schema-presentation.html](db-schema-presentation.html).
+- **Презентация схемы:** [db-schema-presentation.html](archive/db-schema-presentation.html).
 
 ## Ссылки
 
