@@ -1,4 +1,4 @@
-"""SQLite-хранилище справочников, стратегий, пресетов zapret2 и DNS-реестра (v6).
+"""SQLite-хранилище zapret2 (пресеты/списки/стратегии), DNS и VPN-реестра (v7).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -42,6 +42,66 @@ CREATE TABLE IF NOT EXISTS dns_servers (
     created_at INTEGER NOT NULL DEFAULT 0,
     last_check_json TEXT,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vpn_servers (
+    id TEXT PRIMARY KEY,
+    protocol TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    transport TEXT NOT NULL DEFAULT '',
+    security TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL DEFAULT '',
+    country_code TEXT NOT NULL DEFAULT '',
+    exit_ip TEXT NOT NULL DEFAULT '',
+    favorite INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL DEFAULT 'reserve',
+    first_seen INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL DEFAULT 0,
+    missing_since INTEGER,
+    ping INTEGER,
+    ping_at INTEGER,
+    speed REAL,
+    speed_at INTEGER,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vpn_server_refs (
+    server_id TEXT NOT NULL REFERENCES vpn_servers(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    entry_index INTEGER,
+    name TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (server_id, source_id)
+);
+
+CREATE TABLE IF NOT EXISTS vpn_sources (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    last_refresh INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    auto_refresh_hours INTEGER NOT NULL DEFAULT 0,
+    url TEXT NOT NULL DEFAULT '',
+    hwid TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    config_file TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vpn_deleted_servers (
+    server_id TEXT PRIMARY KEY,
+    deleted_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS vpn_deleted_sources (
+    server_id TEXT NOT NULL REFERENCES vpn_deleted_servers(server_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    PRIMARY KEY (server_id, source_id)
 );
 
 CREATE TABLE IF NOT EXISTS value_domains (
@@ -351,6 +411,8 @@ CREATE INDEX IF NOT EXISTS idx_target_list_items_value ON target_list_items(valu
 CREATE INDEX IF NOT EXISTS idx_target_list_items_type ON target_list_items(item_type);
 CREATE INDEX IF NOT EXISTS idx_target_list_files_list ON target_list_files(list_id);
 CREATE INDEX IF NOT EXISTS idx_nfqws2_options_scope ON nfqws2_options(scope);
+CREATE INDEX IF NOT EXISTS idx_vpn_server_refs_source ON vpn_server_refs(source_id);
+CREATE INDEX IF NOT EXISTS idx_vpn_sources_kind ON vpn_sources(kind);
 """
 
 
@@ -457,7 +519,7 @@ def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
         (
-            SCHEMA_VERSION,
+            5,
             _now(),
             "v5: DB-only storage; preset_sources metadata in SQLite",
         ),
@@ -486,15 +548,88 @@ def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
         (
-            SCHEMA_VERSION,
+            6,
             _now(),
             "v6: DNS registry in SQLite",
         ),
     )
 
 
+def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
+    """v7: VPN-реестр (серверы, источники, tombstone) в SQLite."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS vpn_servers (
+            id TEXT PRIMARY KEY,
+            protocol TEXT NOT NULL,
+            host TEXT NOT NULL,
+            port INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            transport TEXT NOT NULL DEFAULT '',
+            security TEXT NOT NULL DEFAULT '',
+            country TEXT NOT NULL DEFAULT '',
+            country_code TEXT NOT NULL DEFAULT '',
+            exit_ip TEXT NOT NULL DEFAULT '',
+            favorite INTEGER NOT NULL DEFAULT 0,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            state TEXT NOT NULL DEFAULT 'reserve',
+            first_seen INTEGER NOT NULL DEFAULT 0,
+            last_seen INTEGER NOT NULL DEFAULT 0,
+            missing_since INTEGER,
+            ping INTEGER,
+            ping_at INTEGER,
+            speed REAL,
+            speed_at INTEGER,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vpn_server_refs (
+            server_id TEXT NOT NULL REFERENCES vpn_servers(id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL,
+            entry_index INTEGER,
+            name TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (server_id, source_id)
+        );
+        CREATE TABLE IF NOT EXISTS vpn_sources (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            last_refresh INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            auto_refresh_hours INTEGER NOT NULL DEFAULT 0,
+            url TEXT NOT NULL DEFAULT '',
+            hwid TEXT NOT NULL DEFAULT '',
+            link TEXT NOT NULL DEFAULT '',
+            config_file TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vpn_deleted_servers (
+            server_id TEXT PRIMARY KEY,
+            deleted_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS vpn_deleted_sources (
+            server_id TEXT NOT NULL REFERENCES vpn_deleted_servers(server_id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL,
+            PRIMARY KEY (server_id, source_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_vpn_server_refs_source ON vpn_server_refs(source_id);
+        CREATE INDEX IF NOT EXISTS idx_vpn_sources_kind ON vpn_sources(kind);
+        """
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
+        (
+            SCHEMA_VERSION,
+            _now(),
+            "v7: VPN registry in SQLite",
+        ),
+    )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v6 (идемпотентно) и мигрировать v4/v5."""
+    """Создать схему v7 (идемпотентно) и мигрировать v4/v5/v6."""
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
@@ -506,7 +641,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
             (
                 SCHEMA_VERSION,
                 _now(),
-                "v6: DB-only storage + runtime materialization + DNS registry",
+                "v7: DB-only storage + DNS and VPN registries",
             ),
         )
         return
@@ -515,6 +650,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
         version = 5
     if version == 5:
         _migrate_v5_to_v6(conn)
+        version = 6
+    if version == 6:
+        _migrate_v6_to_v7(conn)
         version = SCHEMA_VERSION
     if version != SCHEMA_VERSION:
         raise RuntimeError(

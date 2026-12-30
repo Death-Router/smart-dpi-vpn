@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -839,8 +838,8 @@ def test_add_subscription_hwid_persisted_and_passed_to_tool(tmp_path, monkeypatc
     vr.migrate_from_xray(now=NOW)
     hwid = "77c129b8-1234-5678-9abc-def012345678"
     sid = vr.add_subscription("https://geodema.example/sub/token", "Geodema", 6, hwid=hwid)
-    raw = json.loads((tmp_path / "var/lib/amnezia/vpn/sources.json").read_text(encoding="utf-8"))
-    assert raw["sources"][sid]["hwid"] == hwid
+    _, sources = vr._load()
+    assert sources[sid]["hwid"] == hwid
     calls = []
 
     def run_host(tool, args, timeout=None):
@@ -875,10 +874,10 @@ def test_refresh_generates_hwid_for_hwid_gated_subscription(tmp_path, monkeypatc
     stats = vr.refresh_subscription(sid, run_host, now=NOW + 10)
     assert stats.get("hwid_generated") is True and stats["seen"] == 1
     assert "--hwid" not in calls[0][1] and "--hwid" in calls[1][1]
-    raw = json.loads((tmp_path / "var/lib/amnezia/vpn/sources.json").read_text(encoding="utf-8"))
-    hwid = raw["sources"][sid]["hwid"]
+    _, sources = vr._load()
+    hwid = sources[sid]["hwid"]
     assert len(hwid) == 36 and hwid in calls[1][1]
-    assert raw["sources"][sid].get("last_error") is None
+    assert sources[sid].get("last_error") is None
 
 
 def test_refresh_autodetects_profile_title(tmp_path, monkeypatch):
@@ -934,9 +933,7 @@ def test_deleted_subscription_server_not_resurrected_by_refresh(tmp_path, monkey
     # сервер пропал из подписки — tombstone очищается
     only_de = [e for e in _sub_entries() if e["server"] == "203.0.113.10"]
     vr.merge_subscription(sid, only_de, now=NOW + 20)
-    vdir = tmp_path / "var/lib/amnezia/vpn"
     assert vr._load_deleted() == {}
-    assert not (vdir / "deleted.json").exists()
     # появился в подписке снова — приходит как новый
     stats = vr.merge_subscription(sid, _sub_entries(), now=NOW + 30)
     assert stats["added"] == 1
@@ -953,32 +950,98 @@ def test_deleted_server_tombstone_cleared_with_source_removal(tmp_path, monkeypa
     assert vr._load_deleted() == {}
 
 
-def test_registry_snapshot_is_atomic_and_mirrors_kept(tmp_path, monkeypatch):
-    """Единый registry.json — точка фиксации: если зеркала не успели
-    записаться (падение между ними), _load читает согласованный снимок."""
+def test_registry_stored_in_sqlite_and_legacy_json_not_rewritten(tmp_path, monkeypatch):
+    """Старый registry.json один раз импортируется в SQLite, а после
+    миграции JSON-зеркала больше не создаются и не меняются."""
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    sid = vr.add_subscription("https://sub.example/snap")
     vdir = tmp_path / "var/lib/amnezia/vpn"
+    vdir.mkdir(parents=True)
     reg = vdir / "registry.json"
-    raw = json.loads(reg.read_text(encoding="utf-8"))
-    assert sid in raw["sources"] and "servers" in raw
-    if os.name == "posix":
-        assert reg.stat().st_mode & 0o777 == 0o600
-    # зеркала на месте (совместимость)
-    assert sid in json.loads((vdir / "sources.json").read_text(encoding="utf-8"))["sources"]
-    # имитируем обрыв после записи снимка, до обновления зеркал:
-    # зеркала старее registry.json и не содержат источник
-    (vdir / "sources.json").write_text(json.dumps({"version": 1, "sources": {}}), encoding="utf-8")
-    (vdir / "servers.json").write_text(json.dumps({"version": 1, "servers": {}}), encoding="utf-8")
-    old = reg.stat().st_mtime_ns - 5_000_000_000
-    os.utime(vdir / "sources.json", ns=(old, old))
-    os.utime(vdir / "servers.json", ns=(old, old))
+    legacy = {
+        "version": 2,
+        "servers": {},
+        "sources": {
+            "sub-legacy": {
+                "id": "sub-legacy", "kind": "subscription", "label": "Legacy",
+                "url": "https://legacy.example/sub", "created_at": 1,
+                "last_refresh": 2, "last_error": None, "auto_refresh_hours": 6,
+            },
+        },
+    }
+    reg.write_text(json.dumps(legacy), encoding="utf-8")
+    before = reg.read_text(encoding="utf-8")
     data = vr.payload()
-    assert any(s["id"] == sid for s in data["sources"])
-    # штатное сохранение снова выравнивает зеркала
-    vr.add_subscription("https://sub.example/second")
-    srcs = json.loads((vdir / "sources.json").read_text(encoding="utf-8"))["sources"]
-    assert len(srcs) == 2
+    assert any(s["id"] == "sub-legacy" for s in data["sources"])
+    sid = vr.add_subscription("https://sub.example/second")
+    _, sources = vr._load()
+    assert {"sub-legacy", sid} <= set(sources)
+    db_path = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
+    assert db_path.is_file()
+    assert not (vdir / "servers.json").exists()
+    assert not (vdir / "sources.json").exists()
+    assert not (vdir / "deleted.json").exists()
+    assert reg.read_text(encoding="utf-8") == before
+
+
+def test_legacy_registry_fields_and_tombstones_migrate_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    vdir = tmp_path / "var/lib/amnezia/vpn"
+    vdir.mkdir(parents=True)
+    rid = "vless:198.51.100.7:443"
+    legacy = {
+        "version": 2,
+        "servers": {
+            rid: {
+                "id": rid, "protocol": "vless", "host": "198.51.100.7", "port": 443,
+                "name": "DE", "transport": "grpc", "security": "reality",
+                "country": "Германия", "country_code": "de", "exit_ip": "198.51.100.7",
+                "refs": {"sub-legacy": {"index": 1, "name": "DE"}},
+                "favorite": True, "enabled": True, "state": "active",
+                "first_seen": 10, "last_seen": 20, "missing_since": None,
+                "ping": 42, "ping_at": 30, "speed": 12.5, "speed_at": 40,
+            },
+        },
+        "sources": {
+            "sub-legacy": {
+                "id": "sub-legacy", "kind": "subscription", "label": "Legacy",
+                "url": "https://legacy.example/sub", "created_at": 1,
+                "last_refresh": 2, "last_error": "old err", "auto_refresh_hours": 6,
+                "hwid": "77c129b8-1234-5678-9abc-def012345678",
+            },
+        },
+    }
+    (vdir / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
+    (vdir / "deleted.json").write_text(json.dumps({"version": 1, "deleted": {
+        "vless:198.51.100.9:443": {"sources": ["sub-legacy"], "deleted_at": 55},
+    }}), encoding="utf-8")
+    servers, sources = vr._load()
+    rec = servers[rid]
+    assert rec["favorite"] is True and rec["state"] == "active"
+    assert rec["refs"]["sub-legacy"] == {"index": 1, "name": "DE"}
+    assert rec["ping"] == 42 and rec["speed"] == 12.5 and rec["country_code"] == "de"
+    src = sources["sub-legacy"]
+    assert src["hwid"].startswith("77c129b8") and src["last_error"] == "old err"
+    assert vr._load_deleted() == {
+        "vless:198.51.100.9:443": {"sources": ["sub-legacy"], "deleted_at": 55},
+    }
+    # Повторная запись не должна заново подтягивать старый JSON.
+    vr._save({}, {})
+    assert vr._load() == ({}, {})
+    vr._save_deleted({})
+    assert vr._load_deleted() == {}
+
+
+def test_nightly_json_migrates_to_sqlite_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    vdir = tmp_path / "var/lib/amnezia/vpn"
+    vdir.mkdir(parents=True)
+    nightly = vdir / "nightly.json"
+    nightly.write_text(json.dumps({"date": "2026-12-30", "last_run": 123}), encoding="utf-8")
+    before = nightly.read_text(encoding="utf-8")
+    assert vr._read_nightly_state() == {"date": "2026-12-30", "last_run": 123}
+    vr._write_nightly_state({"date": "2026-12-31", "last_run": 456})
+    assert vr._read_nightly_state() == {"date": "2026-12-31", "last_run": 456}
+    assert nightly.read_text(encoding="utf-8") == before
 
 
 def test_ping_servers_includes_hysteria2_and_hides_source_url(tmp_path, monkeypatch):
@@ -1066,7 +1129,8 @@ def test_nightly_maintenance_refreshes_all_and_runs_once_a_day(tmp_path, monkeyp
     assert result["upgrades"]["items"][0]["update_available"] is True
     assert vr.nightly_due(ts + 3600) is False  # в этот день уже было
     assert vr.nightly_if_due(object(), now=ts + 3600) is None
-    assert (tmp_path / "var/lib/amnezia/vpn/nightly.json").is_file()
+    assert vr._read_nightly_state()["last_run"] == ts
+    assert not (tmp_path / "var/lib/amnezia/vpn/nightly.json").exists()
     next_day = ts + 86400
     assert vr.nightly_due(next_day) is True
     vset.save_settings({"nightly_maintenance": False}, settings_file)

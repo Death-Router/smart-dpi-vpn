@@ -1,6 +1,6 @@
 """Сервисный слой SQLite-БД zapret2 для API и рабочего режима.
 
-SQLite v6 — единственный источник пресетов, списков, lua/bin-ассетов, DNS-реестра и
+SQLite v7 — единственный источник пресетов, списков, lua/bin-ассетов, DNS- и VPN-реестров и
 рабочего набора. Файловая система используется только для производной
 runtime-материализации в current_strategy.<generation>.
 """
@@ -69,7 +69,7 @@ def _schema_version(path: Path) -> int | None:
 
 
 def enabled() -> bool:
-    """Готова ли SQLite v6 (используется только для служебных проверок)."""
+    """Готова ли SQLite v7 (используется только для служебных проверок)."""
     return _schema_version(DB_PATH) == db.SCHEMA_VERSION
 
 
@@ -82,14 +82,14 @@ def _secure_db_files() -> None:
 
 
 def ensure_ready() -> bool:
-    """Подготовить БД v6 при старте: миграция v4/v5 на месте или legacy-импорт."""
+    """Подготовить БД v7 при старте: миграция v4/v5/v6 на месте или legacy-импорт."""
     if _schema_version(DB_PATH) == db.SCHEMA_VERSION:
         return True
     with _ENSURE_LOCK:
         version = _schema_version(DB_PATH)
         if version == db.SCHEMA_VERSION:
             return True
-        if version in (4, 5):
+        if version in (4, 5, 6):
             logger.info("Мигрирую SQLite-БД zapret2 v%d -> v%d: %s",
                         version, db.SCHEMA_VERSION, DB_PATH)
             conn = _connect()

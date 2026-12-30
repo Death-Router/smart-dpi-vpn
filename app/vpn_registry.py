@@ -1,8 +1,9 @@
 """Единый реестр VPN-серверов (XRAY VLESS + ручные ссылки; позже AWG).
 
-Файлы на хосте (панель видит через /host):
-  /var/lib/amnezia/vpn/servers.json  — серверы (id = protocol:host:port)
-  /var/lib/amnezia/vpn/sources.json  — источники: подписки и ручные ссылки
+Хранение — SQLite (schema v7): таблицы vpn_servers, vpn_server_refs,
+vpn_sources, vpn_deleted_servers, vpn_deleted_sources и состояние ночного
+обслуживания в app_state. Старые JSON-файлы читаются только один раз как
+источник миграции и больше не обновляются.
 
 Правила:
   * новая подписка/ссылка НЕ удаляет старые серверы;
@@ -20,6 +21,7 @@ import json
 import os
 import posixpath
 import re
+import sqlite3
 import threading
 import time
 import uuid
@@ -67,6 +69,126 @@ def _prefix() -> Path:
 
 
 _HOST_VPN_DIR = "/var/lib/amnezia/vpn"
+_MIGRATION_KEY = "vpn_registry_db_v1"
+_NIGHTLY_MIGRATION_KEY = "vpn_nightly_db_v1"
+_NIGHTLY_STATE_KEY = "vpn_nightly_state"
+
+_VPN_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS app_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vpn_servers (
+    id TEXT PRIMARY KEY,
+    protocol TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    transport TEXT NOT NULL DEFAULT '',
+    security TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL DEFAULT '',
+    country_code TEXT NOT NULL DEFAULT '',
+    exit_ip TEXT NOT NULL DEFAULT '',
+    favorite INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL DEFAULT 'reserve',
+    first_seen INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL DEFAULT 0,
+    missing_since INTEGER,
+    ping INTEGER,
+    ping_at INTEGER,
+    speed REAL,
+    speed_at INTEGER,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vpn_server_refs (
+    server_id TEXT NOT NULL REFERENCES vpn_servers(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    entry_index INTEGER,
+    name TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (server_id, source_id)
+);
+CREATE TABLE IF NOT EXISTS vpn_sources (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    last_refresh INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    auto_refresh_hours INTEGER NOT NULL DEFAULT 0,
+    url TEXT NOT NULL DEFAULT '',
+    hwid TEXT NOT NULL DEFAULT '',
+    link TEXT NOT NULL DEFAULT '',
+    config_file TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vpn_deleted_servers (
+    server_id TEXT PRIMARY KEY,
+    deleted_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS vpn_deleted_sources (
+    server_id TEXT NOT NULL REFERENCES vpn_deleted_servers(server_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    PRIMARY KEY (server_id, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_vpn_server_refs_source ON vpn_server_refs(source_id);
+CREATE INDEX IF NOT EXISTS idx_vpn_sources_kind ON vpn_sources(kind);
+"""
+
+
+def _db_path() -> Path:
+    explicit = (os.getenv("VPN_REGISTRY_DB_PATH") or "").strip()
+    if explicit:
+        return Path(explicit)
+    env_prefix = (os.getenv("VPN_REGISTRY_PREFIX") or "").strip()
+    if env_prefix:
+        return Path(env_prefix.rstrip("/")) / "var/lib/zapret2/zapret2.sqlite3"
+    return Path(os.getenv("ZAPRET_DB_PATH", str(
+        Path(os.getenv("ZAPRET_DATA_ROOT", "/var/lib/zapret2")) / "zapret2.sqlite3"
+    )))
+
+
+def _db_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _db_connect() -> sqlite3.Connection:
+    path = _db_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        names = {
+            str(row[0]) for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN "
+                "('app_state', 'vpn_servers', 'vpn_server_refs', 'vpn_sources', "
+                "'vpn_deleted_servers', 'vpn_deleted_sources')"
+            )
+        }
+        if len(names) < 6:
+            conn.executescript(_VPN_SCHEMA_SQL)
+        return conn
+    except (OSError, sqlite3.Error) as exc:
+        raise RuntimeError(f"не удалось открыть БД VPN-реестра: {exc}") from exc
 
 
 def _vpn_dir() -> Path:
@@ -115,16 +237,15 @@ def _sources_path() -> Path:
 
 
 def _registry_path() -> Path:
-    """Единый снимок реестра (servers+sources) — точка атомарной фиксации.
+    """Старый снимок реестра (servers+sources) — только источник миграции.
 
-    servers.json/sources.json остаются зеркалами для совместимости, но
-    читатель всегда видит согласованное состояние даже после падения между
-    записями двух файлов-зеркал."""
+    После перехода на SQLite файл не обновляется; читается один раз, если
+    таблицы VPN-реестра ещё пусты."""
     return _vpn_dir() / "registry.json"
 
 
 def _deleted_path() -> Path:
-    """Tombstone-список серверов, удалённых вручную из подписок."""
+    """Старый JSON tombstone-серверов — только источник миграции."""
     return _vpn_dir() / "deleted.json"
 
 
@@ -184,37 +305,25 @@ def _legacy_files_mtime_ns() -> int:
         return -1
 
 
-def _load() -> tuple[dict, dict]:
-    with _LOCK:
-        servers = sources = None
-        # Канонический registry.json новее зеркал (например, падение после его
-        # записи, до зеркал) — читаем его; иначе зеркала (в т.ч. внешние правки).
-        try:
-            reg_mtime = _registry_path().stat().st_mtime_ns
-            reg = _read_json(_registry_path(), {})
-            if isinstance(reg, dict) and reg_mtime > _legacy_files_mtime_ns():
-                servers = reg.get("servers")
-                sources = reg.get("sources")
-        except OSError:
-            pass
-        if not (isinstance(servers, dict) and isinstance(sources, dict)):
-            servers = _read_json(_servers_path(), {}).get("servers")
-            sources = _read_json(_sources_path(), {}).get("sources")
+def _read_legacy_registry() -> tuple[dict, dict]:
+    servers = sources = None
+    # Канонический registry.json новее зеркал — читаем его; иначе зеркала.
+    try:
+        reg_mtime = _registry_path().stat().st_mtime_ns
+        reg = _read_json(_registry_path(), {})
+        if isinstance(reg, dict) and reg_mtime > _legacy_files_mtime_ns():
+            servers = reg.get("servers")
+            sources = reg.get("sources")
+    except OSError:
+        pass
+    if not (isinstance(servers, dict) and isinstance(sources, dict)):
+        servers = _read_json(_servers_path(), {}).get("servers")
+        sources = _read_json(_sources_path(), {}).get("sources")
     return (servers if isinstance(servers, dict) else {},
             sources if isinstance(sources, dict) else {})
 
 
-def _save(servers: dict, sources: dict) -> None:
-    with _LOCK:
-        # Сначала единый атомарный снимок — это точка фиксации операции.
-        _write_json(_registry_path(),
-                    {"version": 2, "servers": servers, "sources": sources})
-        # Затем зеркала (совместимость: старые версии, тесты, внешние скрипты).
-        _write_json(_servers_path(), {"version": 1, "servers": servers})
-        _write_json(_sources_path(), {"version": 1, "sources": sources})
-
-
-def _load_deleted() -> dict[str, dict]:
+def _read_legacy_deleted() -> dict[str, dict]:
     raw = _read_json(_deleted_path(), {}).get("deleted")
     out: dict[str, dict] = {}
     if not isinstance(raw, dict):
@@ -227,14 +336,321 @@ def _load_deleted() -> dict[str, dict]:
     return out
 
 
-def _save_deleted(deleted: dict[str, dict]) -> None:
-    if deleted:
-        _write_json(_deleted_path(), {"version": 1, "deleted": deleted})
+def _mark_registry_migrated(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO app_state(key, value, updated_at) VALUES (?, '1', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
+        (_MIGRATION_KEY, _db_now()),
+    )
+
+
+def _ensure_legacy_import(conn: sqlite3.Connection, *, import_legacy: bool = True) -> None:
+    row = conn.execute(
+        "SELECT value FROM app_state WHERE key = ?", (_MIGRATION_KEY,)
+    ).fetchone()
+    if row is not None:
         return
+    if import_legacy:
+        servers, sources = _read_legacy_registry()
+        deleted = _read_legacy_deleted()
+        if servers or sources:
+            _write_db(conn, servers, sources)
+        if deleted:
+            _write_deleted_db(conn, deleted)
+    _mark_registry_migrated(conn)
+
+
+def _set_app_state(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO app_state(key, value, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+        "updated_at = excluded.updated_at",
+        (key, value, _db_now()),
+    )
+
+
+def _ensure_nightly_import(conn: sqlite3.Connection, *,
+                           import_legacy: bool = True) -> None:
+    row = conn.execute(
+        "SELECT value FROM app_state WHERE key = ?", (_NIGHTLY_MIGRATION_KEY,)
+    ).fetchone()
+    if row is not None:
+        return
+    if import_legacy:
+        legacy = _read_json(_nightly_state_path(), {})
+        if legacy:
+            _set_app_state(
+                conn, _NIGHTLY_STATE_KEY,
+                json.dumps(legacy, ensure_ascii=False, sort_keys=True),
+            )
+    _set_app_state(conn, _NIGHTLY_MIGRATION_KEY, "1")
+
+
+def _read_nightly_state() -> dict:
+    conn = _db_connect()
     try:
-        _deleted_path().unlink()
-    except OSError:
-        pass
+        _ensure_nightly_import(conn)
+        row = conn.execute(
+            "SELECT value FROM app_state WHERE key = ?", (_NIGHTLY_STATE_KEY,)
+        ).fetchone()
+        if row is None:
+            return {}
+        try:
+            data = json.loads(str(row["value"]))
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+    finally:
+        conn.close()
+
+
+def _write_nightly_state(state: dict) -> None:
+    conn = _db_connect()
+    try:
+        _ensure_nightly_import(conn, import_legacy=False)
+        _set_app_state(
+            conn, _NIGHTLY_STATE_KEY,
+            json.dumps(state, ensure_ascii=False, sort_keys=True),
+        )
+    finally:
+        conn.close()
+
+
+def _read_db(conn: sqlite3.Connection) -> tuple[dict, dict]:
+    refs_map: dict[str, dict[str, dict]] = {}
+    for ref in conn.execute(
+        "SELECT server_id, source_id, entry_index, name FROM vpn_server_refs ORDER BY rowid"
+    ):
+        item: dict[str, Any] = {}
+        if ref["entry_index"] is not None:
+            item["index"] = int(ref["entry_index"])
+        if ref["name"]:
+            item["name"] = str(ref["name"])
+        refs_map.setdefault(str(ref["server_id"]), {})[str(ref["source_id"])] = item
+    servers: dict[str, dict] = {}
+    for row in conn.execute("SELECT * FROM vpn_servers ORDER BY sort_order, id"):
+        rid = str(row["id"])
+        rec: dict[str, Any] = {
+            "id": rid,
+            "protocol": str(row["protocol"] or "vless"),
+            "host": str(row["host"] or ""),
+            "port": int(row["port"] or 0),
+            "name": str(row["name"] or ""),
+            "transport": str(row["transport"] or ""),
+            "security": str(row["security"] or ""),
+            "country": str(row["country"] or ""),
+            "country_code": str(row["country_code"] or ""),
+            "exit_ip": str(row["exit_ip"] or ""),
+            "refs": refs_map.get(rid, {}),
+            "favorite": bool(row["favorite"]),
+            "enabled": bool(row["enabled"]),
+            "state": str(row["state"] or "reserve"),
+            "first_seen": int(row["first_seen"] or 0),
+            "last_seen": int(row["last_seen"] or 0),
+        }
+        for key in ("missing_since", "ping", "ping_at", "speed", "speed_at"):
+            if row[key] is not None:
+                rec[key] = row[key]
+        servers[rid] = rec
+    sources: dict[str, dict] = {}
+    for row in conn.execute("SELECT * FROM vpn_sources ORDER BY sort_order, id"):
+        sid = str(row["id"])
+        src: dict[str, Any] = {
+            "id": sid,
+            "kind": str(row["kind"] or "subscription"),
+            "label": str(row["label"] or ""),
+            "created_at": int(row["created_at"] or 0),
+            "last_refresh": int(row["last_refresh"] or 0),
+            "last_error": row["last_error"],
+            "auto_refresh_hours": int(row["auto_refresh_hours"] or 0),
+        }
+        for key in ("url", "hwid", "link", "config_file"):
+            if row[key]:
+                src[key] = str(row[key])
+        sources[sid] = src
+    return servers, sources
+
+
+def _write_db(conn: sqlite3.Connection, servers: dict, sources: dict) -> None:
+    now = _db_now()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DELETE FROM vpn_server_refs")
+            conn.execute("DELETE FROM vpn_servers")
+            conn.execute("DELETE FROM vpn_sources")
+            for position, rec in enumerate(servers.values()):
+                if not isinstance(rec, dict):
+                    continue
+                rid = str(rec.get("id") or "")
+                if not rid:
+                    continue
+                host = str(rec.get("host") or "")
+                protocol = str(rec.get("protocol") or "vless")
+                try:
+                    port = int(rec.get("port") or 0)
+                except (TypeError, ValueError):
+                    port = 0
+                conn.execute(
+                    """
+                    INSERT INTO vpn_servers(
+                        id, protocol, host, port, name, transport, security,
+                        country, country_code, exit_ip, favorite, enabled, state,
+                        first_seen, last_seen, missing_since, ping, ping_at,
+                        speed, speed_at, sort_order, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rid, protocol, host, port,
+                        str(rec.get("name") or rid),
+                        str(rec.get("transport") or ""),
+                        str(rec.get("security") or ""),
+                        str(rec.get("country") or ""),
+                        str(rec.get("country_code") or ""),
+                        str(rec.get("exit_ip") or ""),
+                        1 if rec.get("favorite") else 0,
+                        1 if rec.get("enabled", True) else 0,
+                        str(rec.get("state") or "reserve"),
+                        _as_int(rec.get("first_seen")),
+                        _as_int(rec.get("last_seen")),
+                        _as_int(rec["missing_since"]) if rec.get("missing_since") is not None else None,
+                        _as_int(rec["ping"]) if isinstance(rec.get("ping"), (int, float)) else None,
+                        _as_int(rec["ping_at"]) if rec.get("ping_at") is not None else None,
+                        _as_float(rec["speed"]) if isinstance(rec.get("speed"), (int, float)) else None,
+                        _as_int(rec["speed_at"]) if rec.get("speed_at") is not None else None,
+                        position, now,
+                    ),
+                )
+                for ref_sid, ref in (rec.get("refs") or {}).items():
+                    ref_map = ref if isinstance(ref, dict) else {}
+                    idx = ref_map.get("index")
+                    try:
+                        entry_index = int(idx) if idx is not None else None
+                    except (TypeError, ValueError):
+                        entry_index = None
+                    conn.execute(
+                        """
+                        INSERT INTO vpn_server_refs(server_id, source_id, entry_index, name)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (rid, str(ref_sid), entry_index, str(ref_map.get("name") or "")),
+                    )
+            for position, src in enumerate(sources.values()):
+                if not isinstance(src, dict):
+                    continue
+                sid = str(src.get("id") or "")
+                if not sid:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO vpn_sources(
+                        id, kind, label, created_at, last_refresh, last_error,
+                        auto_refresh_hours, url, hwid, link, config_file,
+                        sort_order, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sid, str(src.get("kind") or "subscription"),
+                        str(src.get("label") or ""),
+                        _as_int(src.get("created_at")),
+                        _as_int(src.get("last_refresh")),
+                        src.get("last_error"),
+                        _as_int(src.get("auto_refresh_hours")),
+                        str(src.get("url") or ""),
+                        str(src.get("hwid") or ""),
+                        str(src.get("link") or ""),
+                        str(src.get("config_file") or ""),
+                        position, now,
+                    ),
+                )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"не удалось сохранить VPN-реестр: {exc}") from exc
+
+
+def _read_deleted_db(conn: sqlite3.Connection) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for row in conn.execute(
+        "SELECT server_id, deleted_at FROM vpn_deleted_servers ORDER BY rowid"
+    ):
+        rid = str(row["server_id"])
+        out[rid] = {"sources": [], "deleted_at": int(row["deleted_at"] or 0)}
+    for row in conn.execute(
+        "SELECT server_id, source_id FROM vpn_deleted_sources ORDER BY rowid"
+    ):
+        rid = str(row["server_id"])
+        if rid in out and str(row["source_id"]) not in out[rid]["sources"]:
+            out[rid]["sources"].append(str(row["source_id"]))
+    return out
+
+
+def _write_deleted_db(conn: sqlite3.Connection, deleted: dict[str, dict]) -> None:
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DELETE FROM vpn_deleted_sources")
+            conn.execute("DELETE FROM vpn_deleted_servers")
+            for rid, val in deleted.items():
+                if not isinstance(val, dict):
+                    continue
+                conn.execute(
+                    "INSERT INTO vpn_deleted_servers(server_id, deleted_at) VALUES (?, ?)",
+                    (str(rid), int(val.get("deleted_at") or 0)),
+                )
+                for sid in val.get("sources") or []:
+                    if isinstance(sid, str):
+                        conn.execute(
+                            "INSERT OR IGNORE INTO vpn_deleted_sources(server_id, source_id) "
+                            "VALUES (?, ?)",
+                            (str(rid), sid),
+                        )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"не удалось сохранить tombstone VPN-реестра: {exc}") from exc
+
+
+def _load() -> tuple[dict, dict]:
+    with _LOCK:
+        conn = _db_connect()
+        try:
+            _ensure_legacy_import(conn)
+            return _read_db(conn)
+        finally:
+            conn.close()
+
+
+def _save(servers: dict, sources: dict) -> None:
+    with _LOCK:
+        conn = _db_connect()
+        try:
+            _ensure_legacy_import(conn, import_legacy=False)
+            _write_db(conn, servers, sources)
+        finally:
+            conn.close()
+
+
+def _load_deleted() -> dict[str, dict]:
+    conn = _db_connect()
+    try:
+        _ensure_legacy_import(conn)
+        return _read_deleted_db(conn)
+    finally:
+        conn.close()
+
+
+def _save_deleted(deleted: dict[str, dict]) -> None:
+    conn = _db_connect()
+    try:
+        _ensure_legacy_import(conn, import_legacy=False)
+        _write_deleted_db(conn, deleted)
+    finally:
+        conn.close()
 
 
 def server_id(protocol: str, host: str, port: int) -> str:
@@ -1441,7 +1857,7 @@ def nightly_due(now: float | None = None) -> bool:
     lt = time.localtime(now_i)
     if lt.tm_hour < int(_tunable("nightly_hour", 4)):
         return False
-    state = _read_json(_nightly_state_path(), {})
+    state = _read_nightly_state()
     today = time.strftime("%Y-%m-%d", lt)
     if state.get("date") == today:
         return False
@@ -1462,7 +1878,7 @@ def run_nightly_maintenance(run_host: Any, now: float | None = None,
         "date": time.strftime("%Y-%m-%d", time.localtime(now_i)),
         "started_at": int(time.time()),
     }
-    _write_json(_nightly_state_path(), state)
+    _write_nightly_state(state)
     _, sources = _load()
     refreshed: list[str] = []
     errors: dict[str, str] = {}
@@ -1498,7 +1914,7 @@ def run_nightly_maintenance(run_host: Any, now: float | None = None,
     })
     if upgrades is not None:
         state["upgrades"] = upgrades
-    _write_json(_nightly_state_path(), state)
+    _write_nightly_state(state)
     return state
 
 
@@ -1515,8 +1931,7 @@ def _init_nightly_state() -> None:
     Если файла состояния ещё нет, считаем сегодняшнюю ночь уже «закрытой»
     при старте после nightly_hour; до наступления часа — ждём ближайший час.
     """
-    path = _nightly_state_path()
-    if path.is_file():
+    if _read_nightly_state():
         return
     now_i = _now()
     lt = time.localtime(now_i)
@@ -1525,7 +1940,7 @@ def _init_nightly_state() -> None:
         date = time.strftime("%Y-%m-%d", lt)
     else:
         date = time.strftime("%Y-%m-%d", time.localtime(now_i - 86400))
-    _write_json(path, {"date": date, "last_run": 0, "initialized_at": now_i})
+    _write_nightly_state({"date": date, "last_run": 0, "initialized_at": now_i})
 
 
 def auto_refresh_loop(run_host: Any, stop_event: threading.Event,

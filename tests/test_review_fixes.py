@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 import shutil
 import stat
@@ -212,5 +211,6 @@ def test_registry_save_load_thread_safe_shape(tmp_path, monkeypatch):
     sid = vpn_registry.add_subscription("https://sub.example/x")
     data = vpn_registry.payload()
     assert data["sources"] and data["sources"][0]["id"] == sid
-    raw = json.loads((tmp_path / "var/lib/amnezia/vpn/sources.json").read_text(encoding="utf-8"))
-    assert raw["sources"][sid]["url"] == "https://sub.example/x"
+    _, sources = vpn_registry._load()
+    assert sources[sid]["url"] == "https://sub.example/x"
+    assert not (tmp_path / "var/lib/amnezia/vpn/sources.json").exists()
