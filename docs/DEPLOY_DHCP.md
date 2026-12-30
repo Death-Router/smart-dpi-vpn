@@ -1,9 +1,12 @@
-# Полная установка smart-dpi-vpn с нуля на мини-ПК-роутер (WAN по DHCP)
+# Полная установка smart-dpi-vpn с нуля на мини-ПК-роутер (WAN DHCP или PPPoE)
 
 Подробная пошаговая инструкция для нового роутера на базе мини-ПК
-(x86_64, Ubuntu Server, два сетевых интерфейса). Провайдер выдаёт адрес
-**по DHCP** — логин/пароль PPPoE не нужны. На выходе должен получиться
-роутер с:
+(x86_64, Ubuntu Server, два сетевых интерфейса). Основной вариант —
+провайдер выдаёт адрес **по DHCP** (логин/пароль не нужны), он описан в
+разделах 4–11. Если провайдер работает через **PPPoE** (логин и пароль из
+договора), используйте вместо раздела 4 раздел **4A**, а в остальных
+разделах замените WAN-интерфейс `enp2s0` на `ppp0`, как указано в 4A.
+На выходе должен получиться роутер с:
 
 - WAN-интерфейсом, получающим адрес от провайдера по DHCP;
 - LAN-сетью `192.168.0.0/24` с адресом роутера `192.168.0.1`;
@@ -245,6 +248,219 @@ ip route show default
 > Если при `netplan apply` вы работаете по SSH через LAN-адрес, соединение
 > может оборваться — это нормально, переподключитесь по новому адресу
 > `192.168.0.1`. На этапе первичной настройки удобнее работать с консоли.
+
+---
+
+## 4A. Вариант WAN: подключение через PPPoE
+
+PPPoE используется, когда провайдер выдаёт **логин и пароль** (обычно из
+договора), а не просто DHCP. В этом случае WAN-порт физически подключается
+к кабелю провайдера/ONT в режиме bridge, но IP-адрес на нём не настраивается:
+адрес получает виртуальный интерфейс **`ppp0`**, который создаёт `pppd`.
+
+### 4A.1. Подготовка netplan: WAN без DHCP, LAN статический
+
+В `/etc/netplan/50-cloud-init.yaml` (или вашем единственном netplan-файле)
+WAN-интерфейс должен быть **без адреса и без DHCP**, а LAN — как в
+разделе 4:
+
+```yaml
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    enp2s0:                  # WAN-порт к провайдеру, PPPoE поднимет ppp0
+      dhcp4: false
+      dhcp6: false
+      optional: true
+    enp3s0:                  # LAN — статический адрес роутера
+      dhcp4: false
+      dhcp6: false
+      optional: true
+      addresses:
+        - 192.168.0.1/24
+```
+
+Примените netplan:
+
+```bash
+sudo chmod 600 /etc/netplan/*.yaml
+sudo netplan generate
+sudo netplan apply
+```
+
+Проверьте, что физический интерфейс поднят (состояние `UP`, адреса может
+не быть):
+
+```bash
+ip -br link
+ip -br addr show enp2s0   # должно быть UP, без IPv4 — это нормально для PPPoE
+```
+
+### 4A.2. Установка и настройка PPPoE (pppd)
+
+Установите пакет `ppp` (в нём есть `pppd`, плагин `pppoe.so` и systemd-юнит
+`ppp@.service`):
+
+```bash
+sudo apt update
+sudo apt install -y ppp
+```
+
+Создайте peer-конфигурацию `/etc/ppp/peers/pppoe` (замените `enp2s0`,
+`LOGIN` и `PASSWORD` на свои значения; `PASSWORD` также нужен в
+secrets-файлах ниже):
+
+```bash
+sudo tee /etc/ppp/peers/pppoe >/dev/null <<'EOF'
+# PPPoE-подключение к провайдеру через enp2s0
+user "LOGIN"
+plugin pppoe.so
+enp2s0
+noipdefault
+defaultroute
+replacedefaultroute
+usepeerdns
+persist
+holdoff 5
+maxfail 0
+mtu 1492
+mru 1492
+lcp-echo-interval 30
+lcp-echo-failure 4
+noauth
+hide-password
+EOF
+sudo chmod 600 /etc/ppp/peers/pppoe
+```
+
+> `LOGIN` — имя пользователя PPPoE из договора (часто выглядит как логин
+> или номер лицевого счёта). Кавычки в `user "..."` оставляйте, если в
+> логине есть спецсимволы. Пароль в peer-файл **не** пишется — он лежит в
+> `/etc/ppp/chap-secrets` и `/etc/ppp/pap-secrets`.
+
+Добавьте учётные данные в оба secrets-файла (`chap-secrets` для CHAP,
+`pap-secrets` для PAP — провайдер может использовать любой из них):
+
+```bash
+sudo tee -a /etc/ppp/chap-secrets >/dev/null <<'EOF'
+"LOGIN" * "PASSWORD"
+EOF
+sudo tee -a /etc/ppp/pap-secrets >/dev/null <<'EOF'
+"LOGIN" * "PASSWORD"
+EOF
+sudo chmod 600 /etc/ppp/chap-secrets /etc/ppp/pap-secrets
+```
+
+Формат строки: `"логин" * "пароль"` (первое поле — логин, второе `*` —
+любой сервер, третье — пароль). Если в пароле есть `"` или `\`, экранируйте
+их обратной косой чертой или смените пароль у провайдера на более простой
+по набору символов.
+
+Создайте drop-in, чтобы `ppp@pppoe` гарантированно поднимался до
+`network-online.target` и перезапускался при обрыве:
+
+```bash
+sudo mkdir -p /etc/systemd/system/ppp@pppoe.service.d
+sudo tee /etc/systemd/system/ppp@pppoe.service.d/10-network-online.conf >/dev/null <<'EOF'
+[Unit]
+After=systemd-networkd.service
+Before=network-online.target
+
+[Service]
+Restart=always
+RestartSec=3
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now ppp@pppoe.service
+```
+
+Проверьте подключение:
+
+```bash
+systemctl status ppp@pppoe.service --no-pager
+journalctl -u ppp@pppoe.service -n 50 --no-pager
+ip -br addr show ppp0
+ip route show default
+```
+
+Ожидаемо:
+
+- `ppp0` в состоянии `UP` и получил IPv4-адрес от провайдера;
+- в `ip route show default` есть строка вида
+  `default dev ppp0` **без `via ...`** (для PPPoE шлюза как отдельного
+  IP нет — это нормально);
+- `ping -I ppp0 1.1.1.1` проходит.
+
+Проверьте DNS. `pppd` с `usepeerdns` получает DNS провайдера, но при
+включённом `systemd-resolved` их нужно явно прописать, если
+`resolvectl status ppp0` пуст:
+
+```bash
+resolvectl status ppp0
+```
+
+Если DNS не появился, задайте временный/рабочий DNS для `ppp0`:
+
+```bash
+sudo mkdir -p /etc/systemd/resolved.conf.d
+sudo tee /etc/systemd/resolved.conf.d/10-pppoe-dns.conf >/dev/null <<'EOF'
+[Resolve]
+DNS=1.1.1.1 8.8.8.8
+EOF
+sudo systemctl restart systemd-resolved
+getent hosts example.com
+```
+
+После установки SmartDNS (раздел 6) `install.sh` создаст свой drop-in
+`90-smart-dns.conf`, и DNS переключится на локальный SmartDNS.
+
+### 4A.3. Что поменять дальше в разделах 5–6 для PPPoE
+
+1. В разделе 5 везде, где указан WAN-интерфейс, используйте **`ppp0`**
+   вместо `enp2s0`:
+   - `/etc/nftables.d/20-router-nat.nft`:
+     ```nft
+     table ip router {
+         chain postrouting {
+             type nat hook postrouting priority srcnat; policy accept;
+             ip saddr 192.168.0.0/24 oifname "ppp0" counter masquerade
+         }
+     }
+     ```
+   - в `/etc/nftables.conf` в `chain FORWARD`:
+     ```nft
+     iifname "enp3s0" oifname "ppp0" counter accept
+     ```
+   - при желании добавьте в `FORWARD` до `accept` правило MSS-clamp для
+     PPPoE (MTU 1492):
+     ```nft
+     tcp flags syn tcp option maxseg size set rt mtu
+     ```
+2. В разделе 6.3 запускайте установку с явным WAN-интерфейсом **`ppp0`**
+   и пустым шлюзом:
+   ```bash
+   sudo YES=1 WAN_IF=ppp0 WAN_GW= LAN_IF=enp3s0 \
+        LAN_NET=192.168.0.0/24 bash packaging/install.sh install
+   ```
+   (в `/etc/amnezia/split.env` будет `WAN_IF=ppp0` и пустой `WAN_GW=`;
+   скрипты `install.sh`, `awg-hook.sh`, `vpn-restore-internet.sh` и
+   панель поддерживают такой point-to-point WAN без шлюза).
+3. Остальные шаги (LAN DHCP/NAT/firewall, установка zapret2, SmartDNS,
+   VLESS/Hysteria2, панель) выполняются так же, как для DHCP.
+
+### 4A.4. Если PPPoE не поднимается
+
+
+| Симптом | Что проверить |
+|---|---|
+| `ppp@pppoe` не стартует / сразу завершается | `journalctl -u ppp@pppoe -n 80 --no-pager`; имя интерфейса в `/etc/ppp/peers/pppoe` должно совпадать с `ip -br link` (кабель в нужном порту) |
+| В логе `PAP authentication failed` / `CHAP authentication failed` | Проверить логин/пароль в `/etc/ppp/chap-secrets` и `/etc/ppp/pap-secrets`, кавычки и формат `"login" * "password"`; уточнить у провайдера тип авторизации |
+| Нет `ppp0` | `sudo pppd call pppoe debug nodetach` (предварительно остановить `ppp@pppoe`), смотреть вывод; проверить, что `plugin pppoe.so` загружается |
+| Провайдер требует VLAN | Создать VLAN-интерфейс через netplan (`vlans: vlan100: {id: 100, link: enp2s0}`), затем в peers-файле указать `vlan100` вместо `enp2s0` |
+| Провайдер привязал старый MAC | Клонировать MAC в netplan на `enp2s0` (`macaddress: xx:xx:xx:xx:xx:xx`) или уточнить привязку у провайдера |
+| `ppp0` есть, но `install.sh` не находит шлюз | Это нормально для PPPoE; запускать с `WAN_IF=ppp0 WAN_GW=` (см. 4A.3), либо установщик сам распознает `ppp0` без шлюза |
+| После перезагрузки сервисы не видят интернет | `systemctl status ppp@pppoe`, `ip route show default`; убедиться, что drop-in `Before=network-online.target` создан, и при необходимости `sudo systemctl restart vless-client retry-relay` |
 
 ---
 
@@ -509,8 +725,12 @@ sudo bash packaging/install.sh install
 интерфейсов) задайте параметры явно:
 
 ```bash
-# Подставьте свой DHCP-шлюз из: ip route show default
+# DHCP-провайдер: подставьте свой шлюз из: ip route show default
 sudo YES=1 WAN_IF=enp2s0 WAN_GW=10.23.45.1 LAN_IF=enp3s0 \
+     LAN_NET=192.168.0.0/24 bash packaging/install.sh install
+
+# PPPoE-провайдер: WAN_IF=ppp0, шлюза нет (см. раздел 4A)
+sudo YES=1 WAN_IF=ppp0 WAN_GW= LAN_IF=enp3s0 \
      LAN_NET=192.168.0.0/24 bash packaging/install.sh install
 ```
 
@@ -826,13 +1046,13 @@ journalctl -u vless-client -n 50 --no-pager
 
 ---
 
-## 12. Если провайдер использует не DHCP
+## 12. Другие типы подключения WAN
 
-Эта инструкция рассчитана именно на **DHCP WAN**. Если у другого
-провайдера/адреса подключение будет PPPoE/L2TP/PPTP или статический IP,
-схема настройки WAN-интерфейса отличается: нужен отдельный клиент
-(например, `ppp`/`pppoeconf`) и соответствующие маршруты. Тогда
-`WAN_IF` в `/etc/amnezia/split.env` должен указывать на фактический
-интерфейс с default-маршрутом (например `ppp0`), а `WAN_GW` — на шлюз,
-если он есть; при отсутствии шлюза установщик нужно запускать с явными
-параметрами и проверять совместимость скриптов туннеля отдельно.
+- **PPPoE** — см. подробный раздел **4A**: `pppd`, peer-файл, secrets,
+  `ppp0`, запуск `install.sh` с `WAN_IF=ppp0 WAN_GW=`.
+- **Статический IP** — настройте адрес, шлюз и DNS на WAN-интерфейсе в
+  netplan вручную и передайте `WAN_IF=... WAN_GW=...` при установке.
+- **L2TP/PPTP/другие туннели** — поднимите отдельный интерфейс штатными
+  средствами Ubuntu и убедитесь, что default-маршрут идёт через него;
+  при наличии шлюза укажите `WAN_GW`, при point-to-point — пустой
+  `WAN_GW` и WAN-интерфейс вида `ppp*`.

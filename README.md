@@ -114,8 +114,8 @@
 (статус и актуальные детали — в каждом документе вверху).
 Исторический план совместной работы AmneziaWG и XRAY —
 **[docs/DUAL-TRANSPORT-PLAN.md](docs/DUAL-TRANSPORT-PLAN.md)**.
-Полная инструкция с нуля (установка Ubuntu Server на мини-ПК, WAN по DHCP,
-LAN DHCP/NAT/firewall, установка панели и первичная настройка):
+Полная инструкция с нуля (установка Ubuntu Server на мини-ПК, WAN по DHCP
+или PPPoE, LAN DHCP/NAT/firewall, установка панели и первичная настройка):
 **[docs/DEPLOY_DHCP.md](docs/DEPLOY_DHCP.md)**.
 
 Короткий путь на чистой машине:

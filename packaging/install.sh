@@ -39,7 +39,10 @@ detect() {
     WAN_IF=${WAN_IF:-$(ip route show default 2>/dev/null | head -n1 | grep -oE "dev [a-z0-9@.]+" | awk '{print $2}')}
     WAN_GW=${WAN_GW:-$(ip route show default 2>/dev/null | head -n1 | grep -oE "via [0-9.]+" | awk '{print $2}')}
     [ -n "${WAN_IF:-}" ] || die "не смог определить WAN-интерфейс (задайте WAN_IF=...)"
-    [ -n "${WAN_GW:-}" ] || die "не смог определить шлюз (задайте WAN_GW=...)"
+    # PPPoE/point-to-point (ppp0) живёт без шлюза: маршрут default dev ppp0.
+    if [ -z "${WAN_GW:-}" ] && [[ "${WAN_IF}" != ppp* ]]; then
+        die "не смог определить шлюз (задайте WAN_GW=...; для PPPoE WAN_IF=ppp0 может быть без шлюза)"
+    fi
     LAN_IF=${LAN_IF:-$(ip -o -4 addr show 2>/dev/null | grep -v "$WAN_IF" \
         | awk '$4 ~ /^192\.168\./ {print $2; exit}')}
     [ -n "${LAN_IF:-}" ] || LAN_IF=$(ip -o -4 addr show 2>/dev/null | grep -v "$WAN_IF" \
@@ -88,7 +91,11 @@ backup_premium_state() {
 do_install() {
     require_root
     detect
-    log "сеть: WAN=$WAN_IF (GW $WAN_GW) · LAN=$LAN_IF ($LAN_NET)"
+    if [ -n "${WAN_GW:-}" ]; then
+        log "сеть: WAN=$WAN_IF (GW $WAN_GW) · LAN=$LAN_IF ($LAN_NET)"
+    else
+        log "сеть: WAN=$WAN_IF (point-to-point/PPPoE, без шлюза) · LAN=$LAN_IF ($LAN_NET)"
+    fi
     if [ -x "$DIR/scripts/preflight.sh" ]; then
         bash "$DIR/scripts/preflight.sh" || warn "есть незакрытые пункты preflight — установка продолжится"
     fi

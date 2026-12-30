@@ -1,7 +1,7 @@
 # Установка smart-dpi-vpn на новую машину
 
 > Полная пошаговая инструкция с нуля — от установки Ubuntu Server на мини-ПК
-> до готовой панели (WAN по DHCP, LAN DHCP/NAT/firewall):
+> до готовой панели (WAN по DHCP или PPPoE, LAN DHCP/NAT/firewall):
 > **[DEPLOY_DHCP.md](DEPLOY_DHCP.md)**.
 
 Пошаговая инструкция для чистого Ubuntu/Debian-роутера. Каждый шаг

@@ -376,18 +376,24 @@ class ServicesMonitor:
                 wan_if = line.split("=", 1)[1].strip().strip('"')
             elif line.startswith("WAN_GW="):
                 wan_gw = line.split("=", 1)[1].strip().strip('"')
-        if not wan_gw:
+        if not wan_gw and not wan_if:
             return {"key": "wan", "label": "WAN", "ok": None, "detail": "нет данных"}
+        # PPPoE/point-to-point: шлюза нет, проверяем доступность через WAN_IF.
+        target = wan_gw or "1.1.1.1"
         args = ["-c", "1", "-W", "2"]
         if wan_if:
             args += ["-I", wan_if]
-        args.append(wan_gw)
+        args.append(target)
         proc = self._run("ping", args)
         ok = bool(proc is not None and proc.returncode == 0)
+        if wan_gw:
+            detail = f"шлюз {wan_gw} доступен" if ok else f"шлюз {wan_gw} недоступен"
+        else:
+            detail = (f"WAN {wan_if}: {target} доступен" if ok
+                      else f"WAN {wan_if}: {target} недоступен")
         return {
             "key": "wan", "label": "WAN", "ok": ok,
-            "detail": (f"шлюз {wan_gw} доступен" if ok
-                       else f"шлюз {wan_gw} недоступен"),
+            "detail": detail,
         }
 
     def _dns_state(self) -> dict:

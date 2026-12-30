@@ -404,7 +404,7 @@ class _V2Host:
     """Хост для проверки нового payload /api/services."""
 
     def __init__(self, settings=None, state=None, policy=None, domains="",
-                 smart_dns_active=False, dns_servers=None):
+                 smart_dns_active=False, dns_servers=None, split_env=None):
         self.settings = settings or {"fail_policy": "closed", "dns_mode": "direct"}
         self.state = state or {"learned": {"a.example": {}, "b.example": {}},
                                "learned_ips": {"203.0.113.1": {}},
@@ -413,6 +413,7 @@ class _V2Host:
         self.domains = domains
         self.smart_dns_active = smart_dns_active
         self.dns_servers = dns_servers
+        self.split_env = split_env or "WAN_IF=enp2s0\nWAN_GW=192.168.1.1\nLAN_IF=enp3s0\n"
         self.calls = []
 
     def __call__(self, tool, args, timeout=None):
@@ -455,7 +456,7 @@ class _V2Host:
                     "healthy": 1, "desired": 1, "table": 1, "input": 1,
                     "auto_off": 0, "action": "ok",
                 }),
-                "/etc/amnezia/split.env": "WAN_IF=enp2s0\nWAN_GW=192.168.1.1\nLAN_IF=enp3s0\n",
+                "/etc/amnezia/split.env": self.split_env,
                 "/var/lib/amnezia/vpn/dns-servers.json": (
                     json.dumps(self.dns_servers) if self.dns_servers is not None else ""
                 ),
@@ -544,6 +545,18 @@ def test_v2_bottom_indicators_dns_hold_wan_panel():
     assert "fail-closed" in ind["hold"]["detail"]
     assert ind["wan"]["ok"] is True and "доступен" in ind["wan"]["detail"]
     assert ind["panel"]["ok"] is True
+
+
+def test_v2_wan_indicator_pppoe_without_gateway():
+    host = _V2Host(
+        settings={"fail_policy": "closed", "dns_mode": "direct"},
+        split_env="WAN_IF=ppp0\nWAN_GW=\nLAN_IF=enp3s0\n",
+    )
+    monitor = ServicesMonitor(host, xray_status=_v2_xray, settings_loader=lambda: {})
+    ind = {i["key"]: i for i in monitor.status()["bottom_indicators"]}
+    assert ind["wan"]["ok"] is True
+    assert "ppp0" in ind["wan"]["detail"] and "1.1.1.1" in ind["wan"]["detail"]
+    assert ("ping", ["-c", "1", "-W", "2", "-I", "ppp0", "1.1.1.1"]) in host.calls
 
 
 def test_v2_dns_indicator_uses_active_smartdns_profile(monkeypatch):

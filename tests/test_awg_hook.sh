@@ -156,6 +156,24 @@ run_down
 check "yes" "$(grep -q 'flush table 100' "$IP_LOG" && echo yes || echo no)" \
     "AWG: down флашит table 100"
 
-echo "———"
+# 12. PPPoE: WAN_GW пустой, endpoint маршрутизируется через ppp0 без via
+cat > "$T/env-ppp" <<'EOF'
+WAN_IF=ppp0
+WAN_GW=
+LAN_NET=192.168.0.0/24
+EOF
+set_endpoint 198.51.100.10:1000
+echo awg > "$TRANSPORT"
+: > "$IP_LOG"
+PPP_RC=0
+PATH="$T/bin:$PATH" FAKE_ADDR=100.110.223.4 \
+AWG_ENV_FILE="$T/env-ppp" AWG_CONF_FILE="$T/conf" AWG_STATE_DIR="$T/state" \
+AWG_TRANSPORT_FILE="$TRANSPORT" \
+    bash "$S" up >/dev/null 2>&1 || PPP_RC=$?
+check 0 "$PPP_RC" "PPPoE: up без шлюза"
+check "yes" "$(grep -q 'replace 198.51.100.10/32 dev ppp0 table 100' "$IP_LOG" && echo yes || echo no)" \
+    "PPPoE: endpoint через dev ppp0"
+
+echo "---"
 echo "PASS=$ok FAIL=$fail"
 [ "$fail" -eq 0 ]

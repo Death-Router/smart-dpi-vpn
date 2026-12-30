@@ -9,7 +9,7 @@ set -u
 ENV=${AWG_ENV_FILE:-/etc/amnezia/split.env}
 [ -r "$ENV" ] || { echo "awg-hook: нет $ENV — запустите install.sh" >&2; exit 1; }
 . "$ENV"
-: "${WAN_IF:?}" "${WAN_GW:?}" "${LAN_NET:?}"
+: "${WAN_IF:?}" "${LAN_NET:?}"
 
 CONF=${AWG_CONF_FILE:-/etc/amnezia/amneziawg/awg0.conf}
 TBL=100
@@ -85,7 +85,12 @@ up)
 
     # 1. Таблица 100: всё через awg0, endpoint — напрямую через WAN (иначе петля)
     ip route replace default dev awg0 table $TBL
-    ip route replace ${EP}/32 via $WAN_GW dev $WAN_IF table $TBL
+    if [ -n "${WAN_GW:-}" ]; then
+        ip route replace ${EP}/32 via $WAN_GW dev $WAN_IF table $TBL
+    else
+        # PPPoE/point-to-point: шлюза нет, endpoint маршрутизируем через ppp-интерфейс.
+        ip route replace ${EP}/32 dev $WAN_IF table $TBL
+    fi
 
     # 2. Правило для маркированных пакетов (split-failover, set dst_vpn -> mark 0x100)
     ip rule show 2>/dev/null | grep -q "fwmark 0x100" || \

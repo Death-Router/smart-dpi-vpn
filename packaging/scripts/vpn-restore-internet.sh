@@ -46,9 +46,14 @@ systemctl stop vless-client.service amneziawg.service 2>/dev/null || true
 ip route flush table 100 2>/dev/null || true
 
 # 4. Основной маршрут через WAN (если пропал).
-if [ -n "$WAN_IF" ] && [ -n "$WAN_GW" ]; then
-    ip route show default 2>/dev/null | grep -q "dev $WAN_IF" || \
-        ip route replace default via "$WAN_GW" dev "$WAN_IF" 2>/dev/null || true
+if [ -n "$WAN_IF" ]; then
+    if [ -n "$WAN_GW" ]; then
+        ip route show default 2>/dev/null | grep -q "dev $WAN_IF" || \
+            ip route replace default via "$WAN_GW" dev "$WAN_IF" 2>/dev/null || true
+    else
+        ip route show default 2>/dev/null | grep -q "dev $WAN_IF" || \
+            ip route replace default dev "$WAN_IF" 2>/dev/null || true
+    fi
 fi
 
 # 5. DNS-блок vpn-core (server=/домен/127.0.0.1#5354) — только если есть.
