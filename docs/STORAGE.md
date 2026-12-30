@@ -11,6 +11,9 @@ host-скриптов, либо runtime-состояние/логи.
   контекстом и кладёт его в `app.state.ctx`. Роутеры не импортируют `app.main`.
 - `app/db.py` — единственное место со схемой SQLite (`SCHEMA_SQL`, миграции,
   `ensure_tables` для standalone-модулей/тестов).
+- `app/db_store.py` — фасад SQLite-сервисов zapret2 (ядро и пресеты);
+  доменные секции вынесены в `app/db_documents.py` (конфиг-документы и
+  ревизии), `app/db_dns.py` (DNS-реестр), `app/db_lists.py` (списки целей).
 - `app/storage.py` — общие пути (`host_prefix`, `db_path`), `connect()` и
   операции `app_state` (`get_state` / `set_state`).
 - `app/materialize.py` — единая точка материализации VPN-файлов из БД; её
