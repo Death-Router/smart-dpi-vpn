@@ -457,6 +457,63 @@ def _write_deleted_db(conn: sqlite3.Connection, deleted: dict[str, dict]) -> Non
         raise RuntimeError(f"не удалось сохранить tombstone VPN-реестра: {exc}") from exc
 
 
+def _read_legacy_registry_files() -> tuple[dict, dict, dict | None]:
+    """Прочитать legacy JSON-реестр (registry.json или зеркала servers/sources).
+
+    До перехода на SQLite реестр хранился в /var/lib/amnezia/vpn/registry.json.
+    Возвращает (servers, sources, deleted_or_None); пустые dict, если файлов нет.
+    """
+    vpn_dir = _vpn_dir()
+    reg = _read_json(vpn_dir / "registry.json", {})
+    servers_raw = reg.get("servers") if isinstance(reg, dict) else None
+    sources_raw = reg.get("sources") if isinstance(reg, dict) else None
+    if not (isinstance(servers_raw, dict) and servers_raw) or not (
+        isinstance(sources_raw, dict) and sources_raw
+    ):
+        srv_mirror = _read_json(vpn_dir / "servers.json", {})
+        src_mirror = _read_json(vpn_dir / "sources.json", {})
+        mirror_servers = srv_mirror.get("servers") if isinstance(srv_mirror, dict) else None
+        mirror_sources = src_mirror.get("sources") if isinstance(src_mirror, dict) else None
+        if isinstance(mirror_servers, dict) and mirror_servers:
+            servers_raw = mirror_servers
+        if isinstance(mirror_sources, dict) and mirror_sources:
+            sources_raw = mirror_sources
+    servers: dict[str, dict] = {}
+    if isinstance(servers_raw, dict):
+        for rid, rec in servers_raw.items():
+            if isinstance(rec, dict) and str(rid):
+                item = dict(rec)
+                item["id"] = str(item.get("id") or rid)
+                servers[item["id"]] = item
+    sources: dict[str, dict] = {}
+    if isinstance(sources_raw, dict):
+        for sid, src in sources_raw.items():
+            if isinstance(src, dict) and str(sid):
+                item = dict(src)
+                item["id"] = str(item.get("id") or sid)
+                sources[item["id"]] = item
+    deleted_raw = _read_json(vpn_dir / "deleted.json", {}).get("deleted")
+    deleted: dict[str, dict] | None = None
+    if isinstance(deleted_raw, dict):
+        deleted = {}
+        for rid, val in deleted_raw.items():
+            if not isinstance(val, dict):
+                continue
+            deleted[str(rid)] = {
+                "sources": [str(x) for x in (val.get("sources") or []) if isinstance(x, str)],
+                "deleted_at": _as_int(val.get("deleted_at")),
+            }
+    return servers, sources, deleted
+
+
+def _is_xray_placeholder_registry(servers: dict, sources: dict) -> bool:
+    """Реестр, созданный ошибочной миграцией только из legacy subscription.json."""
+    if not servers or not sources:
+        return False
+    labels = {str((src or {}).get("label") or "") for src in sources.values()}
+    return bool(labels) and labels <= {"XRAY подписка", "Ручная ссылка"}
+
+
 def _load() -> tuple[dict, dict]:
     with _LOCK:
         conn = _db_connect()

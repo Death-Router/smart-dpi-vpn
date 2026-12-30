@@ -67,6 +67,118 @@ def test_migration_imports_subscription_and_link(tmp_path, monkeypatch):
     assert vr.migrate_from_xray(now=NOW + 1)["migrated"] is False
 
 
+def _legacy_registry_fixture():
+    hwid = "77c129b8-1234-5678-9abc-def012345678"
+    return {
+        "version": 2,
+        "sources": {
+            "sub-geodema": {
+                "id": "sub-geodema", "kind": "subscription",
+                "label": "Geodema Network",
+                "url": "https://geodema.example/sub/token", "hwid": hwid,
+                "created_at": NOW - 100, "last_refresh": NOW - 10,
+                "last_error": None, "auto_refresh_hours": 12,
+            },
+            "awg-fury": {
+                "id": "awg-fury", "kind": "awg_config",
+                "label": "FuryNet AWG · Германия",
+                "config_file": "awg/awg-fury.conf",
+                "created_at": NOW - 100, "last_refresh": NOW - 10,
+                "last_error": None, "auto_refresh_hours": 0,
+            },
+        },
+        "servers": {
+            "hysteria2:eu125.example:8445#abc": {
+                "id": "hysteria2:eu125.example:8445#abc",
+                "protocol": "hysteria2", "host": "eu125.example", "port": 8445,
+                "name": "Hy2-RU", "transport": "quic", "security": "tls",
+                "country": "Germany", "country_code": "de", "exit_ip": "",
+                "favorite": False, "enabled": True, "state": "reserve",
+                "first_seen": NOW - 100, "last_seen": NOW - 10,
+                "refs": {"sub-geodema": {"index": 109, "name": "Hy2-RU"}},
+            },
+            "vless:203.0.113.88:443": {
+                "id": "vless:203.0.113.88:443",
+                "protocol": "vless", "host": "203.0.113.88", "port": 443,
+                "name": "🇩🇪 ⚡ Германия", "transport": "tcp",
+                "security": "reality", "country": "", "country_code": "",
+                "exit_ip": "", "favorite": True, "enabled": True,
+                "state": "active", "first_seen": NOW - 100,
+                "last_seen": NOW - 10,
+                "refs": {"sub-geodema": {"index": 2, "name": "🇩🇪 ⚡ Германия"}},
+            },
+        },
+    }, hwid
+
+
+def test_migration_prefers_legacy_registry_json_with_sources_and_active(
+    tmp_path, monkeypatch
+):
+    """При переходе на SQLite импортируем registry.json, а не старый subscription."""
+    make_env_with_link(tmp_path, monkeypatch)
+    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn.mkdir(parents=True, exist_ok=True)
+    legacy, hwid = _legacy_registry_fixture()
+    (vpn / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+    res = vr.migrate_from_xray(now=NOW + 10)
+    assert res["migrated"] is True
+    assert res["servers"] == 2 and res["sources"] == 2
+    data = vr.payload(now=NOW + 10)
+    ids = {s["id"]: s for s in data["servers"]}
+    assert set(ids) == {"hysteria2:eu125.example:8445#abc", "vless:203.0.113.88:443"}
+    assert ids["vless:203.0.113.88:443"]["state"] == "active"
+    assert ids["vless:203.0.113.88:443"]["favorite"] is True
+    _, sources = vr._load()
+    assert sources["sub-geodema"]["url"] == "https://geodema.example/sub/token"
+    assert sources["sub-geodema"]["hwid"] == hwid
+    assert sources["awg-fury"]["config_file"] == "awg/awg-fury.conf"
+    # повторная миграция уже ничего не меняет
+    assert vr.migrate_from_xray(now=NOW + 20)["migrated"] is False
+
+
+def test_migration_repairs_placeholder_from_legacy_registry(tmp_path, monkeypatch):
+    """Ошибочная миграция только из subscription.json заменяется registry.json."""
+    make_env(tmp_path, monkeypatch)
+    first = vr.migrate_from_xray(now=NOW)
+    assert first["servers"] == 2
+    _, sources = vr._load()
+    assert [s["label"] for s in sources.values()] == ["XRAY подписка"]
+
+    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn.mkdir(parents=True, exist_ok=True)
+    legacy, _ = _legacy_registry_fixture()
+    (vpn / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+    repaired = vr.migrate_from_xray(now=NOW + 5)
+    assert repaired["migrated"] is True
+    assert repaired["servers"] == 2 and repaired["sources"] == 2
+    ids = {s["id"]: s["state"] for s in vr.payload(now=NOW + 5)["servers"]}
+    assert ids == {
+        "hysteria2:eu125.example:8445#abc": "reserve",
+        "vless:203.0.113.88:443": "active",
+    }
+    assert vr.migrate_from_xray(now=NOW + 6)["migrated"] is False
+
+
+def test_migration_reads_split_legacy_mirrors(tmp_path, monkeypatch):
+    """Если registry.json нет, берём пару servers.json + sources.json."""
+    monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
+    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn.mkdir(parents=True)
+    legacy, hwid = _legacy_registry_fixture()
+    (vpn / "servers.json").write_text(
+        json.dumps({"version": 1, "servers": legacy["servers"]}), encoding="utf-8"
+    )
+    (vpn / "sources.json").write_text(
+        json.dumps({"version": 1, "sources": legacy["sources"]}), encoding="utf-8"
+    )
+    res = vr.migrate_from_xray(now=NOW)
+    assert res == {"migrated": True, "servers": 2, "sources": 2}
+    _, sources = vr._load()
+    assert sources["sub-geodema"]["hwid"] == hwid
+
+
 def test_new_subscription_preserves_old_as_missing_and_keeps_country(tmp_path, monkeypatch):
     vdir, entries = make_env(tmp_path, monkeypatch)
     vr.migrate_from_xray(now=NOW)

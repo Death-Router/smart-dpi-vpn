@@ -330,6 +330,10 @@ def make_lifespan(ctx: AppContext) -> Callable[[FastAPI], AbstractAsyncContextMa
                 logger.exception("Не удалось материализовать current_strategy из БД")
             await run_in_threadpool(db_store.presets_index)
             try:
+                await run_in_threadpool(ctx.vpn_registry_store.migrate_from_xray)
+            except Exception:  # noqa: BLE001 - не ломаем старт панели
+                logger.exception("Не удалось мигрировать VPN-реестр из legacy-файлов")
+            try:
                 materialized = await run_in_threadpool(
                     materialize_store.materialize_vpn_host_files
                 )

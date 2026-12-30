@@ -20,10 +20,12 @@ from app.vpn.models import (
 )
 from app.vpn.storage import (
     _host_vpn_file,
+    _is_xray_placeholder_registry,
     _load,
     _load_deleted,
     _prefix,
     _read_json,
+    _read_legacy_registry_files,
     _retention_days,
     _save,
     _save_deleted,
@@ -39,10 +41,37 @@ from app.vpn.storage import (
 
 
 def migrate_from_xray(now: float | None = None) -> dict:
-    """Импортировать текущие subscription.json/link.*/active в реестр (идемпотентно)."""
+    """Импортировать legacy-состояние в SQLite-реестр (идемпотентно).
+
+    Сначала берём полноценный JSON-реестр прошлой версии (registry.json или
+    зеркала servers/sources) — в нём все подписки, HWID и активный сервер.
+    Только если его нет, импортируем старые subscription.json/link.*.
+    Уже существующий реестр, созданный ошибочной миграцией лишь из
+    subscription.json, заменяем данными из registry.json.
+    """
     now = _now(now)
     with _LOCK:
         servers, sources = _load()
+        legacy_servers, legacy_sources, legacy_deleted = _read_legacy_registry_files()
+        if servers and not _is_xray_placeholder_registry(servers, sources):
+            return {"migrated": False, "servers": len(servers)}
+        if legacy_servers and legacy_sources:
+            seen_active = False
+            for rec in legacy_servers.values():
+                if rec.get("state") != "active":
+                    continue
+                if seen_active:
+                    rec["state"] = "reserve"
+                else:
+                    seen_active = True
+            _save(legacy_servers, legacy_sources)
+            if legacy_deleted is not None:
+                _save_deleted(legacy_deleted)
+            return {
+                "migrated": True,
+                "servers": len(legacy_servers),
+                "sources": len(legacy_sources),
+            }
         if servers:
             return {"migrated": False, "servers": len(servers)}
         vdir = _vless_dir()
