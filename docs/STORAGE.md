@@ -78,3 +78,17 @@ atomic-write, `state_lock`, чтение списков. Устанавлива�
 `sdv_dns_protocol.py` (валидация DNS-протоколов/адресов и рендер SmartDNS),
 `sdv_dns_stamps.py` (разбор `sdns://` и списков резолверов),
 `sdv_vless_parse.py` (разбор VLESS/Xray/Clash и проверка адресов).
+
+## Host-agent и права контейнера панели
+
+`tools/host-agent/sdv_host_agent.py` устанавливается в
+`/usr/local/sbin/sdv_host_agent.py` и запускается как root сервисом
+`smart-dpi-agent.service`. Он слушает Unix-сокет `/run/sdv-agent/agent.sock`
+и принимает только JSON-запросы из белого списка команд (systemctl,
+journalctl, чтение разрешённых файлов, nft list, ping/curl-пробы, скрипты
+VLESS/DNS/AWG/обновлений) и запись трёх фиксированных unit-файлов zapret2.
+Панель работает в непривилегированном контейнере без `pid: host` и без
+монтирования `/`: в него пробрасываются только каталог сокета агента,
+`/var/lib/zapret2`, `/var/lib/amnezia`, `/etc/amnezia`, `/opt/zapret2`,
+`/opt/smart-dpi-vpn`, `/var/backups/zapret2`, а также read-only каталоги
+systemd/скриптов и runtime-состояния.

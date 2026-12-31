@@ -241,6 +241,17 @@ if [ -z "${APP_REVISION:-}" ]; then
     APP_REVISION=$(detect_revision)
 fi
 
+AGENT_SOCKET=${HOST_AGENT_SOCKET:-/run/sdv-agent/agent.sock}
+if [ ! -S "$AGENT_SOCKET" ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now smart-dpi-agent.service >/dev/null 2>&1 || true
+    sleep 0.5
+fi
+if [ ! -S "$AGENT_SOCKET" ]; then
+    echo "host-agent не запущен ($AGENT_SOCKET)." >&2
+    echo "Сначала выполните: sudo bash packaging/install.sh install" >&2
+    exit 1
+fi
+
 cat > "$DIR/.env" <<EOF
 APP_REVISION=${APP_REVISION:-unknown}
 TARGET_PLATFORM=linux/amd64
@@ -255,7 +266,8 @@ WEB_PASSWORD=
 WEB_PASSWORD_FILE=/run/secrets/web_password
 WEB_TLS_CERT=$TLS_CERT
 WEB_TLS_KEY=$TLS_KEY
-CONTROL_MODE=nsenter
+CONTROL_MODE=agent
+HOST_AGENT_SOCKET=$AGENT_SOCKET
 CONTROL_TIMEOUT=20
 ZAPRET_SERVICE=zapret2
 ZAPRET_CONFIG_PATH=/host/opt/zapret2/config

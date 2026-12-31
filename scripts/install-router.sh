@@ -289,8 +289,8 @@ validate_config() {
     validate_int CONTROL_TIMEOUT 1 3600
     validate_int ZAPRET_UPDATE_TIMEOUT 10 3600
 
-    [[ "${CFG[CONTROL_MODE]:-}" =~ ^(auto|nsenter|systemctl|mock)$ ]] \
-        || die "CONTROL_MODE: auto, nsenter, systemctl или mock"
+    [[ "${CFG[CONTROL_MODE]:-}" =~ ^(auto|agent|nsenter|systemctl|mock)$ ]] \
+        || die "CONTROL_MODE: auto, agent, nsenter, systemctl или mock"
     [[ "${CFG[ZAPRET_SERVICE]:-}" =~ ^[A-Za-z0-9@_.:-]+$ ]] \
         || die "ZAPRET_SERVICE: недопустимое имя сервиса"
     [[ "${CFG[IMAGE_NAME]:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] \
@@ -388,13 +388,12 @@ services:
     image: ${IMAGE_NAME}
     container_name: ${CONTAINER_NAME}
     restart: unless-stopped
-    privileged: true
-    pid: host
     ports:
       - "${WEB_BIND}:${WEB_PORT}:8080"
     environment:
       ZAPRET_SERVICE: "${ZAPRET_SERVICE}"
       CONTROL_MODE: "${CONTROL_MODE}"
+      HOST_AGENT_SOCKET: "/run/sdv-agent/agent.sock"
       CONTROL_TIMEOUT: "${CONTROL_TIMEOUT}"
       WEB_USER: "${WEB_USER}"
       WEB_PASSWORD: "${WEB_PASSWORD}"
@@ -407,8 +406,20 @@ services:
       ZAPRET_UPDATE_TIMEOUT: "${ZAPRET_UPDATE_TIMEOUT}"
       ZAPRET_BACKUP_ROOT: "${ZAPRET_BACKUP_ROOT}"
     volumes:
-      - /:/host:rslave
+      - /run/sdv-agent:/run/sdv-agent:rslave
+      - ${ZAPRET_DATA_ROOT}:/host${ZAPRET_DATA_ROOT}:rslave
       - ${ZAPRET_DATA_ROOT}:${ZAPRET_DATA_ROOT}
+      - /var/lib/amnezia:/host/var/lib/amnezia:rslave
+      - /etc/amnezia:/host/etc/amnezia:rslave
+      - /opt/zapret2:/host/opt/zapret2:rslave
+      - "${INSTALL_DIR}:/host/opt/smart-dpi-vpn:rslave"
+      - /var/backups/zapret2:/host/var/backups/zapret2:rslave
+      - /usr/local/sbin:/host/usr/local/sbin:ro
+      - /etc/systemd/system:/host/etc/systemd/system:ro
+      - /usr/lib/systemd/system:/host/usr/lib/systemd/system:ro
+      - /run/retry-relay:/host/run/retry-relay:ro
+      - /run/retry-relay-watchdog:/host/run/retry-relay-watchdog:ro
+      - /sys/class/net:/host/sys/class/net:ro
       - /etc/localtime:/etc/localtime:ro
       - "${INSTALL_DIR}/secrets:/run/secrets:ro"
     stop_grace_period: 30s
@@ -418,6 +429,24 @@ services:
         max-size: "10m"
         max-file: "3"
 YAML
+}
+
+install_host_agent() {
+    local agent_src="$SCRIPT_DIR/sdv_host_agent.py"
+    local unit_src="$SCRIPT_DIR/smart-dpi-agent.service"
+    [[ -f "$agent_src" && -f "$unit_src" ]] \
+        || die "В bundle нет sdv_host_agent.py/smart-dpi-agent.service (пересоберите образ)"
+    install -m 0755 "$agent_src" /usr/local/sbin/sdv_host_agent.py
+    install -m 0644 "$unit_src" /etc/systemd/system/smart-dpi-agent.service
+    systemctl daemon-reload
+    systemctl enable --now smart-dpi-agent.service \
+        || die "smart-dpi-agent.service не запустился"
+    local i
+    for i in $(seq 1 30); do
+        [[ -S /run/sdv-agent/agent.sock ]] && return 0
+        sleep 0.2
+    done
+    die "host-agent не создал /run/sdv-agent/agent.sock"
 }
 
 render_env() {
@@ -622,7 +651,7 @@ set_default WEB_BIND "$(detect_bind_ip)"
 set_default WEB_PORT "8090"
 set_default WEB_USER "admin"
 set_default ZAPRET_SERVICE "zapret2"
-set_default CONTROL_MODE "nsenter"
+set_default CONTROL_MODE "agent"
 set_default CONTROL_TIMEOUT "20"
 set_default ZAPRET_CONFIG_PATH "/host/opt/zapret2/config"
 set_default ZAPRET_BIN "/opt/zapret2/nfq2/nfqws2"
@@ -666,6 +695,7 @@ docker image inspect "${CFG[IMAGE_NAME]}" >/dev/null 2>&1 \
     || die "После docker load образ ${CFG[IMAGE_NAME]} не найден"
 
 prepare_host_dirs
+install_host_agent
 check_bind_ip
 stop_old
 check_port

@@ -25,7 +25,7 @@ class DryRunValidator:
 
     @property
     def available(self) -> bool:
-        return self.control.mode in ("nsenter", "systemctl")
+        return self.control.mode in ("agent", "nsenter", "systemctl")
 
     def _base(self, global_lines: list[str]) -> list[str]:
         lines = ["--qnum=9999"]

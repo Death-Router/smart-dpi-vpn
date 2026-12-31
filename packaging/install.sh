@@ -162,6 +162,7 @@ EOF
     install -m 0755 "$DIR/../tools/vpn-dns-proxy/vpn_dns_proxy.py" /usr/local/sbin/vpn-dns-proxy.py
     install -m 0755 "$DIR/scripts/vpn-policy-ctl.sh" /usr/local/sbin/vpn-policy-ctl.sh
     install -m 0755 "$DIR/scripts/vpn-restore-internet.sh" /usr/local/sbin/vpn-restore-internet.sh
+    install -m 0755 "$DIR/../tools/host-agent/sdv_host_agent.py" /usr/local/sbin/sdv_host_agent.py
     # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
     install -d -m 0755 /var/lib/amnezia/vpn
     # транспорт-маркер (awg|vless) перенесён из удалённого premium-каталога
@@ -181,6 +182,7 @@ EOF
                   "$F/retry-relay-watchdog.service" "$F/retry-relay-watchdog.timer" \
                   "$F/vpn-core.service" "$F/vpn-core.timer" \
                   "$F/vpn-dns-proxy.service" "$F/smart-dns.service" \
+                  "$F/smart-dpi-agent.service" \
                   /etc/systemd/system/
     # журнал не должен расти бесконечно: лимит systemd-journald и порог
     # ротации /var/log/syslog (logrotate запускается ежедневным таймером)
@@ -380,6 +382,10 @@ EOF
     else
         warn "нет awg0.conf — выберите страну в панели (Smart VPN → Серверы)"
     fi
+    log "host-agent (ограниченный RPC для контейнера панели)"
+    systemctl enable smart-dpi-agent >/dev/null 2>&1 || true
+    systemctl restart smart-dpi-agent 2>/dev/null || \
+        warn "host-agent не стартовал - панель в режиме agent не сможет управлять хостом"
     # Панель публикуется через Docker DNAT мимо INPUT: закрываем её порт с WAN
     # (правило /etc/nftables.d/15-sddpi-guard.nft; если панели ещё нет — no-op).
     [ -x /usr/local/sbin/panel-guard.sh ] && /usr/local/sbin/panel-guard.sh apply || true
@@ -477,6 +483,9 @@ do_uninstall() {
           /etc/systemd/system/retry-relay-watchdog.timer \
           /etc/systemd/system/vpn-core.service /etc/systemd/system/vpn-core.timer
     rm -f /etc/systemd/system/vpn-dns-proxy.service /etc/systemd/system/smart-dns.service
+    systemctl disable --now smart-dpi-agent.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/smart-dpi-agent.service /usr/local/sbin/sdv_host_agent.py
+    rm -rf /run/sdv-agent
     rm -rf /etc/smart-dns
     rm -f /etc/systemd/resolved.conf.d/90-smart-dns.conf
     rm -f /etc/systemd/journald.conf.d/99-smart-dpi.conf
@@ -582,6 +591,7 @@ do_check() {
     ck "watchdog retry активен"   'systemctl is-active --quiet retry-relay-watchdog.timer'
     ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     ck "панель закрыта с WAN"     '/usr/local/sbin/panel-guard.sh check'
+    ck "host-agent active"        'systemctl is-active --quiet smart-dpi-agent'
     if [ "$transport" = vless ]; then
         ck "транспорт vless"          '[ "$(cat /var/lib/amnezia/vpn/transport)" = vless ]'
         ck "TUN vless0"               'ip link show vless0'

@@ -191,7 +191,7 @@ ask WEB_PORT "Порт UI" "8090"
 ask WEB_USER "Логин UI" "admin"
 ask_password
 ask ZAPRET_SERVICE "systemd-сервис zapret2" "zapret2"
-ask CONTROL_MODE "CONTROL_MODE" "nsenter"
+ask CONTROL_MODE "CONTROL_MODE" "agent"
 ask CONTROL_TIMEOUT "CONTROL_TIMEOUT, секунды" "20"
 ask ZAPRET_CONFIG_PATH "Конфиг (путь в контейнере)" "/host/opt/zapret2/config"
 ask ZAPRET_BIN "nfqws2 (путь на хосте)" "/opt/zapret2/nfq2/nfqws2"
@@ -204,8 +204,8 @@ ask ZAPRET_UPDATE_TIMEOUT "Таймаут обновления, секунды" 
 
 [[ "$PLATFORM" =~ ^linux/(amd64|arm64|arm/v7)$ ]] \
     || die "PLATFORM: linux/amd64, linux/arm64 или linux/arm/v7"
-[[ "$CONTROL_MODE" =~ ^(auto|nsenter|systemctl|mock)$ ]] \
-    || die "CONTROL_MODE: auto, nsenter, systemctl или mock"
+[[ "$CONTROL_MODE" =~ ^(auto|agent|nsenter|systemctl|mock)$ ]] \
+    || die "CONTROL_MODE: auto, agent, nsenter, systemctl или mock"
 [[ "$IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] \
     || die "IMAGE: недопустимое имя образа"
 [[ "$CONTAINER_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
@@ -311,8 +311,10 @@ IMAGE_SHA256="$(sha256sum "$IMAGE_TAR" | awk '{print $1}')"
 printf '    sha256: %s\n' "$IMAGE_SHA256"
 
 cp -f "$SELF_DIR/install-router.sh" "$OUTPUT/install-router.sh"
-chmod 755 "$OUTPUT/install-router.sh"
-chmod 644 "$IMAGE_TAR"
+cp -f "$ROOT/tools/host-agent/sdv_host_agent.py" "$OUTPUT/sdv_host_agent.py"
+cp -f "$ROOT/packaging/files/smart-dpi-agent.service" "$OUTPUT/smart-dpi-agent.service"
+chmod 755 "$OUTPUT/install-router.sh" "$OUTPUT/sdv_host_agent.py"
+chmod 644 "$OUTPUT/smart-dpi-agent.service" "$IMAGE_TAR"
 
 COMPOSE_PROJECT_NAME="$CONTAINER_NAME"
 ENV_PATH="$OUTPUT/install.env"

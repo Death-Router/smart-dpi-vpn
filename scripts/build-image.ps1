@@ -34,7 +34,7 @@ param(
     [string]$WebUser = "admin",
     [string]$WebPassword,
     [string]$ZapretService = "zapret2",
-    [string]$ControlMode = "nsenter",
+    [string]$ControlMode = "agent",
     [int]$ControlTimeout = 20,
     [string]$ConfigPath = "/host/opt/zapret2/config",
     [string]$ZapretBin = "/opt/zapret2/nfq2/nfqws2",
@@ -275,7 +275,7 @@ $WebUser = Ask-Text -Key "WebUser" -Label "Логин веб-интерфейс�
 $WebPassword = Ask-Password
 
 $ZapretService = Ask-Text -Key "ZapretService" -Label "systemd-сервис zapret2" -Current $ZapretService -Default "zapret2" -Required
-$ControlMode = Ask-Text -Key "ControlMode" -Label "CONTROL_MODE (nsenter)" -Current $ControlMode -Default "nsenter" -Required
+$ControlMode = Ask-Text -Key "ControlMode" -Label "CONTROL_MODE (agent)" -Current $ControlMode -Default "agent" -Required
 $ControlTimeout = Ask-Int -Key "ControlTimeout" -Label "CONTROL_TIMEOUT, секунды" -Current $ControlTimeout -Default 20 -Min 1 -Max 3600
 $ConfigPath = Ask-Text -Key "ConfigPath" -Label "Конфиг (путь в контейнере)" -Current $ConfigPath -Default "/host/opt/zapret2/config" -Required
 $ZapretBin = Ask-Text -Key "ZapretBin" -Label "nfqws2 (путь на хосте)" -Current $ZapretBin -Default "/opt/zapret2/nfq2/nfqws2" -Required
@@ -306,8 +306,8 @@ if ($Router -notmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$') {
 Assert-ImageName $Image
 Assert-ServiceName $ZapretService
 
-if ($ControlMode -notin @("auto", "nsenter", "systemctl", "mock")) {
-    Fail "CONTROL_MODE: допустимы auto, nsenter, systemctl, mock"
+if ($ControlMode -notin @("auto", "agent", "nsenter", "systemctl", "mock")) {
+    Fail "CONTROL_MODE: допустимы auto, agent, nsenter, systemctl, mock"
 }
 if ($InstallDir -eq "/") { Fail "INSTALL_DIR не может быть /" }
 if ($InstallDir -eq $ZapretDir -or $InstallDir -like "$ZapretDir/*") {
@@ -409,6 +409,8 @@ $imageSha256 = (Get-FileHash $imageArchive -Algorithm SHA256).Hash.ToLower()
 Write-Host "    sha256: $imageSha256"
 
 Copy-Item $InstallerSource (Join-Path $OutputDir "install-router.sh") -Force
+Copy-Item (Join-Path $ProjectDir "tools/host-agent/sdv_host_agent.py") (Join-Path $OutputDir "sdv_host_agent.py") -Force
+Copy-Item (Join-Path $ProjectDir "packaging/files/smart-dpi-agent.service") (Join-Path $OutputDir "smart-dpi-agent.service") -Force
 
 $envLines = @(
     "# Сгенерировано scripts/build-image.ps1 $(Get-Date -Format o)",

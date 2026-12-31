@@ -908,8 +908,8 @@ journalctl -u zapret2 -n 30 --no-pager
 - На LAN-компьютере `https://myip.ru` должен показывать либо IP
   провайдера (для direct-трафика), либо IP VPN-выхода для сервисов,
   ушедших в туннель.
-- `sudo bash packaging/install.sh check` — должен быть `PASS=21 FAIL=0`
-  для VLESS или `PASS=24 FAIL=0` для AWG (после того как активный сервер
+- `sudo bash packaging/install.sh check` — должен быть `PASS=22 FAIL=0`
+  для VLESS или `PASS=25 FAIL=0` для AWG (после того как активный сервер
   появился и `vpn-core.timer` записал endpoint в `nozapret`; иногда нужно
   подождать 10–60 секунд и повторить).
 - `sudo /usr/local/sbin/panel-guard.sh check` — код возврата `0`.

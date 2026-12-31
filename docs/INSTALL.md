@@ -281,7 +281,7 @@ tombstone снимается, и при повторном появлении с
 наборы `awg_split`.
 
 ```bash
-sudo packaging/install.sh check      # нужен FAIL=0 (VLESS: PASS=21, AWG: PASS=24)
+sudo packaging/install.sh check      # нужен FAIL=0 (VLESS: PASS=22, AWG: PASS=25)
 sudo packaging/install.sh status
 journalctl -u retry-relay -n 20
 journalctl -u vpn-core -n 20
@@ -379,7 +379,7 @@ sudo packaging/install.sh install
 Итоговая проверка:
 
 ```bash
-sudo packaging/install.sh check     # нужен FAIL=0 (VLESS: PASS=21, AWG: PASS=24)
+sudo packaging/install.sh check     # нужен FAIL=0 (VLESS: PASS=22, AWG: PASS=25)
 sudo packaging/install.sh status
 ```
 

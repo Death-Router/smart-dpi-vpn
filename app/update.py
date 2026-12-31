@@ -1068,18 +1068,28 @@ class Updater:
                 ) from exc
             if old == new:
                 continue
-            temporary = destination.with_name(
-                f".{destination.name}.tmp.{os.getpid()}"
-            )
-            try:
-                temporary.write_bytes(new)
-                os.chmod(temporary, 0o644)
-                os.replace(temporary, destination)
-            except OSError as exc:
-                temporary.unlink(missing_ok=True)
-                raise UpdateError(
-                    f"Не удалось обновить unit {destination.name}: {exc}"
-                ) from exc
+            if getattr(self.control, "mode", "") == "agent":
+                try:
+                    self.control.write_unit(
+                        destination.name, new.decode("utf-8")
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    raise UpdateError(
+                        f"Не удалось обновить unit {destination.name}: {exc}"
+                    ) from exc
+            else:
+                temporary = destination.with_name(
+                    f".{destination.name}.tmp.{os.getpid()}"
+                )
+                try:
+                    temporary.write_bytes(new)
+                    os.chmod(temporary, 0o644)
+                    os.replace(temporary, destination)
+                except OSError as exc:
+                    temporary.unlink(missing_ok=True)
+                    raise UpdateError(
+                        f"Не удалось обновить unit {destination.name}: {exc}"
+                    ) from exc
             changed.append(destination.name)
         return changed
 
@@ -1088,6 +1098,14 @@ class Updater:
     ) -> None:
         for _, backup, destination in backups:
             if backup.is_file():
+                if getattr(self.control, "mode", "") == "agent":
+                    try:
+                        self.control.write_unit(
+                            destination.name, backup.read_text(encoding="utf-8")
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+                    continue
                 temporary = destination.with_name(
                     f".{destination.name}.restore.{os.getpid()}"
                 )

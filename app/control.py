@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -36,6 +38,7 @@ class Settings:
     nsenter_target: str
     timeout: float
     bin_path: str
+    agent_socket: str = "/run/sdv-agent/agent.sock"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -44,7 +47,7 @@ class Settings:
             raise ValueError(f"Некорректное имя сервиса: {service!r}")
 
         mode = (os.getenv("CONTROL_MODE") or "auto").strip().lower()
-        if mode not in ("auto", "nsenter", "systemctl", "mock"):
+        if mode not in ("auto", "agent", "nsenter", "systemctl", "mock"):
             raise ValueError(f"Неизвестный CONTROL_MODE: {mode!r}")
 
         nsenter_target = (os.getenv("NSENTER_TARGET") or "1").strip()
@@ -68,6 +71,9 @@ class Settings:
             timeout=timeout,
             bin_path=(
                 os.getenv("ZAPRET_BIN") or "/opt/zapret2/nfq2/nfqws2"
+            ).strip(),
+            agent_socket=(
+                os.getenv("HOST_AGENT_SOCKET") or "/run/sdv-agent/agent.sock"
             ).strip(),
         )
 
@@ -109,6 +115,46 @@ class ServiceControl:
 
     # --- низкий уровень ---------------------------------------------------
 
+    def _agent_request(self, payload: dict, timeout: float) -> dict:
+        raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(timeout)
+                conn.connect(self.settings.agent_socket)
+                conn.sendall(raw)
+                chunks = bytearray()
+                while len(chunks) < 8 * 1024 * 1024:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    chunks.extend(chunk)
+                    if b"\n" in chunk:
+                        break
+        except OSError as exc:
+            raise ControlError(
+                f"host-agent недоступен ({self.settings.agent_socket}): {exc}"
+            ) from exc
+        if len(chunks) >= 8 * 1024 * 1024:
+            raise ControlError("host-agent: слишком большой ответ")
+        try:
+            data = json.loads(chunks.decode("utf-8").strip())
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ControlError(f"host-agent вернул некорректный ответ: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ControlError("host-agent вернул некорректный ответ")
+        if data.get("error"):
+            raise ControlError(str(data["error"]))
+        return data
+
+    def write_unit(self, name: str, content: str) -> None:
+        """Записать разрешённый systemd unit через host-agent."""
+        if self.mode != "agent":
+            raise ControlError("write_unit поддерживается только в режиме agent")
+        self._agent_request(
+            {"op": "write_unit", "name": name, "content": content},
+            timeout=self.settings.timeout,
+        )
+
     def _host_prefix(self, tool: str) -> list[str]:
         if self.mode == "nsenter":
             return [
@@ -133,13 +179,36 @@ class ServiceControl:
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         log_command_start(tool, list(args))
+        started = time.monotonic()
+        limit = timeout or self.settings.timeout
+        if self.mode == "agent":
+            try:
+                data = self._agent_request(
+                    {"tool": tool, "args": list(args), "timeout": limit},
+                    timeout=limit + 5.0,
+                )
+            except ControlError as exc:
+                duration = (time.monotonic() - started) * 1000
+                log_command_error(str(exc), duration)
+                raise
+            rc_raw = data.get("returncode")
+            returncode = int(rc_raw) if isinstance(rc_raw, (int, float)) else 1
+            proc = subprocess.CompletedProcess(
+                [tool, *args],
+                returncode,
+                str(data.get("stdout") or ""),
+                str(data.get("stderr") or ""),
+            )
+            duration = (time.monotonic() - started) * 1000
+            log_command_result(
+                proc.returncode, proc.stdout or "", proc.stderr or "", duration
+            )
+            return proc
         try:
             cmd = self._host_prefix(tool) + args
         except ControlError as exc:
             log_command_error(str(exc))
             raise
-        started = time.monotonic()
-        limit = timeout or self.settings.timeout
         try:
             proc = subprocess.run(
                 cmd,

@@ -137,7 +137,7 @@
   `retry-relay-watchdog.timer`, `smart-dns`, `dnsmasq`, `zapret2` — active;
   `amneziawg` не выбран/выключен.
 - SmartDNS — Release48.5, активный профиль из реестра DNS; `install.sh check` —
-  PASS=21 FAIL=0 (в VLESS-режиме; в AWG — PASS=24 FAIL=0); панель в Docker —
+  PASS=22 FAIL=0 (в VLESS-режиме; в AWG — PASS=25 FAIL=0); панель в Docker —
   `running healthy`.
 - Проверка списков/серверов: `/api/vpn/lists`, `/api/vpn/servers`; состояние
   learned/hopeless/счётчики — динамические, смотрите в панели.
