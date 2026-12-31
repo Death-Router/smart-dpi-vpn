@@ -418,7 +418,7 @@ services:
       - ${ZAPRET_DATA_ROOT}:${ZAPRET_DATA_ROOT}
       - /var/lib/amnezia:/host/var/lib/amnezia:ro
       - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave
-      - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:rslave
+      - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro
       - /etc/amnezia:/host/etc/amnezia:ro
       - /opt/zapret2:/host/opt/zapret2:ro
       - "${INSTALL_DIR}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave"

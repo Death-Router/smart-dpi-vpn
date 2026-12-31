@@ -343,12 +343,19 @@ class XrayManager:
         return data
 
     def _save_health_locked(self) -> None:
+        text = json.dumps(self._health, ensure_ascii=False, indent=2) + "\n"
+        writer = getattr(self.control, "write_host_file", None)
+        if getattr(self.control, "mode", "") == "agent" and callable(writer):
+            try:
+                writer(str(self.health_path), text)
+            except Exception:  # noqa: BLE001 - health best-effort
+                pass
+            return
         self.state.mkdir(parents=True, exist_ok=True)
         tmp = self.health_path.with_name(self.health_path.name + ".tmp")
         try:
             with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-                json.dump(self._health, handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
+                handle.write(text)
             os.chmod(tmp, 0o600)
             os.replace(tmp, self.health_path)
         except OSError:

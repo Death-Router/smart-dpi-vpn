@@ -123,6 +123,15 @@ def activate_server(sid_server: str, run_host: Any, already_locked: bool = False
     return result
 
 
+def _write_vless_active(run_host: Any, path: Path, content: str) -> None:
+    owner = getattr(run_host, "__self__", None)
+    writer = getattr(owner, "write_host_file", None)
+    if getattr(owner, "mode", "") == "agent" and callable(writer):
+        writer(str(path), content)
+        return
+    path.write_text(content, encoding="utf-8")
+
+
 def deactivate_vpn(run_host: Any) -> dict:
     """Выключить VPN-туннель и вернуть штатный интернет; active снять.
 
@@ -142,8 +151,8 @@ def deactivate_vpn(run_host: Any) -> dict:
                 rec["state"] = "reserve"
         _save(servers, sources)
     try:
-        (_vless_dir() / "active").write_text("off\n", encoding="utf-8")
-    except OSError:
+        _write_vless_active(run_host, _vless_dir() / "active", "off\n")
+    except Exception:  # noqa: BLE001 - active уже сброшен в реестре
         pass
     return {"ok": True, "deactivated": True}
 

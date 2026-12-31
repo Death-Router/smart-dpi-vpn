@@ -56,7 +56,9 @@ services:
       # retry-relay) только для чтения; панель пишет лишь в vpn/ и vless/.
       - /var/lib/amnezia:/host/var/lib/amnezia:ro
       - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave
-      - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:rslave
+      # Каталог vless только для чтения: health.json/active пишутся
+      # через host-agent, остальные файлы меняют только host-скрипты.
+      - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro
       # Конфиги Amnezia только на чтение: запись hopeless.txt/awg0.conf
       # идёт через host-agent (белый список путей).
       - /etc/amnezia:/host/etc/amnezia:ro

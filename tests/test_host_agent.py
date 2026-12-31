@@ -311,7 +311,7 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "/var/lib/zapret2:/host/var/lib/zapret2:ro" in compose
     assert "/var/lib/amnezia:/host/var/lib/amnezia:ro" in compose
     assert "/var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave" in compose
-    assert "/var/lib/amnezia/vless:/host/var/lib/amnezia/vless:rslave" in compose
+    assert "/var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro" in compose
     assert "/opt/zapret2:/host/opt/zapret2:ro" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:" in compose
@@ -403,6 +403,70 @@ def test_agent_write_host_file_policy_and_backups(tmp_path, monkeypatch):
             "op": "write_host_file", "path": str(symlink), "content": "x",
         })
         assert "недопустимый путь" in res_link["error"]
+
+
+def test_agent_write_vless_health_and_active_modes(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    agent = load_agent()
+    root = tmp_path / "vless"
+    root.mkdir()
+    active = root / "active"
+    active.write_text("old\n", encoding="utf-8")
+    health = root / "health.json"
+    health.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(agent, "WRITE_HOST_PATHS", frozenset({str(active), str(health)}))
+    monkeypatch.setattr(
+        agent, "WRITE_HOST_MODES", {str(active): 0o644, str(health): 0o600}
+    )
+    assert agent.handle_request({
+        "op": "write_host_file", "path": str(active), "content": "off\n",
+    }) == {"ok": True}
+    assert agent.handle_request({
+        "op": "write_host_file", "path": str(health),
+        "content": '{"fails": 0}\n',
+    }) == {"ok": True}
+    assert active.read_text(encoding="utf-8") == "off\n"
+    assert health.read_text(encoding="utf-8") == '{"fails": 0}\n'
+    if os.name == "posix":
+        assert stat.S_IMODE(active.stat().st_mode) == 0o644
+        assert stat.S_IMODE(health.stat().st_mode) == 0o600
+
+
+def test_xray_and_vless_active_use_agent_writers(tmp_path):
+    from app.vpn.activation import _write_vless_active
+    from app.xray import XrayManager
+
+    class FakeControl:
+        mode = "agent"
+
+        def __init__(self):
+            self.writes = []
+
+        def write_host_file(self, path, content):
+            self.writes.append((path, content))
+
+    control = FakeControl()
+    manager = XrayManager(control, tmp_path / "host")
+    manager._health["fails"] = 2
+    manager._save_health_locked()
+    assert control.writes[-1][0].endswith("/var/lib/amnezia/vless/health.json")
+    assert '"fails": 2' in control.writes[-1][1]
+
+    path = tmp_path / "vless" / "active"
+    path.parent.mkdir(parents=True)
+
+    class Owner(FakeControl):
+        def run_host(self, *args, **kwargs):
+            return None
+
+    owner = Owner()
+    _write_vless_active(owner.run_host, path, "off\n")
+    assert owner.writes[-1] == (str(path), "off\n")
+    assert not path.exists()
+    _write_vless_active(lambda *a, **k: None, path, "off\n")
+    assert path.read_text(encoding="utf-8") == "off\n"
 
 
 def test_control_write_host_file_payload_and_errors(monkeypatch):

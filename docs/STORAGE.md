@@ -87,8 +87,10 @@ atomic-write, `state_lock`, чтение списков. Устанавлива�
 и принимает только JSON-запросы из белого списка команд (systemctl,
 journalctl, чтение разрешённых файлов, nft list, ping/curl-пробы, скрипты
 VLESS/DNS/AWG/обновлений), запись трёх фиксированных unit-файлов zapret2
-и запись двух фиксированных конфигов Amnezia (`/etc/amnezia/hopeless.txt`
-с бэкапами и `/etc/amnezia/amneziawg/awg0.conf`), а также создание/чистку
+и запись фиксированных конфигов Amnezia (`/etc/amnezia/hopeless.txt`
+с бэкапами, `/etc/amnezia/amneziawg/awg0.conf`,
+`/var/lib/amnezia/vless/health.json` и `/var/lib/amnezia/vless/active`),
+а также создание/чистку
 бэкапов: SQLite-снимок с config-архивом, tar.gz-бэкап `/opt/zapret2`,
 unit-бэкапы и retention; запись runtime-конфига `/opt/zapret2/config` и
 замена содержимого `/opt/zapret2` подготовленным деревом из staging (с
@@ -97,7 +99,7 @@ unit-бэкапы и retention; запись runtime-конфига `/opt/zapret
 `read_only: true`, `cap_drop: ALL`, `no-new-privileges` и без монтирования
 `/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`
 (дублирующий `/host/var/lib/zapret2` — read-only), верхний уровень
-`/var/lib/amnezia` — read-only, rw-подкаталоги `vpn/` и `vless/`,
+`/var/lib/amnezia` — read-only, rw-подкаталог `vpn/`, read-only `vless/`,
 read-only `/etc/amnezia`, read-only `/opt/zapret2`, read-only
 `/var/backups/zapret2`,
 а из каталога установки панели — только `.env` и каталог `secrets/`; также

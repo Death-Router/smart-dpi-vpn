@@ -75,7 +75,15 @@ UNIT_DIRS = (Path("/etc/systemd/system"), Path("/usr/lib/systemd/system"))
 WRITE_HOST_PATHS = frozenset({
     "/etc/amnezia/hopeless.txt",
     "/etc/amnezia/amneziawg/awg0.conf",
+    "/var/lib/amnezia/vless/health.json",
+    "/var/lib/amnezia/vless/active",
 })
+WRITE_HOST_MODES = {
+    "/etc/amnezia/hopeless.txt": 0o600,
+    "/etc/amnezia/amneziawg/awg0.conf": 0o600,
+    "/var/lib/amnezia/vless/health.json": 0o600,
+    "/var/lib/amnezia/vless/active": 0o644,
+}
 BACKUP_DIR = Path("/var/backups/zapret2")
 ZAPRET_DB_PATH = Path("/var/lib/zapret2/zapret2.sqlite3")
 ZAPRET_INSTALL_DIR = Path("/opt/zapret2")
@@ -593,6 +601,7 @@ def write_host_file(path: str, content: Any) -> dict[str, Any]:
         raise AgentPolicyError(f"write_host_file: недопустимый путь: {path}")
     if target.exists() and not target.is_file():
         raise AgentPolicyError(f"write_host_file: не файл: {path}")
+    mode = WRITE_HOST_MODES.get(path, 0o600)
     if target.name == "hopeless.txt" and target.exists():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = target.with_name(f"{target.name}.bak.{stamp}")
@@ -626,7 +635,7 @@ def write_host_file(path: str, content: Any) -> dict[str, Any]:
         ) as handle:
             tmp_name = handle.name
             handle.write(content)
-        os.chmod(tmp_name, 0o600)
+        os.chmod(tmp_name, mode)
         os.replace(tmp_name, target)
     except OSError as exc:
         if tmp_name:
