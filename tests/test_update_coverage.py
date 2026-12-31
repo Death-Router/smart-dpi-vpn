@@ -170,18 +170,18 @@ def test_version_tuple_and_safe_version():
 
 
 def test_request_json_and_fetch_release_branches(monkeypatch):
-    monkeypatch.setattr(update_module, "_github_request", lambda *a, **k: ["not", "dict"])
+    monkeypatch.setattr("app.update_release._github_request", lambda *a, **k: ["not", "dict"])
     with pytest.raises(UpdateError, match="неожиданный ответ"):
         update_module._request_json("https://api", 5.0)
 
-    monkeypatch.setattr(update_module, "_request_json",
+    monkeypatch.setattr("app.update_release._request_json",
                         lambda url, timeout: {"tag_name": "bad tag", "assets": []})
     with pytest.raises(UpdateError, match="Некорректный тег релиза"):
         fetch_release(5.0)
 
     digest = "sha256:" + "a" * 64
     monkeypatch.setattr(
-        update_module, "_request_json",
+        "app.update_release._request_json",
         lambda url, timeout: {
             "tag_name": TAG, "html_url": "u", "published_at": "p",
             "assets": ["x", {"name": ""}, {"name": "a.tgz", "size": 5, "digest": digest}],
@@ -194,7 +194,7 @@ def test_request_json_and_fetch_release_branches(monkeypatch):
 
 def test_check_updates_without_digest_and_not_newer(monkeypatch):
     monkeypatch.setattr(
-        update_module, "fetch_release",
+        "app.update_release.fetch_release",
         lambda timeout=10.0: {"tag": "v1.0.7", "url": "u", "published_at": "p",
                               "assets": {}},
     )
@@ -234,7 +234,7 @@ def test_download_success_and_errors(tmp_path, monkeypatch):
     assert not bad_dest.exists()
 
     # Content-Length больше лимита
-    monkeypatch.setattr(update_module, "_MAX_DOWNLOAD", 10)
+    monkeypatch.setattr("app.update_release._MAX_DOWNLOAD", 10)
     monkeypatch.setattr(update_module.urllib.request, "urlopen",
                         lambda request, timeout: DummyResponse([b"x"], length=100))
     with pytest.raises(UpdateError, match="слишком большой"):
@@ -260,10 +260,10 @@ def test_extract_limits_and_errors(tmp_path, monkeypatch):
         add_dir(archive, "root")
         for i in range(4):
             add_bytes(archive, f"root/f{i}.txt", b"x")
-    monkeypatch.setattr(update_module, "_MAX_MEMBERS", 3)
+    monkeypatch.setattr("app.update_release._MAX_MEMBERS", 3)
     with pytest.raises(UpdateError, match="слишком много файлов"):
         _extract(many, tmp_path / "out1")
-    monkeypatch.setattr(update_module, "_MAX_MEMBERS", 6000)
+    monkeypatch.setattr("app.update_release._MAX_MEMBERS", 6000)
 
     absolute = tmp_path / "abs.tar.gz"
     with tarfile.open(absolute, "w:gz") as archive:
@@ -272,10 +272,10 @@ def test_extract_limits_and_errors(tmp_path, monkeypatch):
         _extract(absolute, tmp_path / "out2")
 
     normal = build_release(tmp_path / "normal.tar.gz")
-    monkeypatch.setattr(update_module, "_MAX_EXTRACT", 5)
+    monkeypatch.setattr("app.update_release._MAX_EXTRACT", 5)
     with pytest.raises(UpdateError, match="превысил допустимый размер"):
         _extract(normal, tmp_path / "out3")
-    monkeypatch.setattr(update_module, "_MAX_EXTRACT", 256 * 1024 * 1024)
+    monkeypatch.setattr("app.update_release._MAX_EXTRACT", 256 * 1024 * 1024)
 
     broken = tmp_path / "broken.tar.gz"
     broken.write_bytes(b"not a tar")

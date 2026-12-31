@@ -247,8 +247,7 @@ def test_checksums_detect_missing_file(tmp_path):
 
 def test_check_updates_reports_newer_release(monkeypatch):
     monkeypatch.setattr(
-        update_module,
-        "_request_json",
+        "app.update_release._request_json",
         lambda url, timeout: {
             "tag_name": "v1.0.8",
             "html_url": "https://example.test/r",
@@ -266,8 +265,7 @@ def test_check_updates_reports_newer_release(monkeypatch):
 
 def test_check_updates_same_version_is_not_an_update(monkeypatch):
     monkeypatch.setattr(
-        update_module,
-        "_request_json",
+        "app.update_release._request_json",
         lambda url, timeout: {"tag_name": "v1.0.7", "assets": []},
     )
     assert check_updates("v1.0.7")["update_available"] is False

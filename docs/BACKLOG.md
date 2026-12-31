@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.19).
+Актуально на 31.12.2026 (версия панели 9.7.20).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -73,17 +73,21 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ### 4. Дробить оставшиеся крупные модули
 
-В 9.7.19 `app/db_migrate.py` (1526 строк) разбит на фасад и 5 модулей:
-`db_migrate_parse`, `db_migrate_lists`, `db_migrate_render`,
-`db_migrate_materialize`, `db_migrate_store`; фасад реэкспортирует все
-прежние имена для совместимости.
+Закрыто в 9.7.19–9.7.20:
+- `app/db_migrate.py` → фасад + `db_migrate_parse`, `db_migrate_lists`,
+  `db_migrate_render`, `db_migrate_materialize`, `db_migrate_store`;
+- `app/update.py` → фасад + `update_release`, `update_steps`;
+- `app/preset_import_db.py` → фасад + `preset_import_assets`,
+  `preset_import_remote`;
+- `app/legacy_presets.py` → фасад + `legacy_presets_assets`.
 
-Осталось:
-
-- `app/update.py` (~1350 строк), `app/db_store.py` (~800 строк);
-- `app/preset_import_db.py` (~800 строк), `app/legacy_presets.py` (~750 строк);
-- `packaging/scripts/dns-config.py` (~1570 строк),
-  `packaging/scripts/vless-tool.py` (~850 строк).
+Сознательно не дробятся `packaging/scripts/dns-config.py` (~1570 строк) и
+`vless-tool.py` (~850 строк): они устанавливаются и вызываются по
+фиксированным путям `/usr/local/sbin/...` (в т.ч. allowlist host-агента);
+вынос кода в отдельные модули потребует синхронного изменения
+`packaging/install.sh` и offline-bundle, отложено до отдельной задачи.
+`app/db_store.py` (~800 строк) пока оставлен монолитом — разбиение
+не даёт заметного выигрыша при текущем покрытии.
 
 ### 5. Мелкий UI-долг
 
@@ -92,6 +96,12 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.20: разнесены `app/update.py` (фасад + `update_release`,
+  `update_steps`: mixin backup/unit/validate-методов) и
+  `app/preset_import_db.py` (фасад + `preset_import_assets`,
+  `preset_import_remote` с ленивым реэкспортом), `app/legacy_presets.py`
+  (фасад + `legacy_presets_assets`); API и тестовые monkeypatch-точки
+  сохранены; покрытие 94.81%.
 - 9.7.19: `app/db_migrate.py` разбит на фасад + `db_migrate_parse`,
   `db_migrate_lists`, `db_migrate_render`, `db_migrate_materialize`,
   `db_migrate_store` (все прежние имена реэкспортируются; покрытие 94.79%).
