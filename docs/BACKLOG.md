@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.14).
+Актуально на 31.12.2026 (версия панели 9.7.15).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -53,9 +53,10 @@ force-обновление zapret2 и перезагрузка роутера.
 Что осталось:
 
 - переносить проверки поведения из `test_frontend.py` в Node DOM-тесты по мере
-  правок соответствующих мест (в 9.7.11–9.7.12 перенесены `confirmDialog`,
-  `clearVpnTargets`, geo-кнопка `detectVpnServerCountry` и порядок/danger
-  кнопки удаления в `vpnListItem`);
+  правок соответствующих мест (в 9.7.11–9.7.15 перенесены `confirmDialog`,
+  `clearVpnTargets`, geo-кнопка `detectVpnServerCountry`, порядок/danger
+  кнопки удаления в `vpnListItem`, `saveVpnManual`, `removeVpnListEntry`,
+  `clearVpnHopeless`, `vpnServerAction` и `addVpnSource`);
 - текстовыми оставить инварианты: подключение module-скрипта/порядок,
   CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
@@ -85,6 +86,10 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.15: в Node DOM-тесты перенесены `saveVpnManual` (PUT и ошибка),
+  `removeVpnListEntry`/`clearVpnHopeless` (подтверждение/отмена и запросы),
+  `vpnServerAction` (favorite/delete confirmation) и `addVpnSource`
+  (promptDialog → POST/пустой ввод/отмена); JS-тестов 31.
 - 9.7.14: fallback `APP_REVISION` из файла `REVISION` для offline-сборки без
   `.git` (чтобы образ на роутере не получал ревизию `unknown`); full
   offline-install проверен на роутере с восстановлением рабочего `.env`/compose.

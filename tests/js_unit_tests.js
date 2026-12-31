@@ -1335,6 +1335,150 @@ test('clearVpnTargets: подтверждение и очистка learned + le
   eq(cancelled.length, 0);
 });
 
+test('saveVpnManual: PUT manual и обновление DOM, ошибка статуса', async () => {
+  const lists = {
+    counts: { learned: 0, learned_ips: 0, hopeless: 0, manual_domains: 2, manual_ips: 1 },
+    learned: [], learned_ips: [], hopeless: [],
+    manual_domains: ['a.com', 'b.com'], manual_ips: ['1.2.3.4'],
+  };
+  elements['vpn-manual-domains'].value = 'a.com\nb.com';
+  elements['vpn-manual-ips'].value = '1.2.3.4';
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/vpn/lists/manual') {
+      return jsonResponse({ ok: true, lists, applied: { ok: true } });
+    }
+    return jsonResponse({});
+  }, async () => {
+    await G.saveVpnManual();
+  });
+  const put = calls.find((c) => c.url === '/api/vpn/lists/manual');
+  ok(put, 'PUT manual не вызван');
+  eq(put.method, 'PUT');
+  eq(JSON.stringify(JSON.parse(put.body)), JSON.stringify({ domains: 'a.com\nb.com', ips: '1.2.3.4' }));
+  eq(elements['vpn-manual-status'].textContent, 'ручные: 2 domains · 1 IP');
+  eq(elements['btn-vpn-manual-save'].disabled, false);
+
+  await withFetch((url) => {
+    if (url === '/api/vpn/lists/manual') {
+      return Promise.resolve({ status: 500, ok: false, json: async () => ({ detail: 'boom' }) });
+    }
+    return jsonResponse({});
+  }, async () => {
+    await G.saveVpnManual();
+  });
+  eq(elements['vpn-manual-status'].textContent, 'ошибка: boom');
+  eq(elements['btn-vpn-manual-save'].disabled, false);
+});
+
+test('removeVpnListEntry / clearVpnHopeless: подтверждение и запросы', async () => {
+  const lists = {
+    counts: { learned: 0, learned_ips: 0, hopeless: 0, manual_domains: 0, manual_ips: 0 },
+    learned: [], learned_ips: [], hopeless: [], manual_domains: [], manual_ips: [],
+  };
+  let calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/vpn/lists/remove' || url === '/api/vpn/lists/clear') {
+      return jsonResponse({ ok: true, lists });
+    }
+    return jsonResponse({});
+  }, async () => {
+    let p = G.removeVpnListEntry('learned', 'example.com');
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/vpn/lists/remove').length, 0);
+
+    p = G.removeVpnListEntry('learned', 'example.com');
+    G.resolveDialog(true);
+    await p;
+    const remove = calls.find((c) => c.url === '/api/vpn/lists/remove');
+    ok(remove, 'remove не вызван');
+    eq(remove.method, 'POST');
+    eq(JSON.stringify(JSON.parse(remove.body)), JSON.stringify({ list: 'learned', value: 'example.com' }));
+
+    calls = [];
+    p = G.clearVpnHopeless();
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/vpn/lists/clear').length, 0);
+
+    p = G.clearVpnHopeless();
+    G.resolveDialog(true);
+    await p;
+    const clear = calls.find((c) => c.url === '/api/vpn/lists/clear');
+    ok(clear, 'clear не вызван');
+    eq(JSON.stringify(JSON.parse(clear.body)), JSON.stringify({ list: 'hopeless' }));
+  });
+});
+
+test('vpnServerAction: favorite/delete и подтверждение удаления', async () => {
+  modules['vpn-servers.js'].vpnHiddenSources.clear();
+  modules['vpn-servers.js'].setVpnServerSearch("");
+  G.renderVpnRegistry(REGISTRY_FIXTURE);
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/vpn/servers/action') return jsonResponse(REGISTRY_FIXTURE);
+    return jsonResponse({});
+  }, async () => {
+    await G.vpnServerAction('vless:203.0.113.10:443', 'favorite', true);
+    const fav = calls.find((c) => c.url === '/api/vpn/servers/action');
+    ok(fav, 'favorite не вызван');
+    eq(fav.method, 'POST');
+    eq(JSON.stringify(JSON.parse(fav.body)), JSON.stringify({
+      id: 'vless:203.0.113.10:443', action: 'favorite', favorite: true,
+    }));
+
+    calls.length = 0;
+    let p = G.vpnServerAction('vless:203.0.113.10:443', 'delete');
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/vpn/servers/action').length, 0);
+
+    p = G.vpnServerAction('vless:203.0.113.10:443', 'delete');
+    G.resolveDialog(true);
+    await p;
+    const del = calls.find((c) => c.url === '/api/vpn/servers/action');
+    ok(del, 'delete не вызван');
+    eq(JSON.stringify(JSON.parse(del.body)), JSON.stringify({
+      id: 'vless:203.0.113.10:443', action: 'delete',
+    }));
+  });
+});
+
+test('addVpnSource: promptDialog -> POST address и пустой ввод', async () => {
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/vpn/sources') return jsonResponse(REGISTRY_FIXTURE);
+    return jsonResponse({});
+  }, async () => {
+    let p = G.addVpnSource();
+    elements['dialog-input'].value = 'https://sub.example/x';
+    G.resolveDialog(true);
+    await p;
+    const add = calls.find((c) => c.url === '/api/vpn/sources');
+    ok(add, 'POST sources не вызван');
+    eq(add.method, 'POST');
+    eq(JSON.stringify(JSON.parse(add.body)), JSON.stringify({ address: 'https://sub.example/x' }));
+
+    calls.length = 0;
+    p = G.addVpnSource();
+    elements['dialog-input'].value = '   ';
+    G.resolveDialog(true);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/vpn/sources').length, 0);
+
+    calls.length = 0;
+    p = G.addVpnSource();
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/vpn/sources').length, 0);
+  });
+});
+
 await runTests();
 }
 
