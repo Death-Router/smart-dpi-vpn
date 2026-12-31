@@ -406,15 +406,11 @@ def test_manual_check_forces_refresh():
     assert 'addEventListener("click", () => checkUpgrades(true))' in script
 
 
-def test_confirm_dialog_hides_extra_button():
-    """Пустая кнопка #dialog-extra не должна показываться в confirmDialog."""
-    script = js_text()
+def test_confirm_dialog_markup_and_hidden_style_present():
+    """Поведение confirmDialog проверяется в js_unit_tests.js; здесь — разметка/CSS."""
     css = STYLE_CSS.read_text(encoding="utf-8")
     html = INDEX.read_text(encoding="utf-8")
     assert 'id="dialog-extra"' in html
-    start = script.index("function confirmDialog")
-    block = script[start:start + 900]
-    assert 'extra.classList.add("hidden")' in block
     assert "#dialog-extra.hidden" in css
 
 
@@ -506,16 +502,6 @@ def test_vpn_targets_and_hopeless_tabs_use_core_lists():
     assert "renderSplit(data)" in script
     assert 'if (name === "tspu") loadVpnLists();' in script
     assert 'if (name === "hopeless") { loadVpnLists(); loadHopelessText(); }' in script
-
-
-def test_vpn_targets_clear_button_clears_both_auto_lists():
-    script = js_text()
-    start = script.index("async function clearVpnTargets")
-    block = script[start:start + 1400]
-    assert 'list: "learned"' in block
-    assert 'list: "learned_ips"' in block
-    assert 'btn-vpn-targets-clear' in script
-    assert 'addEventListener("click", clearVpnTargets)' in script
 
 
 def test_vpn_servers_registry_ui():

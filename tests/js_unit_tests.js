@@ -1231,6 +1231,60 @@ test('api: окно длительной операции (>1с), лог ком�
   }
 });
 
+test('confirmDialog: скрывает поле ввода и dialog-extra, возвращает выбор', async () => {
+  const inputWrap = document.getElementById('dialog-input-wrap');
+  const extra = document.getElementById('dialog-extra');
+  inputWrap.classList.remove('hidden');
+  extra.classList.remove('hidden');
+  extra.textContent = 'старое';
+  const p = G.confirmDialog('Удалить?', { title: 'Удаление', danger: true });
+  ok(inputWrap.classList.contains('hidden'));
+  ok(extra.classList.contains('hidden'));
+  eq(extra.textContent, '');
+  eq(elements['dialog-title'].textContent, 'Удаление');
+  eq(elements['dialog-ok'].className, 'btn stop');
+  G.resolveDialog(true);
+  eq(await p, true);
+  const p2 = G.confirmDialog('Отмена');
+  G.resolveDialog(false);
+  eq(await p2, false);
+});
+
+test('clearVpnTargets: подтверждение и очистка learned + learned_ips', async () => {
+  const calls = [];
+  const emptyLists = {
+    counts: { learned: 0, learned_ips: 0, hopeless: 0, manual_domains: 0, manual_ips: 0 },
+    learned: [], learned_ips: [], hopeless: [], manual_domains: [], manual_ips: [],
+  };
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/vpn/lists/clear') return jsonResponse({ ok: true, lists: emptyLists });
+    return jsonResponse({});
+  }, async () => {
+    const promise = G.clearVpnTargets();
+    G.resolveDialog(true);
+    await promise;
+  });
+  const clears = calls.filter((c) => c.url === '/api/vpn/lists/clear');
+  eq(clears.length, 2);
+  eq(clears[0].method, 'POST');
+  eq(JSON.parse(clears[0].body).list, 'learned');
+  eq(JSON.parse(clears[1].body).list, 'learned_ips');
+  eq(elements['vpn-targets-list'].children.length, 1);
+  ok(elements['vpn-targets-list'].children[0].className.includes('log-empty'));
+
+  const cancelled = [];
+  await withFetch((url) => {
+    cancelled.push(url);
+    return jsonResponse({});
+  }, async () => {
+    const promise = G.clearVpnTargets();
+    G.resolveDialog(false);
+    await promise;
+  });
+  eq(cancelled.length, 0);
+});
+
 await runTests();
 }
 
