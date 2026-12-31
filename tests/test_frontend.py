@@ -709,22 +709,10 @@ def test_vpn_servers_and_sources_use_tiles():
     assert "grid-template-columns: repeat(auto-fill" in css
 
 
-def test_vpn_tile_unknown_country_is_button_for_this_server_only():
-    script = js_text()
+def test_vpn_tile_geo_button_style_present():
+    """Поведение geo-кнопки проверяется в js_unit_tests.js; здесь — CSS-инвариант."""
     css = STYLE_CSS.read_text(encoding="utf-8")
-    assert "vpn-tile-geo-btn" in script
     assert ".vpn-tile-geo-btn" in css
-    start = script.index("const geo = s.country_ru")
-    block = script[start:start + 1000]
-    assert 'document.createElement(geo ? "span" : "button")' in block
-    assert 'country.addEventListener("click", () => detectVpnServerCountry(s.id, country))' in block
-
-    fn = script[script.index("async function detectVpnServerCountry("):]
-    fn = fn[:fn.index("async function importVpnAwgFile(")]
-    assert 'api("/api/vpn/servers/geo"' in fn
-    assert 'headers: { "Content-Type": "application/json" }' in fn
-    assert "body: JSON.stringify({ id })" in fn
-    assert "renderVpnRegistry(data);" in fn
 
 
 def test_vpn_sources_separated_and_filter_servers():
@@ -768,20 +756,12 @@ def test_vpn_server_text_filter_in_divider():
 
 
 def test_vpn_list_delete_is_red_icon_after_item_text():
-    """У learned/hopeless — красный значок ✕ сразу после TTL, а не текстовая кнопка у края."""
+    """Порядок элементов и опасная кнопка проверяются в js_unit_tests.js; здесь — CSS."""
     css = STYLE_CSS.read_text(encoding="utf-8")
     assert ".icon-btn.danger" in css
     match = re.search(r"\.split-item\s+\.icon-btn\.mini\s*\{([^}]*)\}", css)
     assert match, "нет правила .split-item .icon-btn.mini"
     assert "margin-left: auto" not in match.group(1)
-
-    script = js_text()
-    block = script[script.index("function vpnListItem("):]
-    block = block[:block.index("function emptyNote(")]
-    assert 'btn.textContent = "убрать"' not in block
-    assert "dangerIconButton(" in block
-    assert "row.append(badge, name, extra);" in block
-    assert "row.append(btn);" in block
 
 
 def test_all_delete_icons_use_red_danger_style():

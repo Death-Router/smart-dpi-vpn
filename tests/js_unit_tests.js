@@ -572,6 +572,56 @@ test('renderVpnRegistry: поиск и скрытие фильтром подп�
   modules['vpn-servers.js'].setVpnServerSearch("");
 });
 
+test('vpnListItem: кнопка удаления danger идёт после TTL', () => {
+  G.renderVpnLists({
+    counts: { learned: 1, learned_ips: 0, hopeless: 1, manual_domains: 0, manual_ips: 0 },
+    learned: [{ value: 'example.com', expires_in: 120 }],
+    learned_ips: [], hopeless: [{ value: 'bad.example', expires_in: 3600 }],
+    manual_domains: [], manual_ips: [],
+  });
+  for (const row of [elements['vpn-targets-list'].children[0], elements['vpn-hopeless-list'].children[0]]) {
+    eq(row.children.length, 4);
+    eq(row.children[0].tagName, 'SPAN');
+    eq(row.children[1].tagName, 'SPAN');
+    eq(row.children[2].className, 'vpn-ttl');
+    eq(row.children[3].tagName, 'BUTTON');
+    ok(row.children[3].className.includes('danger'), row.children[3].className);
+  }
+});
+
+test('detectVpnServerCountry: кнопка только без страны и POST geo', async () => {
+  modules['vpn-servers.js'].vpnHiddenSources.clear();
+  modules['vpn-servers.js'].setVpnServerSearch("");
+  G.renderVpnRegistry(REGISTRY_FIXTURE);
+  const activeCountry = byClass(elements['vpn-servers-list'].children[0], 'vpn-tile-country')[0];
+  eq(activeCountry.tagName, 'SPAN');
+  const reserve = elements['vpn-servers-list'].children[1];
+  const geoBtn = byClass(reserve, 'vpn-tile-geo-btn')[0];
+  eq(geoBtn.tagName, 'BUTTON');
+
+  const calls = [];
+  const updated = {
+    ...REGISTRY_FIXTURE,
+    servers: REGISTRY_FIXTURE.servers.map((s) => s.id === 'vless:203.0.113.11:443'
+      ? { ...s, country_ru: 'Нидерланды', country: 'NL', flag: 'NL' } : s),
+  };
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', headers: options.headers || {}, body: options.body || '' });
+    if (url === '/api/vpn/servers/geo') return jsonResponse(updated);
+    return jsonResponse({});
+  }, async () => {
+    await G.detectVpnServerCountry('vless:203.0.113.11:443', geoBtn);
+  });
+  const geoCall = calls.find((c) => c.url === '/api/vpn/servers/geo');
+  ok(geoCall, 'geo API не вызван');
+  eq(geoCall.method, 'POST');
+  eq(geoCall.headers['Content-Type'], 'application/json');
+  eq(JSON.parse(geoCall.body).id, 'vless:203.0.113.11:443');
+  const updatedTile = elements['vpn-servers-list'].children[1];
+  ok(allText(updatedTile).includes('Нидерланды'), allText(updatedTile));
+  eq(byClass(updatedTile, 'vpn-tile-geo-btn').length, 0);
+});
+
 test('renderListList / renderListEdit / renderListModal', async () => {
   const LISTS_FIXTURE = {
     data_root: '/var/lib/zapret2/lists',
