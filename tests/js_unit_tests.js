@@ -1479,6 +1479,260 @@ test('addVpnSource: promptDialog -> POST address и пустой ввод', asyn
   });
 });
 
+test('checkUpgrades: очередь force, throttle-инфо и retry-таймер', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const timeouts = [];
+  const timeoutsCleared = new Set();
+  let nextTimer = 1;
+  globalThis.setTimeout = (fn, ms) => {
+    const id = nextTimer++;
+    timeouts.push({ id, fn, ms });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => { timeoutsCleared.add(id); };
+  globalThis.setInterval = (fn, ms) => {
+    const id = nextTimer++;
+    return id;
+  };
+  globalThis.clearInterval = () => {};
+  try {
+    const data = {
+      checked_at: '2026-12-31T10:00:00Z',
+      items: [
+        { id: 'zapret2', label: 'zapret2', current: 'v1', latest: 'v2', update_available: true },
+        { id: 'project', label: 'Проект', current: '9.7', latest: '9.8', update_available: false },
+      ],
+      cached: true,
+      throttled: true,
+      retry_after_sec: 5,
+      cache_age_sec: 25,
+    };
+    const calls = [];
+    let checkCount = 0;
+    let resolveFirst = null;
+    await withFetch((url) => {
+      calls.push(url);
+      if (url.startsWith('/api/upgrades/check')) {
+        checkCount += 1;
+        if (checkCount === 1) {
+          return new Promise((resolve) => { resolveFirst = resolve; });
+        }
+        return jsonResponse(data);
+      }
+      if (url === '/api/upgrades/status') return jsonResponse({ log: [] });
+      return jsonResponse({});
+    }, async () => {
+      const first = G.checkUpgrades(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      ok(modules['upgrades.js'].upgradesChecking, 'checkUpgrades должен быть в процессе');
+      ok(elements['btn-upgrades-check'].disabled, 'кнопка проверки должна быть disabled');
+      ok(elements['btn-upgrades-check'].textContent.toLowerCase().includes('провер'));
+      await G.checkUpgrades(true);
+      resolveFirst({ status: 200, ok: true, json: async () => data });
+      await first;
+      for (let i = 0; i < 50 && (checkCount < 2 || modules['upgrades.js'].upgradesChecking); i += 1) {
+        await Promise.resolve();
+      }
+    });
+    ok(checkCount >= 2, 'отложенная force-проверка не запустилась');
+    eq(calls.filter((u) => u === '/api/upgrades/check?refresh=1').length >= 2, true);
+    ok(elements['upgrades-info'].textContent.includes('~5 с'), elements['upgrades-info'].textContent);
+    ok(elements['btn-upgrades'].classList.contains('has-updates'));
+    const rows = elements['upgrades-list'].children;
+    eq(rows.length, 2);
+    ok(allText(rows[0]).includes('есть обновление'));
+    ok(allText(rows[1]).includes('актуально'));
+    const retry = timeouts.find((t) => t.ms === 6000 && !timeoutsCleared.has(t.id));
+    ok(retry, 'не запланирован retry через (5+1) с');
+  } finally {
+    G.clearUpgradesRetry();
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
+});
+
+const DNS_SERVERS_FIXTURE = {
+  counts: { total: 2, active: 1, reserve: 1 },
+  policy: { ok: true, detail: 'ip rule 0x100 → table 100' },
+  engine: { installed: true, active: true, version: 'Release48.5' },
+  servers: [
+    { id: 'dns-1', name: 'Cloudflare', protocol: 'doh',
+      servers: ['https://cloudflare-dns.com/dns-query'], active: true,
+      last_check: { ok: true, partial: false, ms: 12, at: 1800000000, protocol: 'doh' } },
+    { id: 'dns-2', name: 'Яндекс DNS', protocol: 'dot',
+      servers: ['77.88.8.8', '77.88.8.1'], host_ip: '1.2.3.4', pins: ['pin'],
+      dnssec: true, active: false,
+      last_check: { ok: false, partial: true, at: 1800000000, protocol: 'dot' } },
+  ],
+};
+
+test('syncDnsAddHint / openAddDnsServer / closeAddDnsServer', () => {
+  G.openAddDnsServer();
+  elements['dns-add-protocol'].value = 'udp';
+  G.syncDnsAddHint();
+  eq(elements['dns-add-crypto'].hidden, true);
+  ok(elements['dns-add-hint'].textContent.includes('UDP/53'));
+  elements['dns-add-protocol'].value = 'doh';
+  G.syncDnsAddHint();
+  eq(elements['dns-add-crypto'].hidden, false);
+  ok(elements['dns-add-hint'].textContent.includes('DoH'));
+  ok(elements['dns-add-servers'].placeholder.includes('https://'));
+
+  elements['dns-add-name'].value = 'old';
+  elements['dns-add-servers'].value = '1.1.1.1';
+  elements['dns-add-pins'].value = 'pin';
+  elements['dns-add-dnssec'].checked = true;
+  elements['dns-add-protocol'].value = 'doh';
+  elements['dns-add-overlay'].classList.add('hidden');
+  G.openAddDnsServer();
+  ok(!elements['dns-add-overlay'].classList.contains('hidden'));
+  eq(elements['dns-add-name'].value, '');
+  eq(elements['dns-add-servers'].value, '');
+  eq(elements['dns-add-pins'].value, '');
+  eq(elements['dns-add-dnssec'].checked, false);
+  eq(elements['dns-add-protocol'].value, 'dot');
+  G.closeAddDnsServer();
+  ok(elements['dns-add-overlay'].classList.contains('hidden'));
+});
+
+test('checkDraftDnsServer: payload, OK/ошибка и пустой ввод', async () => {
+  G.openAddDnsServer();
+  elements['dns-add-name'].value = 'My DNS';
+  elements['dns-add-protocol'].value = 'doh';
+  elements['dns-add-servers'].value = 'https://dns.example/dns-query\n1.1.1.1,8.8.8.8';
+  elements['dns-add-host-ip'].value = '1.2.3.4';
+  elements['dns-add-pins'].value = 'pin1, pin2';
+  elements['dns-add-dnssec'].checked = true;
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/dns/servers/test') {
+      return jsonResponse({ check: { ok: true, partial: false, ms: 12, protocol: 'doh' } });
+    }
+    return jsonResponse({});
+  }, async () => {
+    await G.checkDraftDnsServer();
+  });
+  const testCall = calls.find((c) => c.url === '/api/dns/servers/test');
+  ok(testCall, 'POST test не вызван');
+  eq(testCall.method, 'POST');
+  eq(JSON.stringify(JSON.parse(testCall.body)), JSON.stringify({
+    name: 'My DNS', protocol: 'doh',
+    servers: ['https://dns.example/dns-query', '1.1.1.1', '8.8.8.8'],
+    host_ip: '1.2.3.4', pins: ['pin1', 'pin2'], dnssec: true,
+  }));
+  ok(elements['dns-add-check-result'].textContent.includes('OK'), elements['dns-add-check-result'].textContent);
+  ok(elements['dns-add-check-result'].textContent.includes('12 мс'));
+  ok(elements['dns-add-check-result'].className.includes('ok'));
+  eq(elements['dns-add-check'].disabled, false);
+
+  calls.length = 0;
+  elements['dns-add-servers'].value = '   ';
+  await withFetch((url, options = {}) => {
+    calls.push(url);
+    return jsonResponse({});
+  }, async () => { await G.checkDraftDnsServer(); });
+  eq(calls.filter((u) => u === '/api/dns/servers/test').length, 0);
+
+  elements['dns-add-servers'].value = 'https://dns.example/dns-query';
+  await withFetch((url) => {
+    if (url === '/api/dns/servers/test') {
+      return Promise.resolve({ status: 500, ok: false, json: async () => ({ detail: 'fail' }) });
+    }
+    return jsonResponse({});
+  }, async () => { await G.checkDraftDnsServer(); });
+  eq(elements['dns-add-check-result'].textContent, 'Ошибка: fail');
+  ok(elements['dns-add-check-result'].className.includes('err'));
+  eq(elements['dns-add-check'].disabled, false);
+});
+
+test('addDnsServer: POST профиля, закрытие окна и пустой ввод', async () => {
+  G.openAddDnsServer();
+  elements['dns-add-name'].value = 'My DNS';
+  elements['dns-add-protocol'].value = 'dot';
+  elements['dns-add-servers'].value = '1.1.1.1, dns.google';
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/dns/servers') return jsonResponse(DNS_SERVERS_FIXTURE);
+    return jsonResponse({});
+  }, async () => {
+    await G.addDnsServer({ preventDefault() {} });
+  });
+  const post = calls.find((c) => c.url === '/api/dns/servers');
+  ok(post, 'POST DNS-сервера не вызван');
+  eq(post.method, 'POST');
+  eq(JSON.stringify(JSON.parse(post.body).servers), JSON.stringify(['1.1.1.1', 'dns.google']));
+  eq(JSON.parse(post.body).protocol, 'dot');
+  ok(elements['dns-add-overlay'].classList.contains('hidden'));
+  eq(elements['btn-dns-add-ok']?.disabled ?? false, false);
+
+  calls.length = 0;
+  elements['dns-add-servers'].value = '';
+  await withFetch((url) => { calls.push(url); return jsonResponse({}); }, async () => {
+    await G.addDnsServer({ preventDefault() {} });
+  });
+  eq(calls.filter((u) => u === '/api/dns/servers').length, 0);
+});
+
+test('dnsServerAction: activate/delete с подтверждением и check с кнопкой', async () => {
+  G.renderDnsServers(DNS_SERVERS_FIXTURE);
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/dns/servers/action') {
+      return jsonResponse({ ...DNS_SERVERS_FIXTURE, check: { ok: true, partial: false, ms: 15, protocol: 'dot' } });
+    }
+    if (url === '/api/dns/status') return jsonResponse({ resolvers: [], checked_at: 1800000000 });
+    return jsonResponse({});
+  }, async () => {
+    let p = G.dnsServerAction('dns-2', 'activate');
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/dns/servers/action').length, 0);
+
+    p = G.dnsServerAction('dns-2', 'activate');
+    G.resolveDialog(true);
+    await p;
+    let act = calls.filter((c) => c.url === '/api/dns/servers/action');
+    eq(JSON.stringify(JSON.parse(act[act.length - 1].body)), JSON.stringify({
+      id: 'dns-2', action: 'activate',
+    }));
+
+    calls.length = 0;
+    const btn = document.createElement('button');
+    btn.disabled = false;
+    btn.title = 'Проверить DNS';
+    await G.dnsServerAction('dns-2', 'check', btn);
+    const checkCall = calls.find((c) => c.url === '/api/dns/servers/action');
+    ok(checkCall, 'check не вызван');
+    eq(JSON.stringify(JSON.parse(checkCall.body)), JSON.stringify({
+      id: 'dns-2', action: 'check',
+    }));
+    eq(btn.disabled, false);
+    eq(btn.title, 'Проверить DNS');
+    ok(!btn.classList.contains('busy'));
+
+    calls.length = 0;
+    p = G.dnsServerAction('dns-2', 'delete');
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/dns/servers/action').length, 0);
+    p = G.dnsServerAction('dns-2', 'delete');
+    G.resolveDialog(true);
+    await p;
+    const del = calls.find((c) => c.url === '/api/dns/servers/action');
+    ok(del, 'delete не вызван');
+    eq(JSON.parse(del.body).action, 'delete');
+  });
+});
+
 await runTests();
 }
 

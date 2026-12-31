@@ -677,20 +677,6 @@ def test_vpn_settings_expose_geoip_controls():
         assert key in script or key in html, key
 
 
-def test_upgrade_check_queues_and_retries_after_throttle():
-    """После AWG-обновления окно не зависает на старом throttle-кэше."""
-    script = js_text()
-    assert "upgradesQueuedCheck" in script and "upgradesRetryTimer" in script
-    assert "function clearUpgradesRetry()" in script
-    assert "function scheduleUpgradesRetry()" in script
-    assert "scheduleUpgradesRetry();" in script
-    body = script.split("async function checkUpgrades(force = false) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "if (upgradesChecking)" in body
-    assert "upgradesQueuedCheck = true" in body
-    assert "scheduleUpgradesRetry()" in body
-    assert "upgradesRetryTimer = setTimeout" in script
-
-
 def test_vpn_servers_and_sources_use_tiles():
     script = js_text()
     css = STYLE_CSS.read_text(encoding="utf-8")

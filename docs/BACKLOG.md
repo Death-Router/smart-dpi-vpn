@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.15).
+Актуально на 31.12.2026 (версия панели 9.7.16).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -56,7 +56,9 @@ force-обновление zapret2 и перезагрузка роутера.
   правок соответствующих мест (в 9.7.11–9.7.15 перенесены `confirmDialog`,
   `clearVpnTargets`, geo-кнопка `detectVpnServerCountry`, порядок/danger
   кнопки удаления в `vpnListItem`, `saveVpnManual`, `removeVpnListEntry`,
-  `clearVpnHopeless`, `vpnServerAction` и `addVpnSource`);
+  `clearVpnHopeless`, `vpnServerAction`, `addVpnSource`, `checkUpgrades`
+  (очередь force/throttle-retry), DNS «Добавить»/draft-check/`dnsServerAction`);
+  JS-тестов 36;
 - текстовыми оставить инварианты: подключение module-скрипта/порядок,
   CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
@@ -86,6 +88,11 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.16: в Node DOM-тесты перенесены `checkUpgrades` (очередь force,
+  throttle-инфо и retry-таймер), `syncDnsAddHint`/`openAddDnsServer`,
+  `checkDraftDnsServer` (payload/OK/ошибка/пустой ввод), `addDnsServer`
+  (POST/пустой ввод) и `dnsServerAction` (подтверждения и check-кнопка);
+  Python-тест внутренностей очереди обновлений убран.
 - 9.7.15: в Node DOM-тесты перенесены `saveVpnManual` (PUT и ошибка),
   `removeVpnListEntry`/`clearVpnHopeless` (подтверждение/отмена и запросы),
   `vpnServerAction` (favorite/delete confirmation) и `addVpnSource`
