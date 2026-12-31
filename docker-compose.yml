@@ -55,7 +55,10 @@ services:
       # Верхний уровень состояния Amnezia (endpoint, active_server, premium,
       # retry-relay) только для чтения; панель пишет лишь в vpn/ и vless/.
       - /var/lib/amnezia:/host/var/lib/amnezia:ro
-      - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave
+      # Каталог vpn только для чтения: запись настроек/списков/материализованных
+      # файлов идёт через host-agent; rw оставлен только файл flock-замка.
+      - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:ro
+      - /var/lib/amnezia/vpn/state.json.lock:/host/var/lib/amnezia/vpn/state.json.lock
       # Каталог vless только для чтения: health.json/active пишутся
       # через host-agent, остальные файлы меняют только host-скрипты.
       - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro

@@ -165,6 +165,8 @@ EOF
     install -m 0755 "$DIR/../tools/host-agent/sdv_host_agent.py" /usr/local/sbin/sdv_host_agent.py
     # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
     install -d -m 0755 /var/lib/amnezia/vpn
+    [ -e /var/lib/amnezia/vpn/state.json.lock ] || \
+        install -m 0644 /dev/null /var/lib/amnezia/vpn/state.json.lock
     # транспорт-маркер (awg|vless) перенесён из удалённого premium-каталога
     if [ -f /var/lib/amnezia/premium/transport ] && [ ! -f /var/lib/amnezia/vpn/transport ]; then
         install -m 0600 /var/lib/amnezia/premium/transport /var/lib/amnezia/vpn/transport

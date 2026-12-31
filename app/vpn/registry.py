@@ -464,10 +464,7 @@ def remove_source(sid: str, now: float | None = None) -> dict:
                     servers.pop(rec_id, None)
                     removed += 1
                     if src.get("kind") == "awg_config" and src.get("config_file"):
-                        try:
-                            (_vpn_dir() / src["config_file"]).unlink(missing_ok=True)
-                        except OSError:
-                            pass
+                        _unlink_quiet(_vpn_dir() / src["config_file"])
             elif not refs:
                 rec["state"] = "missing"
                 rec["missing_since"] = now

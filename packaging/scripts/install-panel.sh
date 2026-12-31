@@ -189,6 +189,9 @@ PY
     AUTH_UPDATED=1
 fi
 
+install -d -m 0755 /var/lib/amnezia/vpn
+[ -e /var/lib/amnezia/vpn/state.json.lock ] || \
+    install -m 0644 /dev/null /var/lib/amnezia/vpn/state.json.lock
 mkdir -p "$DIR/secrets"
 printf '%s' "$PASSWORD" > "$DIR/secrets/web_password"
 chmod 600 "$DIR/secrets/web_password"

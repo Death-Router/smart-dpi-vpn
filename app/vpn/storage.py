@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import posixpath
 import sqlite3
 import time
@@ -11,8 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from app import storage
-from app.fsutil import atomic_write_bytes
+from app import hostfs, storage
 from app.vpn.common import _FILE_SUB_DIR, _LOCK, MISSING_RETENTION_DAYS
 
 
@@ -85,7 +83,7 @@ def _host_vpn_file(name: str) -> str:
 def _write_secret_tmp(name: str, text: str) -> Path:
     """Записать секрет (URL/ссылку) в 0600-файл, чтобы не светить его в argv."""
     path = _vpn_dir() / name
-    atomic_write_bytes(path, (text.strip() + "\n").encode("utf-8"), mode=0o600)
+    hostfs.write_file(path, (text.strip() + "\n").encode("utf-8"), mode=0o600)
     return path
 
 
@@ -93,8 +91,8 @@ def _unlink_quiet(path: Path | None) -> None:
     if path is None:
         return
     try:
-        path.unlink()
-    except OSError:
+        hostfs.delete_file(path)
+    except Exception:  # noqa: BLE001 - cleanup не должен ломать операцию
         pass
 
 
@@ -141,12 +139,11 @@ def _read_json(path: Path, default: dict) -> dict:
 
 
 def _write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
-                   encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    hostfs.write_file(
+        path,
+        json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+        mode=0o600,
+    )
 
 
 def _read_nightly_state() -> dict:
@@ -693,7 +690,7 @@ def _materialize_source_content(src: dict, content: str) -> None:
     path = _source_content_path(src)
     if path is None:
         return
-    atomic_write_bytes(path, content.encode("utf-8"), mode=0o600)
+    hostfs.write_file(path, content, mode=0o600)
 
 
 def _store_source_content(sid: str, content: str) -> None:

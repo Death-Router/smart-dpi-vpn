@@ -310,7 +310,8 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "/var/backups/zapret2:/host/var/backups/zapret2:ro" in compose
     assert "/var/lib/zapret2:/host/var/lib/zapret2:ro" in compose
     assert "/var/lib/amnezia:/host/var/lib/amnezia:ro" in compose
-    assert "/var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave" in compose
+    assert "/var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:ro" in compose
+    assert "/var/lib/amnezia/vpn/state.json.lock:/host/var/lib/amnezia/vpn/state.json.lock" in compose
     assert "/var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro" in compose
     assert "/opt/zapret2:/host/opt/zapret2:ro" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
@@ -467,6 +468,155 @@ def test_xray_and_vless_active_use_agent_writers(tmp_path):
     assert not path.exists()
     _write_vless_active(lambda *a, **k: None, path, "off\n")
     assert path.read_text(encoding="utf-8") == "off\n"
+
+
+def test_agent_vpn_file_writes_delete_and_restrictions(tmp_path, monkeypatch):
+    import os
+    import re
+    import stat
+
+    agent = load_agent()
+    root = tmp_path / "vpn"
+    (root / "subscriptions").mkdir(parents=True)
+    (root / "awg").mkdir()
+    root_str = re.escape(str(root))
+    monkeypatch.setattr(
+        agent, "_VPN_WRITE_RE",
+        re.compile(
+            rf"^{root_str}/(?:settings\.json|state\.json|"
+            rf"[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\.tmp)$"
+        ),
+    )
+    monkeypatch.setattr(
+        agent, "_VPN_SUB_RE",
+        re.compile(rf"^{root_str}/subscriptions/[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\.ya?ml$"),
+    )
+    monkeypatch.setattr(
+        agent, "_VPN_AWG_RE",
+        re.compile(rf"^{root_str}/awg/[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\.conf$"),
+    )
+    monkeypatch.setattr(
+        agent, "WRITE_HOST_MODES",
+        {**agent.WRITE_HOST_MODES, str(root / "state.json"): 0o644},
+    )
+    state = root / "state.json"
+    tmp = root / "switch-sub.url.tmp"
+    sub = root / "subscriptions" / "abc123.yaml"
+    awg = root / "awg" / "awg-abc123.conf"
+
+    for path, content in (
+        (state, '{"learned": {}}\n'),
+        (tmp, "https://example/sub\n"),
+        (sub, "proxies:\n"),
+        (awg, "[Interface]\n"),
+    ):
+        assert agent.handle_request({
+            "op": "write_host_file", "path": str(path), "content": content,
+        }) == {"ok": True}
+        assert path.read_text(encoding="utf-8") == content
+    if os.name == "posix":
+        assert stat.S_IMODE(state.stat().st_mode) == 0o644
+        assert stat.S_IMODE(tmp.stat().st_mode) == 0o600
+
+    for path in (tmp, sub, awg):
+        assert agent.handle_request({
+            "op": "delete_host_file", "path": str(path),
+        }) == {"ok": True, "removed": True}
+        assert not path.exists()
+    assert agent.handle_request({
+        "op": "delete_host_file", "path": str(tmp),
+    }) == {"ok": True, "removed": False}
+
+    bad_paths = (
+        str(root / "policy-state.json"),
+        str(root / "subscriptions" / "../evil.yaml"),
+        str(root / "awg" / "bad name.conf"),
+        "/etc/passwd",
+    )
+    for bad in bad_paths:
+        assert "запрещён" in agent.handle_request({
+            "op": "write_host_file", "path": bad, "content": "x",
+        })["error"]
+        assert "запрещён" in agent.handle_request({
+            "op": "delete_host_file", "path": bad,
+        })["error"]
+    link = root / "link.tmp"
+    target = root / "target.tmp"
+    target.write_text("x", encoding="utf-8")
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pass
+    else:
+        assert "симлинк" in agent.handle_request({
+            "op": "delete_host_file", "path": str(link),
+        })["error"]
+
+
+def test_hostfs_agent_and_local_paths(tmp_path):
+    from app import hostfs
+    from app.context import AppContext, context_scope
+
+    local = tmp_path / "local" / "file.txt"
+    with context_scope(AppContext(control=None)):
+        hostfs.write_file(local, "hello\n", mode=0o600)
+        assert local.read_text(encoding="utf-8") == "hello\n"
+        hostfs.delete_file(local)
+        assert not local.exists()
+        hostfs.delete_file(local)
+
+    class WriteControl:
+        mode = "agent"
+
+        def __init__(self):
+            self.writes = []
+            self.deletes = []
+
+        def write_host_file(self, path, content):
+            self.writes.append((path, content))
+
+        def delete_host_file(self, path):
+            self.deletes.append(path)
+
+    control = WriteControl()
+    vpn_file = Path("/host/var/lib/amnezia/vpn/settings.json")
+    with context_scope(AppContext(control=control)):
+        hostfs.write_file(vpn_file, "DATA=1\n")
+        assert control.writes == [(str(vpn_file), "DATA=1\n")]
+        hostfs.delete_file(vpn_file)
+        assert control.deletes == [str(vpn_file)]
+        other = tmp_path / "other.txt"
+        other.write_text("x", encoding="utf-8")
+        hostfs.delete_file(other)
+        assert not other.exists()
+
+
+def test_control_delete_host_file_payload_and_errors(monkeypatch):
+    settings = Settings(
+        service="zapret2", mode="agent", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true", agent_socket="/tmp/x.sock",
+    )
+    ctrl = ServiceControl(settings)
+    captured = {}
+
+    def fake_request(payload, timeout):
+        captured["payload"] = payload
+        captured["timeout"] = timeout
+        return {"ok": True, "removed": True}
+
+    monkeypatch.setattr(ctrl, "_agent_request", fake_request)
+    ctrl.delete_host_file("/host/var/lib/amnezia/vpn/switch-sub.url.tmp")
+    assert captured["payload"] == {
+        "op": "delete_host_file",
+        "path": "/var/lib/amnezia/vpn/switch-sub.url.tmp",
+    }
+    assert captured["timeout"] == 5.0
+    mock = ServiceControl(Settings(
+        service="zapret2", mode="mock", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true",
+    ))
+    with pytest.raises(ControlError, match="delete_host_file"):
+        mock.delete_host_file("/host/var/lib/amnezia/vpn/x.tmp")
 
 
 def test_control_write_host_file_payload_and_errors(monkeypatch):

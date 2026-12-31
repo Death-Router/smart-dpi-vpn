@@ -21,8 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from app import storage
-from app.fsutil import atomic_write_bytes
+from app import hostfs, storage
 
 DOMAIN_TTL = 21600
 IP_TTL = 3600
@@ -138,7 +137,7 @@ def materialize() -> dict:
 def _write_atomic(path: Path, text: str) -> None:
     # 0600: state.json/manual-* содержат историю обращений пользователей,
     # локальным пользователям хоста читать её незачем.
-    atomic_write_bytes(path, text.encode("utf-8"), mode=0o600)
+    hostfs.write_file(path, text, mode=0o600)
 
 
 def _read_state() -> dict:

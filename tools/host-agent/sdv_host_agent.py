@@ -83,7 +83,20 @@ WRITE_HOST_MODES = {
     "/etc/amnezia/amneziawg/awg0.conf": 0o600,
     "/var/lib/amnezia/vless/health.json": 0o600,
     "/var/lib/amnezia/vless/active": 0o644,
+    "/var/lib/amnezia/vpn/state.json": 0o644,
 }
+_VPN_WRITE_RE = re.compile(
+    r"^/var/lib/amnezia/vpn/(?:"
+    r"settings\.json|manual-domains\.txt|manual-ips\.txt|state\.json|"
+    r"ping_list\.json|transport|[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.tmp"
+    r")$"
+)
+_VPN_SUB_RE = re.compile(
+    r"^/var/lib/amnezia/vpn/subscriptions/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(?:yaml|yml)$"
+)
+_VPN_AWG_RE = re.compile(
+    r"^/var/lib/amnezia/vpn/awg/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.conf$"
+)
 BACKUP_DIR = Path("/var/backups/zapret2")
 ZAPRET_DB_PATH = Path("/var/lib/zapret2/zapret2.sqlite3")
 ZAPRET_INSTALL_DIR = Path("/opt/zapret2")
@@ -590,9 +603,19 @@ def write_unit(name: str, content: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+def _write_host_path_allowed(path: str) -> bool:
+    if path in WRITE_HOST_PATHS:
+        return True
+    return bool(
+        _VPN_WRITE_RE.match(path)
+        or _VPN_SUB_RE.match(path)
+        or _VPN_AWG_RE.match(path)
+    )
+
+
 def write_host_file(path: str, content: Any) -> dict[str, Any]:
     """Записать один из фиксированных конфигов Amnezia без доступа к каталогу."""
-    if path not in WRITE_HOST_PATHS:
+    if not _write_host_path_allowed(path):
         raise AgentPolicyError(f"write_host_file: путь запрещён: {path!r}")
     if not isinstance(content, str) or "\x00" in content or len(content) > 1_000_000:
         raise AgentPolicyError("write_host_file: недопустимое содержимое")
@@ -879,6 +902,20 @@ def backup_units(names: Any) -> dict[str, Any]:
     return {"directory": target_dir.name, "files": copied}
 
 
+def delete_host_file(path: Any) -> dict[str, Any]:
+    if not isinstance(path, str) or not _write_host_path_allowed(path):
+        raise AgentPolicyError(f"delete_host_file: путь запрещён: {path!r}")
+    target = Path(path)
+    if target.is_symlink():
+        raise AgentPolicyError(f"delete_host_file: симлинк запрещён: {path}")
+    try:
+        removed = target.exists()
+        target.unlink(missing_ok=True)
+    except OSError as exc:
+        raise AgentPolicyError(f"delete_host_file: ошибка удаления: {exc}") from exc
+    return {"ok": True, "removed": removed}
+
+
 def write_zapret2_config(content: Any) -> dict[str, Any]:
     """Записать runtime-копию /opt/zapret2/config (SQLite остаётся истиной)."""
     if not isinstance(content, str) or "\x00" in content or len(content) > 1_000_000:
@@ -1080,6 +1117,8 @@ def handle_request(payload: Any) -> dict[str, Any]:
             return prune_zapret2_backups(payload.get("keep"))
         if op == "backup_units":
             return backup_units(payload.get("names"))
+        if op == "delete_host_file":
+            return delete_host_file(payload.get("path"))
         if op == "write_zapret2_config":
             return write_zapret2_config(payload.get("content"))
         if op == "install_zapret2_tree":

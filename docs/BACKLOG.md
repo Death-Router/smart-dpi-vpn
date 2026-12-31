@@ -1,33 +1,36 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.7).
+Актуально на 31.12.2026 (версия панели 9.7.8).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
 ### 1. Security hardening, этап 2 (после внедрения host-agent)
 
-Уже сделано в 9.7.0–9.7.7: контейнер панели больше не `privileged`, без
+Уже сделано в 9.7.0–9.7.8: контейнер панели больше не `privileged`, без
 `pid: host` и без монтирования `/`; `read_only: true` + `tmpfs` для `/tmp`,
 `cap_drop: ALL`, `no-new-privileges`; управление хостом идёт через
 `smart-dpi-agent` с белым списком команд; `/etc/amnezia`, верхний уровень
-`/var/lib/amnezia`, `/var/lib/amnezia/vless`, `/var/backups/zapret2`,
-`/opt/zapret2` и дублирующий `/host/var/lib/zapret2` смонтированы read-only
-(запись `hopeless.txt`/`awg0.conf`, `vless/health.json`/`active`,
-runtime-config и установка нового дерева zapret2, операции бэкапов — через
-агента), из каталога панели доступны только `.env` и `secrets/`; проверено
-обновление из панели, force-обновление zapret2 и перезагрузка роутера.
+`/var/lib/amnezia`, `/var/lib/amnezia/vpn`, `/var/lib/amnezia/vless`,
+`/var/backups/zapret2`, `/opt/zapret2` и дублирующий
+`/host/var/lib/zapret2` смонтированы read-only (запись конфигов/списков/
+материализованных файлов/health/active, runtime-config и установка нового
+дерева zapret2, операции бэкапов — через агента), из каталога панели
+доступны только `.env` и `secrets/`; проверено обновление из панели,
+force-обновление zapret2 и перезагрузка роутера.
 
 Осталось:
 
+- `/var/lib/zapret2` остаётся rw: там SQLite-БД и staging обновлений;
+  переводить её на агента нецелесообразно (SQLite нужен прямой доступ);
+  rw также остаётся один файл `vpn/state.json.lock` для общего flock с
+  host-скриптами;
 - запустить контейнер панели от non-root пользователя: сейчас UID 0 внутри
   контейнера, но без capabilities (`cap_drop: ALL`) и с `no-new-privileges`;
-  для смены UID нужно согласованно раздать права на `/var/lib/zapret2` и
-  `/var/lib/amnezia/vpn`, куда пишут и host-скрипты под root (сейчас это не
-  даёт изоляции сверх отсутствующих capabilities);
-- сузить оставшиеся rw-монтирования (`/var/lib/amnezia/vpn`,
-  `/var/lib/zapret2`) или перевести их операции на host-agent (сейчас
-  VLESS/материализация пишут в эти каталоги напрямую);
+  для смены UID нужно согласованно раздать права на `/var/lib/zapret2`, а
+  также чтение root-only (0600) файлов `vless/`/`vpn/` и запись/чтение
+  host-скриптами (сейчас это не даёт изоляции сверх отсутствующих
+  capabilities);
 - проверить `scripts/install-router.sh`/offline-bundle на реальном чистом
   роутере (скрипты обновлены под host-agent, но e2e-прогон ещё нужен).
 
@@ -74,6 +77,10 @@ runtime-config и установка нового дерева zapret2, опер
 
 ## Уже закрыто (для контекста)
 
+- 9.7.8: `/var/lib/amnezia/vpn` смонтирован read-only (кроме файла
+  `state.json.lock` для flock); запись/удаление настроек, ручных списков,
+  состояния, temp-файлов, `subscriptions/*.yaml`, `awg/*.conf` идёт через
+  host-agent по белому списку; `app/hostfs.py` — единый helper.
 - 9.7.7: `/var/lib/amnezia/vless` смонтирован read-only; запись
   `health.json` (xray watchdog) и `active` (`deactivate_vpn`) идёт через
   host-agent по белому списку путей с сохранением режимов 0600/0644.

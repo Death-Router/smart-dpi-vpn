@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app import hostfs
 from app.vpn.common import _LOCK, _now
 from app.vpn.models import (
     _new_server,
@@ -431,8 +432,7 @@ def _activate_awg(sid_server: str, run_host: Any) -> dict:
         if prev_transport == "vless":
             proc = run_host("bash", ["/usr/local/sbin/vless-off.sh"], timeout=120)
         else:
-            transport_path.parent.mkdir(parents=True, exist_ok=True)
-            transport_path.write_text("awg\n", encoding="utf-8")
+            hostfs.write_file(transport_path, "awg\n", mode=0o600)
             proc = run_host("bash", ["-c", "systemctl enable amneziawg >/dev/null 2>&1 || true; "
                                             "systemctl restart amneziawg"], timeout=120)
         if proc.returncode != 0:

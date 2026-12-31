@@ -167,6 +167,20 @@ class ServiceControl:
             timeout=self.settings.timeout,
         )
 
+    def delete_host_file(self, path: str) -> None:
+        """Удалить разрешённый host-файл через host-agent."""
+        if self.mode != "agent":
+            raise ControlError(
+                "delete_host_file поддерживается только в режиме agent"
+            )
+        host_path = str(path)
+        if host_path.startswith("/host/"):
+            host_path = host_path[len("/host"):]
+        self._agent_request(
+            {"op": "delete_host_file", "path": host_path},
+            timeout=self.settings.timeout,
+        )
+
     def _agent_operation(self, payload: dict, timeout: float | None = None) -> dict:
         if self.mode != "agent":
             raise ControlError("операция поддерживается только в режиме agent")

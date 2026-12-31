@@ -13,8 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from app import storage
-from app.fsutil import atomic_write_bytes
+from app import hostfs, storage
 
 # Сериализует read-modify-write settings.json между потоками панели:
 # иначе два параллельных PUT с разными полями затирают изменения друг друга.
@@ -231,9 +230,9 @@ def _merge_defaults(overrides: dict) -> dict:
 
 
 def _write_file(p: Path, data: dict) -> None:
-    atomic_write_bytes(
+    hostfs.write_file(
         p,
-        (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode("utf-8"),
+        json.dumps(data, ensure_ascii=False, indent=1) + "\n",
         mode=0o600,
     )
 

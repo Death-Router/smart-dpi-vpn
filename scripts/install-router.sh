@@ -360,6 +360,11 @@ prepare_host_dirs() {
         log "Создаю каталог бэкапов $backup"
         install -d -m 700 "$backup"
     fi
+    [[ -d /var/lib/amnezia ]] || install -d -m 700 /var/lib/amnezia
+    install -d -m 755 /var/lib/amnezia/vpn /var/lib/amnezia/vpn/subscriptions \
+        /var/lib/amnezia/vpn/awg /var/lib/amnezia/vless
+    [[ -e /var/lib/amnezia/vpn/state.json.lock ]] \
+        || install -m 0644 /dev/null /var/lib/amnezia/vpn/state.json.lock
 }
 
 resolve_image() {
@@ -417,7 +422,8 @@ services:
       - ${ZAPRET_DATA_ROOT}:/host${ZAPRET_DATA_ROOT}:ro
       - ${ZAPRET_DATA_ROOT}:${ZAPRET_DATA_ROOT}
       - /var/lib/amnezia:/host/var/lib/amnezia:ro
-      - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave
+      - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:ro
+      - /var/lib/amnezia/vpn/state.json.lock:/host/var/lib/amnezia/vpn/state.json.lock
       - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro
       - /etc/amnezia:/host/etc/amnezia:ro
       - /opt/zapret2:/host/opt/zapret2:ro
