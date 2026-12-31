@@ -196,6 +196,80 @@ def test_install_vless_verifies_sha256_from_release_api():
     assert 'find "$TMP" -maxdepth 2 -name sing-box' in text
 
 
+def test_offline_bundle_includes_host_agent_and_version():
+    build_sh = (ROOT / "scripts" / "build-image.sh").read_text(encoding="utf-8")
+    build_ps1 = (ROOT / "scripts" / "build-image.ps1").read_text(encoding="utf-8")
+    installer = (ROOT / "scripts" / "install-router.sh").read_text(encoding="utf-8")
+
+    assert 'app/version.py' in build_sh and 'WEB_VERSION' in build_sh
+    assert 'app\\version.py' in build_ps1 and 'WEB_VERSION' in build_ps1
+    assert 'APP_REVISION' in build_sh and 'APP_REVISION' in build_ps1
+    assert 'sdv_host_agent.py smart-dpi-agent.service README.txt > SHA256SUMS' in build_sh
+    assert '"$OUTPUT/sdv_host_agent.py"' in build_sh
+    assert '"$OUTPUT/smart-dpi-agent.service"' in build_sh
+    assert '"sdv_host_agent.py", "smart-dpi-agent.service", "README.txt"' in build_ps1
+    assert '$bundleFiles = @($imageArchive, $envPath, $installerPath, $agentPyPath,' in build_ps1
+    assert '$agentUnitPath, $readmePath, $sumPath)' in build_ps1
+    assert 'validate_bundle_files' in installer
+    assert 'ask CONTROL_MODE "CONTROL_MODE" "agent"' in installer
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="нет bash")
+def test_install_router_bundle_dry_run_requires_and_accepts_agent_files(tmp_path):
+    scripts = tmp_path / "bundle"
+    scripts.mkdir()
+    shutil.copy2(ROOT / "scripts" / "install-router.sh", scripts / "install-router.sh")
+    image = scripts / "image.tar"
+    image.write_bytes(b"fake")
+    env = tmp_path / "install.env"
+    env.write_text(
+        "\n".join(
+            [
+                "APP_VERSION=9.7.12",
+                "TARGET_PLATFORM=linux/amd64",
+                "IMAGE_NAME=smart-dpi-vpn:test",
+                "IMAGE_ARCHIVE=image.tar",
+                "CONTAINER_NAME=smart-dpi-vpn",
+                "COMPOSE_PROJECT_NAME=smart-dpi-vpn",
+                f"INSTALL_DIR={tmp_path / 'install'}",
+                "WEB_BIND=127.0.0.1",
+                "WEB_PORT=18090",
+                "WEB_USER=admin",
+                "WEB_PASSWORD='test-password-123'",
+                "ZAPRET_SERVICE=zapret2",
+                "CONTROL_MODE=agent",
+                "CONTROL_TIMEOUT=20",
+                "ZAPRET_CONFIG_PATH=/host/opt/zapret2/config",
+                "ZAPRET_BIN=/opt/zapret2/nfq2/nfqws2",
+                "ZAPRET_DATA_ROOT=/var/lib/zapret2",
+                "ZAPRET_INSTALL_DIR=/opt/zapret2",
+                "ZAPRET_BACKUP_ROOT=/host/var/backups/zapret2",
+                "ZAPRET_UPDATE_TIMEOUT=180",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    base = [
+        "bash", str(scripts / "install-router.sh"),
+        "--env", str(env), "--dry-run", "--yes",
+    ]
+    missing = subprocess.run(base, capture_output=True, text=True, timeout=30)
+    assert missing.returncode != 0
+    assert "sdv_host_agent.py" in (missing.stdout + missing.stderr)
+
+    shutil.copy2(ROOT / "tools" / "host-agent" / "sdv_host_agent.py",
+                 scripts / "sdv_host_agent.py")
+    shutil.copy2(ROOT / "packaging" / "files" / "smart-dpi-agent.service",
+                 scripts / "smart-dpi-agent.service")
+    ok = subprocess.run(base, capture_output=True, text=True, timeout=30)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert 'CONTROL_MODE: "${CONTROL_MODE}"' in ok.stdout
+    assert 'SPLIT_INSTALL_SH: "${SPLIT_INSTALL_SH}"' in ok.stdout
+    assert "/var/lib/amnezia/vpn/state.json.lock" in ok.stdout
+    assert "cap_drop:" in ok.stdout and "read_only: true" in ok.stdout
+
+
 def test_update_project_accepts_local_source_tar():
     """--source-tar отменяет скачивание с GitHub для полностью офлайн-обновления."""
     text = (ROOT / "packaging" / "scripts" / "update-project.sh").read_text(encoding="utf-8")

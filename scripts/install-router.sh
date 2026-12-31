@@ -23,6 +23,7 @@ ENV_KEYS=(
     ZAPRET_SERVICE CONTROL_MODE CONTROL_TIMEOUT
     ZAPRET_CONFIG_PATH ZAPRET_BIN ZAPRET_DATA_ROOT
     ZAPRET_INSTALL_DIR ZAPRET_BACKUP_ROOT ZAPRET_UPDATE_TIMEOUT
+    SPLIT_INSTALL_SH
 )
 
 usage() {
@@ -217,7 +218,7 @@ prompt_config() {
     ask CONTAINER_NAME "Имя контейнера" "zapret2-web"
     ask IMAGE_ARCHIVE "Файл образа (.tar)" "$default_archive"
     ask ZAPRET_SERVICE "systemd-сервис zapret2" "zapret2"
-    ask CONTROL_MODE "CONTROL_MODE" "nsenter"
+    ask CONTROL_MODE "CONTROL_MODE" "agent"
     ask CONTROL_TIMEOUT "CONTROL_TIMEOUT" "20"
     ask ZAPRET_CONFIG_PATH "Конфиг (путь в контейнере)" "/host/opt/zapret2/config"
     ask ZAPRET_BIN "nfqws2 (путь на хосте)" "/opt/zapret2/nfq2/nfqws2"
@@ -367,6 +368,14 @@ prepare_host_dirs() {
         || install -m 0644 /dev/null /var/lib/amnezia/vpn/state.json.lock
 }
 
+validate_bundle_files() {
+    local name
+    for name in sdv_host_agent.py smart-dpi-agent.service; do
+        [[ -f "$SCRIPT_DIR/$name" ]] \
+            || die "В bundle нет $name (пересоберите bundle)"
+    done
+}
+
 resolve_image() {
     if [[ -n "$IMAGE_TAR" ]]; then
         [[ "$IMAGE_TAR" = /* ]] || IMAGE_TAR="$PWD/$IMAGE_TAR"
@@ -417,6 +426,7 @@ services:
       ZAPRET_INSTALL_DIR: "${ZAPRET_INSTALL_DIR}"
       ZAPRET_UPDATE_TIMEOUT: "${ZAPRET_UPDATE_TIMEOUT}"
       ZAPRET_BACKUP_ROOT: "${ZAPRET_BACKUP_ROOT}"
+      SPLIT_INSTALL_SH: "${SPLIT_INSTALL_SH}"
     volumes:
       - /run/sdv-agent:/run/sdv-agent:rslave
       - ${ZAPRET_DATA_ROOT}:/host${ZAPRET_DATA_ROOT}:ro
@@ -675,12 +685,14 @@ set_default ZAPRET_DATA_ROOT "/var/lib/zapret2"
 set_default ZAPRET_INSTALL_DIR "/opt/zapret2"
 set_default ZAPRET_BACKUP_ROOT "/host/var/backups/zapret2"
 set_default ZAPRET_UPDATE_TIMEOUT "180"
+set_default SPLIT_INSTALL_SH "/root/smart-dpi-vpn/packaging/install.sh"
 set_default INSTALL_DIR "/opt/zapret2-web"
 set_default TARGET_PLATFORM "$(host_platform)"
 set_default APP_VERSION "unknown"
 
 INSTALL_DIR="${CFG[INSTALL_DIR]}"
 resolve_image
+validate_bundle_files
 
 validate_config
 check_docker

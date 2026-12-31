@@ -326,10 +326,10 @@ if ($Upload -and [string]::IsNullOrWhiteSpace($SshKey) -and $NonInteractive) {
 # --- версия и имена файлов ----------------------------------------------
 
 $appVersion = "dev"
-$mainPy = Join-Path $ProjectDir "app\main.py"
-if (Test-Path $mainPy) {
-    $mainText = Get-Content $mainPy -Raw
-    if ($mainText -match 'FastAPI\([^\r\n]*version="([^"]+)"') {
+$versionPy = Join-Path $ProjectDir "app\version.py"
+if (Test-Path $versionPy) {
+    $versionText = Get-Content $versionPy -Raw
+    if ($versionText -match 'WEB_VERSION\s*=\s*"([^"]+)"') {
         $appVersion = $Matches[1]
     }
 }
@@ -392,9 +392,20 @@ if ($LASTEXITCODE -ne 0) {
     Fail "Docker Desktop не запущен или недоступен."
 }
 
+$appRevision = ""
+try {
+    $rev = & git -C $ProjectDir rev-parse --short HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $rev) { $appRevision = ($rev | Select-Object -First 1).Trim() }
+} catch {}
+
 Write-Host ""
 Write-Host "==> Сборка $Image для $Platform" -ForegroundColor Cyan
-& docker build --platform $Platform --provenance=false --sbom=false --build-arg "APP_VERSION=$appVersion" -t $Image $ProjectDir
+$dockerBuildArgs = @("--platform", $Platform, "--provenance=false", "--sbom=false",
+    "--build-arg", "APP_VERSION=$appVersion")
+if ($appRevision) {
+    $dockerBuildArgs += @("--build-arg", "APP_REVISION=$appRevision")
+}
+& docker build @dockerBuildArgs -t $Image $ProjectDir
 if ($LASTEXITCODE -ne 0) {
     Fail "docker build завершился с ошибкой"
 }
@@ -408,9 +419,11 @@ if ($LASTEXITCODE -ne 0) {
 $imageSha256 = (Get-FileHash $imageArchive -Algorithm SHA256).Hash.ToLower()
 Write-Host "    sha256: $imageSha256"
 
+$agentPyPath = Join-Path $OutputDir "sdv_host_agent.py"
+$agentUnitPath = Join-Path $OutputDir "smart-dpi-agent.service"
 Copy-Item $InstallerSource (Join-Path $OutputDir "install-router.sh") -Force
-Copy-Item (Join-Path $ProjectDir "tools/host-agent/sdv_host_agent.py") (Join-Path $OutputDir "sdv_host_agent.py") -Force
-Copy-Item (Join-Path $ProjectDir "packaging/files/smart-dpi-agent.service") (Join-Path $OutputDir "smart-dpi-agent.service") -Force
+Copy-Item (Join-Path $ProjectDir "tools/host-agent/sdv_host_agent.py") $agentPyPath -Force
+Copy-Item (Join-Path $ProjectDir "packaging/files/smart-dpi-agent.service") $agentUnitPath -Force
 
 $envLines = @(
     "# Сгенерировано scripts/build-image.ps1 $(Get-Date -Format o)",
@@ -453,6 +466,8 @@ zapret2-web: PROD-установка на роутер
   - $imageArchiveName
   - install.env
   - install-router.sh
+  - sdv_host_agent.py
+  - smart-dpi-agent.service
   - SHA256SUMS
   - README.txt
 
@@ -495,7 +510,8 @@ $readmeText = $readmeText -replace "`r`n", "`n"
 [System.IO.File]::WriteAllText($readmePath, $readmeText, $utf8NoBom)
 
 $installerPath = Join-Path $OutputDir "install-router.sh"
-$sumFiles = @($imageArchiveName, "install.env", "install-router.sh", "README.txt")
+$sumFiles = @($imageArchiveName, "install.env", "install-router.sh",
+    "sdv_host_agent.py", "smart-dpi-agent.service", "README.txt")
 $sumLines = foreach ($name in $sumFiles) {
     $hash = (Get-FileHash (Join-Path $OutputDir $name) -Algorithm SHA256).Hash.ToLower()
     "$hash  $name"
@@ -503,7 +519,8 @@ $sumLines = foreach ($name in $sumFiles) {
 $sumPath = Join-Path $OutputDir "SHA256SUMS"
 [System.IO.File]::WriteAllText($sumPath, (($sumLines -join "`n") + "`n"), $utf8NoBom)
 
-$bundleFiles = @($imageArchive, $envPath, $installerPath, $readmePath, $sumPath)
+$bundleFiles = @($imageArchive, $envPath, $installerPath, $agentPyPath,
+    $agentUnitPath, $readmePath, $sumPath)
 $stageParent = Join-Path ([System.IO.Path]::GetTempPath()) (
     "zapret2-web-package-" + [guid]::NewGuid().ToString("N")
 )

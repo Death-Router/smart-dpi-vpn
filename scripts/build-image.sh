@@ -256,7 +256,7 @@ else
     OUTPUT="$(cd "$OUTPUT" && pwd)"
 fi
 
-APP_VERSION="$(sed -n 's/.*FastAPI(.*version="\([^"]*\)".*/\1/p' "$ROOT/app/main.py" | head -1)"
+APP_VERSION="$(sed -n 's/^WEB_VERSION = "\([^"]*\)".*/\1/p' "$ROOT/app/version.py" | head -1)"
 [[ -n "$APP_VERSION" ]] || APP_VERSION="dev"
 SAFE_VERSION="${APP_VERSION//[^A-Za-z0-9_.-]/_}"
 SAFE_PLATFORM="${PLATFORM//\//-}"
@@ -301,9 +301,14 @@ mkdir -p "$OUTPUT"
 
 # --- build --------------------------------------------------------------
 
+APP_REVISION="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
+BUILD_ARGS=(--platform "$PLATFORM" --provenance=false --sbom=false
+    --build-arg "APP_VERSION=$APP_VERSION")
+if [[ -n "$APP_REVISION" ]]; then
+    BUILD_ARGS+=(--build-arg "APP_REVISION=$APP_REVISION")
+fi
 log "Сборка $IMAGE для $PLATFORM"
-docker build --platform "$PLATFORM" --provenance=false --sbom=false \
-    --build-arg "APP_VERSION=$APP_VERSION" -t "$IMAGE" "$ROOT"
+docker build "${BUILD_ARGS[@]}" -t "$IMAGE" "$ROOT"
 
 log "Сохранение $IMAGE_ARCHIVE_NAME"
 docker save -o "$IMAGE_TAR" "$IMAGE"
@@ -355,6 +360,8 @@ zapret2-web: PROD-установка на роутер
   - $IMAGE_ARCHIVE_NAME
   - install.env
   - install-router.sh
+  - sdv_host_agent.py
+  - smart-dpi-agent.service
   - SHA256SUMS
   - README.txt
 
@@ -390,12 +397,15 @@ EOF
 chmod 644 "$README"
 
 ( cd "$OUTPUT" && sha256sum \
-    "$IMAGE_ARCHIVE_NAME" install.env install-router.sh README.txt > SHA256SUMS )
+    "$IMAGE_ARCHIVE_NAME" install.env install-router.sh \
+    sdv_host_agent.py smart-dpi-agent.service README.txt > SHA256SUMS )
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/zapret2-web-package.XXXXXX")"
 mkdir -p "$STAGE/$BUNDLE_NAME"
 cp "$OUTPUT/$IMAGE_ARCHIVE_NAME" "$ENV_PATH" \
-   "$OUTPUT/install-router.sh" "$README" "$OUTPUT/SHA256SUMS" \
+   "$OUTPUT/install-router.sh" "$OUTPUT/sdv_host_agent.py" \
+   "$OUTPUT/smart-dpi-agent.service" \
+   "$README" "$OUTPUT/SHA256SUMS" \
    "$STAGE/$BUNDLE_NAME/"
 umask 077
 tar -czf "$ARCHIVE_PATH" -C "$STAGE" "$BUNDLE_NAME"

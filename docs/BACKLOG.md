@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.12).
+Актуально на 31.12.2026 (версия панели 9.7.13).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -32,7 +32,11 @@ force-обновление zapret2 и перезагрузка роутера.
   host-скриптами (сейчас это не даёт изоляции сверх отсутствующих
   capabilities);
 - проверить `scripts/install-router.sh`/offline-bundle на реальном чистом
-  роутере (скрипты обновлены под host-agent, но e2e-прогон ещё нужен).
+  роутере: в 9.7.13 исправлены состав bundle/checksums (добавлены
+  `sdv_host_agent.py`, `smart-dpi-agent.service`), определение версии из
+  `app/version.py`, `APP_REVISION` при сборке, `CONTROL_MODE=agent` в
+  интерактивном мастере и `SPLIT_INSTALL_SH` в compose/.env; dry-run и
+  checksums проверены, полный e2e на чистом роутере ещё нужно прогнать.
 
 ### 2. Постепенно заменять текст-ассерты `test_frontend.py` поведенческими
 
@@ -79,6 +83,11 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.13: исправлен offline-bundle (`build-image.sh`/`.ps1`, `install-router.sh`):
+  агентские файлы включены в архив и `SHA256SUMS`, версия берётся из
+  `app/version.py`, образ получает `APP_REVISION`, мастер по умолчанию
+  использует `CONTROL_MODE=agent`, а `SPLIT_INSTALL_SH` передаётся в
+  compose/.env; dry-run bundle и проверка контрольных сумм пройдены.
 - 9.7.12: перенесены в Node DOM-тесты `detectVpnServerCountry` (кнопка только
   для сервера без страны, POST geo с телом `{id}`, обновление плитки) и
   `vpnListItem` (порядок badge/name/TTL/danger-кнопка); Python-тесты оставлены
