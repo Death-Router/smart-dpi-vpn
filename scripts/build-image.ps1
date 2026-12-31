@@ -397,6 +397,13 @@ try {
     $rev = & git -C $ProjectDir rev-parse --short HEAD 2>$null
     if ($LASTEXITCODE -eq 0 -and $rev) { $appRevision = ($rev | Select-Object -First 1).Trim() }
 } catch {}
+if (-not $appRevision) {
+    $revFile = Join-Path $ProjectDir "REVISION"
+    if (Test-Path $revFile) {
+        $appRevision = (Get-Content $revFile -TotalCount 1).Trim()
+        if ($appRevision -like '*$Format*') { $appRevision = "" }
+    }
+}
 
 Write-Host ""
 Write-Host "==> Сборка $Image для $Platform" -ForegroundColor Cyan

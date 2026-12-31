@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.13).
+Актуально на 31.12.2026 (версия панели 9.7.14).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -32,11 +32,13 @@ force-обновление zapret2 и перезагрузка роутера.
   host-скриптами (сейчас это не даёт изоляции сверх отсутствующих
   capabilities);
 - проверить `scripts/install-router.sh`/offline-bundle на реальном чистом
-  роутере: в 9.7.13 исправлены состав bundle/checksums (добавлены
+  роутере: в 9.7.13–9.7.14 исправлены состав bundle/checksums (добавлены
   `sdv_host_agent.py`, `smart-dpi-agent.service`), определение версии из
-  `app/version.py`, `APP_REVISION` при сборке, `CONTROL_MODE=agent` в
-  интерактивном мастере и `SPLIT_INSTALL_SH` в compose/.env; dry-run и
-  checksums проверены, полный e2e на чистом роутере ещё нужно прогнать.
+  `app/version.py`, `APP_REVISION` при сборке (git или файл `REVISION`),
+  `CONTROL_MODE=agent` в интерактивном мастере и `SPLIT_INSTALL_SH` в
+  compose/.env; проверены сборка bundle, SHA256SUMS, dry-run и полный
+  offline-install на роутере (healthy, агент active, `PASS=22`); отдельный
+  прогон на «с нуля» железе ещё нужен.
 
 ### 2. Постепенно заменять текст-ассерты `test_frontend.py` поведенческими
 
@@ -83,6 +85,9 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.14: fallback `APP_REVISION` из файла `REVISION` для offline-сборки без
+  `.git` (чтобы образ на роутере не получал ревизию `unknown`); full
+  offline-install проверен на роутере с восстановлением рабочего `.env`/compose.
 - 9.7.13: исправлен offline-bundle (`build-image.sh`/`.ps1`, `install-router.sh`):
   агентские файлы включены в архив и `SHA256SUMS`, версия берётся из
   `app/version.py`, образ получает `APP_REVISION`, мастер по умолчанию

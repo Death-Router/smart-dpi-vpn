@@ -302,6 +302,12 @@ mkdir -p "$OUTPUT"
 # --- build --------------------------------------------------------------
 
 APP_REVISION="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
+if [[ -z "$APP_REVISION" && -r "$ROOT/REVISION" ]]; then
+    APP_REVISION="$(head -n1 "$ROOT/REVISION" | tr -d '[:space:]')"
+    case "$APP_REVISION" in
+        *'$Format'*) APP_REVISION="" ;;
+    esac
+fi
 BUILD_ARGS=(--platform "$PLATFORM" --provenance=false --sbom=false
     --build-arg "APP_VERSION=$APP_VERSION")
 if [[ -n "$APP_REVISION" ]]; then

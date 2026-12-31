@@ -204,6 +204,7 @@ def test_offline_bundle_includes_host_agent_and_version():
     assert 'app/version.py' in build_sh and 'WEB_VERSION' in build_sh
     assert 'app\\version.py' in build_ps1 and 'WEB_VERSION' in build_ps1
     assert 'APP_REVISION' in build_sh and 'APP_REVISION' in build_ps1
+    assert 'REVISION' in build_sh and 'REVISION' in build_ps1
     assert 'sdv_host_agent.py smart-dpi-agent.service README.txt > SHA256SUMS' in build_sh
     assert '"$OUTPUT/sdv_host_agent.py"' in build_sh
     assert '"$OUTPUT/smart-dpi-agent.service"' in build_sh
