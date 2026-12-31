@@ -1,11 +1,29 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 27.12.2026 (версия панели 8.8.3).
+Актуально на 31.12.2026 (версия панели 9.7.1).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
-### 1. Постепенно заменять текст-ассерты `test_frontend.py` поведенческими
+### 1. Security hardening, этап 2 (после внедрения host-agent)
+
+Уже сделано в 9.7.0–9.7.1: контейнер панели больше не `privileged`, без
+`pid: host` и без монтирования `/`; управление хостом идёт через
+`smart-dpi-agent` с белым списком команд.
+
+Осталось:
+
+- запустить контейнер панели от non-root пользователя (сейчас UID 0 внутри
+  контейнера без capabilities, но с правом записи в смонтированные каталоги);
+- `read_only: true` + `tmpfs` для временных файлов и `cap_drop: ALL` в
+  `docker-compose.yml` (проверить healthcheck, SQLite, mount-точки);
+- по возможности сузить оставшиеся rw-монтирования (`/opt/zapret2`,
+  `/opt/smart-dpi-vpn`, `/var/backups/zapret2`, `/var/lib/amnezia`,
+  `/etc/amnezia`) или перевести их операции на host-agent;
+- проверить `scripts/install-router.sh`/offline-bundle на реальном чистом
+  роутере (скрипты обновлены под host-agent, но e2e-прогон ещё нужен).
+
+### 2. Постепенно заменять текст-ассерты `test_frontend.py` поведенческими
 
 В 8.0.1 DOM-заглушка `tests/js_unit_tests.js` покрывает все доменные рендеры:
 `renderListList` / `renderListEdit` / `renderListModal`, `renderPresetList` /
@@ -22,17 +40,51 @@
 - текстовыми оставить инварианты: подключение module-скрипта/порядок,
   CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
-### 2. (Опционально) Поднять coverage-порог дальше
+### 3. (Опционально) Поднять coverage-порог дальше
 
-В 7.8.6 порог в CI поднят `85 → 90` (фактически ~91%). Следующая цель — 92%+.
-Узкие места (`--cov-report=term-missing`):
+В 9.6.2 порог в CI поднят `87 → 90`; сейчас фактически `90.02%`. Следующая
+цель — 92%+. Узкие места (`--cov-report=term-missing`):
 
-- `app/presets.py` (~80%, основной остаток);
-- `app/vpn_registry.py` (~86%), `app/xray.py` (~86%), `app/config_store.py`
-  (~88%), `app/fsutil.py` (~81%).
+- `app/vpn/activation.py` (~81%), `app/vpn/common.py` (~78%),
+  `app/vpn/storage.py` (~86%), `app/vpn/registry.py` (~87%),
+  `app/vpn/scheduler.py` (~86%);
+- `app/presets_assets.py` (~85%), `app/presets.py` (~87%),
+  `app/preset_import_db.py` (~73%), `app/materialize.py` (~71%);
+- `app/storage.py` (~89%), `app/config_store.py`/`app/routers/config.py` (~87%).
+
+### 4. Дробить оставшиеся крупные модули
+
+- `app/db_migrate.py` (~1418 строк), `app/update.py` (~1139 строк);
+- `app/preset_import_db.py` (~750 строк), `app/legacy_presets.py` (~726 строк);
+- `packaging/scripts/dns-config.py` (~1440 строк),
+  `packaging/scripts/vless-tool.py` (~768 строк).
+
+### 5. Мелкий UI-долг
+
+В `app/static/js/vpn-settings.js` осталась пометка «добавление целей из панели —
+позже»: часть ручного управления целями доступна не из всех разделов UI.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.1: исправлен рестарт `smart-dpi-agent` — каталог `/run/sdv-agent`
+  больше не пересоздаётся systemd `RuntimeDirectory`, поэтому bind-mount
+  сокета в контейнер не «залипает» после перезапуска агента; проверено
+  обновление проекта из панели через `systemd-run` → `update-project.sh`.
+- 9.7.0: least privilege панели: добавлен ограниченный `smart-dpi-agent`
+  (Unix-сокет, белый список команд, запись только unit-файлов zapret2);
+  из `docker-compose.yml` удалены `privileged`, `pid: host`, `/:/host`;
+  вместо всего корня — узкие монтирования; `CONTROL_MODE=agent`;
+  обновлены `install.sh`, `install-panel.sh`, updater/validator, offline
+  bundle-скрипты и документация; тесты `tests/test_host_agent.py`.
+- 9.6.7–9.6.9: миграция legacy VPN-реестра и содержимого источников в SQLite,
+  сохранение активного сервера/tombstone/маркера миграции, точное
+  сопоставление активного сервера по `meta` host/port + имени.
+- 9.6.10: кнопка Update больше не остаётся красной после завершения
+  обновления (устаревший кэш проверки игнорируется по `finished_at`).
+- 9.6.5–9.6.6: подробная инструкция установки с нуля (DHCP + PPPoE),
+  поддержка PPPoE WAN (`ppp0` без шлюза) в install/awg-hook/сервисах/панели.
+- 9.6.2–9.6.4: покрытие 90%, разбиение `db_store`/`presets`/`dns-config`/
+  `vless-tool` на модули, AppContext/DI, SQLite-слой, retention бэкапов.
 - 8.8.3: фикс «зависшего» обновления через панель: первичная миграция SQLite
   v4 (390 пресетов, 476k строк списков) блокировала старт панели ~2 мин,
   healthcheck всё это время был unhealthy, `install-panel.sh` ждал только 90 с

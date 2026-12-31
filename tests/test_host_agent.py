@@ -296,6 +296,18 @@ def test_agent_wait_unit_paths_validation(tmp_path, monkeypatch):
     assert not agent._valid_subscription_source("/etc/passwd")
 
 
+def test_compose_uses_host_agent_and_unprivileged_container():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "\n    privileged: true" not in compose
+    assert "\n    pid: host" not in compose
+    assert "\n      - /:/host" not in compose
+    assert "read_only: true" in compose
+    assert "cap_drop:" in compose
+    assert "no-new-privileges:true" in compose
+    assert "CONTROL_MODE: ${CONTROL_MODE:-agent}" in compose
+    assert "/run/sdv-agent:/run/sdv-agent:rslave" in compose
+
+
 def test_agent_unit_keeps_socket_directory_on_restart():
     unit = (ROOT / "packaging" / "files" / "smart-dpi-agent.service").read_text(
         encoding="utf-8"
