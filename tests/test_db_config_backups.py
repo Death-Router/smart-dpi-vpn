@@ -164,3 +164,330 @@ def test_replace_data_root_rejects_invalid_snapshot(db_env, tmp_path):
     bad.write_text("not sqlite", encoding="utf-8")
     with pytest.raises(backups.BackupError):
         backups.replace_data_root(bad)
+
+
+def _make_snapshot(path):
+    import sqlite3
+
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute("CREATE TABLE schema_meta(version INTEGER)")
+        conn.execute("INSERT INTO schema_meta VALUES (8)")
+        conn.commit()
+    finally:
+        conn.close()
+    return path
+
+
+def test_backups_small_error_branches(db_env, tmp_path, monkeypatch):
+    import os
+
+    from app import backups
+    from app.config_store import ConfigError
+
+    monkeypatch.setenv("ZAPRET_BACKUP_KEEP", "bad")
+    assert backups._keep_data_archives() == 5
+    with pytest.raises(backups.BackupError):
+        backups._safe_child(tmp_path, "")
+    with pytest.raises(backups.BackupError):
+        backups._safe_child(tmp_path, "a/b")
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    with pytest.raises(backups.BackupError):
+        backups._safe_child(tmp_path, "loop")
+
+    # read/restore error branches
+    with pytest.raises(backups.BackupError):
+        backups.read_config_backup("bad")
+    with pytest.raises(backups.BackupError):
+        backups.read_config_backup("config.bak.999")
+    with pytest.raises(backups.BackupError):
+        backups.read_config_archive("bad")
+    (backups.BACKUP_ROOT).mkdir(parents=True, exist_ok=True)
+    (backups.BACKUP_ROOT / "config-20260101-000000").write_bytes(b"\xff\xfe")
+    with pytest.raises(backups.BackupError):
+        backups.read_config_archive("config-20260101-000000")
+    (backups.BACKUP_ROOT / "config-20260102-000000").write_text("ok\n", encoding="utf-8")
+    with pytest.raises(backups.BackupError):
+        backups.read_config_archive("config-20260103-000000")
+    (backups.BACKUP_ROOT / "config-20260102-000000").unlink()
+
+    with pytest.raises(backups.BackupError):
+        backups.restore_preset("bad")
+    with pytest.raises(backups.BackupError):
+        backups.restore_preset("rev-999")
+
+    db_store.save_preset("Exist", "--name=s\n", "local")
+    conn = db_store._connect()
+    try:
+        conn.execute(
+            "INSERT INTO preset_revisions(set_id, name, created_at, content, reason) "
+            "VALUES ('local', 'Exist', '2026-01-01', '--name=s\n', 'delete')"
+        )
+        conn.commit()
+        rev_id = conn.execute("SELECT MAX(id) FROM preset_revisions").fetchone()[0]
+    finally:
+        conn.close()
+    with pytest.raises(backups.BackupError, match="уже существует"):
+        backups.restore_preset(f"rev-{rev_id}")
+
+    conn = db_store._connect()
+    try:
+        conn.execute(
+            "INSERT INTO preset_revisions(set_id, name, created_at, content, reason) "
+            "VALUES ('local', 'NewOnly', '2026-01-01', '--name=n\n', 'delete')"
+        )
+        conn.commit()
+        new_rev_id = conn.execute("SELECT MAX(id) FROM preset_revisions").fetchone()[0]
+    finally:
+        conn.close()
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            db_store, "save_preset",
+            lambda *a, **k: (_ for _ in ()).throw(backups.PresetError("boom")),
+        )
+        with pytest.raises(backups.BackupError, match="boom"):
+            backups.restore_preset(f"rev-{new_rev_id}")
+
+    with pytest.raises(backups.BackupError):
+        backups.restore_list("bad-kind", "rev-1")
+    with pytest.raises(backups.BackupError):
+        backups.restore_list("backup", "bad")
+    with pytest.raises(backups.BackupError):
+        backups.restore_list("backup", "rev-999")
+
+    db_store.create_list("tmp-list.txt", "example.com\n")
+    db_store.delete_list("tmp-list.txt")
+    conn = db_store._connect()
+    try:
+        list_rev = conn.execute(
+            "SELECT MAX(id) FROM list_revisions WHERE reason='delete'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    restored = backups.restore_list("trash", f"rev-{list_rev}")
+    assert restored["restored"] == "tmp-list.txt"
+    db_store.delete_list("tmp-list.txt")
+    conn = db_store._connect()
+    try:
+        list_rev2 = conn.execute(
+            "SELECT MAX(id) FROM list_revisions WHERE reason='delete'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            db_store, "create_list",
+            lambda *a, **k: (_ for _ in ()).throw(backups.ListError("bad-list")),
+        )
+        with pytest.raises(backups.BackupError, match="bad-list"):
+            backups.restore_list("trash", f"rev-{list_rev2}")
+
+    # create_config_backup error paths
+    class BadStore:
+        def read(self):
+            raise ConfigError("no config")
+
+    with pytest.raises(backups.BackupError, match="no config"):
+        backups.create_config_backup(BadStore())
+    with monkeypatch.context() as mp:
+        mp.setattr(db_store, "read_config_document", lambda key: None)
+        with pytest.raises(backups.BackupError, match="не найден в БД"):
+            backups.create_config_backup(None)
+
+    # list_backups skips dirs and broken entries
+    (backups.BACKUP_ROOT / "subdir").mkdir(parents=True, exist_ok=True)
+    data_file = backups.BACKUP_ROOT / "data-20260101-000000.sqlite3"
+    data_file.write_text("x", encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            backups, "_entry",
+            lambda path, **extra: (_ for _ in ()).throw(OSError("stat")),
+        )
+        listing = backups.list_backups()
+        assert listing["data"] == []
+
+    # _atomic_sqlite_backup: missing DB, existing tmp unlink
+    with monkeypatch.context() as mp:
+        mp.setattr(backups.db_store, "DB_PATH", tmp_path / "missing.sqlite3")
+        with pytest.raises(OSError):
+            backups._atomic_sqlite_backup(tmp_path / "dest.sqlite3")
+    dest = tmp_path / "out.sqlite3"
+    tmp_dest = dest.with_name(dest.name + ".tmp")
+    tmp_dest.write_text("old", encoding="utf-8")
+    backups._atomic_sqlite_backup(dest)
+    assert dest.is_file() and not tmp_dest.exists()
+
+    # _prune_data_archives branch paths
+    with monkeypatch.context() as mp:
+        mp.setattr(backups, "BACKUP_ROOT", tmp_path / "no-backups")
+        assert backups._prune_data_archives() == []
+    prune = tmp_path / "prune"
+    prune.mkdir()
+    old_data = prune / "data-20260101-000000.sqlite3"
+    old_data.write_text("x", encoding="utf-8")
+    os.utime(old_data, (1, 1))
+    (prune / "config-20260101-000000").mkdir()
+    (prune / "data-20260102-000000.sqlite3").write_text("x", encoding="utf-8")
+    (prune / "config-orphan").mkdir()
+    (prune / "config-20260103-000000").write_text("orphan", encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(backups, "BACKUP_ROOT", prune)
+        backups._prune_data_archives(keep=1)
+    assert not old_data.exists()
+    assert (prune / "config-20260101-000000").exists()
+    assert not (prune / "config-20260103-000000").exists()
+
+    # helpers fall back when context is unavailable
+    import app.context as context_mod
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            context_mod, "get_context",
+            lambda: (_ for _ in ()).throw(RuntimeError("no context")),
+        )
+        assert backups._agent_backup_control() is None
+        cfg = tmp_path / "local-config"
+        mp.setattr(backups, "CONFIG_PATH", cfg)
+        backups._write_runtime_config("CFG=1\n")
+        assert cfg.read_text(encoding="utf-8") == "CFG=1\n"
+
+
+def test_backups_validation_extract_and_replace_errors(db_env, tmp_path, monkeypatch):
+    import sqlite3
+    import types
+
+    from app import backups, materialize
+    from app.config_store import ConfigError
+
+    # _validate_sqlite_snapshot: connect error / corrupt / no schema_meta
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            backups.sqlite3, "connect",
+            lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("bad")),
+        )
+        with pytest.raises(backups.BackupError, match="открыть архив"):
+            backups._validate_sqlite_snapshot(tmp_path / "x.sqlite3")
+
+    class CorruptConn:
+        def execute(self, sql, *args):
+            assert "integrity_check" in sql
+            return types.SimpleNamespace(fetchone=lambda: ("corrupt",))
+
+        def close(self):
+            pass
+
+    with monkeypatch.context() as mp:
+        mp.setattr(backups.sqlite3, "connect", lambda *a, **k: CorruptConn())
+        with pytest.raises(backups.BackupError, match="архив"):
+            backups._validate_sqlite_snapshot(tmp_path / "y.sqlite3")
+
+    empty_db = tmp_path / "empty.sqlite3"
+    sqlite3.connect(str(empty_db)).close()
+    with pytest.raises(backups.BackupError, match="schema_meta"):
+        backups._validate_sqlite_snapshot(empty_db)
+
+    # extract_data_archive: copy error
+    data_name = "data-20260101-000000.sqlite3"
+    (backups.BACKUP_ROOT).mkdir(parents=True, exist_ok=True)
+    _make_snapshot(backups.BACKUP_ROOT / data_name)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            backups.shutil, "copy2",
+            lambda *a, **k: (_ for _ in ()).throw(OSError("copy")),
+        )
+        with pytest.raises(backups.BackupError, match="подготовить архив"):
+            backups.extract_data_archive(data_name)
+
+    # _snapshot_from_source
+    empty_dir = tmp_path / "emptydir"
+    empty_dir.mkdir()
+    with pytest.raises(backups.BackupError, match="zapret2.sqlite3"):
+        backups._snapshot_from_source(empty_dir)
+    with pytest.raises(backups.BackupError, match="Источник восстановления"):
+        backups._snapshot_from_source(tmp_path / "nope")
+
+    # replace_data_root: copy error / refresh error / render fallback /
+    # config error / materialize error
+    db_store.save_config_document("FWTYPE=nftables\n", key="config")
+    snap = tmp_path / "snap.sqlite3"
+    src = sqlite3.connect(str(db_env["db"]))
+    dst = sqlite3.connect(str(snap))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    assert snap.is_file()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            backups.shutil, "copy2",
+            lambda *a, **k: (_ for _ in ()).throw(OSError("copy")),
+        )
+        with pytest.raises(backups.BackupError, match="подготовить|восстановить"):
+            backups.replace_data_root(snap)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            db_store, "refresh_materialized_working",
+            lambda: (_ for _ in ()).throw(RuntimeError("refresh failed")),
+        )
+        with pytest.raises(backups.BackupError, match="БД после восстановления"):
+            backups.replace_data_root(snap)
+
+    cfg_path = db_env["tmp"] / "config"
+    from app import db_migrate
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            db_migrate, "render_full_config",
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("render")),
+        )
+        mp.setattr(materialize, "materialize_vpn_host_files", lambda strict=False: {})
+        result = backups.replace_data_root(snap)
+    assert result is None
+    assert "FWTYPE=nftables" in cfg_path.read_text(encoding="utf-8")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(db_store, "refresh_materialized_working", lambda: None)
+        mp.setattr(
+            db_store, "_connect",
+            lambda: (_ for _ in ()).throw(sqlite3.OperationalError("db")),
+        )
+        with pytest.raises(backups.BackupError, match="восстановить конфиг"):
+            backups.replace_data_root(snap)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            materialize, "materialize_vpn_host_files",
+            lambda strict=False: (_ for _ in ()).throw(RuntimeError("mat")),
+        )
+        with pytest.raises(backups.BackupError, match="VPN-данные"):
+            backups.replace_data_root(snap)
+
+    # create_data_archive local paths: config file fallback and cleanup
+    cfg_path.write_text("FROM_FILE=1\n", encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(db_store, "read_config_document", lambda key: None)
+        archive = backups.create_data_archive()
+    assert archive["data"].startswith("data-")
+    assert (backups.BACKUP_ROOT / archive["config"]).read_text(
+        encoding="utf-8"
+    ) == "FROM_FILE=1\n"
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            backups, "_atomic_sqlite_backup",
+            lambda dest: (_ for _ in ()).throw(OSError("disk")),
+        )
+        with pytest.raises(backups.BackupError, match="создать архив"):
+            backups.create_data_archive()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            db_store, "read_config_document",
+            lambda key: (_ for _ in ()).throw(ConfigError("bad cfg")),
+        )
+        with pytest.raises(backups.BackupError, match="создать архив"):
+            backups.create_data_archive()

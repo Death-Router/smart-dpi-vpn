@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.8).
+Актуально на 31.12.2026 (версия панели 9.7.9).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -51,17 +51,17 @@ force-обновление zapret2 и перезагрузка роутера.
 - текстовыми оставить инварианты: подключение module-скрипта/порядок,
   CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
-### 3. (Опционально) Поднять coverage-порог дальше
+### 3. (Опционально) Поднять coverage-порог дальше 92%
 
-В 9.6.2 порог в CI поднят `87 → 90`; сейчас фактически `90.02%`. Следующая
-цель — 92%+. Узкие места (`--cov-report=term-missing`):
+В 9.7.9 порог в CI поднят `90 → 92`; фактически `92.26%` (`939 passed,
+2 skipped`). Следующая цель — 94%+. Узкие места (`--cov-report=term-missing`):
 
-- `app/vpn/activation.py` (~81%), `app/vpn/common.py` (~78%),
-  `app/vpn/storage.py` (~86%), `app/vpn/registry.py` (~87%),
-  `app/vpn/scheduler.py` (~86%);
-- `app/presets_assets.py` (~85%), `app/presets.py` (~87%),
-  `app/preset_import_db.py` (~73%), `app/materialize.py` (~71%);
-- `app/storage.py` (~89%), `app/config_store.py`/`app/routers/config.py` (~87%).
+- `app/preset_import_db.py` (~73%), `app/db.py` (~75%);
+- `app/vpn/storage.py` (~86%), `app/vpn/registry.py` (~88%),
+  `app/vpn/scheduler.py` (~86%), `app/vpn/common.py` (~78%);
+- `app/presets_transfer.py` (~88%), `app/presets.py` (~92%),
+  `app/routers/config.py` (~87%), `app/config_store.py` (~90%),
+  `app/github.py` (~86%), `app/fsutil.py` (~81%).
 
 ### 4. Дробить оставшиеся крупные модули
 
@@ -77,6 +77,9 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.9: покрытие поднято `90.05% → 92.26%` (`939 passed, 2 skipped`),
+  CI-порог `fail_under` повышен `90 → 92`; добавлены тесты ветвей
+  ошибок/валидации для backup/config/presets/activation/vpn-lists/settings.
 - 9.7.8: `/var/lib/amnezia/vpn` смонтирован read-only (кроме файла
   `state.json.lock` для flock); запись/удаление настроек, ручных списков,
   состояния, temp-файлов, `subscriptions/*.yaml`, `awg/*.conf` идёт через
