@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.18).
+Актуально на 31.12.2026 (версия панели 9.7.19).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -73,10 +73,17 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ### 4. Дробить оставшиеся крупные модули
 
-- `app/db_migrate.py` (~1418 строк), `app/update.py` (~1139 строк);
-- `app/preset_import_db.py` (~750 строк), `app/legacy_presets.py` (~726 строк);
-- `packaging/scripts/dns-config.py` (~1440 строк),
-  `packaging/scripts/vless-tool.py` (~768 строк).
+В 9.7.19 `app/db_migrate.py` (1526 строк) разбит на фасад и 5 модулей:
+`db_migrate_parse`, `db_migrate_lists`, `db_migrate_render`,
+`db_migrate_materialize`, `db_migrate_store`; фасад реэкспортирует все
+прежние имена для совместимости.
+
+Осталось:
+
+- `app/update.py` (~1350 строк), `app/db_store.py` (~800 строк);
+- `app/preset_import_db.py` (~800 строк), `app/legacy_presets.py` (~750 строк);
+- `packaging/scripts/dns-config.py` (~1570 строк),
+  `packaging/scripts/vless-tool.py` (~850 строк).
 
 ### 5. Мелкий UI-долг
 
@@ -85,6 +92,9 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.19: `app/db_migrate.py` разбит на фасад + `db_migrate_parse`,
+  `db_migrate_lists`, `db_migrate_render`, `db_migrate_materialize`,
+  `db_migrate_store` (все прежние имена реэкспортируются; покрытие 94.79%).
 - 9.7.18: coverage поднят с `92.26%` до `94.65%`, `fail_under=94`; добавлены
   тесты ошибок/валидации (`preset_import_db`, VPN storage/registry/scheduler,
   v4→v5 миграция, config router/store, github, fsutil, presets_transfer).
