@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
@@ -78,6 +79,10 @@ WRITE_HOST_PATHS = frozenset({
 BACKUP_DIR = Path("/var/backups/zapret2")
 ZAPRET_DB_PATH = Path("/var/lib/zapret2/zapret2.sqlite3")
 ZAPRET_INSTALL_DIR = Path("/opt/zapret2")
+ZAPRET_UPDATE_ROOT = Path("/var/lib/zapret2/update")
+_ZAPRET_TREE_BACKUP_RE = re.compile(
+    r"^zapret2\.(?:old|failed)\.\d{8}-\d{6}(?:-\d+)?$"
+)
 
 BASH_C_SCRIPTS = frozenset({
     (
@@ -865,6 +870,160 @@ def backup_units(names: Any) -> dict[str, Any]:
     return {"directory": target_dir.name, "files": copied}
 
 
+def write_zapret2_config(content: Any) -> dict[str, Any]:
+    """Записать runtime-копию /opt/zapret2/config (SQLite остаётся истиной)."""
+    if not isinstance(content, str) or "\x00" in content or len(content) > 1_000_000:
+        raise AgentPolicyError("write_zapret2_config: недопустимое содержимое")
+    target = Path(ZAPRET_INSTALL_DIR) / "config"
+    if target.is_symlink() or not target.parent.is_dir():
+        raise AgentPolicyError("write_zapret2_config: недопустимый путь config")
+    if target.exists() and not target.is_file():
+        raise AgentPolicyError("write_zapret2_config: config не является файлом")
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=target.parent,
+            prefix=".config.", suffix=".tmp", delete=False,
+        ) as handle:
+            tmp_name = handle.name
+            handle.write(content)
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, target)
+    except OSError as exc:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise AgentPolicyError(f"write_zapret2_config: ошибка записи: {exc}") from exc
+    return {"ok": True}
+
+
+def _move_dir_children(source: Path, target: Path) -> None:
+    for entry in list(source.iterdir()):
+        destination = target / entry.name
+        if destination.exists() or destination.is_symlink():
+            if destination.is_dir() and not destination.is_symlink():
+                shutil.rmtree(destination)
+            else:
+                destination.unlink()
+        try:
+            os.replace(entry, destination)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            shutil.move(str(entry), str(destination))
+
+
+def install_zapret2_tree(source_path: Any) -> dict[str, Any]:
+    """Заменить содержимое /opt/zapret2 подготовленным деревом из staging.
+
+    Каталог /opt/zapret2 сохраняет inode: контейнер видит обновление через
+    read-only bind-mount без перезапуска/потери пути.
+    """
+    if not isinstance(source_path, str) or "\x00" in source_path:
+        raise AgentPolicyError("install_zapret2_tree: недопустимый путь")
+    source = Path(source_path)
+    root = Path(ZAPRET_UPDATE_ROOT)
+    if not source.is_absolute() or ".." in source.parts:
+        raise AgentPolicyError("install_zapret2_tree: недопустимый путь")
+    try:
+        relative = source.relative_to(root)
+    except ValueError as exc:
+        raise AgentPolicyError("install_zapret2_tree: путь вне staging") from exc
+    if len(relative.parts) != 2 or relative.parts[1] != "new":
+        raise AgentPolicyError("install_zapret2_tree: ожидается <stage>/new")
+    install = Path(ZAPRET_INSTALL_DIR)
+    if install.is_symlink() or not install.is_dir():
+        raise AgentPolicyError("install_zapret2_tree: нет каталога установки")
+    if source.is_symlink() or not source.is_dir():
+        raise AgentPolicyError("install_zapret2_tree: нет нового дерева")
+    if not (source / "config").is_file():
+        raise AgentPolicyError("install_zapret2_tree: в новом дереве нет config")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    old = install.parent / f"{install.name}.old.{stamp}"
+    counter = 1
+    while old.exists():
+        old = install.parent / f"{install.name}.old.{stamp}-{counter}"
+        counter += 1
+    try:
+        old.mkdir(parents=False, exist_ok=False)
+    except OSError as exc:
+        raise AgentPolicyError(f"install_zapret2_tree: не удалось создать {old.name}: {exc}") from exc
+    try:
+        _move_dir_children(install, old)
+        try:
+            _move_dir_children(source, install)
+        except Exception:
+            for entry in list(install.iterdir()):
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    try:
+                        entry.unlink()
+                    except OSError:
+                        pass
+            _move_dir_children(old, install)
+            raise
+    except Exception as exc:
+        shutil.rmtree(old, ignore_errors=True)
+        if isinstance(exc, AgentPolicyError):
+            raise
+        raise AgentPolicyError(f"install_zapret2_tree: ошибка замены: {exc}") from exc
+    return {"ok": True, "old": old.name}
+
+
+def rollback_zapret2_tree(old_name: Any) -> dict[str, Any]:
+    if not isinstance(old_name, str) or not _ZAPRET_TREE_BACKUP_RE.match(old_name):
+        raise AgentPolicyError("rollback_zapret2_tree: недопустимое имя бэкапа")
+    install = Path(ZAPRET_INSTALL_DIR)
+    old = install.parent / old_name
+    if old.is_symlink() or not old.is_dir():
+        raise AgentPolicyError("rollback_zapret2_tree: старый каталог не найден")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    failed = install.parent / f"{install.name}.failed.{stamp}"
+    counter = 1
+    while failed.exists():
+        failed = install.parent / f"{install.name}.failed.{stamp}-{counter}"
+        counter += 1
+    try:
+        failed.mkdir(parents=False, exist_ok=False)
+    except OSError as exc:
+        raise AgentPolicyError(f"rollback_zapret2_tree: не удалось создать {failed.name}: {exc}") from exc
+    try:
+        _move_dir_children(install, failed)
+        try:
+            _move_dir_children(old, install)
+        except Exception:
+            _move_dir_children(failed, install)
+            raise
+        shutil.rmtree(old, ignore_errors=True)
+    except Exception as exc:
+        shutil.rmtree(failed, ignore_errors=True)
+        if isinstance(exc, AgentPolicyError):
+            raise
+        raise AgentPolicyError(f"rollback_zapret2_tree: ошибка отката: {exc}") from exc
+    return {"ok": True, "failed": failed.name}
+
+
+def cleanup_zapret2_backup(name: Any) -> dict[str, Any]:
+    if not isinstance(name, str) or not _ZAPRET_TREE_BACKUP_RE.match(name):
+        raise AgentPolicyError("cleanup_zapret2_backup: недопустимое имя")
+    install = Path(ZAPRET_INSTALL_DIR)
+    target = install.parent / name
+    if target.is_symlink():
+        raise AgentPolicyError("cleanup_zapret2_backup: симлинк запрещён")
+    if not target.exists():
+        return {"ok": True, "removed": False}
+    if not target.is_dir():
+        raise AgentPolicyError("cleanup_zapret2_backup: не каталог")
+    try:
+        shutil.rmtree(target)
+    except OSError as exc:
+        raise AgentPolicyError(f"cleanup_zapret2_backup: ошибка: {exc}") from exc
+    return {"ok": True, "removed": True}
+
+
 def execute_command(tool: str, args: list[str], timeout: float = 20.0) -> dict[str, Any]:
     cmd = validate_command(tool, args)
     try:
@@ -912,6 +1071,14 @@ def handle_request(payload: Any) -> dict[str, Any]:
             return prune_zapret2_backups(payload.get("keep"))
         if op == "backup_units":
             return backup_units(payload.get("names"))
+        if op == "write_zapret2_config":
+            return write_zapret2_config(payload.get("content"))
+        if op == "install_zapret2_tree":
+            return install_zapret2_tree(payload.get("source"))
+        if op == "rollback_zapret2_tree":
+            return rollback_zapret2_tree(payload.get("old"))
+        if op == "cleanup_zapret2_backup":
+            return cleanup_zapret2_backup(payload.get("name"))
         if op is not None:
             raise AgentPolicyError(f"операция запрещена: {op!r}")
         tool = payload.get("tool")

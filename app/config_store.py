@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -186,11 +187,13 @@ class DBConfigStore:
         key: str = "config",
         max_bytes: int = MAX_BYTES,
         keep_backups: int = KEEP_BACKUPS,
+        runtime_writer: Callable[[str], None] | None = None,
     ) -> None:
         self.path = Path(path)
         self.key = key
         self.max_bytes = max_bytes
         self.keep_backups = keep_backups
+        self._runtime_writer = runtime_writer
         self._lock = threading.RLock()
 
     @property
@@ -222,6 +225,9 @@ class DBConfigStore:
         ConfigStore._check_syntax(data)
 
     def _write_runtime(self, content: str) -> None:
+        if self._runtime_writer is not None:
+            self._runtime_writer(content)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(self.path, content.encode("utf-8"), mode=0o600)
 

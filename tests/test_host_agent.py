@@ -312,6 +312,7 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "/var/lib/amnezia:/host/var/lib/amnezia:ro" in compose
     assert "/var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave" in compose
     assert "/var/lib/amnezia/vless:/host/var/lib/amnezia/vless:rslave" in compose
+    assert "/opt/zapret2:/host/opt/zapret2:ro" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:" in compose
     assert "\n      - /opt/smart-dpi-vpn:/host/opt/smart-dpi-vpn" not in compose
@@ -767,6 +768,184 @@ def test_updater_backups_via_agent(tmp_path):
         weird._backup_install("v1.0.9")
     with pytest.raises(UpdateError, match="каталог unit-бэкапа"):
         weird._backup_units([(source, destination)])
+
+
+def test_agent_zapret2_config_tree_install_rollback_cleanup(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    agent = load_agent()
+    install = tmp_path / "opt" / "zapret2"
+    install.mkdir(parents=True)
+    (install / "config").write_text("old\n", encoding="utf-8")
+    (install / "marker.txt").write_text("old tree\n", encoding="utf-8")
+    update_root = tmp_path / "var" / "lib" / "zapret2" / "update"
+    stage = update_root / "v9.9-20260101-000000" / "new"
+    (stage / "bin").mkdir(parents=True)
+    (stage / "config").write_text("new\n", encoding="utf-8")
+    (stage / "bin" / "nfqws2").write_text("bin\n", encoding="utf-8")
+    monkeypatch.setattr(agent, "ZAPRET_INSTALL_DIR", install)
+    monkeypatch.setattr(agent, "ZAPRET_UPDATE_ROOT", update_root)
+
+    assert agent.handle_request({
+        "op": "write_zapret2_config", "content": "runtime\n",
+    }) == {"ok": True}
+    assert (install / "config").read_text(encoding="utf-8") == "runtime\n"
+    if os.name == "posix":
+        assert stat.S_IMODE((install / "config").stat().st_mode) == 0o600
+    assert "недопустимое" in agent.handle_request({
+        "op": "write_zapret2_config", "content": None,
+    })["error"]
+
+    bad = agent.handle_request({
+        "op": "install_zapret2_tree", "source": str(tmp_path / "evil"),
+    })
+    assert "вне staging" in bad["error"]
+    empty = update_root / "empty" / "new"
+    empty.mkdir(parents=True)
+    assert "нет config" in agent.handle_request({
+        "op": "install_zapret2_tree", "source": str(empty),
+    })["error"]
+    bad_name = update_root / "stage" / "other"
+    bad_name.mkdir(parents=True)
+    assert "ожидается" in agent.handle_request({
+        "op": "install_zapret2_tree", "source": str(bad_name),
+    })["error"]
+
+    res = agent.handle_request({
+        "op": "install_zapret2_tree", "source": str(stage),
+    })
+    assert res["ok"] is True
+    old = install.parent / res["old"]
+    assert res["old"].startswith("zapret2.old.")
+    assert (old / "marker.txt").read_text(encoding="utf-8") == "old tree\n"
+    assert (old / "config").read_text(encoding="utf-8") == "runtime\n"
+    assert (install / "config").read_text(encoding="utf-8") == "new\n"
+    assert (install / "bin" / "nfqws2").read_text(encoding="utf-8") == "bin\n"
+    assert not (install / "marker.txt").exists()
+
+    rb = agent.handle_request({
+        "op": "rollback_zapret2_tree", "old": res["old"],
+    })
+    assert rb["failed"].startswith("zapret2.failed.")
+    failed = install.parent / rb["failed"]
+    assert (failed / "config").read_text(encoding="utf-8") == "new\n"
+    assert (install / "config").read_text(encoding="utf-8") == "runtime\n"
+    assert (install / "marker.txt").read_text(encoding="utf-8") == "old tree\n"
+    assert not old.exists()
+    assert "недопустимое имя" in agent.handle_request({
+        "op": "rollback_zapret2_tree", "old": "../evil",
+    })["error"]
+    assert "не найден" in agent.handle_request({
+        "op": "rollback_zapret2_tree", "old": "zapret2.old.20200101-000000",
+    })["error"]
+
+    assert agent.handle_request({
+        "op": "cleanup_zapret2_backup", "name": rb["failed"],
+    }) == {"ok": True, "removed": True}
+    assert not failed.exists()
+    assert agent.handle_request({
+        "op": "cleanup_zapret2_backup", "name": rb["failed"],
+    }) == {"ok": True, "removed": False}
+    assert "недопустимое имя" in agent.handle_request({
+        "op": "cleanup_zapret2_backup", "name": "evil",
+    })["error"]
+
+
+def test_control_zapret2_tree_and_config_operations(monkeypatch):
+    settings = Settings(
+        service="zapret2", mode="agent", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true", agent_socket="/tmp/x.sock",
+    )
+    ctrl = ServiceControl(settings)
+    calls = []
+
+    def fake_request(payload, timeout):
+        calls.append((payload, timeout))
+        if payload["op"] == "install_zapret2_tree":
+            return {"old": "zapret2.old.20260101-000000"}
+        if payload["op"] == "rollback_zapret2_tree":
+            return {"failed": "zapret2.failed.20260101-000000"}
+        return {"ok": True}
+
+    monkeypatch.setattr(ctrl, "_agent_request", fake_request)
+    ctrl.write_zapret2_config("FWTYPE=nftables\n")
+    assert ctrl.install_zapret2_tree("/var/lib/zapret2/update/x/new") == (
+        "zapret2.old.20260101-000000"
+    )
+    assert ctrl.rollback_zapret2_tree("zapret2.old.20260101-000000") == (
+        "zapret2.failed.20260101-000000"
+    )
+    ctrl.cleanup_zapret2_backup("zapret2.old.20260101-000000")
+    assert calls[0][0] == {
+        "op": "write_zapret2_config", "content": "FWTYPE=nftables\n",
+    }
+    assert calls[1][1] >= 300.0
+    assert calls[2][1] >= 300.0
+    assert calls[3][1] >= 120.0
+
+    def bad_response(payload, timeout):
+        if payload["op"] == "install_zapret2_tree":
+            return {"old": "../evil"}
+        if payload["op"] == "rollback_zapret2_tree":
+            return {}
+        return {"ok": True}
+
+    monkeypatch.setattr(ctrl, "_agent_request", bad_response)
+    with pytest.raises(ControlError, match="старого дерева"):
+        ctrl.install_zapret2_tree("/var/lib/zapret2/update/x/new")
+    with pytest.raises(ControlError, match="сбойного дерева"):
+        ctrl.rollback_zapret2_tree("zapret2.old.20260101-000000")
+
+    mock = ServiceControl(Settings(
+        service="zapret2", mode="mock", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true",
+    ))
+    with pytest.raises(ControlError, match="режиме agent"):
+        mock.write_zapret2_config("x")
+
+
+def test_db_config_store_uses_agent_runtime_writer(tmp_path):
+    from app.config_store import DBConfigStore
+
+    calls = []
+    store = DBConfigStore(
+        str(tmp_path / "config"),
+        runtime_writer=lambda content: calls.append(content),
+    )
+    store._write_runtime("FWTYPE=nftables\n")
+    assert calls == ["FWTYPE=nftables\n"]
+    assert not (tmp_path / "config").exists()
+
+
+def test_backups_write_runtime_config_via_agent(tmp_path, monkeypatch):
+    from app import backups
+    from app.context import AppContext, context_scope
+
+    class WriterControl:
+        mode = "agent"
+
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.written = []
+
+        def write_zapret2_config(self, content):
+            if self.fail:
+                raise RuntimeError("agent down")
+            self.written.append(content)
+
+    control = WriterControl()
+    with context_scope(AppContext(control=control)):
+        backups._write_runtime_config("FWTYPE=nftables\n")
+    assert control.written == ["FWTYPE=nftables\n"]
+    with context_scope(AppContext(control=WriterControl(fail=True))):
+        with pytest.raises(OSError, match="agent down"):
+            backups._write_runtime_config("x")
+    cfg = tmp_path / "config"
+    monkeypatch.setattr(backups, "CONFIG_PATH", cfg)
+    with context_scope(AppContext(control=AppContext().control)):
+        backups._write_runtime_config("LOCAL=1\n")
+    assert cfg.read_text(encoding="utf-8") == "LOCAL=1\n"
 
 
 def test_backups_create_data_archive_via_agent(tmp_path, monkeypatch):

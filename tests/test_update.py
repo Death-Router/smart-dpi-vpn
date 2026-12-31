@@ -1,6 +1,8 @@
 import io
+import shutil
 import tarfile
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -289,3 +291,100 @@ def test_interrupted_marker_blocks_new_run_and_is_reported(env):
         updater.start()
     # отклонённый запуск не должен удалять маркер
     assert lockfile.exists()
+
+
+class AgentFakeControl(FakeControl):
+    mode = "agent"
+
+    def __init__(self, install: Path) -> None:
+        super().__init__()
+        self.install = install
+        self.old_dir: Path | None = None
+        self.failed_dir: Path | None = None
+        self.cleaned: list[str] = []
+
+    def run_host(self, tool, args, timeout=None):
+        return types.SimpleNamespace(returncode=0, stdout="v9.9\n", stderr="")
+
+    def backup_zapret2_install(self, version):
+        return f"zapret2-{version}-agent.tar.gz"
+
+    def prune_zapret2_backups(self, keep):
+        return []
+
+    def backup_units(self, names):
+        return {"directory": "units-agent", "files": list(names)}
+
+    def install_zapret2_tree(self, source):
+        parent = self.install.parent
+        old = parent / "zapret2.old.test"
+        if old.exists():
+            shutil.rmtree(old)
+        old.mkdir()
+        for child in list(self.install.iterdir()):
+            shutil.move(str(child), str(old / child.name))
+        for child in list(Path(source).iterdir()):
+            shutil.move(str(child), str(self.install / child.name))
+        self.old_dir = old
+        return old.name
+
+    def rollback_zapret2_tree(self, old_name):
+        old = self.install.parent / old_name
+        failed = self.install.parent / "zapret2.failed.test"
+        if failed.exists():
+            shutil.rmtree(failed)
+        failed.mkdir()
+        for child in list(self.install.iterdir()):
+            shutil.move(str(child), str(failed / child.name))
+        for child in list(old.iterdir()):
+            shutil.move(str(child), str(self.install / child.name))
+        shutil.rmtree(old)
+        self.failed_dir = failed
+        return failed.name
+
+    def cleanup_zapret2_backup(self, name):
+        path = self.install.parent / name
+        if path.exists():
+            shutil.rmtree(path)
+        self.cleaned.append(name)
+
+
+def test_successful_update_via_agent_swaps_contents_in_place(env, tmp_path):
+    control = AgentFakeControl(env["install"])
+    updater = Updater(
+        control,
+        validator=FakeValidator(),
+        host_root=env["install"].parents[1],
+        install_dir="/opt/zapret2",
+        data_root=tmp_path / "data",
+        backup_root=tmp_path / "backups",
+        timeout=5,
+    )
+    result = updater.update(tarball=env["release"])
+    assert result["to"] == TAG
+    assert not (env["install"] / "marker.txt").exists()
+    assert (env["install"] / "binaries" / "linux-x86_64" / "nfqws2").is_file()
+    assert 'NFQWS2_OPT=""' in (env["install"] / "config").read_text(encoding="utf-8")
+    assert control.actions == ["stop", "start"]
+    assert control.cleaned == ["zapret2.old.test"]
+    assert control.old_dir is not None and not control.old_dir.exists()
+
+
+def test_failed_start_via_agent_rolls_back_contents(env, tmp_path):
+    control = AgentFakeControl(env["install"])
+    control.fail_next_starts = 1
+    updater = Updater(
+        control,
+        validator=FakeValidator(),
+        host_root=env["install"].parents[1],
+        install_dir="/opt/zapret2",
+        data_root=tmp_path / "data",
+        backup_root=tmp_path / "backups",
+        timeout=5,
+    )
+    with pytest.raises(UpdateError, match="выполнен откат"):
+        updater.update(tarball=env["release"])
+    assert (env["install"] / "marker.txt").read_text(encoding="utf-8") == "old tree\n"
+    assert not (env["install"] / "binaries").exists()
+    assert control.failed_dir is not None and (control.failed_dir / "config").is_file()
+    assert control.state == "active"

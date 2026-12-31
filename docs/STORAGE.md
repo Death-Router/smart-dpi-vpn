@@ -90,12 +90,15 @@ VLESS/DNS/AWG/обновлений), запись трёх фиксирован�
 и запись двух фиксированных конфигов Amnezia (`/etc/amnezia/hopeless.txt`
 с бэкапами и `/etc/amnezia/amneziawg/awg0.conf`), а также создание/чистку
 бэкапов: SQLite-снимок с config-архивом, tar.gz-бэкап `/opt/zapret2`,
-unit-бэкапы и retention.
+unit-бэкапы и retention; запись runtime-конфига `/opt/zapret2/config` и
+замена содержимого `/opt/zapret2` подготовленным деревом из staging (с
+сохранением inode каталога и откатом).
 Панель работает в контейнере без `privileged`, без `pid: host`, с
 `read_only: true`, `cap_drop: ALL`, `no-new-privileges` и без монтирования
 `/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`
 (дублирующий `/host/var/lib/zapret2` — read-only), верхний уровень
 `/var/lib/amnezia` — read-only, rw-подкаталоги `vpn/` и `vless/`,
-read-only `/etc/amnezia`, `/opt/zapret2`, read-only `/var/backups/zapret2`,
+read-only `/etc/amnezia`, read-only `/opt/zapret2`, read-only
+`/var/backups/zapret2`,
 а из каталога установки панели — только `.env` и каталог `secrets/`; также
 read-only каталоги systemd/скриптов и runtime-состояния.

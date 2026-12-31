@@ -116,6 +116,7 @@ class _Txn:
 
     new_tree: Path | None = None
     old_tree: Path | None = None
+    agent_old: str | None = None
     swapped: bool = False
     service_stopped: bool = False
     was_active: bool = True
@@ -722,9 +723,13 @@ class Updater:
                 )
 
             self._stage("stage tree")
-            new_tree = self.install.parent / (
-                f"{self.install.name}.new.{_now()}"
-            )
+            agent_mode = getattr(self.control, "mode", "") == "agent"
+            if agent_mode:
+                new_tree = stage / "new"
+            else:
+                new_tree = self.install.parent / (
+                    f"{self.install.name}.new.{_now()}"
+                )
             if new_tree.exists():
                 shutil.rmtree(new_tree)
             shutil.copytree(release_root, new_tree, symlinks=True)
@@ -755,18 +760,31 @@ class Updater:
             self._service_stop()
 
             self._stage("swap")
-            old_tree = self.install.parent / (
-                f"{self.install.name}.old.{_now()}"
-            )
-            if old_tree.exists():
-                shutil.rmtree(old_tree)
-            txn.old_tree = old_tree
-            os.replace(self.install, old_tree)
-            try:
-                os.replace(new_tree, self.install)
-            except Exception:
-                os.replace(old_tree, self.install)
-                raise
+            old_tree: Path | None = None
+            old_name: str | None = None
+            if agent_mode:
+                try:
+                    old_name = self.control.install_zapret2_tree(
+                        self._host_visible(new_tree)
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    raise UpdateError(
+                        f"Не удалось заменить файлы zapret2: {exc}"
+                    ) from exc
+                txn.agent_old = old_name
+            else:
+                old_tree = self.install.parent / (
+                    f"{self.install.name}.old.{_now()}"
+                )
+                if old_tree.exists():
+                    shutil.rmtree(old_tree)
+                txn.old_tree = old_tree
+                os.replace(self.install, old_tree)
+                try:
+                    os.replace(new_tree, self.install)
+                except Exception:
+                    os.replace(old_tree, self.install)
+                    raise
             txn.swapped = True
             self._log(f"установлены файлы {target}")
 
@@ -792,8 +810,15 @@ class Updater:
             status = self._service_start()
 
             self._stage("cleanup")
-            shutil.rmtree(old_tree, ignore_errors=True)
-            self._log(f"удалено старое дерево: {old_tree.name}")
+            if agent_mode and old_name:
+                try:
+                    self.control.cleanup_zapret2_backup(old_name)
+                    self._log(f"удалено старое дерево: {old_name}")
+                except Exception as exc:  # noqa: BLE001
+                    self._log(f"не удалось удалить старое дерево: {exc}")
+            elif old_tree is not None:
+                shutil.rmtree(old_tree, ignore_errors=True)
+                self._log(f"удалено старое дерево: {old_tree.name}")
 
             return {
                 "ok": True,
@@ -1245,20 +1270,34 @@ class Updater:
 
         try:
             if swapped:
-                if old_tree is None:
-                    raise UpdateError("откат: старое дерево не сохранено")
-                failed = install.parent / (
-                    f"{install.name}.failed.{_now()}"
-                )
-                try:
-                    self.control.action("stop")
-                except Exception:  # noqa: BLE001
-                    pass
-                if failed.exists():
-                    shutil.rmtree(failed, ignore_errors=True)
-                os.replace(install, failed)
-                os.replace(old_tree, install)
-                self._log(f"файлы возвращены, сбойное дерево: {failed.name}")
+                if getattr(self.control, "mode", "") == "agent":
+                    if not txn.agent_old:
+                        raise UpdateError("откат: старое дерево не сохранено")
+                    try:
+                        self.control.action("stop")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    failed_name = self.control.rollback_zapret2_tree(
+                        txn.agent_old
+                    )
+                    self._log(
+                        f"файлы возвращены, сбойное дерево: {failed_name}"
+                    )
+                else:
+                    if old_tree is None:
+                        raise UpdateError("откат: старое дерево не сохранено")
+                    failed = install.parent / (
+                        f"{install.name}.failed.{_now()}"
+                    )
+                    try:
+                        self.control.action("stop")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if failed.exists():
+                        shutil.rmtree(failed, ignore_errors=True)
+                    os.replace(install, failed)
+                    os.replace(old_tree, install)
+                    self._log(f"файлы возвращены, сбойное дерево: {failed.name}")
             elif new_tree is not None:
                 shutil.rmtree(new_tree, ignore_errors=True)
         except Exception as exc:  # noqa: BLE001

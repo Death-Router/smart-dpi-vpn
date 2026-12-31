@@ -411,7 +411,13 @@ def build_default_context() -> AppContext:
         xray_status=lambda: xray_obj.indicator(),
         settings_loader=vpn_settings_store.load_settings,
     )
-    config_store_obj = DBConfigStore(CONFIG_PATH)
+    config_store_obj = DBConfigStore(
+        CONFIG_PATH,
+        runtime_writer=(
+            control_obj.write_zapret2_config
+            if control_obj.mode == "agent" else None
+        ),
+    )
     dry_run_obj = DryRunValidator(control_obj)
     updater_obj = Updater(control_obj, dry_run_obj)
     awg_updater_obj = AwgUpdater(control_obj)

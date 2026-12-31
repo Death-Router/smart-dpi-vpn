@@ -215,6 +215,38 @@ class ServiceControl:
             raise ControlError("host-agent вернул некорректный ответ backup_units")
         return {"directory": directory, "files": [str(x) for x in files]}
 
+    def write_zapret2_config(self, content: str) -> None:
+        """Записать runtime-копию /opt/zapret2/config через host-agent."""
+        self._agent_operation(
+            {"op": "write_zapret2_config", "content": content}
+        )
+
+    def install_zapret2_tree(self, source_path: str) -> str:
+        data = self._agent_operation(
+            {"op": "install_zapret2_tree", "source": source_path},
+            timeout=max(self.settings.timeout, 300.0),
+        )
+        old = data.get("old")
+        if not isinstance(old, str) or not old or "/" in old or old == "..":
+            raise ControlError("host-agent вернул некорректное имя старого дерева")
+        return old
+
+    def rollback_zapret2_tree(self, old_name: str) -> str:
+        data = self._agent_operation(
+            {"op": "rollback_zapret2_tree", "old": old_name},
+            timeout=max(self.settings.timeout, 300.0),
+        )
+        failed = data.get("failed")
+        if not isinstance(failed, str) or not failed or "/" in failed or failed == "..":
+            raise ControlError("host-agent вернул некорректное имя сбойного дерева")
+        return failed
+
+    def cleanup_zapret2_backup(self, name: str) -> None:
+        self._agent_operation(
+            {"op": "cleanup_zapret2_backup", "name": name},
+            timeout=max(self.settings.timeout, 120.0),
+        )
+
     def _host_prefix(self, tool: str) -> list[str]:
         if self.mode == "nsenter":
             return [

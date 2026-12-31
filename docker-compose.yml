@@ -60,7 +60,9 @@ services:
       # Конфиги Amnezia только на чтение: запись hopeless.txt/awg0.conf
       # идёт через host-agent (белый список путей).
       - /etc/amnezia:/host/etc/amnezia:ro
-      - /opt/zapret2:/host/opt/zapret2:rslave
+      # Файлы/конфиг zapret2 только на чтение; запись config и установка
+      # нового дерева выполняются через host-agent.
+      - /opt/zapret2:/host/opt/zapret2:ro
       # Из каталога панели нужны только .env и каталог secrets —
       # compose/скрипты/сертификаты контейнеру недоступны.
       - ${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave

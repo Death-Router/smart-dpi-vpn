@@ -356,6 +356,23 @@ def _agent_backup_control() -> Any | None:
     return None
 
 
+def _write_runtime_config(text: str) -> None:
+    try:
+        from app.context import get_context
+
+        control = getattr(get_context(), "control", None)
+    except Exception:  # noqa: BLE001 - вне контекста пишем локально
+        control = None
+    writer = getattr(control, "write_zapret2_config", None)
+    if getattr(control, "mode", "") == "agent" and callable(writer):
+        try:
+            writer(text)
+        except Exception as exc:  # noqa: BLE001
+            raise OSError(str(exc)) from exc
+        return
+    atomic_write_bytes(CONFIG_PATH, text.encode("utf-8"), mode=0o600)
+
+
 def create_data_archive() -> dict:
     agent = _agent_backup_control()
     if agent is not None:
@@ -513,9 +530,7 @@ def replace_data_root(extracted: Path) -> None:
                 db_store.save_config_document(
                     rendered_text, key="config", reason="restore", backup=False,
                 )
-                atomic_write_bytes(
-                    CONFIG_PATH, rendered_text.encode("utf-8"), mode=0o600
-                )
+                _write_runtime_config(rendered_text)
         finally:
             conn.close()
     except (OSError, sqlite3.Error) as exc:

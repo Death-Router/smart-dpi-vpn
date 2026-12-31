@@ -420,7 +420,7 @@ services:
       - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave
       - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:rslave
       - /etc/amnezia:/host/etc/amnezia:ro
-      - /opt/zapret2:/host/opt/zapret2:rslave
+      - /opt/zapret2:/host/opt/zapret2:ro
       - "${INSTALL_DIR}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave"
       - "${INSTALL_DIR}/.env:/host/opt/smart-dpi-vpn/.env"
       - /var/backups/zapret2:/host/var/backups/zapret2:ro
