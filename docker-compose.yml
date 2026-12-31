@@ -59,7 +59,8 @@ services:
       # compose/скрипты/сертификаты контейнеру недоступны.
       - ${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave
       - ${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:/host/opt/smart-dpi-vpn/.env
-      - /var/backups/zapret2:/host/var/backups/zapret2:rslave
+      # Бэкапы только на чтение: создание/чистка идут через host-agent.
+      - /var/backups/zapret2:/host/var/backups/zapret2:ro
       - /usr/local/sbin:/host/usr/local/sbin:ro
       - /etc/systemd/system:/host/etc/systemd/system:ro
       - /usr/lib/systemd/system:/host/usr/lib/systemd/system:ro

@@ -342,7 +342,43 @@ def _prune_data_archives(keep: int | None = None) -> list[str]:
     return removed
 
 
+def _agent_backup_control() -> Any | None:
+    try:
+        from app.context import get_context
+
+        control = getattr(get_context(), "control", None)
+    except Exception:  # noqa: BLE001 - вне контекста приложения работаем локально
+        return None
+    if getattr(control, "mode", "") == "agent" and hasattr(
+        control, "create_backup_snapshot"
+    ):
+        return control
+    return None
+
+
 def create_data_archive() -> dict:
+    agent = _agent_backup_control()
+    if agent is not None:
+        try:
+            doc = db_store.read_config_document("config")
+            if doc is None:
+                if not CONFIG_PATH.is_file():
+                    raise OSError("Конфиг не найден")
+                content = CONFIG_PATH.read_text(encoding="utf-8")
+            else:
+                content = doc["content"]
+            result = agent.create_backup_snapshot(
+                content, KEEP_DATA_ARCHIVES
+            )
+            return {
+                "data": str(result["data"]),
+                "config": str(result["config"]),
+                "size": int(result["size"]),
+            }
+        except BackupError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - ошибка агента наружу BackupError
+            raise BackupError(f"Не удалось создать архив: {exc}") from exc
     BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
     stamp = _now()
     suffix = ""

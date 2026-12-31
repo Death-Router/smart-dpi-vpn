@@ -851,6 +851,16 @@ class Updater:
         self._log(f"preflight: {output.splitlines()[0] if output else 'ok'}")
 
     def _backup_install(self, current: str) -> Path:
+        if getattr(self.control, "mode", "") == "agent":
+            try:
+                name = self.control.backup_zapret2_install(_safe_version(current))
+            except Exception as exc:  # noqa: BLE001 - ошибка агента наружу UpdateError
+                raise UpdateError(
+                    f"Не удалось создать бэкап /opt/zapret2: {exc}"
+                ) from exc
+            if not isinstance(name, str) or "/" in name or "\\" in name:
+                raise UpdateError("host-agent вернул некорректное имя бэкапа")
+            return self.backup_root / name
         self.backup_root.mkdir(parents=True, exist_ok=True)
         stamp = _now()
         name = f"zapret2-{_safe_version(current)}-{stamp}.tar.gz"
@@ -889,6 +899,15 @@ class Updater:
         return target
 
     def _prune_backups(self) -> list[str]:
+        if getattr(self.control, "mode", "") == "agent":
+            try:
+                removed_agent = self.control.prune_zapret2_backups(
+                    _KEEP_UPDATE_BACKUPS
+                )
+            except Exception as exc:  # noqa: BLE001 - чистка best-effort
+                self._log(f"не удалось удалить старые бэкапы: {exc}")
+                return []
+            return [str(item) for item in removed_agent]
         items: list[tuple[float, Path]] = []
         for path in self.backup_root.glob("zapret2-*.tar.gz"):
             try:
@@ -1035,6 +1054,31 @@ class Updater:
     ) -> list[tuple[str, Path, Path]]:
         if not targets:
             return []
+        if getattr(self.control, "mode", "") == "agent":
+            destinations = {dest.name: dest for _source, dest in targets}
+            try:
+                result = self.control.backup_units(list(destinations))
+            except Exception as exc:  # noqa: BLE001
+                raise UpdateError(
+                    f"Не удалось сохранить unit-файлы: {exc}"
+                ) from exc
+            directory_name = str(result.get("directory") or "")
+            if not directory_name or "/" in directory_name or "\\" in directory_name:
+                raise UpdateError("host-agent вернул некорректный каталог unit-бэкапа")
+            directory = self.backup_root / directory_name
+            files = result.get("files") if isinstance(result, dict) else None
+            if not isinstance(files, list):
+                raise UpdateError("host-agent вернул некорректный список unit-бэкапа")
+            agent_backups: list[tuple[str, Path, Path]] = []
+            for name in files:
+                destination = destinations.get(str(name))
+                if destination is None:
+                    continue
+                agent_backups.append((
+                    destination.name, directory / destination.name, destination,
+                ))
+            self._log(f"бэкап unit-файлов: {self._display(directory)}")
+            return agent_backups
         stamp = _now()
         directory = self.backup_root / f"units-{stamp}"
         counter = 1

@@ -15,8 +15,10 @@ import re
 import shutil
 import signal
 import socketserver
+import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -73,6 +75,9 @@ WRITE_HOST_PATHS = frozenset({
     "/etc/amnezia/hopeless.txt",
     "/etc/amnezia/amneziawg/awg0.conf",
 })
+BACKUP_DIR = Path("/var/backups/zapret2")
+ZAPRET_DB_PATH = Path("/var/lib/zapret2/zapret2.sqlite3")
+ZAPRET_INSTALL_DIR = Path("/opt/zapret2")
 
 BASH_C_SCRIPTS = frozenset({
     (
@@ -628,6 +633,238 @@ def write_host_file(path: str, content: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
+def _write_backup_file(path: Path, data: bytes, mode: int = 0o600) -> None:
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_name = handle.name
+            handle.write(data)
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except OSError as exc:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise AgentPolicyError(f"ошибка записи бэкапа: {exc}") from exc
+
+
+def backup_snapshot(content: Any, keep: Any) -> dict[str, Any]:
+    """Создать SQLite-снимок и config-архив в /var/backups/zapret2."""
+    if not isinstance(content, str) or "\x00" in content or len(content) > 1_000_000:
+        raise AgentPolicyError("backup_snapshot: недопустимое содержимое config")
+    if isinstance(keep, bool) or not isinstance(keep, int) or not 1 <= keep <= 100:
+        raise AgentPolicyError("backup_snapshot: недопустимый keep")
+    source = Path(ZAPRET_DB_PATH)
+    if not source.is_file():
+        raise AgentPolicyError(f"backup_snapshot: нет БД {source}")
+    directory = Path(BACKUP_DIR)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        if not directory.is_dir() or directory.is_symlink():
+            raise AgentPolicyError("backup_snapshot: недопустимый каталог бэкапов")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        suffix = ""
+        counter = 1
+        while (
+            (directory / f"data-{stamp}{suffix}.sqlite3").exists()
+            or (directory / f"config-{stamp}{suffix}").exists()
+            or (directory / f"data-{stamp}{suffix}.sqlite3.tmp").exists()
+        ):
+            suffix = f"-{counter}"
+            counter += 1
+        data_name = f"data-{stamp}{suffix}.sqlite3"
+        config_name = f"config-{stamp}{suffix}"
+        data_path = directory / data_name
+        config_path = directory / config_name
+        tmp = directory / (data_name + ".tmp")
+        tmp.unlink(missing_ok=True)
+        src = sqlite3.connect(str(source), timeout=10.0)
+        try:
+            dst = sqlite3.connect(str(tmp))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, data_path)
+        _write_backup_file(config_path, content.encode("utf-8"), 0o600)
+    except AgentPolicyError:
+        raise
+    except (OSError, sqlite3.Error) as exc:
+        for path in (locals().get("tmp"), locals().get("data_path"),
+                     locals().get("config_path")):
+            if isinstance(path, Path):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        raise AgentPolicyError(f"backup_snapshot: ошибка: {exc}") from exc
+    data_re = re.compile(r"^data-(\d{8}-\d{6}(?:-\d+)?)\.sqlite3$")
+    cfg_re = re.compile(r"^config-(\d{8}-\d{6}(?:-\d+)?)$")
+    try:
+        snapshots: list[tuple[float, str, Path]] = []
+        for path in directory.iterdir():
+            if not path.is_file():
+                continue
+            match = data_re.match(path.name)
+            if match:
+                snapshots.append((path.stat().st_mtime, match.group(1), path))
+        snapshots.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        for _mtime, snapshot_stamp, path in snapshots[keep:]:
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            paired = directory / f"config-{snapshot_stamp}"
+            try:
+                paired.unlink(missing_ok=True)
+            except OSError:
+                pass
+        for path in list(directory.iterdir()):
+            if not path.is_file():
+                continue
+            match = cfg_re.match(path.name)
+            if match and not (directory / f"data-{match.group(1)}.sqlite3").exists():
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return {
+        "data": data_name,
+        "config": config_name,
+        "size": data_path.stat().st_size,
+    }
+
+
+def backup_zapret2_install(version: Any) -> dict[str, Any]:
+    if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", version):
+        raise AgentPolicyError("backup_zapret2_install: недопустимая версия")
+    source = Path(ZAPRET_INSTALL_DIR)
+    if not source.is_dir():
+        raise AgentPolicyError(f"backup_zapret2_install: нет каталога {source}")
+    directory = Path(BACKUP_DIR)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        if not directory.is_dir() or directory.is_symlink():
+            raise AgentPolicyError("backup_zapret2_install: недопустимый каталог")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        name = f"zapret2-{version}-{stamp}.tar.gz"
+        target = directory / name
+        counter = 1
+        while target.exists():
+            target = directory / f"zapret2-{version}-{stamp}-{counter}.tar.gz"
+            counter += 1
+        fd, tmp_name = tempfile.mkstemp(
+            dir=directory, prefix=".zapret2-backup-", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "wb") as raw:
+                with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+                    archive.add(source, arcname=source.name)
+            if os.path.getsize(tmp_name) <= 0:
+                raise AgentPolicyError("backup_zapret2_install: пустой архив")
+            with tarfile.open(tmp_name, "r:gz") as archive:
+                if not archive.getmembers():
+                    raise AgentPolicyError("backup_zapret2_install: пустой архив")
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, target)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+    except AgentPolicyError:
+        raise
+    except (OSError, tarfile.TarError) as exc:
+        raise AgentPolicyError(f"backup_zapret2_install: ошибка: {exc}") from exc
+    return {"name": target.name}
+
+
+def prune_zapret2_backups(keep: Any) -> dict[str, Any]:
+    if isinstance(keep, bool) or not isinstance(keep, int) or not 1 <= keep <= 100:
+        raise AgentPolicyError("prune_zapret2_backups: недопустимый keep")
+    directory = Path(BACKUP_DIR)
+    if not directory.is_dir():
+        return {"removed": []}
+    items: list[tuple[float, Path]] = []
+    try:
+        for path in directory.glob("zapret2-*.tar.gz"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                items.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+    except OSError:
+        return {"removed": []}
+    items.sort(key=lambda pair: pair[0], reverse=True)
+    removed: list[str] = []
+    for _mtime, old in items[keep:]:
+        try:
+            old.unlink()
+            removed.append(old.name)
+        except OSError:
+            continue
+    return {"removed": removed}
+
+
+def backup_units(names: Any) -> dict[str, Any]:
+    if not isinstance(names, list) or not names or len(names) > len(UNIT_FILES):
+        raise AgentPolicyError("backup_units: недопустимый список unit")
+    clean: list[str] = []
+    for name in names:
+        if not isinstance(name, str) or name not in UNIT_FILES:
+            raise AgentPolicyError(f"backup_units: unit запрещён: {name!r}")
+        if name not in clean:
+            clean.append(name)
+    directory = Path(BACKUP_DIR)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        if not directory.is_dir() or directory.is_symlink():
+            raise AgentPolicyError("backup_units: недопустимый каталог")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target_dir = directory / f"units-{stamp}"
+        counter = 1
+        while target_dir.exists():
+            target_dir = directory / f"units-{stamp}-{counter}"
+            counter += 1
+        target_dir.mkdir(parents=True, exist_ok=False)
+    except AgentPolicyError:
+        raise
+    except OSError as exc:
+        raise AgentPolicyError(f"backup_units: ошибка: {exc}") from exc
+    copied: list[str] = []
+    try:
+        for name in clean:
+            source: Path | None = None
+            for base in UNIT_DIRS:
+                candidate = base / name
+                if candidate.exists() or candidate.is_symlink():
+                    source = candidate
+                    break
+            if source is None or source.is_symlink() or not source.is_file():
+                continue
+            shutil.copy2(source, target_dir / name)
+            copied.append(name)
+    except OSError as exc:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise AgentPolicyError(f"backup_units: ошибка: {exc}") from exc
+    if not copied:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise AgentPolicyError("backup_units: unit-файлы не найдены")
+    return {"directory": target_dir.name, "files": copied}
+
+
 def execute_command(tool: str, args: list[str], timeout: float = 20.0) -> dict[str, Any]:
     cmd = validate_command(tool, args)
     try:
@@ -665,6 +902,16 @@ def handle_request(payload: Any) -> dict[str, Any]:
             return write_host_file(
                 str(payload.get("path") or ""), payload.get("content")
             )
+        if op == "backup_snapshot":
+            return backup_snapshot(
+                payload.get("content"), payload.get("keep")
+            )
+        if op == "backup_zapret2_install":
+            return backup_zapret2_install(payload.get("version"))
+        if op == "prune_zapret2_backups":
+            return prune_zapret2_backups(payload.get("keep"))
+        if op == "backup_units":
+            return backup_units(payload.get("names"))
         if op is not None:
             raise AgentPolicyError(f"операция запрещена: {op!r}")
         tool = payload.get("tool")

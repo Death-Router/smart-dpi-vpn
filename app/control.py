@@ -167,6 +167,54 @@ class ServiceControl:
             timeout=self.settings.timeout,
         )
 
+    def _agent_operation(self, payload: dict, timeout: float | None = None) -> dict:
+        if self.mode != "agent":
+            raise ControlError("операция поддерживается только в режиме agent")
+        return self._agent_request(
+            payload, timeout=timeout or self.settings.timeout
+        )
+
+    def create_backup_snapshot(self, content: str, keep: int) -> dict:
+        """Создать SQLite-снимок и config-архив в каталоге бэкапов на хосте."""
+        return self._agent_operation(
+            {
+                "op": "backup_snapshot",
+                "content": content,
+                "keep": int(keep),
+            },
+            timeout=max(self.settings.timeout, 120.0),
+        )
+
+    def backup_zapret2_install(self, version: str) -> str:
+        """Создать tar.gz-бэкап /opt/zapret2 через host-agent."""
+        data = self._agent_operation(
+            {"op": "backup_zapret2_install", "version": version},
+            timeout=max(self.settings.timeout, 180.0),
+        )
+        name = data.get("name")
+        if not isinstance(name, str) or not name:
+            raise ControlError("host-agent не вернул имя бэкапа")
+        return name
+
+    def prune_zapret2_backups(self, keep: int) -> list[str]:
+        data = self._agent_operation(
+            {"op": "prune_zapret2_backups", "keep": int(keep)}
+        )
+        removed = data.get("removed")
+        if not isinstance(removed, list):
+            return []
+        return [str(item) for item in removed]
+
+    def backup_units(self, names: list[str]) -> dict:
+        data = self._agent_operation(
+            {"op": "backup_units", "names": list(names)}
+        )
+        directory = data.get("directory")
+        files = data.get("files")
+        if not isinstance(directory, str) or not isinstance(files, list):
+            raise ControlError("host-agent вернул некорректный ответ backup_units")
+        return {"directory": directory, "files": [str(x) for x in files]}
+
     def _host_prefix(self, tool: str) -> list[str]:
         if self.mode == "nsenter":
             return [

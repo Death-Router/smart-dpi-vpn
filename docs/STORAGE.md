@@ -88,11 +88,13 @@ atomic-write, `state_lock`, чтение списков. Устанавлива�
 journalctl, чтение разрешённых файлов, nft list, ping/curl-пробы, скрипты
 VLESS/DNS/AWG/обновлений), запись трёх фиксированных unit-файлов zapret2
 и запись двух фиксированных конфигов Amnezia (`/etc/amnezia/hopeless.txt`
-с бэкапами и `/etc/amnezia/amneziawg/awg0.conf`).
+с бэкапами и `/etc/amnezia/amneziawg/awg0.conf`), а также создание/чистку
+бэкапов: SQLite-снимок с config-архивом, tar.gz-бэкап `/opt/zapret2`,
+unit-бэкапы и retention.
 Панель работает в контейнере без `privileged`, без `pid: host`, с
 `read_only: true`, `cap_drop: ALL`, `no-new-privileges` и без монтирования
 `/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`,
-`/var/lib/amnezia`, read-only `/etc/amnezia`, `/opt/zapret2`,
+`/var/lib/amnezia`, read-only `/etc/amnezia`, `/opt/zapret2`, read-only
 `/var/backups/zapret2`, а из каталога установки панели — только `.env` и
 каталог `secrets/`; также read-only каталоги systemd/скриптов и
 runtime-состояния.

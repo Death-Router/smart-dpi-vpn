@@ -307,6 +307,7 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "CONTROL_MODE: ${CONTROL_MODE:-agent}" in compose
     assert "/run/sdv-agent:/run/sdv-agent:rslave" in compose
     assert "/etc/amnezia:/host/etc/amnezia:ro" in compose
+    assert "/var/backups/zapret2:/host/var/backups/zapret2:ro" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:" in compose
     assert "\n      - /opt/smart-dpi-vpn:/host/opt/smart-dpi-vpn" not in compose
@@ -509,3 +510,306 @@ def test_updater_units_use_agent_write_unit(tmp_path):
     with pytest.raises(UpdateError, match="agent down"):
         fail_updater._install_units([(source, destination)], [])
     fail_updater._restore_units([("zapret2.service", backup, destination)])
+
+
+def test_agent_backup_snapshot_and_prune(tmp_path, monkeypatch):
+    import os
+    import sqlite3
+
+    agent = load_agent()
+    db = tmp_path / "zapret2.sqlite3"
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute("CREATE TABLE t(x INTEGER)")
+        conn.execute("INSERT INTO t VALUES (42)")
+        conn.commit()
+    finally:
+        conn.close()
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    monkeypatch.setattr(agent, "ZAPRET_DB_PATH", db)
+    monkeypatch.setattr(agent, "BACKUP_DIR", backups)
+
+    first = agent.handle_request({
+        "op": "backup_snapshot", "content": "FWTYPE=nftables\n", "keep": 1,
+    })
+    assert first["data"].startswith("data-")
+    assert first["config"].startswith("config-")
+    assert (backups / first["data"]).is_file()
+    assert (backups / first["config"]).read_text(encoding="utf-8") == "FWTYPE=nftables\n"
+    check = sqlite3.connect(str(backups / first["data"]))
+    try:
+        assert check.execute("SELECT x FROM t").fetchone()[0] == 42
+    finally:
+        check.close()
+    for path in backups.iterdir():
+        os.utime(path, (1, 1))
+
+    second = agent.handle_request({
+        "op": "backup_snapshot", "content": "FWTYPE=nftables\nNEW=1\n", "keep": 1,
+    })
+    assert (backups / second["data"]).is_file()
+    assert not (backups / first["data"]).exists()
+    assert not (backups / first["config"]).exists()
+
+    assert "недопустимый keep" in agent.handle_request({
+        "op": "backup_snapshot", "content": "x", "keep": 0,
+    })["error"]
+    assert "недопустимое содержимое" in agent.handle_request({
+        "op": "backup_snapshot", "content": None, "keep": 1,
+    })["error"]
+    monkeypatch.setattr(agent, "ZAPRET_DB_PATH", tmp_path / "missing.sqlite3")
+    assert "нет БД" in agent.handle_request({
+        "op": "backup_snapshot", "content": "x", "keep": 1,
+    })["error"]
+
+
+def test_agent_backup_zapret2_install_prune_and_units(tmp_path, monkeypatch):
+    import os
+    import tarfile
+
+    agent = load_agent()
+    source = tmp_path / "opt" / "zapret2"
+    (source / "bin").mkdir(parents=True)
+    (source / "bin" / "nfqws2").write_text("bin", encoding="utf-8")
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    units_dir = tmp_path / "systemd"
+    units_dir.mkdir()
+    (units_dir / "zapret2.service").write_text("[Unit]\nDescription=old\n", encoding="utf-8")
+    monkeypatch.setattr(agent, "ZAPRET_INSTALL_DIR", source)
+    monkeypatch.setattr(agent, "BACKUP_DIR", backups)
+    monkeypatch.setattr(agent, "UNIT_DIRS", (units_dir,))
+
+    res = agent.handle_request({
+        "op": "backup_zapret2_install", "version": "v1.0.9",
+    })
+    archive = backups / res["name"]
+    assert res["name"].startswith("zapret2-v1.0.9-") and archive.is_file()
+    with tarfile.open(archive, "r:gz") as tar:
+        names = tar.getnames()
+    assert any(name.endswith("bin/nfqws2") for name in names)
+    assert "недопустимая версия" in agent.handle_request({
+        "op": "backup_zapret2_install", "version": "../evil",
+    })["error"]
+    monkeypatch.setattr(agent, "ZAPRET_INSTALL_DIR", tmp_path / "missing")
+    assert "нет каталога" in agent.handle_request({
+        "op": "backup_zapret2_install", "version": "v1.0.9",
+    })["error"]
+    monkeypatch.setattr(agent, "ZAPRET_INSTALL_DIR", source)
+
+    for i in range(7):
+        path = backups / f"zapret2-old-{i}.tar.gz"
+        path.write_bytes(b"x")
+        ts = 1_700_000_000 + i * 100
+        os.utime(path, (ts, ts))
+    pruned = agent.handle_request({"op": "prune_zapret2_backups", "keep": 5})
+    assert sorted(pruned["removed"]) == [
+        "zapret2-old-0.tar.gz", "zapret2-old-1.tar.gz",
+        "zapret2-old-2.tar.gz",
+    ]
+    assert archive.is_file()
+    assert len(list(backups.glob("zapret2-*.tar.gz"))) == 5
+    assert "недопустимый keep" in agent.handle_request({
+        "op": "prune_zapret2_backups", "keep": 0,
+    })["error"]
+
+    units = agent.handle_request({
+        "op": "backup_units", "names": ["zapret2.service"],
+    })
+    target_dir = backups / units["directory"]
+    assert units["files"] == ["zapret2.service"]
+    assert (target_dir / "zapret2.service").read_text(encoding="utf-8") == (
+        "[Unit]\nDescription=old\n"
+    )
+    assert "unit запрещён" in agent.handle_request({
+        "op": "backup_units", "names": ["evil.service"],
+    })["error"]
+    (units_dir / "zapret2.service").unlink()
+    assert "не найдены" in agent.handle_request({
+        "op": "backup_units", "names": ["zapret2.service"],
+    })["error"]
+
+
+def test_control_backup_operations_payloads(monkeypatch):
+    settings = Settings(
+        service="zapret2", mode="agent", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true", agent_socket="/tmp/x.sock",
+    )
+    ctrl = ServiceControl(settings)
+    calls = []
+
+    def fake_request(payload, timeout):
+        calls.append((payload, timeout))
+        op = payload["op"]
+        if op == "backup_snapshot":
+            return {"data": "data-1.sqlite3", "config": "config-1", "size": 42}
+        if op == "backup_zapret2_install":
+            return {"name": "zapret2-v1.0.9-1.tar.gz"}
+        if op == "prune_zapret2_backups":
+            return {"removed": ["old.tar.gz"]}
+        if op == "backup_units":
+            return {"directory": "units-1", "files": ["zapret2.service"]}
+        return {}
+
+    monkeypatch.setattr(ctrl, "_agent_request", fake_request)
+    assert ctrl.create_backup_snapshot("CFG=1\n", 3)["size"] == 42
+    assert ctrl.backup_zapret2_install("v1.0.9") == "zapret2-v1.0.9-1.tar.gz"
+    assert ctrl.prune_zapret2_backups(5) == ["old.tar.gz"]
+    assert ctrl.backup_units(["zapret2.service"]) == {
+        "directory": "units-1", "files": ["zapret2.service"],
+    }
+    assert calls[0][0] == {
+        "op": "backup_snapshot", "content": "CFG=1\n", "keep": 3,
+    }
+    assert calls[0][1] >= 120.0
+    assert calls[1][1] >= 180.0
+
+    def bad_request(payload, timeout):
+        if payload["op"] == "backup_zapret2_install":
+            return {}
+        return {"directory": 1, "files": "bad"}
+
+    monkeypatch.setattr(ctrl, "_agent_request", bad_request)
+    with pytest.raises(ControlError, match="имя бэкапа"):
+        ctrl.backup_zapret2_install("v1.0.9")
+    with pytest.raises(ControlError, match="backup_units"):
+        ctrl.backup_units(["zapret2.service"])
+
+    mock = ServiceControl(Settings(
+        service="zapret2", mode="mock", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true",
+    ))
+    with pytest.raises(ControlError, match="режиме agent"):
+        mock.create_backup_snapshot("x", 1)
+
+
+def test_updater_backups_via_agent(tmp_path):
+    from app.update import UpdateError, Updater
+
+    class FakeControl:
+        mode = "agent"
+
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.calls = []
+
+        def backup_zapret2_install(self, version):
+            self.calls.append(("backup", version))
+            if self.fail:
+                raise RuntimeError("agent down")
+            return "zapret2-v1.0.9-20260101-000000.tar.gz"
+
+        def prune_zapret2_backups(self, keep):
+            self.calls.append(("prune", keep))
+            if self.fail:
+                raise RuntimeError("agent down")
+            return ["old.tar.gz"]
+
+        def backup_units(self, names):
+            self.calls.append(("units", list(names)))
+            if self.fail:
+                raise RuntimeError("agent down")
+            return {"directory": "units-20260101-000000",
+                    "files": ["zapret2.service"]}
+
+    control = FakeControl()
+    updater = Updater(
+        control, types.SimpleNamespace(), host_root=tmp_path / "host",
+        backup_root=tmp_path / "backups", install_dir="/opt/zapret2",
+        data_root=tmp_path / "data",
+    )
+    backup = updater._backup_install("v1.0.9 bad!")
+    assert backup == tmp_path / "backups" / "zapret2-v1.0.9-20260101-000000.tar.gz"
+    assert control.calls[-1] == ("backup", "v1.0.9-bad")
+    assert updater._prune_backups() == ["old.tar.gz"]
+    assert control.calls[-1] == ("prune", 5)
+    source = tmp_path / "source.service"
+    destination = tmp_path / "host" / "etc" / "zapret2.service"
+    units = updater._backup_units([(source, destination)])
+    assert units == [(
+        "zapret2.service",
+        tmp_path / "backups" / "units-20260101-000000" / "zapret2.service",
+        destination,
+    )]
+    assert control.calls[-1] == ("units", ["zapret2.service"])
+
+    fail = FakeControl(fail=True)
+    bad_updater = Updater(
+        fail, types.SimpleNamespace(), host_root=tmp_path / "host",
+        backup_root=tmp_path / "backups", install_dir="/opt/zapret2",
+        data_root=tmp_path / "data",
+    )
+    with pytest.raises(UpdateError, match="бэкап /opt/zapret2"):
+        bad_updater._backup_install("v1.0.9")
+    assert bad_updater._prune_backups() == []
+    with pytest.raises(UpdateError, match="unit-файлы"):
+        bad_updater._backup_units([(source, destination)])
+
+    class MalformedControl(FakeControl):
+        def backup_zapret2_install(self, version):
+            return "../evil.tar.gz"
+
+        def backup_units(self, names):
+            return {"directory": "../evil", "files": []}
+
+    malformed = MalformedControl()
+    weird = Updater(
+        malformed, types.SimpleNamespace(), host_root=tmp_path / "host",
+        backup_root=tmp_path / "backups", install_dir="/opt/zapret2",
+        data_root=tmp_path / "data",
+    )
+    with pytest.raises(UpdateError, match="имя бэкапа"):
+        weird._backup_install("v1.0.9")
+    with pytest.raises(UpdateError, match="каталог unit-бэкапа"):
+        weird._backup_units([(source, destination)])
+
+
+def test_backups_create_data_archive_via_agent(tmp_path, monkeypatch):
+    from app import backups
+    from app.context import AppContext, context_scope
+
+    class FakeControl:
+        mode = "agent"
+
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.called = None
+
+        def create_backup_snapshot(self, content, keep):
+            self.called = (content, keep)
+            if self.fail:
+                raise RuntimeError("agent down")
+            return {"data": "data-1.sqlite3", "config": "config-1", "size": 7}
+
+    monkeypatch.setattr(
+        backups.db_store, "read_config_document",
+        lambda key: {"content": "FWTYPE=nftables\n"},
+    )
+    control = FakeControl()
+    with context_scope(AppContext(control=control)):
+        result = backups.create_data_archive()
+    assert result == {
+        "data": "data-1.sqlite3", "config": "config-1", "size": 7,
+    }
+    assert control.called == ("FWTYPE=nftables\n", backups.KEEP_DATA_ARCHIVES)
+
+    cfg = tmp_path / "config"
+    cfg.write_text("FROM_FILE=1\n", encoding="utf-8")
+    monkeypatch.setattr(backups, "CONFIG_PATH", cfg)
+    monkeypatch.setattr(
+        backups.db_store, "read_config_document", lambda key: None
+    )
+    control2 = FakeControl()
+    with context_scope(AppContext(control=control2)):
+        assert backups.create_data_archive()["data"] == "data-1.sqlite3"
+    assert control2.called[0] == "FROM_FILE=1\n"
+
+    bad = FakeControl(fail=True)
+    with context_scope(AppContext(control=bad)):
+        with pytest.raises(backups.BackupError, match="agent down"):
+            backups.create_data_archive()
+    monkeypatch.setattr(backups, "CONFIG_PATH", tmp_path / "missing")
+    with context_scope(AppContext(control=FakeControl())):
+        with pytest.raises(backups.BackupError):
+            backups.create_data_archive()

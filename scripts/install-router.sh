@@ -421,7 +421,7 @@ services:
       - /opt/zapret2:/host/opt/zapret2:rslave
       - "${INSTALL_DIR}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave"
       - "${INSTALL_DIR}/.env:/host/opt/smart-dpi-vpn/.env"
-      - /var/backups/zapret2:/host/var/backups/zapret2:rslave
+      - /var/backups/zapret2:/host/var/backups/zapret2:ro
       - /usr/local/sbin:/host/usr/local/sbin:ro
       - /etc/systemd/system:/host/etc/systemd/system:ro
       - /usr/lib/systemd/system:/host/usr/lib/systemd/system:ro
