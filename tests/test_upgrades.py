@@ -215,6 +215,49 @@ def test_check_cache_roundtrip_and_summary(tmp_path, monkeypatch):
     assert isinstance(summary["age_sec"], int)
     path.write_text("{broken", encoding="utf-8")
     assert up.load_check_cache() == (None, 0.0)
+    path.write_text(json.dumps({"data": []}), encoding="utf-8")
+    assert up.load_check_cache() == (None, 0.0)
+    path.write_text(json.dumps({"at": "bad", "data": {"items": []}}), encoding="utf-8")
+    assert up.load_check_cache() == ({"items": []}, 0.0)
+    monkeypatch.setattr(up, "CHECK_CACHE_PATH", tmp_path)
+    assert up.save_check_cache(data, 123.0) == 123.0
+
+
+def test_check_cache_summary_stale_after_finished_update(tmp_path, monkeypatch):
+    state_path = tmp_path / "upgrades.json"
+    cache_path = tmp_path / "upgrades_check.json"
+    monkeypatch.setattr(up, "STATE_PATH", state_path)
+    monkeypatch.setattr(up, "CHECK_CACHE_PATH", cache_path)
+    data = {
+        "items": [{"id": "project", "update_available": True}],
+        "checked_at": "2026-12-30T04:00:00+00:00",
+    }
+    up.save_check_cache(data, 1000.0)
+    assert up.check_cache_summary()["available"] is True
+
+    # Обновление завершилось после проверки → старый кэш не красит кнопку.
+    state_path.write_text(
+        json.dumps({"finished_at": "1970-01-01T00:16:41+00:00"}),
+        encoding="utf-8",
+    )
+    stale = up.check_cache_summary()
+    assert stale["available"] is False and stale["count"] == 0
+    assert stale["stale"] is True
+
+    # Проверка была уже после завершения обновления → кэш актуален.
+    state_path.write_text(
+        json.dumps({"finished_at": "1970-01-01T00:16:39"}),
+        encoding="utf-8",
+    )
+    assert up.check_cache_summary()["available"] is True
+
+    # Битый/невалидный state не ломает сводку.
+    state_path.write_text("{broken", encoding="utf-8")
+    assert up.check_cache_summary()["available"] is True
+    state_path.write_text(json.dumps({"finished_at": "bad-date"}), encoding="utf-8")
+    assert up.check_cache_summary()["available"] is True
+    state_path.write_text(json.dumps({"finished_at": None}), encoding="utf-8")
+    assert up.check_cache_summary()["available"] is True
 
 
 def test_runner_nightly_check_logs_and_saves_cache(tmp_path, monkeypatch):

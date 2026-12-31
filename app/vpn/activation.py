@@ -481,7 +481,7 @@ def sync_active_from_xray(now: float | None = None) -> dict:
             if str(rec.get("host") or "").strip() != host:
                 return False
             try:
-                if int(rec.get("port")) != int(port):
+                if int(str(rec.get("port"))) != int(port):
                     return False
             except (TypeError, ValueError):
                 if str(rec.get("port")) != str(port):

@@ -308,14 +308,42 @@ def load_check_cache() -> tuple[dict | None, float]:
     return raw["data"], at
 
 
+def _state_finished_epoch() -> float:
+    """Время завершения последнего обновления из upgrades.json (0.0 при ошибке)."""
+    try:
+        state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0.0
+    raw = state.get("finished_at") if isinstance(state, dict) else None
+    if not raw:
+        return 0.0
+    try:
+        parsed = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return 0.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
 def check_cache_summary() -> dict:
     """Сводка последней проверки для кнопки Update (без походов в GitHub)."""
     data, at = load_check_cache()
     if not data:
         return {"available": False, "count": 0, "checked_at": None, "age_sec": None}
+    age = int(max(0.0, time.time() - at)) if at else None
+    # После завершённого обновления старый кэш проверки уже неактуален:
+    # иначе кнопка остаётся красной до следующей проверки GitHub.
+    if at and _state_finished_epoch() > at:
+        return {
+            "available": False,
+            "count": 0,
+            "checked_at": data.get("checked_at"),
+            "age_sec": age,
+            "stale": True,
+        }
     items = [item for item in (data.get("items") or []) if isinstance(item, dict)]
     count = sum(1 for item in items if item.get("update_available"))
-    age = int(max(0.0, time.time() - at)) if at else None
     return {
         "available": count > 0,
         "count": count,
