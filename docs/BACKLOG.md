@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.20).
+Актуально на 31.12.2026 (версия панели 9.7.21).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -63,13 +63,13 @@ force-обновление zapret2 и перезагрузка роутера.
 - текстовыми оставить инварианты: подключение module-скрипта/порядок,
   CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
-### 3. Coverage-порог (закрыто в 9.7.18)
+### 3. Coverage-порог (закрыто в 9.7.18–9.7.21)
 
-В 9.7.18 порог в CI поднят `92 → 94`; фактически `94.65%` (`962 passed,
-2 skipped`). Добавлены тесты ветвей ошибок/валидации для
-`preset_import_db`, `vpn/storage`, `vpn/registry`, `vpn/scheduler`,
-миграции `db` v4→v5, `routers/config`, `config_store`, `github`, `fsutil`
-и `presets_transfer`.
+В 9.7.18 порог поднят `92 → 94` (`94.65%`), в 9.7.21 — `94 → 96`;
+фактически **`96.63%`** (`985 passed, 2 skipped`). Покрыты ветки
+валидации/ошибок стратегий, миграций `db` v4→v5 и generation-материализации,
+ассетов импорта пресетов, lifecycle/rollback/unit-этапов updater, Xray,
+VPN-активации, SmartDNS/SmartDNS-install в upgrades и utils.
 
 ### 4. Дробить оставшиеся крупные модули
 
@@ -96,6 +96,11 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.21: coverage поднят `94.65% → 96.63%`, `fail_under=96`; добавлены
+  тесты ошибок/валидации `strategies`, `db` v4→v5 + transaction, generation-
+  материализации/verify, `preset_import_assets`, updater lifecycle/rollback/
+  update_steps, Xray, VPN activation, upgrades/smartdns; итого `985 passed,
+  2 skipped`.
 - 9.7.20: разнесены `app/update.py` (фасад + `update_release`,
   `update_steps`: mixin backup/unit/validate-методов) и
   `app/preset_import_db.py` (фасад + `preset_import_assets`,

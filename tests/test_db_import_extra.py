@@ -208,6 +208,121 @@ def test_import_files_db_optional_windivert_errors_and_skips(import_env, monkeyp
         conn.close()
 
 
+def test_preset_import_assets_plan_and_stage_edges(tmp_path, monkeypatch):
+    from app import preset_import_assets as pia
+
+    digest = "a" * 64
+    old = "b" * 64
+    monkeypatch.setattr(pia, "_sha256_bytes", lambda _data: digest)
+    conn = object()  # _asset_hash/_planned_hash замоканы ниже
+
+    # текущего ассета нет: без записи и с записью
+    planned: dict = {}
+    monkeypatch.setattr(pia, "_asset_hash", lambda *_a, **_kw: None)
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=False) == ("x.lua", False)
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=True) == ("x.lua", True)
+    assert planned[("lua", "x.lua")] == b"x"
+
+    # конфликт в базе: короткий кандидат отсутствует
+    planned = {}
+    calls = {"n": 0}
+
+    def hashes_short_missing(_conn, kind, rel):
+        calls["n"] += 1
+        return old if rel == "x.lua" else None
+
+    monkeypatch.setattr(pia, "_asset_hash", hashes_short_missing)
+    short_name = f"_presets/{digest[:16]}/x.lua"
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=False) == (short_name, False)
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=True) == (short_name, True)
+
+    # короткий кандидат уже есть с тем же содержимым
+    planned = {}
+
+    def hashes_short_same(_conn, kind, rel):
+        if rel == "x.lua":
+            return old
+        if rel == short_name:
+            return digest
+        return None
+
+    monkeypatch.setattr(pia, "_asset_hash", hashes_short_same)
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=True) == (short_name, False)
+
+    # короткий кандидат занят другим содержимым -> полный digest
+    full_name = f"_presets/{digest}/x.lua"
+    planned = {}
+
+    def hashes_full(_conn, kind, rel):
+        if rel == "x.lua":
+            return old
+        if rel == short_name:
+            return "c" * 64
+        return None
+
+    monkeypatch.setattr(pia, "_asset_hash", hashes_full)
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=False) == (full_name, False)
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=True) == (full_name, True)
+
+    # полный кандидат уже есть с тем же содержимым
+    planned = {}
+
+    def hashes_full_same(_conn, kind, rel):
+        if rel == "x.lua":
+            return old
+        if rel == short_name:
+            return "c" * 64
+        if rel == full_name:
+            return digest
+        return None
+
+    monkeypatch.setattr(pia, "_asset_hash", hashes_full_same)
+    assert pia._plan_asset(conn, planned, "lua", "x.lua", b"x", allow_write=True) == (full_name, False)
+
+    # оба кандидата заняты другим содержимым -> ошибка
+    def hashes_full_conflict(_conn, kind, rel):
+        if rel == "x.lua":
+            return old
+        if rel in (short_name, full_name):
+            return "c" * 64
+        return None
+
+    monkeypatch.setattr(pia, "_asset_hash", hashes_full_conflict)
+    with pytest.raises(preset_mod.PresetError):
+        pia._plan_asset(conn, {}, "lua", "x.lua", b"x", allow_write=True)
+
+    # _asset_bytes: отсутствие записей и рендер списка
+    conn2 = sqlite3.connect(":memory:")
+    conn2.row_factory = sqlite3.Row
+    conn2.executescript("""
+        CREATE TABLE target_list_files (
+            rel TEXT, list_id INTEGER, eol TEXT, final_newline INTEGER, line_count INTEGER
+        );
+        CREATE TABLE target_list_items (list_id INTEGER, position INTEGER, raw_text TEXT);
+        CREATE TABLE asset_files (kind TEXT, rel TEXT, blob_hash TEXT);
+        CREATE TABLE asset_blobs (hash TEXT, content BLOB);
+    """)
+    assert pia._asset_bytes(conn2, "lists", "missing.txt") is None
+    assert pia._asset_bytes(conn2, "lua", "missing.lua") is None
+    conn2.execute("INSERT INTO target_list_files VALUES ('a.txt', 1, 'lf', 1, 2)")
+    conn2.executemany(
+        "INSERT INTO target_list_items VALUES (1, ?, ?)",
+        [(0, "one.example"), (1, "two.example")],
+    )
+    assert pia._asset_bytes(conn2, "lists", "a.txt") == b"one.example\ntwo.example\n"
+
+    # _stage_asset: кэш, отсутствующий ассет и запись
+    stage_root = tmp_path / "stage"
+    cache: set = {("lua", "cached.lua")}
+    pia._stage_asset(conn2, stage_root, cache, {}, "lua", "cached.lua")
+    assert not stage_root.exists()
+    pia._stage_asset(conn2, stage_root, set(), {}, "lua", "missing.lua")
+    assert not stage_root.exists()
+    planned = {("lua", "new.lua"): b"-- lua\n"}
+    pia._stage_asset(conn2, stage_root, set(), planned, "lua", "new.lua")
+    assert (stage_root / "lua" / "new.lua").read_bytes() == b"-- lua\n"
+
+
 def test_prepare_preset_skips_windivert_ref(import_env, tmp_path):
     conn = db_store._connect()
     try:

@@ -560,6 +560,142 @@ def test_runner_zapret2_skips_when_actual(tmp_path, monkeypatch):
     assert runner.status()["error"] is None
 
 
+def test_latest_smartdns_and_installed_version_edges(monkeypatch):
+    monkeypatch.setattr(up, "_get_json", lambda url: {
+        "tag_name": "Release49.0",
+        "assets": [
+            "junk",
+            {"name": "other", "browser_download_url": "x"},
+            {"name": up.SMARTDNS_ASSET, "digest": "sha256:AbC",
+             "browser_download_url": "https://dl"},
+        ],
+    })
+    info = up._latest_smartdns()
+    assert info == {"tag": "Release49.0", "digest": "abc", "url": "https://dl"}
+
+    monkeypatch.setattr(up, "_get_json", lambda url: {"tag_name": "", "assets": []})
+    with pytest.raises(up.UpgradeError, match="GitHub"):
+        up._latest_smartdns()
+
+    monkeypatch.setattr(up, "_get_json", lambda url: {"tag_name": "Release1", "assets": []})
+    assert up._latest_smartdns() == {"tag": "Release1", "digest": "", "url": ""}
+
+    class NoRun(FakeControl):
+        def run_host(self, tool, args, timeout=None):
+            raise RuntimeError("no host")
+
+    assert up._installed_smartdns_version(NoRun()) == ""
+
+
+def test_runner_clear_project_update_save_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "STATE_PATH", tmp_path / "upgrades.json")
+    up.STATE_PATH.write_text(
+        json.dumps({"project_update": True, "components": [
+            {"id": "project", "state": "started"}]}),
+        encoding="utf-8",
+    )
+    runner = up.UpgradeRunner(FakeControl(), FakeUpdater(), FakeAwgUpdater(), FakeXray())
+    monkeypatch.setattr(
+        runner, "_save",
+        lambda data: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    runner.clear_project_update()  # ошибка сохранения проглатывается
+
+
+def test_runner_run_outer_error_and_started_with_errors(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        runner, "_set_component",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("outer boom")),
+    )
+    runner._run(["zapret2"])
+    assert runner.status()["error"] == "outer boom"
+
+    runner2 = make_runner(tmp_path / "second", monkeypatch)
+    monkeypatch.setattr(
+        runner2, "_run_component",
+        lambda cid, force=False: (_ for _ in ()).throw(RuntimeError("vless boom")),
+    )
+    monkeypatch.setattr(
+        runner2, "_run_project", lambda force=False: ("started", "перезапущен"),
+    )
+    runner2._run(["vless", "project"])
+    assert "vless: vless boom" in runner2.status()["error"]
+
+
+def test_runner_component_restart_and_install_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "_latest_singbox", lambda: "1.16.0")
+
+    class RestartFailControl(FakeControl):
+        def run_host(self, tool, args, timeout=None):
+            self.calls.append((tool, list(args)))
+            if tool == "systemctl":
+                raise RuntimeError("restart fail")
+            return subprocess.CompletedProcess([tool, *args], 0, "", "")
+
+    runner = make_runner(tmp_path, monkeypatch, control=RestartFailControl())
+    state, detail = runner._run_component("vless", force=True)
+    assert state == "done" and "1.16.0" in detail
+
+    monkeypatch.setattr(up, "_latest_smartdns", lambda: {
+        "tag": "Release49.0", "digest": "c" * 64, "url": "u",
+    })
+
+    class SmartInstallFail(FakeControl):
+        def run_host(self, tool, args, timeout=None):
+            self.calls.append((tool, list(args)))
+            if "bash" in tool:
+                return subprocess.CompletedProcess([tool, *args], 1, "install failed\n", "")
+            return subprocess.CompletedProcess([tool, *args], 0, "", "")
+
+    runner2 = make_runner(tmp_path / "s1", monkeypatch, control=SmartInstallFail())
+    with pytest.raises(up.UpgradeError, match="install failed"):
+        runner2._run_component("smartdns", force=True)
+
+    class SmartRestartFail(FakeControl):
+        def run_host(self, tool, args, timeout=None):
+            self.calls.append((tool, list(args)))
+            if tool == "systemctl":
+                raise RuntimeError("restart fail")
+            return subprocess.CompletedProcess([tool, *args], 0, "", "")
+
+    runner3 = make_runner(tmp_path / "s2", monkeypatch, control=SmartRestartFail())
+    state, detail = runner3._run_component("smartdns", force=True)
+    assert state == "done" and "Release49.0" in detail
+
+
+def test_runner_zapret2_and_awg_timeout(tmp_path, monkeypatch):
+    monkeypatch.setattr(up.time, "sleep", lambda _s: None)
+    times = iter([0.0, 0.0, 2000.0])
+    monkeypatch.setattr(up.time, "time", lambda: next(times))
+    runner = make_runner(tmp_path / "z", monkeypatch)
+    runner.updater = type("RunningUpdater", (), {
+        "start": lambda self, tag=None, force=False: None,
+        "status": lambda self: {"running": True, "log": []},
+    })()
+    with pytest.raises(up.UpgradeError, match="zapret2"):
+        runner._run_zapret2()
+
+    times2 = iter([0.0, 0.0, 2000.0])
+    monkeypatch.setattr(up.time, "time", lambda: next(times2))
+    monkeypatch.setattr(
+        "app.awg_update.check",
+        lambda control: {
+            "tools": {"installed": "v1", "latest": "v2",
+                      "update_available": True, "sha256": "a" * 64},
+            "go": {"installed": "g1", "latest": "g2", "update_available": False},
+            "error": None,
+        },
+    )
+    runner2 = make_runner(tmp_path / "a", monkeypatch)
+    runner2.awg_updater = type("RunningAwg", (), {
+        "start": lambda self, *a: None,
+        "status": lambda self: {"running": True, "log": "line1\n"},
+    })()
+    with pytest.raises(up.UpgradeError, match="AWG"):
+        runner2._run_awg()
+
+
 def test_runner_awg_skips_when_actual(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "app.awg_update.check",

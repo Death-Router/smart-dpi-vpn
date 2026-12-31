@@ -727,3 +727,233 @@ def test_rollback_direct_branches(env, tmp_path, monkeypatch):
                         lambda name: (_ for _ in ()).throw(ControlError("start fail")))
     result = updater._rollback("detail", _Txn(service_stopped=True, was_active=True))
     assert "ОТКАТ НЕ УДАЛСЯ" in result and "start fail" in result
+
+
+def test_updater_lifecycle_branches(tmp_path, monkeypatch):
+    def make_updater():
+        return Updater(
+            FakeControl(), validator=FakeValidator(),
+            host_root=tmp_path / "host", data_root=tmp_path / "data",
+            backup_root=tmp_path / "backups",
+        )
+
+    with pytest.raises(ValueError, match="ZAPRET_INSTALL_DIR"):
+        Updater(
+            FakeControl(), validator=FakeValidator(), host_root=tmp_path / "h",
+            install_dir="relative/path", data_root=tmp_path / "d",
+            backup_root=tmp_path / "b",
+        )
+
+    updater = make_updater()
+
+    class FailThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("thread start fail")
+
+    with monkeypatch.context() as m:
+        m.setattr(update_module.threading, "Thread", FailThread)
+        with pytest.raises(RuntimeError, match="thread start fail"):
+            updater.start()
+    assert updater._worker is None and not updater._lockfile().exists()
+
+    class DummyWorker:
+        def __init__(self):
+            self.joined = None
+
+        def is_alive(self):
+            return True
+
+        def join(self, timeout=None):
+            self.joined = timeout
+
+    worker = DummyWorker()
+    updater._worker = worker
+    updater.wait_for_shutdown(0.25)
+    assert worker.joined == 0.25
+
+    monkeypatch.setattr(
+        updater, "_apply",
+        lambda *a, **k: (_ for _ in ()).throw(ValueError("plain error")),
+    )
+    with pytest.raises(UpdateError, match="plain error"):
+        updater._execute(None, force=False, tarball=None, sha256=None)
+
+
+def test_updater_apply_existing_dirs_and_missing_config(env, monkeypatch):
+    updater = env["updater"]
+    stamp = "20260101-120000"
+    monkeypatch.setattr(update_module, "_now", lambda: stamp)
+    stage = updater.data_root / "update" / f"{_safe_version(TAG)}-{stamp}"
+    stage.mkdir(parents=True)
+    (stage / "stale.txt").write_text("stale", encoding="utf-8")
+    new_tree = updater.install.parent / f"{updater.install.name}.new.{stamp}"
+    new_tree.mkdir()
+    (new_tree / "stale.txt").write_text("stale", encoding="utf-8")
+    old_tree = updater.install.parent / f"{updater.install.name}.old.{stamp}"
+    old_tree.mkdir()
+    (old_tree / "stale.txt").write_text("stale", encoding="utf-8")
+    monkeypatch.setattr(updater, "_prune_backups", lambda: ["old-backup.tar.gz"])
+    result = updater.update(tarball=env["release"])
+    assert result["ok"] is True
+    assert not stage.exists() and not old_tree.exists()
+    assert "удалены старые бэкапы" in " ".join(result["log"])
+
+
+def test_updater_apply_missing_config_error(env, monkeypatch):
+    updater = env["updater"]
+    monkeypatch.setattr(update_module, "_now", lambda: "20260101-130000")
+    monkeypatch.setattr(updater, "_overlay_preserved", lambda old, new: [])
+    monkeypatch.setattr(updater, "_default_files", lambda tree: None)
+    with pytest.raises(UpdateError, match="нет config"):
+        updater.update(tarball=env["release"])
+
+
+def test_rollback_more_branches(env, tmp_path, monkeypatch):
+    updater = env["updater"]
+    control = env["control"]
+
+    control.mode = "agent"
+    res = updater._rollback(
+        "detail", _Txn(swapped=True, service_stopped=True, agent_old=None),
+    )
+    assert "не сохранено" in res
+
+    actions: list[str] = []
+
+    def stop_fail(name):
+        actions.append(name)
+        if name == "stop":
+            raise ControlError("stop fail")
+        control.state = "active"
+        return control.status()
+
+    monkeypatch.setattr(control, "action", stop_fail)
+    monkeypatch.setattr(
+        control, "rollback_zapret2_tree", lambda old: "failed-name", raising=False,
+    )
+    res = updater._rollback(
+        "detail", _Txn(swapped=True, service_stopped=True, agent_old="old"),
+    )
+    assert "detail" in res and "stop" in actions
+    control.mode = "mock"
+
+    # non-agent: существующий failed-каталог + ошибка stop
+    monkeypatch.setattr(update_module, "_now", lambda: "20260101-140000")
+    failed = updater.install.parent / f"{updater.install.name}.failed.20260101-140000"
+    failed.mkdir()
+    (failed / "stale").write_text("x", encoding="utf-8")
+    old_tree = tmp_path / "old-tree"
+    old_tree.mkdir()
+    res = updater._rollback(
+        "detail",
+        _Txn(swapped=True, old_tree=old_tree, service_stopped=True, was_active=False),
+    )
+    assert "detail" in res and "stop" in actions
+
+    # swapped=False, но service_stopped=True и new_tree есть -> rmtree new_tree
+    new_tree = tmp_path / "orphan-new"
+    new_tree.mkdir()
+    res = updater._rollback(
+        "detail", _Txn(service_stopped=True, new_tree=new_tree),
+    )
+    assert "detail" in res and not new_tree.exists()
+
+
+def test_update_steps_error_branches(env, tmp_path, monkeypatch):
+    updater = env["updater"]
+    control = env["control"]
+
+    # _preflight_binary: ошибка chmod
+    binary = tmp_path / "nfqws2"
+    binary.write_bytes(b"ELF")
+    control.mode = "agent"
+    with monkeypatch.context() as m:
+        m.setattr(
+            update_module.os, "chmod",
+            lambda *_a, **_kw: (_ for _ in ()).throw(OSError("ro")),
+        )
+        with pytest.raises(UpdateError, match="выставить права"):
+            updater._preflight_binary(binary, TAG)
+    control.mode = "mock"
+
+    # _backup_install: ошибка чтения обратно созданного архива
+    real_open = tarfile.open
+    calls = {"n": 0}
+
+    def flaky_open(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise tarfile.TarError("readback fail")
+        return real_open(*args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(update_module.tarfile, "open", flaky_open)
+        with pytest.raises(UpdateError, match="повреждён"):
+            updater._backup_install("v1.0.0")
+
+    # _prune_backups: OSError при stat и unlink
+    class FakePath:
+        def __init__(self, name, mtime=1.0, fail_stat=False, fail_unlink=False):
+            self.name = name
+            self._mtime = mtime
+            self._fail_stat = fail_stat
+            self._fail_unlink = fail_unlink
+
+        def stat(self):
+            if self._fail_stat:
+                raise OSError("stat fail")
+            return type("St", (), {"st_mtime": self._mtime})()
+
+        def unlink(self):
+            if self._fail_unlink:
+                raise OSError("unlink fail")
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            update_module.Path, "glob",
+            lambda self, pattern: [FakePath("bad.tar.gz", fail_stat=True)],
+        )
+        assert updater._prune_backups() == []
+    with monkeypatch.context() as m:
+        fakes = [FakePath(f"b{i}.tar.gz", mtime=float(i)) for i in range(6)]
+        fakes[0]._fail_unlink = True
+        m.setattr(update_module.Path, "glob", lambda self, pattern: fakes)
+        assert updater._prune_backups() == []
+
+    # _install_units: ошибка чтения, unchanged, ошибка записи
+    source = tmp_path / "src.service"
+    source.write_text("new", encoding="utf-8")
+    dest = tmp_path / "dest.service"
+    with pytest.raises(UpdateError, match="Не удалось прочитать unit"):
+        updater._install_units([(source, dest)], [])
+    dest.write_text("new", encoding="utf-8")
+    assert updater._install_units([(source, dest)], []) == []
+    dest.write_text("old", encoding="utf-8")
+    with monkeypatch.context() as m:
+        m.setattr(
+            update_module.os, "replace",
+            lambda *_a, **_kw: (_ for _ in ()).throw(OSError("replace fail")),
+        )
+        with pytest.raises(UpdateError, match="Не удалось обновить unit"):
+            updater._install_units([(source, dest)], [])
+
+    # _backup_units в agent-режиме: неверный files и unknown destination
+    control.mode = "agent"
+    unit = tmp_path / "zapret2.service"
+    unit.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(
+        control, "backup_units",
+        lambda names: {"directory": "d1", "files": "bad"}, raising=False,
+    )
+    with pytest.raises(UpdateError, match="список unit"):
+        updater._backup_units([(source, unit)])
+    monkeypatch.setattr(
+        control, "backup_units",
+        lambda names: {"directory": "d1", "files": ["unknown.service"]},
+        raising=False,
+    )
+    assert updater._backup_units([(source, unit)]) == []
+    control.mode = "mock"

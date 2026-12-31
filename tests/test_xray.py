@@ -773,6 +773,156 @@ def test_xray_health_check_vpn_off_and_disabled(tmp_path):
     assert mgr.health_check()["enabled"] is False
 
 
+def test_xray_misc_branches(tmp_path, monkeypatch):
+    import app.xray as xray_mod
+
+    write_state(tmp_path)
+    mgr = XrayManager(
+        FakeControl(), tmp_path,
+        settings_loader=lambda: {
+            "b": True, "i": "3.6", "f": "2.5", "s": "str",
+        },
+    )
+    assert mgr._tune("b", False) is True
+    assert mgr._tune("i", 1) == 4
+    assert mgr._tune("f", 1.0) == 2.5
+    assert mgr._tune("s", "x") == "str"
+    bad_mgr = XrayManager(
+        FakeControl(), tmp_path,
+        settings_loader=lambda: (_ for _ in ()).throw(ValueError("bad")),
+    )
+    assert bad_mgr._tune("x", 5) == 5
+
+    # servers: не-список и не-dict записи
+    vless = tmp_path / "var/lib/amnezia/vless"
+    sub_path = vless / "subscription.json"
+    sub_path.write_text(json.dumps({"entries": "bad"}), encoding="utf-8")
+    assert mgr.servers() == []
+    sub_path.write_text(json.dumps({"entries": [
+        1,
+        {"index": 0, "name": "DE#1", "supported": True, "server": "1.2.3.4",
+         "port": 443},
+    ]}), encoding="utf-8")
+    assert len(mgr.servers()) == 1
+
+    # _link_info: security none и невалидный port
+    (vless / "active").write_text("link\n", encoding="utf-8")
+    (vless / "link-meta.json").write_text("{}", encoding="utf-8")
+    (vless / "outbound.json").write_text(json.dumps({
+        "type": "vless", "server": "h", "server_port": "bad",
+        "tls": {"enabled": False},
+    }), encoding="utf-8")
+    link = XrayManager(FakeControl(), tmp_path)._link_info()
+    assert link["security"] == "none" and link["port"] == 0
+
+    # probe: исключение run_host
+    err_mgr = XrayManager(FakeControl(raise_on={"curl"}), tmp_path)
+    probe = err_mgr.probe()
+    assert probe["ok"] is False and "mock" in probe["error"]
+
+    # _load_health: не-dict JSON
+    (vless / "health.json").write_text("[]", encoding="utf-8")
+    assert XrayManager(FakeControl(), tmp_path)._load_health()["fails"] == 0
+
+    # _save_health_locked: agent-ошибка и OSError локальной записи
+    class AgentControl(FakeControl):
+        mode = "agent"
+
+        def write_host_file(self, path, text):
+            raise RuntimeError("agent write fail")
+
+    agent_mgr = XrayManager(AgentControl(), tmp_path)
+    agent_mgr._health = agent_mgr._load_health()
+    agent_mgr._save_health_locked()
+
+    mgr._health = mgr._load_health()
+    with monkeypatch.context() as m:
+        m.setattr(
+            xray_mod.os, "replace",
+            lambda *_a, **_kw: (_ for _ in ()).throw(OSError("ro")),
+        )
+        mgr._save_health_locked()
+
+    # health_check: cooldown после недавнего failover
+    (vless / "active").write_text("sub/DE#1\n", encoding="utf-8")
+    mgr._health = mgr._load_health()
+    mgr._health.update(enabled=True, fails=10,
+                       last_failover={"at": int(time.time())})
+    monkeypatch.setattr(mgr, "probe", lambda force=False: {"ok": False, "at": 1})
+    monkeypatch.setattr(mgr, "configured", lambda: True)
+    result = mgr.health_check()
+    assert result["fails"] == 11
+
+    # failover: guard занят
+    assert mgr._failover_guard.acquire(blocking=False)
+    try:
+        assert mgr.failover()["ok"] is False
+    finally:
+        mgr._failover_guard.release()
+
+    # failover: кандидат не отвечает на probe
+    sub_path.write_text(json.dumps({"entries": [
+        {"index": 0, "name": "DE#1", "supported": True, "server": "1.2.3.4",
+         "port": 443, "exit_country_code": "de"},
+        {"index": 1, "name": "ALT", "supported": True, "server": "5.6.7.8",
+         "port": 443, "exit_country_code": "nl"},
+    ]}), encoding="utf-8")
+    fail_mgr = XrayManager(FakeControl(), tmp_path)
+    monkeypatch.setattr(fail_mgr, "refresh_pings",
+                        lambda: {"results": {}, "at": int(time.time())})
+    monkeypatch.setattr(fail_mgr, "switch", lambda idx: None)
+    monkeypatch.setattr(fail_mgr, "probe", lambda force=False: {"ok": False})
+    res = fail_mgr.failover({"ok": False, "code": "000"})
+    assert res["ok"] is False and "ALT" in res["error"]
+
+    # _run: текст ошибки из stderr
+    run_mgr = XrayManager(FakeControl(result=(1, "", "err line\n")), tmp_path)
+    with pytest.raises(XrayError, match="err line"):
+        run_mgr._run(["x"], 1)
+
+    # switch: нет url-файла подписки
+    (vless / "subscription.url").unlink()
+    with pytest.raises(XrayError, match="URL подписки"):
+        run_mgr.switch(0)
+
+    # refresh_pings: исключение run_host
+    (vless / "subscription.url").write_text("https://x\n", encoding="utf-8")
+    ping_mgr = XrayManager(FakeControl(raise_on={"python3"}), tmp_path)
+    with pytest.raises(XrayError, match="выполнить пинг"):
+        ping_mgr.refresh_pings()
+
+    # watchdog и background refresh: ветки while/return
+    class FakeStop:
+        def __init__(self):
+            self.waits = 0
+
+        def wait(self, _timeout):
+            self.waits += 1
+            return self.waits >= 2
+
+        def is_set(self):
+            return self.waits >= 2
+
+    class SyncThread:
+        def __init__(self, target=None, name=None, daemon=None):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    with monkeypatch.context() as m:
+        m.setattr(xray_mod.threading, "Thread", SyncThread)
+        wd = XrayManager(FakeControl(), tmp_path)
+        wd._watchdog_stop = FakeStop()
+        monkeypatch.setattr(wd, "health_check", lambda: {})
+        wd.start_health_watchdog(0.01)
+        bg = XrayManager(FakeControl(), tmp_path)
+        bg._bg_stop = FakeStop()
+        monkeypatch.setattr(bg, "refresh_pings",
+                            lambda: {"results": {}, "at": 0})
+        bg.start_background_refresh(0.01)
+
+
 def test_xray_failover_invalid_candidate_indices(tmp_path):
     write_state(tmp_path)
     path = tmp_path / "var/lib/amnezia/vless/subscription.json"

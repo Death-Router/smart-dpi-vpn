@@ -459,3 +459,353 @@ def test_migration_components_reuse_and_materialize(tmp_path):
         assert state["materialized_generation"] == "gen-2"
     finally:
         conn.close()
+
+
+def test_migrate_v4_to_v5_legacy_tables(tmp_path):
+    conn = db.connect(tmp_path / "v4.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note)
+            VALUES (4, 'old', 'v4');
+            CREATE TABLE preset_sets (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('local', 'remote')),
+                repo TEXT,
+                url TEXT,
+                html_url TEXT,
+                description TEXT,
+                presets_prefix TEXT,
+                subdir TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE asset_files (
+                id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL CHECK (kind IN ('lua', 'bin')),
+                rel TEXT NOT NULL,
+                blob_hash TEXT NOT NULL,
+                fs_path TEXT,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE target_list_files (
+                id INTEGER PRIMARY KEY,
+                rel TEXT NOT NULL UNIQUE,
+                list_id INTEGER NOT NULL,
+                source_sha256 TEXT NOT NULL,
+                source_path TEXT,
+                size INTEGER NOT NULL,
+                line_count INTEGER NOT NULL,
+                item_count INTEGER NOT NULL,
+                comment_count INTEGER NOT NULL,
+                eol TEXT NOT NULL DEFAULT 'lf',
+                final_newline INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE presets (
+                id INTEGER PRIMARY KEY,
+                set_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                source_path TEXT,
+                source_hash TEXT,
+                origin_modified TEXT,
+                origin_builtin TEXT,
+                imported_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX idx_presets_content_hash ON presets(content_hash);
+            INSERT INTO preset_sets(id, title, kind, created_at, updated_at)
+            VALUES ('zui', 'ZUI', 'remote', 't', 't');
+            INSERT INTO presets(id, set_id, name, content_hash, source_path,
+                                source_hash, origin_modified, origin_builtin,
+                                imported_at, updated_at)
+            VALUES (1, 'zui', 'P', 'h', 'presets/P.txt', 'abc', 'mod', '1.0',
+                    '2026-01-01T00:00:00+00:00', '2026-01-02T00:00:00+00:00');
+            INSERT INTO presets(id, set_id, name, content_hash, imported_at, updated_at)
+            VALUES (2, 'zui', 'NoMeta', 'h', '2026-01-01T00:00:00+00:00',
+                    '2026-01-02T00:00:00+00:00');
+        """)
+        db.init_schema(conn)
+        assert conn.execute(
+            "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
+        ).fetchone()[0] == 8
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(asset_files)")}
+        assert "fs_path" not in cols
+        lcols = {r["name"] for r in conn.execute("PRAGMA table_info(target_list_files)")}
+        assert "source_path" not in lcols
+        rows = conn.execute(
+            "SELECT preset_id, source_id, source_path, source_hash, version_json "
+            "FROM preset_sources"
+        ).fetchall()
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["preset_id"] == 1
+        assert row["source_id"] == "zui"
+        assert row["source_path"] == "presets/P.txt"
+        assert row["source_hash"] == "abc"
+        assert '"modified": "mod"' in row["version_json"]
+        assert '"builtin": "1.0"' in row["version_json"]
+        assert conn.execute(
+            "SELECT 1 FROM schema_meta WHERE version = 5 AND note LIKE 'v5:%'"
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def test_init_schema_rejects_incompatible_version_and_transaction_rollback(tmp_path):
+    conn = db.connect(tmp_path / "future.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note) VALUES (99, 'x', 'v99');
+        """)
+        with pytest.raises(RuntimeError, match="Несовместимая версия схемы: 99"):
+            db.init_schema(conn)
+    finally:
+        conn.close()
+
+    conn = db.connect(tmp_path / "tx.sqlite3")
+    try:
+        conn.execute("CREATE TABLE t(x INTEGER)")
+        conn.commit()
+        with pytest.raises(RuntimeError, match="boom"):
+            with db.transaction(conn):
+                conn.execute("INSERT INTO t VALUES (1)")
+                raise RuntimeError("boom")
+        assert conn.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 0
+        with db.transaction(conn):
+            conn.execute("INSERT INTO t VALUES (2)")
+        assert conn.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def _mem_materialize_conn():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+        CREATE TABLE app_state(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+        CREATE TABLE target_lists(
+            id INTEGER PRIMARY KEY, content_hash TEXT, format TEXT,
+            line_count INTEGER, item_count INTEGER, comment_count INTEGER,
+            created_at TEXT
+        );
+        CREATE TABLE target_list_items(
+            list_id INTEGER, position INTEGER, entry_type TEXT, item_type TEXT,
+            value TEXT, raw_text TEXT
+        );
+        CREATE TABLE target_list_files(
+            id INTEGER PRIMARY KEY, rel TEXT, list_id INTEGER,
+            source_sha256 TEXT, size INTEGER, line_count INTEGER,
+            item_count INTEGER, comment_count INTEGER, eol TEXT,
+            final_newline INTEGER, updated_at TEXT
+        );
+        CREATE TABLE asset_blobs(
+            hash TEXT PRIMARY KEY, size INTEGER, content BLOB, created_at TEXT
+        );
+        CREATE TABLE asset_files(
+            id INTEGER PRIMARY KEY, kind TEXT, rel TEXT, blob_hash TEXT,
+            updated_at TEXT
+        );
+        CREATE TABLE presets(
+            id INTEGER PRIMARY KEY, set_id TEXT, name TEXT,
+            content_hash TEXT, deleted_at TEXT
+        );
+        CREATE TABLE nfqws2_options(id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE global_directives(
+            global_set_id INTEGER, position INTEGER, option_id INTEGER,
+            value_text TEXT
+        );
+        CREATE TABLE filter_directives(
+            filter_id INTEGER, position INTEGER, option_id INTEGER, value_text TEXT
+        );
+        CREATE TABLE target_directives(
+            target_id INTEGER, position INTEGER, option_id INTEGER,
+            value_text TEXT
+        );
+        CREATE TABLE skeleton_directives(
+            skeleton_id INTEGER, position INTEGER, option_id INTEGER,
+            value_text TEXT, lua_function_id INTEGER, lua_function_name TEXT
+        );
+    """)
+    return conn
+
+
+def test_materialize_generation_helpers_branches(tmp_path, monkeypatch):
+    import importlib
+    import os
+
+    mat = importlib.import_module("app.db_migrate_materialize")
+    target = tmp_path / "current_strategy"
+    target.mkdir()
+    gen = tmp_path / "current_strategy.gen1"
+    gen.mkdir()
+    tmp_link = tmp_path / f".{target.name}.link-{os.getpid()}"
+    tmp_link.write_text("stale", encoding="utf-8")
+    backup = tmp_path / f".{target.name}.old-{os.getpid()}"
+    backup.mkdir()
+    (backup / "old.txt").write_text("old", encoding="utf-8")
+    assert mat._activate_generation(target, gen) == gen
+    assert target.is_symlink() and not backup.exists()
+
+    # Windows-подобная ветка (rename вместо symlink)
+    with monkeypatch.context() as m:
+        m.setattr(mat.os, "name", "nt")
+        gen2 = tmp_path / "current_strategy.gen2"
+        gen2.mkdir()
+        target2 = tmp_path / "cur2"
+        os.symlink(gen2.name, target2)
+        assert mat._activate_generation(target2, gen2) == target2
+        assert target2.is_dir() and not target2.is_symlink()
+
+        gen3 = tmp_path / "cur3.gen"
+        gen3.mkdir()
+        target3 = tmp_path / "cur3"
+        target3.mkdir()
+        backup3 = tmp_path / f".cur3.old-{os.getpid()}"
+        backup3.mkdir()
+        (backup3 / "stale").write_text("x", encoding="utf-8")
+        assert mat._activate_generation(target3, gen3) == target3
+        assert not backup3.exists() and target3.is_dir()
+
+        # ошибка rename(gen->target) откатывает target из backup
+        gen4 = tmp_path / "cur4.gen"
+        gen4.mkdir()
+        target4 = tmp_path / "cur4"
+        target4.mkdir()
+        real_rename = os.rename
+        calls = {"n": 0}
+
+        def flaky_rename(src, dst):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise OSError("rename fail")
+            return real_rename(src, dst)
+
+        m.setattr(mat.os, "rename", flaky_rename)
+        with pytest.raises(OSError, match="rename fail"):
+            mat._activate_generation(target4, gen4)
+        assert target4.is_dir() and gen4.is_dir()
+
+    # _cleanup_generations: OSError на iterdir и resolve
+    with monkeypatch.context() as m:
+        m.setattr(
+            mat.Path, "iterdir",
+            lambda *_a, **_kw: (_ for _ in ()).throw(OSError("no dir")),
+        )
+        mat._cleanup_generations(tmp_path / "cur", tmp_path, 2)
+
+    cleanup_root = tmp_path / "cleanup"
+    cleanup_root.mkdir()
+    (cleanup_root / "cur.old").mkdir()
+    active = tmp_path / "active"
+    active.mkdir()
+    orig_resolve = mat.Path.resolve
+
+    def flaky_resolve(self, *args, **kwargs):
+        if self.name == "cur.old":
+            raise OSError("resolve fail")
+        return orig_resolve(self, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(mat.Path, "resolve", flaky_resolve)
+        mat._cleanup_generations(cleanup_root / "cur", active, 2)
+    assert (cleanup_root / "cur.old").is_dir()
+
+    with pytest.raises(db_migrate.MigrationError):
+        mat._next_generation_id(tmp_path / "cur", "seed", "bad/name")
+    existing = tmp_path / "cur.exists"
+    existing.mkdir()
+    with pytest.raises(db_migrate.MigrationError):
+        mat._next_generation_id(tmp_path / "cur", "seed", "exists")
+
+
+def test_materialize_working_and_verify_error_branches(tmp_path, monkeypatch):
+    import importlib
+
+    mat = importlib.import_module("app.db_migrate_materialize")
+
+    def run_refs(conn, refs, target_name="cur"):
+        with monkeypatch.context() as m:
+            m.setattr(mat, "_collect_working_asset_refs", lambda _c, _t: refs)
+            return mat.materialize_working(conn, tmp_path / target_name)
+
+    conn = _mem_materialize_conn()
+    conn.execute(
+        "INSERT INTO target_lists VALUES (1, 'h', 'hostlist', 2, 1, 0, 't')"
+    )
+    conn.execute(
+        "INSERT INTO target_list_files VALUES (1, 'bad.txt', 1, 's', 1, 5, 1, 0,"
+        " 'lf', 1, 't')"
+    )
+    conn.execute(
+        "INSERT INTO target_list_items VALUES (1, 0, 'item', 'domain', 'a', 'a')"
+    )
+    with pytest.raises(db_migrate.MigrationError, match="число строк"):
+        run_refs(conn, {("lists", "bad.txt"): "/x"})
+
+    conn.execute("UPDATE target_list_files SET line_count = 1, list_id = 1")
+    with pytest.raises(db_migrate.MigrationError, match="sha256"):
+        run_refs(conn, {("lists", "bad.txt"): "/x"}, "cur2")
+
+    with pytest.raises(db_migrate.MigrationError, match="Ассет не найден в БД"):
+        run_refs(conn, {("lua", "missing.lua"): "/x"}, "cur3")
+
+    conn.execute(
+        "INSERT INTO asset_blobs VALUES ('dead', 4, ?, 't')", (sqlite3.Binary(b"data"),)
+    )
+    conn.execute(
+        "INSERT INTO asset_files VALUES (1, 'lua', 'bad.lua', 'dead', 't')"
+    )
+    with pytest.raises(db_migrate.MigrationError, match="Повреждён blob"):
+        run_refs(conn, {("lua", "bad.lua"): "/x"}, "cur4")
+
+    # verify_asset_refs: windivert пропускается, отсутствующий список в missing
+    conn = _mem_materialize_conn()
+    conn.executemany(
+        "INSERT INTO nfqws2_options VALUES (?, ?)",
+        [(1, "wf-raw-part"), (2, "hostlist")],
+    )
+    conn.execute(
+        "INSERT INTO skeleton_directives VALUES (1, 0, 1, '@my.filter', NULL, NULL)"
+    )
+    conn.execute(
+        "INSERT INTO global_directives VALUES (1, 0, 2,"
+        " '/var/lib/zapret2/lists/missing.txt')"
+    )
+    refs = mat.verify_asset_refs(conn)
+    assert refs == {"refs_checked": 1, "missing": ["lists/missing.txt"]}
+
+    # verify_list_content: несовпадение хеша
+    conn.execute("INSERT INTO target_lists VALUES (2, 'wrong', 'hostlist', 1, 1, 0, 't')")
+    conn.execute(
+        "INSERT INTO target_list_files VALUES (2, 'wrong.txt', 2, 's', 1, 1, 1, 0,"
+        " 'lf', 1, 't')"
+    )
+    conn.execute(
+        "INSERT INTO target_list_items VALUES (2, 0, 'item', 'domain', 'a', 'a')"
+    )
+    conn.execute("DELETE FROM target_list_files WHERE rel = 'bad.txt'")
+    lv = mat.verify_list_content(conn)
+    assert lv["mismatch_count"] == 1 and lv["mismatches"] == ["wrong.txt"]
+
+    # verify_database: несовпадение content_hash
+    conn = _mem_materialize_conn()
+    conn.execute(
+        "INSERT INTO presets VALUES (1, 'zui', 'P', 'other', NULL)"
+    )
+    with monkeypatch.context() as m:
+        m.setattr(mat, "render_preset", lambda _c, _pid, data_root=None: "rendered")
+        dbv = mat.verify_database(conn)
+    assert dbv["content_hash_mismatch_count"] == 1
+    assert dbv["content_hash_mismatches"] == ["zui/P"]
