@@ -12,11 +12,13 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import socketserver
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +69,10 @@ UNIT_FILES = frozenset({
     "zapret2-list-update.timer",
 })
 UNIT_DIRS = (Path("/etc/systemd/system"), Path("/usr/lib/systemd/system"))
+WRITE_HOST_PATHS = frozenset({
+    "/etc/amnezia/hopeless.txt",
+    "/etc/amnezia/amneziawg/awg0.conf",
+})
 
 BASH_C_SCRIPTS = frozenset({
     (
@@ -566,6 +572,62 @@ def write_unit(name: str, content: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+def write_host_file(path: str, content: Any) -> dict[str, Any]:
+    """Записать один из фиксированных конфигов Amnezia без доступа к каталогу."""
+    if path not in WRITE_HOST_PATHS:
+        raise AgentPolicyError(f"write_host_file: путь запрещён: {path!r}")
+    if not isinstance(content, str) or "\x00" in content or len(content) > 1_000_000:
+        raise AgentPolicyError("write_host_file: недопустимое содержимое")
+    target = Path(path)
+    if target.is_symlink() or not target.parent.is_dir():
+        raise AgentPolicyError(f"write_host_file: недопустимый путь: {path}")
+    if target.exists() and not target.is_file():
+        raise AgentPolicyError(f"write_host_file: не файл: {path}")
+    if target.name == "hopeless.txt" and target.exists():
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = target.with_name(f"{target.name}.bak.{stamp}")
+        counter = 1
+        while backup.exists():
+            backup = target.with_name(f"{target.name}.bak.{stamp}-{counter}")
+            counter += 1
+        try:
+            shutil.copy2(target, backup)
+        except OSError as exc:
+            raise AgentPolicyError(
+                f"write_host_file: не удалось создать бэкап: {exc}"
+            ) from exc
+        try:
+            candidates = sorted(
+                (p for p in target.parent.glob(f"{target.name}.bak.*") if p.is_file()),
+                key=lambda item: item.name, reverse=True,
+            )
+            for old in candidates[10:]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=target.parent,
+            prefix=f".{target.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            tmp_name = handle.name
+            handle.write(content)
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, target)
+    except OSError as exc:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise AgentPolicyError(f"write_host_file: ошибка записи: {exc}") from exc
+    return {"ok": True}
+
+
 def execute_command(tool: str, args: list[str], timeout: float = 20.0) -> dict[str, Any]:
     cmd = validate_command(tool, args)
     try:
@@ -599,6 +661,10 @@ def handle_request(payload: Any) -> dict[str, Any]:
         op = payload.get("op")
         if op == "write_unit":
             return write_unit(str(payload.get("name") or ""), payload.get("content"))
+        if op == "write_host_file":
+            return write_host_file(
+                str(payload.get("path") or ""), payload.get("content")
+            )
         if op is not None:
             raise AgentPolicyError(f"операция запрещена: {op!r}")
         tool = payload.get("tool")

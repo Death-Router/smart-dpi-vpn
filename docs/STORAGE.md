@@ -86,9 +86,13 @@ atomic-write, `state_lock`, чтение списков. Устанавлива�
 `smart-dpi-agent.service`. Он слушает Unix-сокет `/run/sdv-agent/agent.sock`
 и принимает только JSON-запросы из белого списка команд (systemctl,
 journalctl, чтение разрешённых файлов, nft list, ping/curl-пробы, скрипты
-VLESS/DNS/AWG/обновлений) и запись трёх фиксированных unit-файлов zapret2.
-Панель работает в непривилегированном контейнере без `pid: host` и без
-монтирования `/`: в него пробрасываются только каталог сокета агента,
-`/var/lib/zapret2`, `/var/lib/amnezia`, `/etc/amnezia`, `/opt/zapret2`,
-`/opt/smart-dpi-vpn`, `/var/backups/zapret2`, а также read-only каталоги
-systemd/скриптов и runtime-состояния.
+VLESS/DNS/AWG/обновлений), запись трёх фиксированных unit-файлов zapret2
+и запись двух фиксированных конфигов Amnezia (`/etc/amnezia/hopeless.txt`
+с бэкапами и `/etc/amnezia/amneziawg/awg0.conf`).
+Панель работает в контейнере без `privileged`, без `pid: host`, с
+`read_only: true`, `cap_drop: ALL`, `no-new-privileges` и без монтирования
+`/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`,
+`/var/lib/amnezia`, read-only `/etc/amnezia`, `/opt/zapret2`,
+`/var/backups/zapret2`, а из каталога установки панели — только `.env` и
+каталог `secrets/`; также read-only каталоги systemd/скриптов и
+runtime-состояния.

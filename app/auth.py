@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import os
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -98,14 +99,34 @@ def save_persisted_password(
         _sync_host_env(host_env_path, password)
 
 
+def _write_env_file(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Записать файл конфигурации; для bind-mount файла допустима запись на месте."""
+    try:
+        atomic_write_bytes(path, data, mode=mode)
+        return
+    except OSError:
+        pass
+    with open(path, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(path, mode)
+
+
 def _sync_host_env(env_path: Path, password: str) -> None:
     """Синхронизировать пароль с .env и secrets/web_password (если он используется)."""
     if "'" in password or not env_path.is_file():
         return
     secret_path = env_path.parent / "secrets" / "web_password"
     use_secret = secret_path.is_file() or secret_path.parent.is_dir()
+    if use_secret:
+        try:
+            atomic_write_bytes(secret_path, password.encode("utf-8"), mode=0o600)
+        except OSError:
+            pass
     try:
-        lines = env_path.read_text(encoding="utf-8").splitlines()
+        raw = env_path.read_text(encoding="utf-8")
+        lines = raw.splitlines()
         updated: list[str] = []
         found = False
         value = "''" if use_secret else f"'{password}'"
@@ -116,11 +137,9 @@ def _sync_host_env(env_path: Path, password: str) -> None:
             else:
                 updated.append(line)
         if found:
-            atomic_write_bytes(
-                env_path, ("\n".join(updated) + "\n").encode("utf-8"), mode=0o600
-            )
-        if use_secret:
-            atomic_write_bytes(secret_path, password.encode("utf-8"), mode=0o600)
+            text = "\n".join(updated) + "\n"
+            if text != raw:
+                _write_env_file(env_path, text.encode("utf-8"), mode=0o600)
     except OSError:
         pass
 

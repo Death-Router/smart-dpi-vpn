@@ -155,6 +155,18 @@ class ServiceControl:
             timeout=self.settings.timeout,
         )
 
+    def write_host_file(self, path: str, content: str) -> None:
+        """Записать разрешённый конфиг на хосте через host-agent."""
+        if self.mode != "agent":
+            raise ControlError("write_host_file поддерживается только в режиме agent")
+        host_path = str(path)
+        if host_path.startswith("/host/"):
+            host_path = host_path[len("/host"):]
+        self._agent_request(
+            {"op": "write_host_file", "path": host_path, "content": content},
+            timeout=self.settings.timeout,
+        )
+
     def _host_prefix(self, tool: str) -> list[str]:
         if self.mode == "nsenter":
             return [

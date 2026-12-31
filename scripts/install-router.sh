@@ -417,9 +417,10 @@ services:
       - ${ZAPRET_DATA_ROOT}:/host${ZAPRET_DATA_ROOT}:rslave
       - ${ZAPRET_DATA_ROOT}:${ZAPRET_DATA_ROOT}
       - /var/lib/amnezia:/host/var/lib/amnezia:rslave
-      - /etc/amnezia:/host/etc/amnezia:rslave
+      - /etc/amnezia:/host/etc/amnezia:ro
       - /opt/zapret2:/host/opt/zapret2:rslave
-      - "${INSTALL_DIR}:/host/opt/smart-dpi-vpn:rslave"
+      - "${INSTALL_DIR}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave"
+      - "${INSTALL_DIR}/.env:/host/opt/smart-dpi-vpn/.env"
       - /var/backups/zapret2:/host/var/backups/zapret2:rslave
       - /usr/local/sbin:/host/usr/local/sbin:ro
       - /etc/systemd/system:/host/etc/systemd/system:ro

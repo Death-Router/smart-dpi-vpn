@@ -384,6 +384,18 @@ def add_awg_config(config_text: str, label: str = "") -> str:
     return sid
 
 
+def _write_awg_runtime(run_host: Any, path: Path, content: str) -> None:
+    """Записать awg0.conf: через host-agent в agent-режиме, иначе напрямую."""
+    owner = getattr(run_host, "__self__", None)
+    writer = getattr(owner, "write_host_file", None)
+    if callable(writer) and getattr(owner, "mode", "") == "agent":
+        writer(str(path), content)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
 def _activate_awg(sid_server: str, run_host: Any) -> dict:
     """VLESS → AWG: пишем awg0.conf, vless-off.sh (transport=awg + amneziawg),
     ждём handshake. Quiesce/resume и откат — в activate_server()."""
@@ -405,9 +417,7 @@ def _activate_awg(sid_server: str, run_host: Any) -> dict:
     except OSError:
         prev_transport = ""
     runtime = prefix / "etc/amnezia/amneziawg/awg0.conf"
-    runtime.parent.mkdir(parents=True, exist_ok=True)
-    runtime.write_text(_awg_runtime_text(text), encoding="utf-8")
-    os.chmod(runtime, 0o600)
+    _write_awg_runtime(run_host, runtime, _awg_runtime_text(text))
     try:
         if prev_transport == "vless":
             proc = run_host("bash", ["/usr/local/sbin/vless-off.sh"], timeout=120)

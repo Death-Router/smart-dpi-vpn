@@ -161,6 +161,27 @@ def test_sync_host_env_writes_secret_and_blanks_env(tmp_path):
         assert oct(secret.stat().st_mode & 0o777) == "0o600"
 
 
+def test_sync_host_env_falls_back_to_in_place_for_bind_mounted_file(tmp_path, monkeypatch):
+    from app import auth as auth_mod
+
+    install = tmp_path / "install"
+    (install / "secrets").mkdir(parents=True)
+    env = install / ".env"
+    env.write_text("WEB_USER='admin'\nWEB_PASSWORD='old'\n", encoding="utf-8")
+    real_atomic = auth_mod.atomic_write_bytes
+
+    def fail_env_atomic(path, data, mode=0o644):
+        if path == env:
+            raise OSError("EBUSY")
+        return real_atomic(path, data, mode=mode)
+
+    monkeypatch.setattr(auth_mod, "atomic_write_bytes", fail_env_atomic)
+    auth_mod._sync_host_env(env, "newpass1")
+    assert "WEB_PASSWORD=''" in env.read_text(encoding="utf-8")
+    secret = install / "secrets" / "web_password"
+    assert secret.read_text(encoding="utf-8") == "newpass1"
+
+
 def test_sync_host_env_without_secrets_dir_keeps_password_in_env(tmp_path):
     from app.auth import _sync_host_env
 

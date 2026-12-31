@@ -391,7 +391,13 @@ _STATIC_DIR = BASE_DIR / "static"
 def build_default_context() -> AppContext:
     settings_obj = Settings.from_env()
     control_obj = ServiceControl(settings_obj)
-    split_obj = SplitMonitor(control_obj.run_host, SplitSettings.from_env())
+    split_obj = SplitMonitor(
+        control_obj.run_host,
+        SplitSettings.from_env(),
+        write_host_file=(
+            control_obj.write_host_file if control_obj.mode == "agent" else None
+        ),
+    )
     xray_obj = XrayManager(
         control_obj,
         HOST_ROOT,

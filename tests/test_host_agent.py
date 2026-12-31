@@ -306,6 +306,10 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "no-new-privileges:true" in compose
     assert "CONTROL_MODE: ${CONTROL_MODE:-agent}" in compose
     assert "/run/sdv-agent:/run/sdv-agent:rslave" in compose
+    assert "/etc/amnezia:/host/etc/amnezia:ro" in compose
+    assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
+    assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:" in compose
+    assert "\n      - /opt/smart-dpi-vpn:/host/opt/smart-dpi-vpn" not in compose
 
 
 def test_agent_unit_keeps_socket_directory_on_restart():
@@ -330,6 +334,142 @@ def test_agent_mode_settings_and_write_unit_errors(tmp_path, monkeypatch):
     assert mock.mode == "mock"
     with pytest.raises(ControlError, match="write_unit"):
         mock.write_unit("zapret2.service", "[Unit]\n")
+
+
+def test_agent_write_host_file_policy_and_backups(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    agent = load_agent()
+    root = tmp_path / "etc" / "amnezia"
+    root.mkdir(parents=True)
+    hopeless = root / "hopeless.txt"
+    hopeless.write_text("old.example\n", encoding="utf-8")
+    for i in range(12):
+        (root / f"hopeless.txt.bak.20260101-0000{i:02d}").write_text(
+            "x\n", encoding="utf-8"
+        )
+    awg_dir = root / "amneziawg"
+    awg_dir.mkdir()
+    awg = awg_dir / "awg0.conf"
+    monkeypatch.setattr(
+        agent, "WRITE_HOST_PATHS", frozenset({str(hopeless), str(awg)})
+    )
+
+    res = agent.handle_request({
+        "op": "write_host_file", "path": str(hopeless),
+        "content": "new.example\n",
+    })
+    assert res == {"ok": True}
+    assert hopeless.read_text(encoding="utf-8") == "new.example\n"
+    backups = list(root.glob("hopeless.txt.bak.*"))
+    assert len(backups) == 10
+    if os.name == "posix":
+        assert stat.S_IMODE(hopeless.stat().st_mode) == 0o600
+
+    res_awg = agent.handle_request({
+        "op": "write_host_file", "path": str(awg), "content": "[Interface]\n",
+    })
+    assert res_awg == {"ok": True}
+    assert awg.read_text(encoding="utf-8") == "[Interface]\n"
+    assert not list(awg_dir.glob("awg0.conf.bak.*"))
+
+    bad = agent.handle_request({
+        "op": "write_host_file", "path": "/etc/passwd", "content": "x",
+    })
+    assert "запрещён" in bad["error"]
+    bad_content = agent.handle_request({
+        "op": "write_host_file", "path": str(awg), "content": None,
+    })
+    assert "недопустимое" in bad_content["error"]
+    link_target = root / "hopeless.txt"
+    symlink = root / "link"
+    try:
+        symlink.symlink_to(link_target)
+    except OSError:
+        pass
+    else:
+        monkeypatch.setattr(
+            agent, "WRITE_HOST_PATHS",
+            frozenset({str(hopeless), str(awg), str(symlink)}),
+        )
+        res_link = agent.handle_request({
+            "op": "write_host_file", "path": str(symlink), "content": "x",
+        })
+        assert "недопустимый путь" in res_link["error"]
+
+
+def test_control_write_host_file_payload_and_errors(monkeypatch):
+    settings = Settings(
+        service="zapret2", mode="agent", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true", agent_socket="/tmp/x.sock",
+    )
+    ctrl = ServiceControl(settings)
+    captured = {}
+
+    def fake_request(payload, timeout):
+        captured["payload"] = payload
+        captured["timeout"] = timeout
+        return {"ok": True}
+
+    monkeypatch.setattr(ctrl, "_agent_request", fake_request)
+    ctrl.write_host_file("/host/etc/amnezia/hopeless.txt", "example.org\n")
+    assert captured["payload"] == {
+        "op": "write_host_file",
+        "path": "/etc/amnezia/hopeless.txt",
+        "content": "example.org\n",
+    }
+    assert captured["timeout"] == 5.0
+    mock = ServiceControl(Settings(
+        service="zapret2", mode="mock", nsenter_target="1",
+        timeout=5.0, bin_path="/bin/true",
+    ))
+    with pytest.raises(ControlError, match="write_host_file"):
+        mock.write_host_file("/host/etc/amnezia/hopeless.txt", "x")
+
+
+def test_split_and_awg_use_agent_writer(tmp_path):
+    from app.split import SplitError, SplitMonitor
+    from app.vpn.activation import _write_awg_runtime
+
+    hopeless_path = tmp_path / "hopeless.txt"
+    settings = types.SimpleNamespace(hopeless_path=hopeless_path)
+    calls = []
+    monitor = SplitMonitor(
+        lambda *a, **k: None,
+        settings,
+        write_host_file=lambda path, content: calls.append((path, content)),
+    )
+    assert monitor.set_hopeless("example.org\n")["ok"] is True
+    assert calls == [(str(hopeless_path), "example.org\n")]
+
+    def fail_writer(path, content):
+        raise RuntimeError("agent down")
+
+    failing = SplitMonitor(lambda *a, **k: None, settings, write_host_file=fail_writer)
+    with pytest.raises(SplitError, match="agent down"):
+        failing.set_hopeless("example.org\n")
+
+    class Owner:
+        mode = "agent"
+
+        def __init__(self):
+            self.written = []
+
+        def run_host(self, *args, **kwargs):
+            return None
+
+        def write_host_file(self, path, content):
+            self.written.append((path, content))
+
+    owner = Owner()
+    runtime = tmp_path / "etc" / "amnezia" / "amneziawg" / "awg0.conf"
+    _write_awg_runtime(owner.run_host, runtime, "[Interface]\n")
+    assert owner.written == [(str(runtime), "[Interface]\n")]
+    assert not runtime.exists()
+
+    _write_awg_runtime(lambda *a, **k: None, runtime, "[Interface]\n")
+    assert runtime.read_text(encoding="utf-8") == "[Interface]\n"
 
 
 def test_updater_units_use_agent_write_unit(tmp_path):

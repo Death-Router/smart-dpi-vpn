@@ -79,9 +79,15 @@ class Settings:
 class SplitMonitor:
     """Читает состояние и выполняет действия Smart VPN на хосте."""
 
-    def __init__(self, run_host: Any, settings: Settings) -> None:
+    def __init__(
+        self,
+        run_host: Any,
+        settings: Settings,
+        write_host_file: Any = None,
+    ) -> None:
         self._run_host = run_host
         self.settings = settings
+        self._write_host_file = write_host_file
 
     def _run(self, tool: str, args: list[str], timeout: float | None = None) -> Any:
         try:
@@ -277,7 +283,14 @@ class SplitMonitor:
     def set_hopeless(self, text: str) -> dict:
         data = _require_text(text, MAX_HOPELESS_BYTES, "hopeless")
         _validate_hopeless(data)
-        _backup_and_write(self.settings.hopeless_path, data)
+        writer = self._write_host_file
+        if callable(writer):
+            try:
+                writer(str(self.settings.hopeless_path), data)
+            except Exception as exc:  # noqa: BLE001 - ошибка агента наружу SplitError
+                raise SplitError(f"Не удалось записать hopeless.txt: {exc}") from exc
+        else:
+            _backup_and_write(self.settings.hopeless_path, data)
         return {"ok": True, "message": "список безнадёжных обновлён", "checked_at": _now()}
 
 

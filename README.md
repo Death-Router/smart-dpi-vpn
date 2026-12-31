@@ -99,10 +99,12 @@
   5000/час можно положить read-only токен в
   `/var/lib/zapret2/managed/github_token` (chmod 600) или задать
   `GITHUB_TOKEN`;
-- всё работает в Docker-контейнере без `privileged` и без `pid: host`:
-  управление хостом идёт через ограниченный `smart-dpi-agent` по Unix-сокету
+- всё работает в Docker-контейнере без `privileged`, без `pid: host`, с
+  `read_only` rootfs, `cap_drop: ALL` и `no-new-privileges`: управление хостом
+  идёт через ограниченный `smart-dpi-agent` по Unix-сокету
   (`/run/sdv-agent/agent.sock`), а в контейнер смонтированы только нужные
-  каталоги данных/конфигов.
+  каталоги данных/конфигов (`/etc/amnezia` — read-only, из каталога панели —
+  только `.env` и `secrets/`).
 
 ## Установка на роутер
 

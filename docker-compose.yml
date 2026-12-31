@@ -51,9 +51,14 @@ services:
       - /var/lib/zapret2:/var/lib/zapret2
       - /var/lib/zapret2:/host/var/lib/zapret2:rslave
       - /var/lib/amnezia:/host/var/lib/amnezia:rslave
-      - /etc/amnezia:/host/etc/amnezia:rslave
+      # Конфиги Amnezia только на чтение: запись hopeless.txt/awg0.conf
+      # идёт через host-agent (белый список путей).
+      - /etc/amnezia:/host/etc/amnezia:ro
       - /opt/zapret2:/host/opt/zapret2:rslave
-      - /opt/smart-dpi-vpn:/host/opt/smart-dpi-vpn:rslave
+      # Из каталога панели нужны только .env и каталог secrets —
+      # compose/скрипты/сертификаты контейнеру недоступны.
+      - ${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave
+      - ${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:/host/opt/smart-dpi-vpn/.env
       - /var/backups/zapret2:/host/var/backups/zapret2:rslave
       - /usr/local/sbin:/host/usr/local/sbin:ro
       - /etc/systemd/system:/host/etc/systemd/system:ro
