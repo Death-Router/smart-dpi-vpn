@@ -296,6 +296,15 @@ def test_agent_wait_unit_paths_validation(tmp_path, monkeypatch):
     assert not agent._valid_subscription_source("/etc/passwd")
 
 
+def test_agent_unit_keeps_socket_directory_on_restart():
+    unit = (ROOT / "packaging" / "files" / "smart-dpi-agent.service").read_text(
+        encoding="utf-8"
+    )
+    assert "RuntimeDirectory=" not in unit
+    assert "ExecStartPre=/bin/mkdir -p /run/sdv-agent" in unit
+    assert "Restart=always" in unit
+
+
 def test_agent_mode_settings_and_write_unit_errors(tmp_path, monkeypatch):
     monkeypatch.setenv("CONTROL_MODE", "agent")
     monkeypatch.setenv("HOST_AGENT_SOCKET", str(tmp_path / "x.sock"))

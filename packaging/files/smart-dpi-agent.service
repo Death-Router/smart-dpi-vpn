@@ -6,8 +6,11 @@ Before=network-online.target
 
 [Service]
 Type=simple
-RuntimeDirectory=sdv-agent
-RuntimeDirectoryMode=0755
+# Каталог сокета не должен пересоздаваться systemd при рестарте агента:
+# контейнер монтирует именно каталог /run/sdv-agent, и подмена inode
+# делает bind-mount недоступным до перезапуска контейнера.
+ExecStartPre=/bin/mkdir -p /run/sdv-agent
+ExecStartPre=/bin/chmod 0755 /run/sdv-agent
 ExecStart=/usr/bin/python3 /usr/local/sbin/sdv_host_agent.py --socket /run/sdv-agent/agent.sock
 Restart=always
 RestartSec=2
