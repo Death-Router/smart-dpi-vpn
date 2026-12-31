@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.16).
+Актуально на 31.12.2026 (версия панели 9.7.17).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -57,8 +57,9 @@ force-обновление zapret2 и перезагрузка роутера.
   `clearVpnTargets`, geo-кнопка `detectVpnServerCountry`, порядок/danger
   кнопки удаления в `vpnListItem`, `saveVpnManual`, `removeVpnListEntry`,
   `clearVpnHopeless`, `vpnServerAction`, `addVpnSource`, `checkUpgrades`
-  (очередь force/throttle-retry), DNS «Добавить»/draft-check/`dnsServerAction`);
-  JS-тестов 36;
+  (очередь force/throttle-retry), DNS «Добавить»/draft-check/`dnsServerAction`,
+  `refreshVpnSource`/`removeVpnSource`, `saveVpnSettings` (payload/валидация/
+  ошибка)); JS-тестов 38;
 - текстовыми оставить инварианты: подключение module-скрипта/порядок,
   CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
 
@@ -88,6 +89,9 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.17: в Node DOM-тесты перенесены `refreshVpnSource`/`removeVpnSource`
+  и `saveVpnSettings` (PUT-payload, radio fail/dns, skip-поля, валидация
+  стран/health URL, ошибка API); JS-тестов 38.
 - 9.7.16: в Node DOM-тесты перенесены `checkUpgrades` (очередь force,
   throttle-инфо и retry-таймер), `syncDnsAddHint`/`openAddDnsServer`,
   `checkDraftDnsServer` (payload/OK/ошибка/пустой ввод), `addDnsServer`

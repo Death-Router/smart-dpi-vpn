@@ -1733,6 +1733,121 @@ test('dnsServerAction: activate/delete с подтверждением и check 
   });
 });
 
+test('refreshVpnSource / removeVpnSource: POST, подтверждение и отмена', async () => {
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/vpn/sources/refresh' || url === '/api/vpn/sources/remove'
+        || url === '/api/vpn/servers') {
+      return jsonResponse(REGISTRY_FIXTURE);
+    }
+    return jsonResponse({});
+  }, async () => {
+    await G.refreshVpnSource('sub-1');
+    const refresh = calls.find((c) => c.url === '/api/vpn/sources/refresh');
+    ok(refresh, 'refresh не вызван');
+    eq(refresh.method, 'POST');
+    eq(JSON.stringify(JSON.parse(refresh.body)), JSON.stringify({ id: 'sub-1' }));
+
+    calls.length = 0;
+    const src = { kind: 'subscription', label: 'Geodema Network' };
+    let p = G.removeVpnSource('sub-1', src);
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/vpn/sources/remove').length, 0);
+
+    p = G.removeVpnSource('sub-1', src);
+    G.resolveDialog(true);
+    await p;
+    const remove = calls.find((c) => c.url === '/api/vpn/sources/remove');
+    ok(remove, 'remove не вызван');
+    eq(JSON.stringify(JSON.parse(remove.body)), JSON.stringify({ id: 'sub-1' }));
+  });
+});
+
+test('saveVpnSettings: payload, валидация и ошибка', async () => {
+  const settingsMod = modules['vpn-settings.js'];
+  for (const [id, key, label, lo] of settingsMod.VPN_SETTINGS_NUM) {
+    document.getElementById(id).value = String(lo);
+  }
+  for (const [id, key] of settingsMod.VPN_SETTINGS_BOOL) {
+    document.getElementById(id).checked = false;
+  }
+  document.getElementById('set-probe-returns').checked = true;
+  document.getElementById('set-fail-open').checked = true;
+  document.getElementById('set-dns-vpn').checked = true;
+  document.getElementById('set-health-url').value = 'https://example.com/health';
+  document.getElementById('set-skip-suffixes').value = '.Ru, Example.com\nexample.com';
+  document.getElementById('set-skip-countries').value = 'RU, by';
+  const calls = [];
+  const settingsResponse = {
+    fail_policy: 'open', dns_mode: 'vpn_for_targets',
+    health_url: 'https://example.com/health', skip_suffixes: ['ru', 'example.com'],
+    skip_countries: ['ru', 'by'], probe_returns: true,
+  };
+  for (const [id, key] of settingsMod.VPN_SETTINGS_NUM) {
+    settingsResponse[key] = Number(document.getElementById(id).value);
+  }
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body || '' });
+    if (url === '/api/vpn/settings') {
+      if ((options.method || 'GET').toUpperCase() === 'PUT') {
+        return jsonResponse({ applied: { systemd: { ok: true } } });
+      }
+      return jsonResponse(settingsResponse);
+    }
+    if (url === '/api/vpn/geo/status') return jsonResponse({ codes: [], countries: {}, total_networks: 0 });
+    if (url === '/api/services') return jsonResponse({ vpn_core: null });
+    return jsonResponse({});
+  }, async () => {
+    await G.saveVpnSettings(true);
+  });
+  const put = calls.find((c) => c.url === '/api/vpn/settings' && c.method === 'PUT');
+  ok(put, 'PUT settings не вызван');
+  const body = JSON.parse(put.body);
+  eq(body.fail_policy, 'open');
+  eq(body.dns_mode, 'vpn_for_targets');
+  eq(body.probe_returns, true);
+  eq(body.health_url, 'https://example.com/health');
+  eq(JSON.stringify(body.skip_suffixes), JSON.stringify(['ru', 'example.com']));
+  eq(JSON.stringify(body.skip_countries), JSON.stringify(['ru', 'by']));
+  eq(body.domain_ttl, Number(document.getElementById('set-domain-ttl').value));
+  eq(document.getElementById('btn-vpn-settings-save').disabled, false);
+  ok(elements['vpn-settings-result'].textContent.startsWith('сохранено:'),
+    elements['vpn-settings-result'].textContent);
+
+  calls.length = 0;
+  document.getElementById('set-skip-countries').value = 'rus';
+  await withFetch((url) => { calls.push(url); return jsonResponse({}); }, async () => {
+    await G.saveVpnSettings(true);
+  });
+  eq(calls.filter((u) => u === '/api/vpn/settings').length, 0);
+  ok(elements['vpn-settings-result'].textContent.includes('ISO-коды'));
+
+  document.getElementById('set-skip-countries').value = 'ru';
+  document.getElementById('set-health-url').value = 'ftp://bad';
+  calls.length = 0;
+  await withFetch((url) => { calls.push(url); return jsonResponse({}); }, async () => {
+    await G.saveVpnSettings(true);
+  });
+  eq(calls.filter((u) => u === '/api/vpn/settings').length, 0);
+  ok(elements['vpn-settings-result'].textContent.includes('http(s)://'));
+
+  document.getElementById('set-health-url').value = 'https://example.com/health';
+  calls.length = 0;
+  await withFetch((url) => {
+    calls.push(url);
+    if (url === '/api/vpn/settings') {
+      return Promise.resolve({ status: 500, ok: false, json: async () => ({ detail: 'save failed' }) });
+    }
+    return jsonResponse({});
+  }, async () => {
+    await G.saveVpnSettings(true);
+  });
+  eq(elements['vpn-settings-result'].textContent, 'ошибка: save failed');
+  eq(document.getElementById('btn-vpn-settings-save').disabled, false);
+});
+
 await runTests();
 }
 
