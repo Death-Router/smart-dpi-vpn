@@ -418,6 +418,8 @@ test('renderVpnSettingsSummary: сводка и пустое состояние'
   eq(elements['vpn-settings-summary'].textContent,
     'VPN-ядро: таймер работает · политика: closed · удержание: да · списки: 2 domains · 1 IP · 3 безнад.');
   ok(elements['vpn-settings-lists-info'].textContent.includes('/var/lib/amnezia/vpn/manual-domains.txt'));
+  ok(elements['vpn-settings-lists-info'].textContent.includes('VPN-цели'));
+  ok(!elements['vpn-settings-lists-info'].textContent.includes('позже'));
 });
 
 test('renderVpnLists: learned/IP/hopeless и ручные списки', () => {
