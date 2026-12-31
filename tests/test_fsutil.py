@@ -33,6 +33,31 @@ def test_failed_write_keeps_old_file_and_removes_temp(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == ["file.txt"]
 
 
+def test_fsync_directory_error_branches(tmp_path, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(fsutil.os, "open",
+                  lambda *_a, **_kw: (_ for _ in ()).throw(OSError("no dir")))
+        fsutil._fsync_directory(tmp_path)
+
+    with monkeypatch.context() as m:
+        m.setattr(fsutil.os, "fsync",
+                  lambda *_a, **_kw: (_ for _ in ()).throw(OSError("fsync fail")))
+        fsutil._fsync_directory(tmp_path)
+
+
+def test_atomic_write_unlink_failure_is_swallowed(tmp_path, monkeypatch):
+    target = tmp_path / "file.txt"
+    target.write_bytes(b"old")
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace",
+                  lambda *_a: (_ for _ in ()).throw(OSError("disk gone")))
+        m.setattr(fsutil.Path, "unlink",
+                  lambda *_a, **_kw: (_ for _ in ()).throw(OSError("locked")))
+        with pytest.raises(OSError, match="disk gone"):
+            fsutil.atomic_write_bytes(target, b"new")
+    assert target.read_bytes() == b"old"
+
+
 def test_concurrent_atomic_writes_do_not_collide(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 

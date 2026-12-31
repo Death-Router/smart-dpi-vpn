@@ -462,3 +462,202 @@ def test_presets_preview_apply_and_import(client, monkeypatch):
     r = client.post("/api/presets/import/stream", files={"file": ("p.zip", b"PK", "application/zip")}, headers=h)
     last = json.loads(r.text.strip().splitlines()[-1])
     assert last == {"type": "error", "message": "zip fail"}
+
+
+def test_config_router_error_branches(client, cfg, monkeypatch):
+    h = auth_header()
+    from fastapi import HTTPException
+
+    from app import db_store
+    from app.routers import config as config_router
+    from app.strategies import Strategy
+
+    # set_active_preset в файловом режиме
+    seen: list = []
+    with monkeypatch.context() as m:
+        m.setattr(db_store, "enabled", lambda: False)
+        m.setattr(config_router, "_file_set_active",
+                  lambda ref: seen.append(("set", ref)))
+        m.setattr(config_router, "_file_clear_active",
+                  lambda: seen.append(("clear",)))
+        config_router.set_active_preset("local/x")
+        config_router.set_active_preset(None)
+    assert seen == [("set", "local/x"), ("clear",)]
+
+    # config_write / config_values: ошибка синхронизации с БД не валит запрос
+    with monkeypatch.context() as m:
+        m.setattr(db_store, "enabled", lambda: True)
+        m.setattr(db_store, "clear_active", lambda: None)
+        m.setattr(
+            db_store, "sync_working_from_config",
+            lambda text: (_ for _ in ()).throw(RuntimeError("sync fail")),
+        )
+        r = client.put("/api/config",
+                       json={"content": CFG_TEXT + "DISABLE_IPV6=1\n"}, headers=h)
+        assert r.status_code == 200
+        r = client.put(
+            "/api/config/values",
+            json={"updates": {"NFQWS2_PORTS_TCP": {"value": "80,443,8443"}}},
+            headers=h,
+        )
+        assert r.status_code == 200 and r.json()["changed"] is True
+
+    # strategies/validate: StrategyError из global_lines
+    r = client.post(
+        "/api/strategies/validate",
+        json={"global_lines": ["bad-line"],
+              "strategies": [{"name": "s", "lines": ["--filter-tcp=443"]}]},
+        headers=h,
+    )
+    assert r.status_code == 400
+
+    # validate_lua: DryRunError -> 400 с префиксом Lua init
+    monkeypatch.setattr(main.dry_run, "validate", lambda g, opts: {"ok": True})
+    monkeypatch.setattr(
+        main.dry_run, "validate_lua",
+        lambda g: (_ for _ in ()).throw(DryRunError("lua bad")),
+    )
+    with pytest.raises(HTTPException) as ei:
+        config_router._apply_strategy_set(
+            [], [Strategy("443", ["--filter-tcp=443"])], None, True, False, False,
+            validate_lua=True,
+        )
+    assert ei.value.status_code == 400 and "Lua init" in ei.value.detail
+
+    # ports entry missing в модели -> просто пропускается
+    cfg.write_text('FWTYPE=nftables\nNFQWS2_OPT="--filter-tcp=443"\n', encoding="utf-8")
+    r = client.put(
+        "/api/strategies",
+        json={"strategies": [{"name": "443", "lines": ["--filter-tcp=443"]}],
+              "ports": {"tcp": "443"}, "validate": False, "restart": False},
+        headers=h,
+    )
+    assert r.status_code == 200
+
+    # DB-режим: нормальный путь, canonical_line (mat_root == src_root)
+    cfg.write_text(CFG_TEXT, encoding="utf-8")
+    called: list = []
+    body = {
+        "strategies": [{"name": "443", "lines": ["--filter-tcp=443"]}],
+        "ports": {"tcp": "443", "udp": "443"},
+        "validate": False, "restart": False,
+    }
+    with monkeypatch.context() as m:
+        m.setattr(db_store, "enabled", lambda: True)
+        m.setattr(db_store, "DATA_ROOT", cfg.parent)
+        m.setattr(db_store, "MATERIALIZE_DIR", cfg.parent)
+        m.setattr(db_store, "snapshot_working_state", lambda: {"snap": 1})
+        m.setattr(db_store, "store_working_strategy_set",
+                  lambda g, s: called.append("store"))
+        m.setattr(db_store, "materialize_current", lambda: called.append("mat"))
+        m.setattr(db_store, "render_working_option_text",
+                  lambda: "--filter-tcp=443")
+        m.setattr(db_store, "set_working_ports",
+                  lambda ports: called.append("ports"))
+        m.setattr(db_store, "set_active",
+                  lambda ref: called.append(("active", ref)))
+        m.setattr(db_store, "clear_active", lambda: called.append("clear"))
+        m.setattr(db_store, "restore_working_state",
+                  lambda snap: called.append(("restore", snap)))
+
+        r = client.put("/api/strategies", json=body, headers=h)
+        assert r.status_code == 200 and r.json()["backend"] == "sqlite"
+        assert "store" in called and "ports" in called
+
+        # store_working_strategy_set + restore_working_state падают -> 400
+        m.setattr(
+            db_store, "store_working_strategy_set",
+            lambda g, s: (_ for _ in ()).throw(RuntimeError("store fail")),
+        )
+        m.setattr(
+            db_store, "restore_working_state",
+            lambda snap: (_ for _ in ()).throw(RuntimeError("restore fail")),
+        )
+        r = client.put("/api/strategies", json=body, headers=h)
+        assert r.status_code == 400 and "store fail" in r.json()["detail"]
+
+        m.setattr(db_store, "store_working_strategy_set", lambda g, s: None)
+        m.setattr(db_store, "restore_working_state", lambda snap: None)
+
+        # set_working_ports падает -> логируется, ответ 200
+        m.setattr(
+            db_store, "set_working_ports",
+            lambda ports: (_ for _ in ()).throw(RuntimeError("ports fail")),
+        )
+        r = client.put("/api/strategies", json=body, headers=h)
+        assert r.status_code == 200
+        m.setattr(db_store, "set_working_ports", lambda ports: None)
+
+        # ConfigNotFound / ConfigError при записи конфига: restore тоже падает
+        m.setattr(
+            db_store, "restore_working_state",
+            lambda snap: (_ for _ in ()).throw(RuntimeError("restore fail")),
+        )
+        orig_store = main.config_store
+
+        class FailingStore:
+            _lock = orig_store._lock
+
+            def read(self):
+                return orig_store.read()
+
+            def write(self, content):
+                raise ConfigNotFound("cfg missing")
+
+        body_changed = dict(body)
+        body_changed["strategies"] = [
+            {"name": "443", "lines": ["--filter-tcp=10443"]},
+        ]
+        m.setattr(db_store, "render_working_option_text",
+                  lambda: "--filter-tcp=10443")
+        m.setattr(main, "config_store", FailingStore())
+        r = client.put("/api/strategies", json=body_changed, headers=h)
+        assert r.status_code == 404
+
+        class FailingStore2(FailingStore):
+            def write(self, content):
+                raise ConfigError("cfg bad")
+
+        body_changed2 = dict(body)
+        body_changed2["strategies"] = [
+            {"name": "443", "lines": ["--filter-tcp=12443"]},
+        ]
+        m.setattr(db_store, "render_working_option_text",
+                  lambda: "--filter-tcp=12443")
+        m.setattr(main, "config_store", FailingStore2())
+        r = client.put("/api/strategies", json=body_changed2, headers=h)
+        assert r.status_code == 400
+        m.setattr(main, "config_store", orig_store)
+        m.setattr(db_store, "restore_working_state", lambda snap: None)
+
+        # set_active падает на второй записи в БД
+        counts = {"n": 0}
+
+        def set_active_boom(ref):
+            counts["n"] += 1
+            if counts["n"] == 2:
+                raise RuntimeError("active fail")
+
+        m.setattr(db_store, "set_active", set_active_boom)
+        res = config_router._apply_strategy_set(
+            None, [Strategy("443", ["--filter-tcp=443"])], None, True, False,
+            validate=False, active_preset="local/p",
+        )
+        assert res["ok"] is True
+
+        # clear_active падает на второй записи в БД
+        counts_c = {"n": 0}
+
+        def clear_boom():
+            counts_c["n"] += 1
+            if counts_c["n"] == 2:
+                raise RuntimeError("clear fail")
+
+        m.setattr(db_store, "render_working_option_text",
+                  lambda: "--filter-tcp=18443")
+        m.setattr(db_store, "clear_active", clear_boom)
+        res2 = config_router._apply_strategy_set(
+            None, [Strategy("443", ["--filter-tcp=8443"])], None, True, False,
+            validate=False,
+        )
+        assert res2["ok"] is True

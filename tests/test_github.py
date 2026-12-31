@@ -99,6 +99,72 @@ def test_token_is_sent_when_configured(tmp_path, monkeypatch):
     assert seen["authorization"] == "Bearer ghp_test"
 
 
+def test_cache_read_write_and_rate_limit_edge_cases(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_CACHE_DIR", str(tmp_path / "cache"))
+    path = github._cache_path("https://api.github.com/cache-edge")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{bad", encoding="utf-8")
+    assert github._read_cache(path) is None
+    path.write_text('{"foo": 1}', encoding="utf-8")
+    assert github._read_cache(path) is None
+    path.write_text('{"etag": 5, "data": {"a": 1}}', encoding="utf-8")
+    assert github._read_cache(path) == ("", {"a": 1})
+
+    with monkeypatch.context() as m:
+        m.setattr(github.os, "replace",
+                  lambda *_a: (_ for _ in ()).throw(OSError("no fd")))
+        github._write_cache(path, '"x"', {"b": 2})  # ошибка проглатывается
+
+    assert github._rate_limit_message(None) is None
+    assert github._rate_limit_message({"x-ratelimit-remaining": "5"}) is None
+    msg = github._rate_limit_message({
+        "x-ratelimit-remaining": "0", "x-ratelimit-reset": "bad",
+    })
+    assert msg and "лимит запросов GitHub" in msg and "исчерпан" in msg
+
+    def fail_404(request, timeout=0):
+        raise http_error(500, {})
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", fail_404)
+    with pytest.raises(RuntimeError, match="GitHub недоступен"):
+        call("https://api.github.com/e1")
+
+    def fail_net(request, timeout=0):
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", fail_net)
+    with pytest.raises(RuntimeError, match="GitHub недоступен"):
+        call("https://api.github.com/e2")
+
+    monkeypatch.setattr(
+        github.urllib.request, "urlopen",
+        lambda request, timeout=0: FakeResponse({"big": True}),
+    )
+    with pytest.raises(RuntimeError, match="слишком большой"):
+        github.request_json("https://api.github.com/e3", user_agent="a",
+                            timeout=1, error_cls=RuntimeError, max_bytes=2)
+
+    class BadJson(FakeResponse):
+        def __init__(self):
+            self._data = b"\xff\xfe"
+            self.headers = {}
+
+    monkeypatch.setattr(
+        github.urllib.request, "urlopen",
+        lambda request, timeout=0: BadJson(),
+    )
+    with pytest.raises(RuntimeError, match="некорректный ответ"):
+        call("https://api.github.com/e4")
+
+    # 304 без кэша -> обычная ошибка
+    def err304(request, timeout=0):
+        raise http_error(304, {})
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", err304)
+    with pytest.raises(RuntimeError, match="GitHub недоступен"):
+        call("https://api.github.com/e5")
+
+
 def test_token_from_file(tmp_path, monkeypatch):
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.setenv("GITHUB_CACHE_DIR", str(tmp_path))

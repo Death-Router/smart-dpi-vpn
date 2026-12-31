@@ -40,5 +40,5 @@ source = ["app"]
 omit = ["app/__init__.py"]
 
 [tool.coverage.report]
-fail_under = 92
+fail_under = 94
 skip_covered = true

@@ -162,6 +162,93 @@ def test_download_and_extract_source_errors(tmp_path, monkeypatch):
         presets._download_remote_zip("https://example.test/a.zip")
 
 
+def test_import_tree_alias_oserror_and_origin_meta_backfill(tmp_path, monkeypatch):
+    data = _env(tmp_path, monkeypatch)
+    lists = data / "lists"
+    lists.mkdir()
+    (lists / "real.txt").write_bytes(b"example.com\n")
+
+    # Алиас list-<name> подхватывает существующий lists/<name>.
+    res = presets.import_tree(
+        {"presets/Alias.txt": b"--hostlist=lists/list-real.txt\n--filter-tcp=443\n"},
+        overwrite=True,
+    )
+    assert res["errors"] == [] and res["imported"]
+    content = presets.preset_path("Alias").read_text(encoding="utf-8")
+    assert "real.txt" in content and "list-real.txt" not in content
+
+    # OSError при чтении существующего ассета и кандидата конфликта.
+    (lists / "conf.txt").write_bytes(b"old.example\n")
+    files = {
+        "presets/Conflict.txt": b"--hostlist=lists/conf.txt\n--filter-tcp=443\n",
+        "lists/conf.txt": b"new.example\n",
+    }
+    orig_read_bytes = presets.Path.read_bytes
+
+    def read_bytes_oserror(self):
+        if self.name == "conf.txt":
+            raise OSError("read fail")
+        return orig_read_bytes(self)
+
+    with monkeypatch.context() as m:
+        m.setattr(presets.Path, "read_bytes", read_bytes_oserror)
+        conflict = presets.import_tree(files, overwrite=True)
+        # повторный импорт: кандидат уже существует, чтение тоже падает
+        conflict2 = presets.import_tree(files, overwrite=True)
+    assert conflict["errors"] == [] and conflict2["errors"] == []
+    assert "_presets/" in presets.preset_path("Conflict").read_text(
+        encoding="utf-8",
+    )
+
+    # OSError при чтении существующего пресета (unchanged-проверка).
+    presets.import_tree(
+        {"presets/NoAssets.txt": b"--filter-tcp=443\n"}, overwrite=True,
+    )
+    orig_read_text = presets.Path.read_text
+
+    def read_text_oserror(self, *args, **kwargs):
+        if self.name == "NoAssets.txt":
+            raise OSError("preset read fail")
+        return orig_read_text(self, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(presets.Path, "read_text", read_text_oserror)
+        again = presets.import_tree(
+            {"presets/NoAssets.txt": b"--filter-tcp=443\n"}, overwrite=True,
+        )
+    assert again["unchanged"] == 0 and again["imported"]
+
+    # OSError при удалении временного ассета во время rollback.
+    rollback_files = {
+        "presets/Rollback.txt": b"--hostlist=lists/rb.txt\n--filter-tcp=443\n",
+        "lists/rb.txt": b"rb.example\n",
+    }
+
+    def bad_validator(_name, _content):
+        raise RuntimeError("validator boom")
+
+    with monkeypatch.context() as m:
+        m.setattr(presets.Path, "unlink",
+                  lambda *_a, **_kw: (_ for _ in ()).throw(OSError("busy")))
+        with pytest.raises(RuntimeError, match="validator boom"):
+            presets.import_tree(
+                rollback_files, overwrite=True, validator=bad_validator,
+            )
+
+    # unchanged + origin: дописываются hashes/versions в метаданные.
+    presets.import_tree(
+        {"presets/MetaOnly.txt": b"--filter-tcp=443\n"}, overwrite=True,
+    )
+    synced = presets.import_tree(
+        {"presets/MetaOnly.txt": b"--filter-tcp=443\n"},
+        overwrite=True, origin="zui",
+    )
+    assert synced["unchanged"] == 1
+    meta = presets._read_meta("MetaOnly")
+    assert meta["source_hashes"]["zui"]
+    assert meta["source_versions"]["zui"]["hash"] == meta["source_hashes"]["zui"]
+
+
 def test_check_remote_presets_reports_older_version(tmp_path, monkeypatch):
     import io
     import zipfile

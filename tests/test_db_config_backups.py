@@ -491,3 +491,61 @@ def test_backups_validation_extract_and_replace_errors(db_env, tmp_path, monkeyp
         )
         with pytest.raises(backups.BackupError, match="создать архив"):
             backups.create_data_archive()
+
+
+def test_db_config_store_error_branches(db_env, monkeypatch):
+    cfg = db_env["config"]
+    cfg.write_text("FWTYPE=nftables\n", encoding="utf-8")
+    store = DBConfigStore(str(cfg))
+    assert store.ensure_initialized() is True
+
+    missing = DBConfigStore(str(cfg), key="nope")
+    with pytest.raises(ConfigNotFound):
+        missing.read()
+    with pytest.raises(ConfigNotFound):
+        missing.backup()
+
+    assert DBConfigStore("/host/etc/zapret2/config").display_path == "/etc/zapret2/config"
+    assert DBConfigStore(str(cfg)).display_path == str(cfg)
+
+    # unchanged-запись всё равно обновляет runtime
+    same = store.write("FWTYPE=nftables\n")
+    assert same["content"] == "FWTYPE=nftables\n"
+
+    # ошибка runtime-записи при наличии старого документа -> rollback
+    with monkeypatch.context() as m:
+        m.setattr(store, "_write_runtime",
+                  lambda _c: (_ for _ in ()).throw(RuntimeError("ro")))
+        with pytest.raises(ConfigError, match="ro"):
+            store.write("FWTYPE=nftables\nCHANGED=1\n")
+    assert store.read()["content"] == "FWTYPE=nftables\n"
+
+    # ошибка runtime-записи без старого документа -> удаление документа
+    fresh = DBConfigStore(str(cfg), key="fresh")
+    with monkeypatch.context() as m:
+        m.setattr(fresh, "_write_runtime",
+                  lambda _c: (_ for _ in ()).throw(RuntimeError("ro2")))
+        with pytest.raises(ConfigError, match="ro2"):
+            fresh.write("FWTYPE=nftables\n")
+    with pytest.raises(ConfigNotFound):
+        fresh.read()
+
+    # ensure_initialized: выключенный DB-режим
+    with monkeypatch.context() as m:
+        m.setattr(db_store, "enabled", lambda: False)
+        assert fresh.ensure_initialized() is False
+
+    # ensure_initialized: битый UTF-8 и слишком большой файл
+    bad = db_env["tmp"] / "badcfg"
+    bad.write_bytes(b"\xff\xfe")
+    with pytest.raises(ConfigError):
+        DBConfigStore(str(bad), key="badkey").ensure_initialized()
+    big = db_env["tmp"] / "bigcfg"
+    big.write_text("x" * 50, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        DBConfigStore(str(big), key="bigkey", max_bytes=10).ensure_initialized()
+
+    # ensure_initialized: runtime-файл пропал -> восстанавливается из БД
+    cfg.unlink()
+    assert store.ensure_initialized() is True
+    assert cfg.read_text(encoding="utf-8") == "FWTYPE=nftables\n"
