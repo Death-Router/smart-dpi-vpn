@@ -1,31 +1,34 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.4).
+Актуально на 31.12.2026 (версия панели 9.7.5).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
 ### 1. Security hardening, этап 2 (после внедрения host-agent)
 
-Уже сделано в 9.7.0–9.7.4: контейнер панели больше не `privileged`, без
+Уже сделано в 9.7.0–9.7.5: контейнер панели больше не `privileged`, без
 `pid: host` и без монтирования `/`; `read_only: true` + `tmpfs` для `/tmp`,
 `cap_drop: ALL`, `no-new-privileges`; управление хостом идёт через
-`smart-dpi-agent` с белым списком команд; `/etc/amnezia` и
-`/var/backups/zapret2` смонтированы read-only (запись `hopeless.txt`/
-`awg0.conf`, создание и чистка бэкапов — через агента), из каталога панели
-доступны только `.env` и `secrets/`; проверено обновление из панели и
-перезагрузка роутера.
+`smart-dpi-agent` с белым списком команд; `/etc/amnezia`, верхний уровень
+`/var/lib/amnezia`, `/var/backups/zapret2` и дублирующий
+`/host/var/lib/zapret2` смонтированы read-only (запись `hopeless.txt`/
+`awg0.conf` и операции бэкапов — через агента), из каталога панели доступны
+только `.env` и `secrets/`; проверено обновление из панели и перезагрузка
+роутера.
 
 Осталось:
 
 - запустить контейнер панели от non-root пользователя: сейчас UID 0 внутри
   контейнера, но без capabilities (`cap_drop: ALL`) и с `no-new-privileges`;
   для смены UID нужно согласованно раздать права на `/var/lib/zapret2`,
-  `/opt/zapret2` и `/var/lib/amnezia`, куда пишут и host-скрипты под root
-  (сейчас это не даёт изоляции сверх отсутствующих capabilities);
-- сузить оставшиеся rw-монтирования (`/opt/zapret2`, `/var/lib/amnezia`,
-  `/var/lib/zapret2`) или перевести их операции на host-agent (сейчас
-  updater/VLESS/материализация пишут в эти каталоги напрямую);
+  `/opt/zapret2`, `/var/lib/amnezia/vpn` и `/var/lib/amnezia/vless`, куда
+  пишут и host-скрипты под root (сейчас это не даёт изоляции сверх
+  отсутствующих capabilities);
+- сузить оставшиеся rw-монтирования (`/opt/zapret2`,
+  `/var/lib/amnezia/vpn`, `/var/lib/amnezia/vless`, `/var/lib/zapret2`) или
+  перевести их операции на host-agent (сейчас updater/VLESS/материализация
+  пишут в эти каталоги напрямую);
 - проверить `scripts/install-router.sh`/offline-bundle на реальном чистом
   роутере (скрипты обновлены под host-agent, но e2e-прогон ещё нужен).
 
@@ -72,6 +75,10 @@
 
 ## Уже закрыто (для контекста)
 
+- 9.7.5: верхний уровень `/var/lib/amnezia` (endpoint/active_server/premium/
+  retry-relay) и дублирующий `/host/var/lib/zapret2` смонтированы read-only;
+  rw оставлены только для `amnezia/vpn`, `amnezia/vless` и прямого
+  `/var/lib/zapret2`.
 - 9.7.4: `/var/backups/zapret2` смонтирован read-only; SQLite/config-снимки,
   tar.gz-бэкап `/opt/zapret2`, unit-бэкапы и retention выполняет host-agent.
 - 9.7.3: `read_only` rootfs + `tmpfs`, `cap_drop: ALL`, `no-new-privileges`;

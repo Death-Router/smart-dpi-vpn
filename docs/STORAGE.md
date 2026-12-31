@@ -93,8 +93,9 @@ VLESS/DNS/AWG/обновлений), запись трёх фиксирован�
 unit-бэкапы и retention.
 Панель работает в контейнере без `privileged`, без `pid: host`, с
 `read_only: true`, `cap_drop: ALL`, `no-new-privileges` и без монтирования
-`/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`,
-`/var/lib/amnezia`, read-only `/etc/amnezia`, `/opt/zapret2`, read-only
-`/var/backups/zapret2`, а из каталога установки панели — только `.env` и
-каталог `secrets/`; также read-only каталоги systemd/скриптов и
-runtime-состояния.
+`/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`
+(дублирующий `/host/var/lib/zapret2` — read-only), верхний уровень
+`/var/lib/amnezia` — read-only, rw-подкаталоги `vpn/` и `vless/`,
+read-only `/etc/amnezia`, `/opt/zapret2`, read-only `/var/backups/zapret2`,
+а из каталога установки панели — только `.env` и каталог `secrets/`; также
+read-only каталоги systemd/скриптов и runtime-состояния.

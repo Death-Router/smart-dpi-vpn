@@ -103,8 +103,9 @@
   `read_only` rootfs, `cap_drop: ALL` и `no-new-privileges`: управление хостом
   идёт через ограниченный `smart-dpi-agent` по Unix-сокету
   (`/run/sdv-agent/agent.sock`), а в контейнер смонтированы только нужные
-  каталоги данных/конфигов (`/etc/amnezia` — read-only, из каталога панели —
-  только `.env` и `secrets/`).
+  каталоги данных/конфигов (`/etc/amnezia`, верхний уровень
+  `/var/lib/amnezia` и бэкапы — read-only, из каталога панели — только `.env`
+  и `secrets/`).
 
 ## Установка на роутер
 

@@ -308,6 +308,10 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "/run/sdv-agent:/run/sdv-agent:rslave" in compose
     assert "/etc/amnezia:/host/etc/amnezia:ro" in compose
     assert "/var/backups/zapret2:/host/var/backups/zapret2:ro" in compose
+    assert "/var/lib/zapret2:/host/var/lib/zapret2:ro" in compose
+    assert "/var/lib/amnezia:/host/var/lib/amnezia:ro" in compose
+    assert "/var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:rslave" in compose
+    assert "/var/lib/amnezia/vless:/host/var/lib/amnezia/vless:rslave" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:" in compose
     assert "\n      - /opt/smart-dpi-vpn:/host/opt/smart-dpi-vpn" not in compose

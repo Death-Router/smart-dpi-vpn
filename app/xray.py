@@ -27,7 +27,6 @@ SWITCH = "/usr/local/sbin/vless-switch.sh"
 OFF = "/usr/local/sbin/vless-off.sh"
 EXIT_GEO = "/usr/local/sbin/vless-exit-geo.sh"
 SINGBOX = "/opt/sing-box/sing-box"
-HOST_TMP_URL = "/var/lib/zapret2/xray-sub.url.tmp"
 # пути С ХОСТА (для аргументов host-скриптов); self.*_path — через /host
 HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
 HOST_URL = "/var/lib/amnezia/vless/subscription.url"
@@ -76,7 +75,6 @@ class XrayManager:
         self.premium_state = self.host_root / "var/lib/amnezia/vpn"
         self.list_path = self.state / "subscription.json"
         self.url_path = self.state / "subscription.url"
-        self.tmp_url = self.host_root / "var/lib/zapret2/xray-sub.url.tmp"
         self._lock = threading.Lock()
         self._probe_cache: dict | None = None
         self._probe_at = 0.0
