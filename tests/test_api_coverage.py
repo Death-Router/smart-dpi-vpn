@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import subprocess
 
 import pytest
@@ -168,6 +169,36 @@ def test_system_router_dns_and_errors(client, monkeypatch):
 
     monkeypatch.setattr(main.control, "status", raiser(ControlError("st fail")))
     assert client.get("/api/status", headers=h).status_code == 500
+
+
+def test_dns_monitor_updates_server_check_dates(client, monkeypatch):
+    calls: list[object] = []
+    monkeypatch.setattr(
+        system_router, "dns_touch_last_check",
+        lambda value: calls.append(value) or 2,
+    )
+    checked = "2027-01-01T10:00:00+00:00"
+    system_router._dns_cache.update(at=0.0, data=None)
+    monkeypatch.setattr(
+        main.control, "run_host",
+        lambda tool, args, timeout=None: cp(
+            0, json.dumps({"checked_at": checked, "resolvers": []}), ""
+        ),
+    )
+    h = auth_header()
+    fresh = client.get("/api/dns/status", headers=h)
+    assert fresh.status_code == 200
+    assert calls == [checked]
+
+    calls.clear()
+    monkeypatch.setattr(
+        main.control, "run_host",
+        raiser(AssertionError("must use cached monitor result")),
+    )
+    cached = client.get("/api/dns/status", headers=h)
+    assert cached.status_code == 200 and cached.json()["cached"] is True
+    assert calls == [checked]
+    system_router._dns_cache.update(at=0.0, data=None)
 
     monkeypatch.setattr(main.control, "logs", raiser(ControlError("logs fail")))
     assert client.get("/api/logs?lines=5", headers=h).status_code == 500

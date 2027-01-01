@@ -175,6 +175,18 @@ function dnsMonitorStatusCounts() {
     return counts;
   }
 
+function syncDnsCheckDatesFromMonitor(data, mon) {
+    const raw = mon && mon.checked_at;
+    const ms = raw ? Date.parse(raw) : NaN;
+    if (!Number.isFinite(ms) || !data || !Array.isArray(data.servers)) return;
+    const ts = Math.floor(ms / 1000);
+    for (const srv of data.servers) {
+      if (!srv || !srv.last_check || typeof srv.last_check !== "object") continue;
+      const old = Number(srv.last_check.at || 0);
+      if (ts > old) srv.last_check.at = ts;
+    }
+}
+
 function renderDnsMonitorInfo() {
     const el = $("dns-monitor-info");
     if (!el) return;
@@ -225,7 +237,10 @@ async function refreshDnsMonitor(force = false) {
       .then((mon) => {
         dnsMonitorData = mon;
         renderDnsMonitorInfo();
-        if (dnsServersData) renderDnsServers(dnsServersData);
+        if (dnsServersData) {
+          syncDnsCheckDatesFromMonitor(dnsServersData, mon);
+          renderDnsServers(dnsServersData);
+        }
         return mon;
       })
       .catch((error) => {

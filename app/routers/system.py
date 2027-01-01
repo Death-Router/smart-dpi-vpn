@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from app.auth import AuthSettings, PasswordValidationError, save_persisted_password
 from app.context import proxy as m
 from app.control import ALLOWED_ACTIONS, ControlError
+from app.db_dns import dns_touch_last_check
 from app.operations import get_operation
 from app.presets import DATA_ROOT
 from app.services import ServicesError
@@ -28,11 +29,21 @@ _dns_cache: dict = {"at": 0.0, "data": None}
 _dns_lock = threading.Lock()
 
 
+def _sync_dns_check_dates(data: dict) -> None:
+    """Обновить даты «проверен» на плитках по времени мониторинга DNS."""
+    try:
+        dns_touch_last_check(data.get("checked_at"))
+    except Exception as exc:  # noqa: BLE001 - мониторинг важнее даты
+        m.logger.warning("DNS: не удалось обновить даты проверки: %s", exc)
+
+
 def _dns_monitor(force: bool = False) -> dict:
     with _dns_lock:
         age = time.time() - float(_dns_cache.get("at") or 0.0)
         if not force and _dns_cache.get("data") is not None and age < DNS_CACHE_TTL:
-            return {**_dns_cache["data"], "cached": True, "cache_age_sec": int(age)}
+            cached = _dns_cache["data"]
+            _sync_dns_check_dates(cached)
+            return {**cached, "cached": True, "cache_age_sec": int(age)}
         try:
             proc = m.control.run_host(
                 "/usr/bin/python3", ["/usr/local/sbin/dns-monitor.py", "--json"], timeout=45
@@ -48,6 +59,7 @@ def _dns_monitor(force: bool = False) -> dict:
             raise HTTPException(status_code=502, detail="dns-monitor: неожиданный ответ") from exc
         _dns_cache["data"] = data
         _dns_cache["at"] = time.time()
+        _sync_dns_check_dates(data)
         return {**data, "cached": False, "cache_age_sec": 0}
 
 

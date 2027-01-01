@@ -852,6 +852,8 @@ def test_dns_servers_ui_and_api_present():
                "export function openDnsLog(id)",
                "function dnsMonitorStatusCounts()",
                "function renderDnsMonitorInfo()",
+               "function syncDnsCheckDatesFromMonitor(data, mon)",
+               "syncDnsCheckDatesFromMonitor(dnsServersData, mon)",
                "dnsMonitorCountTitle", "dns-mon-count",
                "export function closeDnsLog()",
                "function dnsTileLogStatus(srv)",
