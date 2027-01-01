@@ -6,11 +6,12 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from app import db as _db
 
 
-def _store():
+def _store() -> Any:
     # Ленивый импорт: db_store реэкспортирует функции этого модуля.
     from app import db_store
 

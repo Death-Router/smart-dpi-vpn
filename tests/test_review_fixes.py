@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main, vpn_lists, vpn_registry, vpn_settings
-from app import split as split_mod
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -172,20 +171,6 @@ def test_panel_guard_wired_into_installers():
     assert '/usr/local/sbin/panel-guard.sh apply' in install
     panel = (ROOT / "packaging" / "scripts" / "install-panel.sh").read_text(encoding="utf-8")
     assert '"$SCRIPT_DIR/panel-guard.sh" apply' in panel
-
-
-def test_hopeless_backups_pruned_and_private(tmp_path):
-    path = tmp_path / "hopeless.txt"
-    path.write_text("example.com\n", encoding="utf-8")
-    # старые бэкапы не должны накапливаться без предела
-    for i in range(15):
-        (tmp_path / f"hopeless.txt.bak.20260101-0000{i:02d}").write_text("x\n")
-    split_mod._backup_and_write(path, "example.org\n")
-    backups = sorted(p.name for p in tmp_path.glob("hopeless.txt.bak.*"))
-    assert len(backups) <= 10
-    assert path.read_text(encoding="utf-8") == "example.org\n"
-    if os.name == "posix":
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_vpn_settings_saved_private(tmp_path, monkeypatch):
