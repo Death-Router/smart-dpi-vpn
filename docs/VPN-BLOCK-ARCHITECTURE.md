@@ -2,7 +2,7 @@
 
 **Статус:** архитектурные решения зафиксированы 19.12.2026 (см. §0);
 реализация пошла дальше исходного плана. Актуальная карта проекта и текущие
-детали — [`CURRENT-STATE-7.md`](CURRENT-STATE-7.md), L4/fail_policy/dns_mode —
+детали — [`CURRENT-STATE.md`](CURRENT-STATE.md), L4/fail_policy/dns_mode —
 [`VPN-CORE.md`](VPN-CORE.md), relay/watchdog — [`RETRY-RELAY.md`](RETRY-RELAY.md).
 Часть формулировок ниже — исторический проект (например, пометки «UI позже»);
 ориентируйтесь на актуальную карту.
@@ -11,7 +11,7 @@
 > `vpn-core`, `vpn-dns-proxy`, watchdog и nft-интеграция установлены
 > `packaging/install.sh`; перехват LAN TCP 80/443 включается
 > `retry-relay-nft.sh enable` (желаемое состояние `intercept.enabled`).
-> SmartDNS, вкладка DNS и мониторинг — см. `CURRENT-STATE-7.md`.
+> SmartDNS, вкладка DNS и мониторинг — см. `CURRENT-STATE.md`.
 
 ![Схема](vpn-block-scheme.png)
 

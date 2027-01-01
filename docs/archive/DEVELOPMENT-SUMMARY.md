@@ -7,7 +7,7 @@
 - Репозиторий: <https://github.com/Death-Router/smart-dpi-vpn>
 - Установка: [INSTALL.md](INSTALL.md)
 - **Это историческая выжимка (срез ~19.12.2026, v1.1.0); актуальная версия — 8.x.**
-  Актуальное состояние: [`CURRENT-STATE-7.md`](CURRENT-STATE-7.md); версия и
+  Актуальное состояние: [`../CURRENT-STATE.md`](../CURRENT-STATE.md); версия и
   правила — [`VERSIONING.md`](VERSIONING.md). Раздел §10 ниже — срез на 1.0.29
   (старый TSPU-детектор, Amnezia Premium 65 стран) — не описывает текущую схему.
   Живой снимок §8 снят с одного из роутеров — цифры и статусы могут отличаться.
@@ -83,7 +83,7 @@ awg0 ──► LAN: в основной FORWARD должны быть явные
 > **Устарело:** Amnezia Premium и пул стран удалены; серверы теперь ведутся в
 > едином реестре панели (`servers.json`/`sources.json`, подписки https/file,
 > ручные ссылки, AWG и Clash/Mihomo YAML). Актуальная модель —
-> [CURRENT-STATE-7.md](CURRENT-STATE-7.md) и [INSTALL.md](INSTALL.md) §6.
+> [../CURRENT-STATE.md](../CURRENT-STATE.md) и [INSTALL.md](INSTALL.md) §6.
 
 Модель повторяет приложение Amnezia: один активный конфиг, страна выбирается
 в панели.

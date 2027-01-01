@@ -449,7 +449,7 @@ candidate-конфиги) и `workers` (параллельная конверт�
 секреты (`vless/health.json`, `upgrades.json`/`upgrades_check.json`,
 `auth.json`) с обоснованием в `docs/STORAGE.md`; убраны упоминания Amnezia
 Premium из `app/xray.py` (переименован `vpn_state`), `app/split.py` и
-`vless-switch.sh`; актуализирован `docs/CURRENT-STATE-7.md` под 9.8.x,
+`vless-switch.sh`; актуализирован `docs/CURRENT-STATE.md` под 9.8.x,
 schema v10 и новые пути (PATCH).
 `9.8.5` — добавлен read-only `packaging/scripts/preflight-stage2.sh` для
 проверки готовности к этапу 2 (10.0.0): версия исходников ≥ 9.8.4, старые

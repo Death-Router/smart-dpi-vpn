@@ -4,7 +4,7 @@
 ставит и включает `retry-relay`, `vpn-core.timer`, `vpn-dns-proxy` и watchdog.
 Перехват LAN TCP 80/443 включается отдельно `retry-relay-nft.sh enable`
 (желаемое состояние `intercept.enabled`); подробности ниже. Актуальная карта —
-[`CURRENT-STATE-7.md`](CURRENT-STATE-7.md).
+[`CURRENT-STATE.md`](CURRENT-STATE.md).
 
 См. общую архитектуру: [`VPN-BLOCK-ARCHITECTURE.md`](VPN-BLOCK-ARCHITECTURE.md),
 §6.5.
@@ -178,7 +178,7 @@ cat /tmp/rr-status.json; cat /tmp/rr-events.jsonl
   закроется; для не-relay трафика действует удержание `vpn_hold`.
 - DNS-режим (`direct|vpn_for_targets`) реализован в `vpn-core`
   (`vpn-dns-proxy` 127.0.0.1:5354), DNS-ядро SmartDNS — в
-  `CURRENT-STATE-7.md`; в сам relay DNS-запросы не входят.
+  `CURRENT-STATE.md`; в сам relay DNS-запросы не входят.
 - Производительность userspace-relay не измерялась на боевом трафике; после
   включения — замерить CPU/задержку; при необходимости переписать на Go/Rust.
 - Прямой поток relay идёт от роутера через WAN и NFQUEUE zapret: на этапе

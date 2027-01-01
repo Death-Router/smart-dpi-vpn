@@ -89,7 +89,7 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
   переопределяются настройками панели.
 - L7-события relay (`direct_fail`/`tunnel_ok`) питают ядро; L4/QUIC-детектор
   перенесён в ядро (см. ниже).
-- Amnezia Premium и legacy XRAY UI удалены (см. `CURRENT-STATE-7.md`).
+- Amnezia Premium и legacy XRAY UI удалены (см. `CURRENT-STATE.md`).
 
 ## L4-детектор перенесён в ядро; старый vpn-smart выведен
 
@@ -139,7 +139,7 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 
 - `direct` — DNS мимо VPN: `dnsmasq → systemd-resolved → SmartDNS
   (127.0.0.1:5300) → выбранный профиль` (UDP/TCP/DoT/DoH/DoQ/DoH3; см.
-  `CURRENT-STATE-7.md`); без SmartDNS — резервная цепочка
+  `CURRENT-STATE.md`); без SmartDNS — резервная цепочка
   `dnsmasq → resolved → DoT:853`;
 - `vpn_for_targets` — для доменов из `domains.txt` (learned + ручные) ядро
   добавляет в `/etc/dnsmasq.conf` блок `server=/domain/127.0.0.1#5354`

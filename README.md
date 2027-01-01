@@ -3,7 +3,7 @@
 Единая панель управления роутером Ubuntu: zapret2 (обход DPI) + Smart VPN v2
 (прозрачный retry, VPN-ядро и реестр серверов).
 
-> **Актуальное состояние:** см. **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)**
+> **Актуальное состояние:** см. **[docs/CURRENT-STATE.md](docs/CURRENT-STATE.md)**
 > (карта сервисов, списков, реестров VPN и DNS, API, настроек) и
 > **[docs/STORAGE.md](docs/STORAGE.md)** (SQLite schema v8, пакет `app/vpn/`,
 > материализация файлов и границы данных).
@@ -109,7 +109,7 @@
 
 ## Установка на роутер
 
-Текущее состояние — **[docs/CURRENT-STATE-7.md](docs/CURRENT-STATE-7.md)**.
+Текущее состояние — **[docs/CURRENT-STATE.md](docs/CURRENT-STATE.md)**.
 Полная пошаговая инструкция — **[docs/INSTALL.md](docs/INSTALL.md)**.
 Презентация-снимок проекта со схемами (24.12.2026; часть схем — до SmartDNS и
 вкладки DNS) — **[docs/archive/presentation.html](docs/archive/presentation.html)** (Ctrl+P → PDF).
@@ -205,7 +205,7 @@ packaging/          роутерная часть (install.sh, nft-шаблон,
 tools/              vpn-core, retry-relay, vpn-common (sdv_host_common.py), vpn-dns-proxy
 docs/INSTALL.md     подробная инструкция установки
 docs/STORAGE.md     SQLite v8, границы модулей и материализация файлов
-docs/CURRENT-STATE-7.md  карта проекта и сервисов
+docs/CURRENT-STATE.md  карта проекта и сервисов
 docs/archive/DEVELOPMENT-SUMMARY.md  архитектура, сеть, уроки (историческая выжимка)
 scripts/            сборка/деплой образа
 tests/              pytest (API, парсеры, валидация, фронтенд-гарды)

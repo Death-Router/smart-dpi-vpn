@@ -3,7 +3,7 @@
 > **Исторический план (не актуален).** Пути `app/main.py`/`app/static/app.js`,
 > упоминания Amnezia Premium ниже устарели: сейчас HTTP-роутер XRAY —
 > `app/routers/xray.py`, фронтенд — `app/static/js/*.js`, актуальное состояние —
-> [CURRENT-STATE-7.md](CURRENT-STATE-7.md).
+> [CURRENT-STATE.md](CURRENT-STATE.md).
 
 **Статус:** отложено до восстановления канала Amnezia Premium (AWG-серверы не
 отвечают, с 2026-12-13). Документ фиксирует архитектуру и порядок работ,
