@@ -451,3 +451,9 @@ candidate-конфиги) и `workers` (параллельная конверт�
 Premium из `app/xray.py` (переименован `vpn_state`), `app/split.py` и
 `vless-switch.sh`; актуализирован `docs/CURRENT-STATE-7.md` под 9.8.x,
 schema v10 и новые пути (PATCH).
+`9.8.5` — добавлен read-only `packaging/scripts/preflight-stage2.sh` для
+проверки готовности к этапу 2 (10.0.0): версия исходников ≥ 9.8.4, старые
+пути-симлинки, новые файлы/каталоги и права `700`, патч `awg-quick`, SQLite
+schema 10 + маркер `vpn_core_runtime.storage=sqlite`, базовые сервисы и
+транспортный юнит, отсутствие legacy-путей в systemd-юнитах; тесты
+`tests/test_preflight_stage2.sh` / `tests/test_preflight_stage2.py` (PATCH).
