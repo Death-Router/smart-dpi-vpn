@@ -25,7 +25,7 @@ def _list_row(conn: sqlite3.Connection, name: str) -> sqlite3.Row:
         """
         SELECT f.id, f.rel, f.list_id, f.source_sha256, f.size, f.line_count,
                f.item_count, f.comment_count, f.eol, f.final_newline,
-               f.updated_at, l.format
+               f.updated_at, l.format, l.content AS list_content
         FROM target_list_files f JOIN target_lists l ON l.id = f.list_id
         WHERE f.rel = ?
         """,
@@ -37,13 +37,8 @@ def _list_row(conn: sqlite3.Connection, name: str) -> sqlite3.Row:
 
 
 def _list_content(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
-    items = conn.execute(
-        "SELECT raw_text FROM target_list_items WHERE list_id = ? ORDER BY position",
-        (int(row["list_id"]),),
-    ).fetchall()
-    return db_migrate._render_list_rows(
-        items, str(row["eol"]), bool(row["final_newline"])
-    )
+    del conn
+    return str(row["list_content"])
 
 
 def _list_payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
@@ -161,7 +156,6 @@ def save_list(name: str, content: str, force: bool = False) -> dict:
         payload = _list_payload(conn, _list_row(conn, safe))
     finally:
         conn.close()
-    _invalidate_cache()
     return {**payload, "changed": True, "backup": None}
 
 

@@ -114,7 +114,8 @@ def _parse_list_file(
         list_format = "ipset"
     else:
         list_format = "hostlist"
-    canonical = _render_list_rows(entries, eol, final_newline).encode("utf-8")
+    content_text = _render_list_rows(entries, eol, final_newline)
+    canonical = content_text.encode("utf-8")
     return {
         "entries": entries,
         "format": list_format,
@@ -126,6 +127,7 @@ def _parse_list_file(
         "source_sha256": hashlib.sha256(data).hexdigest(),
         "content_hash": hashlib.sha256(canonical).hexdigest(),
         "size": len(data),
+        "content": content_text,
     }
 
 
@@ -142,32 +144,24 @@ def _store_parsed_list(
         "SELECT id FROM target_lists WHERE content_hash = ?", (content_hash,)
     ).fetchone()
     if row is None:
+        content = parsed.get("content")
+        if content is None:
+            content = _render_list_rows(
+                parsed["entries"], parsed["eol"], parsed["final_newline"]
+            )
         cur = conn.execute(
             """
             INSERT INTO target_lists(
-                content_hash, format, line_count, item_count, comment_count, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                content_hash, format, line_count, item_count, comment_count,
+                created_at, content
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 content_hash, parsed["format"], parsed["line_count"],
-                parsed["item_count"], parsed["comment_count"], NOW(),
+                parsed["item_count"], parsed["comment_count"], NOW(), content,
             ),
         )
         list_id = _lastrowid(cur)
-        conn.executemany(
-            """
-            INSERT INTO target_list_items(
-                list_id, position, entry_type, item_type, value, raw_text
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (
-                    list_id, entry["position"], entry["entry_type"],
-                    entry["item_type"], entry["value"], entry["raw_text"],
-                )
-                for entry in parsed["entries"]
-            ],
-        )
     else:
         list_id = int(row["id"])
     existing = conn.execute(

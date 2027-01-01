@@ -20,7 +20,7 @@
   Состояние `state.json` меняют ядро и панель; оба берут общий **flock**
   `state.json.lock`, ядро перечитывает state под замком перед циклом.
 - **VPN-реестр** (`app/vpn_registry.py` — фасад, реализация в `app/vpn/`;
-  SQLite schema v8) — подписки, ручные VLESS-ссылки, AmneziaWG `.conf`,
+  SQLite schema v9) — подписки, ручные VLESS-ссылки, AmneziaWG `.conf`,
   Clash/Mihomo YAML (VLESS + Hysteria2), содержимое загруженных файлов в БД с
   материализацией в `/var/lib/amnezia/vpn/`; плитки, фильтры и поиск; избранное;
   статусы active/reserve/missing; скрытое состояние missing — 14 дней (★ — бессрочно).
@@ -117,7 +117,7 @@
   Шапка DNS в одну строку: кнопки `Добавить → Из сети → Обновить` в начале
   строки, затем счётчик, SmartDNS-инфо и мониторинг; высота фрэйма — по
   плиткам (без пустого `min-height`), при многих плитках — прокрутка.
-  Реестр DNS — таблица `dns_servers` в SQLite (schema v8; активный профиль в
+  Реестр DNS — таблица `dns_servers` в SQLite (schema v9; активный профиль в
   `app_state.dns_active_id`, старый JSON импортируется один раз),
   `/usr/local/sbin/dns-config.py`.
   Вкладка **Диагностика** — только проверка Smart VPN.
@@ -159,7 +159,7 @@
 | SmartDNS | `/opt/smartdns/smartdns` (`VERSION`), `/etc/smart-dns/smartdns.conf`, `smart-dns.service` |
 | DNS-скрипты | `/usr/local/sbin/dns-config.py`, `dns-monitor.py`, `install-smartdns.sh` |
 | Роутерные скрипты | `packaging/scripts/*.sh`, `packaging/install.sh` |
-| SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v8, единственный источник истины; см. [STORAGE.md](STORAGE.md)) |
+| SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v9, единственный источник истины; см. [STORAGE.md](STORAGE.md)) |
 | Материализованные ассеты | `/var/lib/zapret2/current_strategy` → `current_strategy.<generation>` |
 
 ## SQLite-БД zapret2 (v5, DB-only, 9.0.x)
@@ -186,7 +186,7 @@
   стратегий (269 дублей по имени/телу схлопнуты), 73 `global_sets`,
   41 фильтр, 234 набора целей, 506 скелетов.
 - **Списки целей** хранятся не как BLOB, а в таблицах-справочниках:
-  `target_lists` (содержимое, `content_hash`, формат), `target_list_items`
+  `target_lists` (содержимое, `content_hash`, формат), `target_list_items` (удалена в v9)
   (строки с `entry_type`/`item_type`/`value`/`raw_text`, порядок, EOL) и
   `target_list_files` (логические файлы `rel`). В БД: 195 уникальных списков,
   196 файлов, 476 565 строк; `lua`/`bin` (89 файлов / 76 уникальных BLOB-ов)

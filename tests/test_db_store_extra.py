@@ -140,6 +140,40 @@ def test_db_store_invalid_schema_and_backup_validation(db_env, tmp_path, monkeyp
         backups.restore_preset("bad")
 
 
+def test_enabled_cache_and_presets_index_source_size(db_env, monkeypatch):
+    db_store._invalidate_db_mode()
+    calls: list[str] = []
+    orig_schema_version = db_store._schema_version
+
+    def counted(path):
+        calls.append(str(path))
+        return orig_schema_version(path)
+
+    monkeypatch.setattr(db_store, "_schema_version", counted)
+    assert db_store.enabled() is True
+    assert db_store.enabled() is True
+    assert len(calls) == 1
+    db_store._invalidate_db_mode()
+    assert db_store.enabled() is True
+    assert len(calls) == 2
+
+    monkeypatch.setattr(
+        db_store, "convert_preset",
+        lambda data, name: {
+            "global_lines": [],
+            "strategies": [{"name": name, "lines": ["--filter-tcp=443"]}],
+            "ports": {"tcp": "443", "udp": ""},
+            "report": "",
+        },
+    )
+    content = "тест\n"
+    db_store.save_preset("Utf8", content, "local")
+    item = next(p for p in db_store.presets_index("local")["presets"] if p["name"] == "Utf8")
+    assert item["size"] == len(content.encode("utf-8"))
+    preview = db_store.preview_data("Utf8", "local")
+    assert preview["name"] == "Utf8"
+
+
 def test_documents_dns_helpers_and_empty_db(db_env, tmp_path, monkeypatch):
     _, db_path = db_env
     assert db_store.read_config_document("missing") is None

@@ -421,11 +421,14 @@ def migrate_presets(
         for table in (
             "global_sets", "filters", "targets", "skeletons", "strategies",
             "asset_files", "asset_blobs", "target_lists", "target_list_files",
-            "target_list_items", "preset_strategies",
+            "preset_strategies",
             "global_directives", "filter_directives", "target_directives",
             "skeleton_directives", "skeleton_lua_params",
         ):
             report[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        report["target_list_items"] = conn.execute(
+            "SELECT COALESCE(SUM(line_count), 0) FROM target_lists"
+        ).fetchone()[0]
         report["lua_functions"] = conn.execute("SELECT COUNT(*) FROM lua_desync_functions").fetchone()[0]
         report["lua_params"] = conn.execute("SELECT COUNT(*) FROM lua_desync_params").fetchone()[0]
 

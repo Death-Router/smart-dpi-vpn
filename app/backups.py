@@ -508,6 +508,7 @@ def replace_data_root(extracted: Path) -> None:
         raise BackupError(f"Не удалось восстановить данные: {exc}") from exc
 
     db_store._invalidate_cache()
+    db_store._invalidate_db_mode()
     try:
         db_store.refresh_materialized_working()
     except Exception as exc:  # noqa: BLE001

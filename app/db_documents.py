@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app import db
-from app.db_store import _connect, _invalidate_cache, _now
+from app.db_store import _connect, _now
 
 # --- конфиг-документ и ревизии ---------------------------------------------
 
@@ -70,7 +70,6 @@ def save_config_document(
             )
     finally:
         conn.close()
-    _invalidate_cache()
     return {"key": key, "updated_at": now, "revision_id": revision_id}
 
 
@@ -81,7 +80,6 @@ def delete_config_document(key: str = "config") -> None:
             conn.execute("DELETE FROM documents WHERE key = ?", (key,))
     finally:
         conn.close()
-    _invalidate_cache()
 
 
 def create_config_revision(content: str, *, key: str = "config", reason: str = "backup") -> dict:

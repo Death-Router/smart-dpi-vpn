@@ -13,6 +13,7 @@ from app.db_migrate import (
     MigrationError,
     _lastrowid,
     _parse_list_file,
+    _render_list_rows,
     _store_parsed_list,
     _validate_rel,
 )
@@ -89,32 +90,25 @@ def _register_lists(conn: sqlite3.Connection, data_root: Path) -> dict[str, Any]
             if row is not None:
                 list_id = int(row["id"])
             else:
+                content = parsed.get("content")
+                if content is None:
+                    content = _render_list_rows(
+                        parsed["entries"], parsed["eol"], parsed["final_newline"]
+                    )
                 cur = conn.execute(
                     """
                     INSERT INTO target_lists(
-                        content_hash, format, line_count, item_count, comment_count, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        content_hash, format, line_count, item_count, comment_count,
+                        created_at, content
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         content_hash, parsed["format"], parsed["line_count"],
                         parsed["item_count"], parsed["comment_count"], NOW(),
+                        content,
                     ),
                 )
                 list_id = _lastrowid(cur)
-                conn.executemany(
-                    """
-                    INSERT INTO target_list_items(
-                        list_id, position, entry_type, item_type, value, raw_text
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (
-                            list_id, entry["position"], entry["entry_type"],
-                            entry["item_type"], entry["value"], entry["raw_text"],
-                        )
-                        for entry in parsed["entries"]
-                    ],
-                )
                 stats["target_lists"] += 1
                 stats["target_list_items"] += parsed["line_count"]
                 stats["target_list_host_items"] += sum(

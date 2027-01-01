@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 31.12.2026 (версия панели 9.7.21).
+Актуально на 01.01.2027 (версия панели 9.7.22).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -96,6 +96,13 @@ VPN-активации, SmartDNS/SmartDNS-install в upgrades и utils.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.22: оптимизация БД: SQLite schema v9 — `target_lists.content` вместо
+  построчной `target_list_items` (миграция v8→v9, удалены неиспользуемые
+  индексы `idx_target_list_items_value/type`); убрано подключение/PRAGMA
+  `journal_mode=WAL` с каждого соединения и кэшируется positive `db_store.enabled()`;
+  `presets_index` больше не тянет `source_content` целиком (только `length`),
+  сужена инвалидация кэша пресетов (config/list save её не сбрасывают),
+  `preview_data` использует общий кэш рендера, `PRAGMA busy_timeout=10000`.
 - 9.7.21: coverage поднят `94.65% → 96.63%`, `fail_under=96`; добавлены
   тесты ошибок/валидации `strategies`, `db` v4→v5 + transaction, generation-
   материализации/verify, `preset_import_assets`, updater lifecycle/rollback/

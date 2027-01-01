@@ -298,17 +298,14 @@ def test_preset_import_assets_plan_and_stage_edges(tmp_path, monkeypatch):
         CREATE TABLE target_list_files (
             rel TEXT, list_id INTEGER, eol TEXT, final_newline INTEGER, line_count INTEGER
         );
-        CREATE TABLE target_list_items (list_id INTEGER, position INTEGER, raw_text TEXT);
+        CREATE TABLE target_lists (id INTEGER PRIMARY KEY, content TEXT);
         CREATE TABLE asset_files (kind TEXT, rel TEXT, blob_hash TEXT);
         CREATE TABLE asset_blobs (hash TEXT, content BLOB);
     """)
     assert pia._asset_bytes(conn2, "lists", "missing.txt") is None
     assert pia._asset_bytes(conn2, "lua", "missing.lua") is None
+    conn2.execute("INSERT INTO target_lists VALUES (1, 'one.example\ntwo.example\n')")
     conn2.execute("INSERT INTO target_list_files VALUES ('a.txt', 1, 'lf', 1, 2)")
-    conn2.executemany(
-        "INSERT INTO target_list_items VALUES (1, ?, ?)",
-        [(0, "one.example"), (1, "two.example")],
-    )
     assert pia._asset_bytes(conn2, "lists", "a.txt") == b"one.example\ntwo.example\n"
 
     # _stage_asset: кэш, отсутствующий ассет и запись

@@ -1,6 +1,6 @@
 # Хранение данных и границы модулей
 
-Актуально для SQLite schema **v8**. Источник истины — `/var/lib/zapret2/zapret2.sqlite3`.
+Актуально для SQLite schema **v9**. Источник истины — `/var/lib/zapret2/zapret2.sqlite3`.
 Файлы на хосте в `/var/lib/amnezia/...` — либо материализованные копии для
 host-скриптов, либо runtime-состояние/логи.
 
@@ -37,6 +37,16 @@ host-скриптов, либо runtime-состояние/логи.
   Панель (`services.py`, `xray.py`) читает настройки через DB-loader
   `vpn_settings.load_settings()`; `settings.json` нужен только host-скриптам.
 
+## Изменения v9
+
+- `target_lists.content` хранит канонический текст списка (одна строка BLOB/TEXT
+  на content_hash вместо строк в `target_list_items`);
+- `target_list_items` и индексы `idx_target_list_items_value/type` удалены:
+  списки читаются/материализуются напрямую из `target_lists.content`, что
+  убирает ~80% объёма БД на больших hostlist/ipset;
+- миграция v8→v9 собирает `content` из старых строк `target_list_items`
+  (с учётом EOL/final_newline) и удаляет таблицу.
+
 ## Таблицы v8, добавленные к v5
 
 | Таблица | Назначение |
@@ -51,7 +61,7 @@ host-скриптов, либо runtime-состояние/логи.
 
 ## Legacy
 
-Одноразовые импорты старых JSON/YAML/DNS-файлов удалены: схема v8 работает
+Одноразовые импорты старых JSON/YAML/DNS-файлов удалены: схема v9 работает
 только с SQLite, старые файлы на роутере лежат в `/var/backups/amnezia-split/`.
 Одноразовый конвертер файловых пресетов вынесен из runtime в
 `app/legacy_presets.py` (CLI `scripts/migrate_presets_db.py`); `app/db_store.py`

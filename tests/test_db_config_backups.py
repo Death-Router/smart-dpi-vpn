@@ -172,7 +172,7 @@ def _make_snapshot(path):
     conn = sqlite3.connect(str(path))
     try:
         conn.execute("CREATE TABLE schema_meta(version INTEGER)")
-        conn.execute("INSERT INTO schema_meta VALUES (8)")
+        conn.execute("INSERT INTO schema_meta VALUES (9)")
         conn.commit()
     finally:
         conn.close()

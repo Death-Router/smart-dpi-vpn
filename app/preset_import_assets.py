@@ -5,7 +5,6 @@ import hashlib
 import sqlite3
 from pathlib import Path, PurePosixPath
 
-from app import db_migrate
 from app import presets as preset_mod
 
 KINDS = ("lua", "bin", "lists")
@@ -48,20 +47,16 @@ def _asset_bytes(conn: sqlite3.Connection, kind: str, rel: str) -> bytes | None:
     if kind == "lists":
         row = conn.execute(
             """
-            SELECT f.list_id, f.eol, f.final_newline, f.line_count
-            FROM target_list_files f WHERE f.rel = ?
+            SELECT l.content
+            FROM target_list_files f
+            JOIN target_lists l ON l.id = f.list_id
+            WHERE f.rel = ?
             """,
             (rel,),
         ).fetchone()
         if row is None:
             return None
-        items = conn.execute(
-            "SELECT raw_text FROM target_list_items WHERE list_id = ? ORDER BY position",
-            (int(row["list_id"]),),
-        ).fetchall()
-        return db_migrate._render_list_rows(
-            items, str(row["eol"]), bool(row["final_newline"])
-        ).encode("utf-8")
+        return str(row["content"]).encode("utf-8")
     row = conn.execute(
         """
         SELECT b.content FROM asset_files f

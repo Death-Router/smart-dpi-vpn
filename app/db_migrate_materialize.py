@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app import presets as preset_mod
-from app.db_migrate_lists import _render_list_rows, _validate_rel
+from app.db_migrate_lists import _split_list_lines, _validate_rel
 from app.db_migrate_parse import GENERATION_RE, NOW, MigrationError, sha256_text
 from app.db_migrate_render import (
     _collect_working_asset_refs,
@@ -156,8 +156,8 @@ def materialize_working(
             if kind == "lists":
                 row = conn.execute(
                     """
-                    SELECT f.list_id, f.eol, f.final_newline, f.line_count, f.item_count,
-                           l.content_hash
+                    SELECT f.list_id, f.eol, f.final_newline, f.line_count,
+                           f.item_count, l.content_hash, l.content
                     FROM target_list_files f
                     JOIN target_lists l ON l.id = f.list_id
                     WHERE f.rel = ?
@@ -166,18 +166,11 @@ def materialize_working(
                 ).fetchone()
                 if row is None:
                     raise MigrationError(f"Список не найден в БД: lists/{rel}")
-                item_rows = conn.execute(
-                    """
-                    SELECT raw_text FROM target_list_items
-                    WHERE list_id = ? ORDER BY position
-                    """,
-                    (int(row["list_id"]),),
-                ).fetchall()
-                if len(item_rows) != int(row["line_count"]):
+                content = str(row["content"])
+                lines, _eol, _final_newline = _split_list_lines(content)
+                if len(lines) != int(row["line_count"]):
                     raise MigrationError(f"Повреждён список lists/{rel}: не совпало число строк")
-                data = _render_list_rows(
-                    item_rows, str(row["eol"]), bool(row["final_newline"])
-                ).encode("utf-8")
+                data = content.encode("utf-8")
                 digest = hashlib.sha256(data).hexdigest()
                 if digest != row["content_hash"]:
                     raise MigrationError(f"Повреждён список lists/{rel}: sha256")
@@ -289,26 +282,21 @@ def verify_asset_refs(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def verify_list_content(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Проверить, что строки target_list_items восстанавливают target_lists.content_hash."""
+    """Проверить, что target_lists.content соответствует line_count и content_hash."""
     rows = conn.execute(
         """
-        SELECT f.rel, f.list_id, f.eol, f.final_newline, f.line_count,
-               l.content_hash
+        SELECT f.rel, f.line_count, l.content_hash, l.content
         FROM target_list_files f JOIN target_lists l ON l.id = f.list_id
         ORDER BY f.rel
         """
     ).fetchall()
     mismatches: list[str] = []
     for row in rows:
-        item_rows = conn.execute(
-            "SELECT raw_text FROM target_list_items WHERE list_id = ? ORDER BY position",
-            (int(row["list_id"]),),
-        ).fetchall()
-        data = _render_list_rows(
-            item_rows, str(row["eol"]), bool(row["final_newline"])
-        ).encode("utf-8")
+        content = str(row["content"])
+        lines, _eol, _final_newline = _split_list_lines(content)
+        data = content.encode("utf-8")
         if (
-            len(item_rows) != int(row["line_count"])
+            len(lines) != int(row["line_count"])
             or hashlib.sha256(data).hexdigest() != row["content_hash"]
         ):
             mismatches.append(str(row["rel"]))

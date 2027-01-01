@@ -1,6 +1,6 @@
 """Сервисный слой SQLite-БД zapret2 для API и рабочего режима.
 
-SQLite v8 — единственный источник пресетов, списков, lua/bin-ассетов, DNS- и VPN-данных и
+SQLite v9 — единственный источник пресетов, списков, lua/bin-ассетов, DNS- и VPN-данных и
 рабочего набора. Файловая система используется только для производной
 runtime-материализации в current_strategy.<generation>.
 """
@@ -35,14 +35,31 @@ MATERIALIZE_DIR = Path(os.getenv(
 convert_preset = preset_mod.convert_preset
 
 _ENSURE_LOCK = threading.Lock()
+_CACHE_LOCK = threading.RLock()
 _PRESET_CACHE: dict[tuple[str, int, str, int], tuple[str, tuple[str, ...]]] = {}
 _CACHE_EPOCH = 0
+_DB_MODE_CACHE: set[str] = set()
 
 
 def _invalidate_cache() -> None:
     global _CACHE_EPOCH
-    _CACHE_EPOCH += 1
-    _PRESET_CACHE.clear()
+    with _CACHE_LOCK:
+        _CACHE_EPOCH += 1
+        _PRESET_CACHE.clear()
+
+
+def _invalidate_db_mode() -> None:
+    with _CACHE_LOCK:
+        _DB_MODE_CACHE.clear()
+
+
+def _remember_db_mode(ready: bool) -> None:
+    key = str(DB_PATH)
+    with _CACHE_LOCK:
+        if ready:
+            _DB_MODE_CACHE.add(key)
+        else:
+            _DB_MODE_CACHE.discard(key)
 
 
 def _now() -> str:
@@ -68,8 +85,15 @@ def _schema_version(path: Path) -> int | None:
 
 
 def enabled() -> bool:
-    """Готова ли SQLite v8 (используется только для служебных проверок)."""
-    return _schema_version(DB_PATH) == db.SCHEMA_VERSION
+    """Готова ли SQLite v9 (используется только для служебных проверок)."""
+    key = str(DB_PATH)
+    with _CACHE_LOCK:
+        if key in _DB_MODE_CACHE:
+            return True
+    ready = _schema_version(DB_PATH) == db.SCHEMA_VERSION
+    if ready:
+        _remember_db_mode(True)
+    return ready
 
 
 def _secure_db_files() -> None:
@@ -81,14 +105,16 @@ def _secure_db_files() -> None:
 
 
 def ensure_ready() -> bool:
-    """Подготовить БД v8 при старте: миграция v4/v5/v6/v7 на месте или legacy-импорт."""
+    """Подготовить БД v9 при старте: миграция v4-v8 на месте или импорт."""
     if _schema_version(DB_PATH) == db.SCHEMA_VERSION:
+        _remember_db_mode(True)
         return True
     with _ENSURE_LOCK:
         version = _schema_version(DB_PATH)
         if version == db.SCHEMA_VERSION:
+            _remember_db_mode(True)
             return True
-        if version in (4, 5, 6, 7):
+        if version in (4, 5, 6, 7, 8):
             logger.info("Мигрирую SQLite-БД zapret2 v%d -> v%d: %s",
                         version, db.SCHEMA_VERSION, DB_PATH)
             conn = _connect()
@@ -100,9 +126,12 @@ def ensure_ready() -> bool:
                 conn.close()
             _secure_db_files()
             _invalidate_cache()
-            return _schema_version(DB_PATH) == db.SCHEMA_VERSION
+            ok = _schema_version(DB_PATH) == db.SCHEMA_VERSION
+            _remember_db_mode(ok)
+            return ok
         if version is None:
             if (os.getenv("CONTROL_MODE") or "").strip().lower() == "mock":
+                _remember_db_mode(False)
                 return False
             from app import db_reference
 
@@ -116,7 +145,10 @@ def ensure_ready() -> bool:
                 conn.close()
             _secure_db_files()
             _invalidate_cache()
-            return _schema_version(DB_PATH) == db.SCHEMA_VERSION
+            ok = _schema_version(DB_PATH) == db.SCHEMA_VERSION
+            _remember_db_mode(ok)
+            return ok
+        _remember_db_mode(False)
         return False
 
 
@@ -252,7 +284,8 @@ def _missing_for_text(conn: sqlite3.Connection, text: str) -> list[str]:
 
 
 def _db_token() -> int:
-    return _CACHE_EPOCH
+    with _CACHE_LOCK:
+        return _CACHE_EPOCH
 
 
 def _preset_missing(
@@ -265,12 +298,14 @@ def _preset_missing(
         str(row["content_hash"] or ""),
         stamp,
     )
-    cached = _PRESET_CACHE.get(cache_key)
+    with _CACHE_LOCK:
+        cached = _PRESET_CACHE.get(cache_key)
     if cached is not None:
         return cached[0], list(cached[1])
     rendered = _rendered_preset(conn, int(row["id"]))
     missing = _missing_for_text(conn, rendered)
-    _PRESET_CACHE[cache_key] = (rendered, tuple(missing))
+    with _CACHE_LOCK:
+        _PRESET_CACHE[cache_key] = (rendered, tuple(missing))
     return rendered, list(missing)
 
 
@@ -282,7 +317,8 @@ def presets_index(set_id: str | None = None) -> dict:
         rows = conn.execute(
             """
             SELECT p.id, p.set_id, p.name, p.updated_at, p.imported_at,
-                   p.content_hash, p.source_sha256, p.source_content,
+                   p.content_hash, p.source_sha256,
+                   LENGTH(CAST(p.source_content AS BLOB)) AS source_size,
                    s.title AS set_title,
                    (SELECT COUNT(*) FROM preset_strategies ps
                     WHERE ps.preset_id = p.id) AS strategy_count
@@ -303,8 +339,7 @@ def presets_index(set_id: str | None = None) -> dict:
         items: list[dict] = []
         for row in rows:
             rendered, missing = _preset_missing(conn, row, token)
-            source_text = row["source_content"]
-            size = len(source_text.encode("utf-8")) if source_text else len(rendered.encode("utf-8"))
+            size = int(row["source_size"]) if row["source_size"] else len(rendered.encode("utf-8"))
             preset_id = f"{row['set_id']}/{row['name']}"
             items.append({
                 "id": preset_id,
@@ -572,9 +607,8 @@ def preview_data(name: str, set_id: str | None = None) -> dict:
     conn = _connect()
     try:
         row = _find_preset_row(conn, name, set_id)
-        rendered = _rendered_preset(conn, int(row["id"]))
+        rendered, missing = _preset_missing(conn, row)
         parsed = parse_strategy_options(rendered)
-        missing = _missing_for_text(conn, rendered)
         return {
             "id": f"{row['set_id']}/{row['name']}",
             "set": row["set_id"],

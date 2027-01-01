@@ -79,7 +79,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
             "vpn_source_contents", "vpn_settings", "vpn_manual_lists",
             "nfqws2_options", "winws2_source_options", "lua_desync_functions",
             "lua_desync_params", "asset_blobs", "asset_files", "target_lists",
-            "target_list_items", "target_list_files", "global_sets",
+            "target_list_files", "global_sets",
             "global_directives", "filters", "filter_directives", "targets",
             "target_directives", "skeletons", "skeleton_directives",
             "skeleton_lua_params", "strategies", "preset_sets", "presets",
@@ -93,7 +93,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 8
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 9
     finally:
         conn.close()
 
@@ -185,7 +185,7 @@ def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatc
     assert db_store.ensure_ready() is True
     conn = sqlite3.connect(db_path)
     try:
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 8
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 9
         assert conn.execute("SELECT COUNT(*) FROM presets").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM nfqws2_options").fetchone()[0] > 0
         assert conn.execute(
@@ -198,8 +198,8 @@ def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatc
         conn.close()
 
 
-@pytest.mark.parametrize("old_version", [5, 6, 7])
-def test_migrate_schema_chain_to_v8(tmp_path, old_version):
+@pytest.mark.parametrize("old_version", [5, 6, 7, 8])
+def test_migrate_schema_chain_to_v9(tmp_path, old_version):
     conn = db.connect(tmp_path / "old.sqlite3")
     try:
         conn.executescript(f"""
@@ -237,7 +237,7 @@ def test_migrate_schema_chain_to_v8(tmp_path, old_version):
         db.init_schema(conn)
         assert conn.execute(
             "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
-        ).fetchone()[0] == 8
+        ).fetchone()[0] == 9
         assert conn.execute("SELECT value FROM app_state WHERE key='keep_me'").fetchone()[0] == "1"
         for table in ("dns_servers", "vpn_servers", "vpn_server_refs", "vpn_sources",
                       "vpn_deleted_servers", "vpn_deleted_sources",
@@ -436,20 +436,17 @@ def test_migration_components_reuse_and_materialize(tmp_path):
             ("ipset-test.txt", "ipset", 3, 0, "lf"),
             ("test-hosts.txt", "hostlist", 2, 1, "crlf"),
         ]
-        host_items = conn.execute(
+        host_content = conn.execute(
             """
-            SELECT i.entry_type, i.item_type, i.value, i.raw_text
-            FROM target_list_items i
-            JOIN target_list_files f ON f.list_id = i.list_id
-            WHERE f.rel = 'test-hosts.txt' ORDER BY i.position
+            SELECT l.content
+            FROM target_list_files f JOIN target_lists l ON l.id = f.list_id
+            WHERE f.rel = 'test-hosts.txt'
             """
-        ).fetchall()
-        assert [tuple(r) for r in host_items] == [
-            ("comment", None, "# test hostlist", "# test hostlist"),
-            ("blank", None, None, ""),
-            ("item", "domain", "example.com", "example.com"),
-            ("item", "wildcard", "*.discord.com", "*.discord.com"),
-        ]
+        ).fetchone()["content"]
+        assert host_content == hosts_bytes.decode("utf-8")
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='target_list_items'"
+        ).fetchone() is None
         # Переключение на новую generation не трогает файлы активной до чистки.
         mat2 = materialize_working(conn, materialize_dir, generation="gen-2", keep=1)
         assert mat2["generation"] == "gen-2"
@@ -534,7 +531,7 @@ def test_migrate_v4_to_v5_legacy_tables(tmp_path):
         db.init_schema(conn)
         assert conn.execute(
             "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
-        ).fetchone()[0] == 8
+        ).fetchone()[0] == 9
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(asset_files)")}
         assert "fs_path" not in cols
         lcols = {r["name"] for r in conn.execute("PRAGMA table_info(target_list_files)")}
@@ -554,6 +551,79 @@ def test_migrate_v4_to_v5_legacy_tables(tmp_path):
         assert conn.execute(
             "SELECT 1 FROM schema_meta WHERE version = 5 AND note LIKE 'v5:%'"
         ).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def test_migrate_v8_to_v9_list_content_blob(tmp_path):
+    conn = db.connect(tmp_path / "v8.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note) VALUES (8, 'old', 'v8');
+            CREATE TABLE target_lists (
+                id INTEGER PRIMARY KEY,
+                content_hash TEXT NOT NULL UNIQUE,
+                format TEXT NOT NULL,
+                line_count INTEGER NOT NULL,
+                item_count INTEGER NOT NULL,
+                comment_count INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE target_list_items (
+                list_id INTEGER NOT NULL,
+                position INTEGER NOT NULL,
+                entry_type TEXT NOT NULL,
+                item_type TEXT,
+                value TEXT,
+                raw_text TEXT NOT NULL,
+                PRIMARY KEY (list_id, position)
+            );
+            CREATE TABLE target_list_files (
+                id INTEGER PRIMARY KEY,
+                rel TEXT NOT NULL UNIQUE,
+                list_id INTEGER NOT NULL,
+                source_sha256 TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                line_count INTEGER NOT NULL,
+                item_count INTEGER NOT NULL,
+                comment_count INTEGER NOT NULL,
+                eol TEXT NOT NULL DEFAULT 'lf',
+                final_newline INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO target_lists VALUES
+                (1, 'h1', 'hostlist', 2, 1, 1, 't'),
+                (2, 'h2', 'ipset', 2, 2, 0, 't');
+            INSERT INTO target_list_items VALUES
+                (1, 0, 'comment', NULL, '# c', '# c'),
+                (1, 1, 'item', 'domain', 'a.com', 'a.com'),
+                (2, 0, 'item', 'ipv4', '1.1.1.1', '1.1.1.1'),
+                (2, 1, 'item', 'ipv4', '2.2.2.2', '2.2.2.2');
+            INSERT INTO target_list_files VALUES
+                (1, 'a.txt', 1, 's1', 11, 2, 1, 1, 'crlf', 1, 't'),
+                (2, 'b.txt', 2, 's2', 16, 2, 2, 0, 'lf', 0, 't');
+        """)
+        db.init_schema(conn)
+        assert conn.execute(
+            "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
+        ).fetchone()[0] == 9
+        rows = conn.execute(
+            "SELECT id, content FROM target_lists ORDER BY id"
+        ).fetchall()
+        assert rows[0]["content"] == "# c\r\na.com\r\n"
+        assert rows[1]["content"] == "1.1.1.1\n2.2.2.2"
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='target_list_items'"
+        ).fetchone() is None
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' "
+            "AND name IN ('idx_target_list_items_value', 'idx_target_list_items_type')"
+        ).fetchone() is None
     finally:
         conn.close()
 
@@ -598,11 +668,7 @@ def _mem_materialize_conn():
         CREATE TABLE target_lists(
             id INTEGER PRIMARY KEY, content_hash TEXT, format TEXT,
             line_count INTEGER, item_count INTEGER, comment_count INTEGER,
-            created_at TEXT
-        );
-        CREATE TABLE target_list_items(
-            list_id INTEGER, position INTEGER, entry_type TEXT, item_type TEXT,
-            value TEXT, raw_text TEXT
+            created_at TEXT, content TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE target_list_files(
             id INTEGER PRIMARY KEY, rel TEXT, list_id INTEGER,
@@ -742,14 +808,11 @@ def test_materialize_working_and_verify_error_branches(tmp_path, monkeypatch):
 
     conn = _mem_materialize_conn()
     conn.execute(
-        "INSERT INTO target_lists VALUES (1, 'h', 'hostlist', 2, 1, 0, 't')"
+        "INSERT INTO target_lists VALUES (1, 'h', 'hostlist', 2, 1, 0, 't', 'a\n')"
     )
     conn.execute(
         "INSERT INTO target_list_files VALUES (1, 'bad.txt', 1, 's', 1, 5, 1, 0,"
         " 'lf', 1, 't')"
-    )
-    conn.execute(
-        "INSERT INTO target_list_items VALUES (1, 0, 'item', 'domain', 'a', 'a')"
     )
     with pytest.raises(db_migrate.MigrationError, match="число строк"):
         run_refs(conn, {("lists", "bad.txt"): "/x"})
@@ -787,13 +850,12 @@ def test_materialize_working_and_verify_error_branches(tmp_path, monkeypatch):
     assert refs == {"refs_checked": 1, "missing": ["lists/missing.txt"]}
 
     # verify_list_content: несовпадение хеша
-    conn.execute("INSERT INTO target_lists VALUES (2, 'wrong', 'hostlist', 1, 1, 0, 't')")
+    conn.execute(
+        "INSERT INTO target_lists VALUES (2, 'wrong', 'hostlist', 1, 1, 0, 't', 'a\n')"
+    )
     conn.execute(
         "INSERT INTO target_list_files VALUES (2, 'wrong.txt', 2, 's', 1, 1, 1, 0,"
         " 'lf', 1, 't')"
-    )
-    conn.execute(
-        "INSERT INTO target_list_items VALUES (2, 0, 'item', 'domain', 'a', 'a')"
     )
     conn.execute("DELETE FROM target_list_files WHERE rel = 'bad.txt'")
     lv = mat.verify_list_content(conn)

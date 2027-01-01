@@ -1,4 +1,4 @@
-"""SQLite-хранилище zapret2 (пресеты/списки/стратегии), DNS и VPN-данных (v8).
+"""SQLite-хранилище zapret2 (пресеты/списки/стратегии), DNS и VPN-данных (v9).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -213,17 +213,8 @@ CREATE TABLE IF NOT EXISTS target_lists (
     line_count INTEGER NOT NULL,
     item_count INTEGER NOT NULL,
     comment_count INTEGER NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS target_list_items (
-    list_id INTEGER NOT NULL REFERENCES target_lists(id) ON DELETE CASCADE,
-    position INTEGER NOT NULL,
-    entry_type TEXT NOT NULL CHECK (entry_type IN ('item', 'comment', 'blank')),
-    item_type TEXT,
-    value TEXT,
-    raw_text TEXT NOT NULL,
-    PRIMARY KEY (list_id, position)
+    created_at TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS target_list_files (
@@ -426,8 +417,6 @@ CREATE INDEX IF NOT EXISTS idx_skeleton_lua_params_param ON skeleton_lua_params(
 CREATE INDEX IF NOT EXISTS idx_global_directives_option ON global_directives(option_id);
 CREATE INDEX IF NOT EXISTS idx_asset_files_blob ON asset_files(blob_hash);
 CREATE INDEX IF NOT EXISTS idx_asset_blobs_size ON asset_blobs(size);
-CREATE INDEX IF NOT EXISTS idx_target_list_items_value ON target_list_items(value);
-CREATE INDEX IF NOT EXISTS idx_target_list_items_type ON target_list_items(item_type);
 CREATE INDEX IF NOT EXISTS idx_target_list_files_list ON target_list_files(list_id);
 CREATE INDEX IF NOT EXISTS idx_nfqws2_options_scope ON nfqws2_options(scope);
 CREATE INDEX IF NOT EXISTS idx_vpn_server_refs_source ON vpn_server_refs(source_id);
@@ -462,11 +451,13 @@ def connect(path: str | Path) -> sqlite3.Connection:
     """Открыть SQLite-файл с нужными PRAGMA."""
     db_path = Path(path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not db_path.exists()
     conn = sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
+    if is_new:
+        conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 10000")
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
@@ -695,15 +686,63 @@ def _migrate_v7_to_v8(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
         (
-            SCHEMA_VERSION,
+            8,
             _now(),
             "v8: VPN source contents, settings and manual lists in SQLite",
         ),
     )
 
 
+def _migrate_v8_to_v9(conn: sqlite3.Connection) -> None:
+    """v9: содержимое списков одним полем target_lists.content; строки-пункты удаляются."""
+    if "content" not in _columns(conn, "target_lists"):
+        conn.execute("ALTER TABLE target_lists ADD COLUMN content TEXT NOT NULL DEFAULT ''")
+    has_items = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'target_list_items'"
+    ).fetchone() is not None
+    if has_items:
+        list_ids = [
+            int(row["id"])
+            for row in conn.execute("SELECT id FROM target_lists WHERE content = ''")
+        ]
+        for list_id in list_ids:
+            meta = conn.execute(
+                "SELECT eol, final_newline FROM target_list_files WHERE list_id = ? LIMIT 1",
+                (list_id,),
+            ).fetchone()
+            eol = str(meta["eol"]) if meta is not None else "lf"
+            final_newline = bool(meta["final_newline"]) if meta is not None else True
+            rows = conn.execute(
+                "SELECT raw_text FROM target_list_items WHERE list_id = ? ORDER BY position",
+                (list_id,),
+            ).fetchall()
+            lines = [str(row["raw_text"]) for row in rows]
+            sep = "\r\n" if eol == "crlf" else "\n"
+            content = sep.join(lines)
+            if lines and final_newline:
+                content += sep
+            conn.execute(
+                "UPDATE target_lists SET content = ? WHERE id = ?",
+                (content, list_id),
+            )
+        conn.execute("DROP INDEX IF EXISTS idx_target_list_items_value")
+        conn.execute("DROP INDEX IF EXISTS idx_target_list_items_type")
+        conn.execute("DROP TABLE IF EXISTS target_list_items")
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
+        (
+            9,
+            _now(),
+            "v9: list content in target_lists.content; drop per-line target_list_items",
+        ),
+    )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v8 (идемпотентно) и мигрировать v4/v5/v6/v7."""
+    """Создать схему v9 (идемпотентно) и мигрировать v4/v5/v6/v7/v8."""
+    mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    if str(mode or "").lower() != "wal":
+        conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA_SQL)
     row = conn.execute(
         "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
@@ -715,7 +754,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
             (
                 SCHEMA_VERSION,
                 _now(),
-                "v8: DB-only storage + DNS and VPN data",
+                "v9: DB-only storage + list content blobs + DNS/VPN data",
             ),
         )
         return
@@ -730,6 +769,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
         version = 7
     if version == 7:
         _migrate_v7_to_v8(conn)
+        version = 8
+    if version == 8:
+        _migrate_v8_to_v9(conn)
         version = SCHEMA_VERSION
     if version != SCHEMA_VERSION:
         raise RuntimeError(
