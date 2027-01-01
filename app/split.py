@@ -115,8 +115,8 @@ class SplitMonitor:
 
     def _tunnel_info(self) -> dict:
         st = self.settings
-        # Amnezia Premium удалён: активная страна теперь в реестре/xray (не в premium)
-        # приложении Amnezia: один активный конфиг, пула серверов нет).
+        # Активный сервер/страна теперь живут в реестре VPN и xray; поле
+        # active оставлено в ответе для совместимости и всегда None.
         active = None
         endpoint = (self._read_text(st.state_dir / "endpoint") or "").strip() or None
 

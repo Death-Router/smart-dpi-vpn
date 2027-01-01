@@ -98,25 +98,37 @@ host-скриптов, либо runtime-состояние/логи.
 
 ## Что остаётся файлами
 
-- Runtime-материализация: `settings.json`, `manual-domains.txt`,
+SQLite — единственный источник истины. Файлами остаются только производная
+материализация, runtime-кэши и секреты:
+
+- Runtime-материализация из SQLite: `settings.json`, `manual-domains.txt`,
   `manual-ips.txt`, `manual-hopeless.txt`, `domains.txt`, `hopeless.txt`,
-  `subscriptions/*.yaml`, `awg/*.conf`, `/var/lib/smart-dpi-vpn/vless/*`,
-  `/opt/zapret2/config`.
-- Runtime-состояние/кэши (не источник истины и восстанавливаются/пересчитываются):
-  `policy-state.json`, `geo/status.json`, `geo/*.zone`, `relay-learned.jsonl`,
-  `/run/retry-relay*`, `vless/health.json` (health/failover/speed-кэш),
-  `/var/lib/zapret2/upgrades.json` и `upgrades_check.json` (состояние задания
-  обновления и кэш проверки; его читает host-скрипт `update-project.sh`).
+  `subscriptions/*.yaml`, `awg/*.conf`, `/var/lib/smart-dpi-vpn/vless/*`
+  (активная подписка/ссылка), `/opt/zapret2/config`.
+- Runtime-состояние/кэши (не источник истины, потеря безопасна):
+  - `vless/health.json` — health/failover/speed-кэш панели; пишется
+    best-effort через host-agent, при потере сбрасываются счётчики failover и
+    замеры скорости. Осознанно оставлен файлом: не источник истины и не
+    требует SQLite для работы watchdog;
+  - `/var/lib/zapret2/upgrades.json` — состояние задания обновления проекта;
+    его читает host-скрипт `update-project.sh` (общий контракт с хостом),
+    поэтому файл не переносится в БД;
+  - `/var/lib/zapret2/upgrades_check.json` — кэш проверки версий;
+  - `policy-state.json`, `geo/status.json`, `geo/*.zone`,
+    `relay-learned.jsonl`, `/run/retry-relay*`.
 - Служебные lock-файлы: `state.json.lock` — общий flock панели и `vpn-core`
-  (несмотря на историческое имя, к state.json больше не относятся).
+  (несмотря на историческое имя, к state.json больше не относится);
+  переименование в `vpn.lock` — этап 2 (10.0.0), т.к. затрагивает compose и
+  host-agent.
+- Секреты: `/var/lib/zapret2/managed/auth.json` (пароль панели; читается
+  `app/auth.py` отдельно от БД), `/opt/smart-dpi-vpn/secrets`, `.env`,
+  сертификаты, `/etc/smart-dpi-vpn/split.env`.
 - `vpn-core` читает legacy `state.json` только если БД ещё не мигрирована
   (нет маркера `storage = "sqlite"`); если БД есть, но временно недоступна,
   тик завершается ошибкой без записи в файл.
 - Legacy-бэкапы после миграции v10/переезда путей: `state.json`,
   `/etc/smart-dpi-vpn/hopeless.txt`; старые каталоги `/etc/amnezia`,
   `/var/lib/amnezia`, `/var/backups/amnezia-split` до этапа 2 — симлинки на новые.
-- Секреты и системная конфигурация: `/opt/smart-dpi-vpn/secrets`, `.env`,
-  сертификаты, `/etc/smart-dpi-vpn/split.env`.
 
 ## Host-утилиты
 

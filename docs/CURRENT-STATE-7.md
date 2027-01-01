@@ -1,9 +1,13 @@
-# Текущее состояние проекта — smart-dpi-vpn 8.x
+# Текущее состояние проекта — smart-dpi-vpn 9.x
 
-**Снимок:** 27.12.2026 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 9.0.3) · формат версий — [VERSIONING.md](VERSIONING.md).
+**Снимок:** 01.01.2027 · версия панели — `WEB_VERSION` в `app/version.py`
+(на момент — 9.8.4) · формат версий — [VERSIONING.md](VERSIONING.md).
 
-Это актуальная карта проекта после серии изменений 20–26.12.2026.
+Это актуальная карта проекта после серии изменений 20.12.2026–01.01.2027.
+В 9.8.x выполнен переезд путей в неймспейс `smart-dpi-vpn` (старые
+`/etc/amnezia`, `/var/lib/amnezia`, `/var/backups/amnezia-split`,
+`/run/amnezia-smart` — совместимые симлинки до этапа 2 в 10.0.0); `awg-quick`
+переведён на `/etc/smart-dpi-vpn/awg/awg0.conf`.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
 исторический — [CURRENT-STATE.md](archive/CURRENT-STATE.md); ещё более старые описания —
 [DEVELOPMENT-SUMMARY.md](archive/DEVELOPMENT-SUMMARY.md).
@@ -130,13 +134,16 @@
 - CI: `ruff check app tests`, `pytest -q`, регрессионный тест конвертера пресетов.
   На 26.12.2026 CI зелёный.
 
-## Состояние на роутере (обновлено 27.12.2026, версия панели 8.8.3)
+## Состояние на роутере (обновлено 01.01.2027, версия панели 9.8.3)
 
-- Активен транспорт **vless** (sing-box 1.14.11, TUN `vless0`); конкретный
-  сервер выбирается на вкладке Smart VPN → Серверы и может меняться.
+- Активен транспорт **vless** (TUN `vless0`); конкретный сервер выбирается
+  на вкладке Smart VPN → Серверы и может меняться.
 - `vless-client`, `retry-relay`, `vpn-core.timer`, `vpn-dns-proxy`,
-  `retry-relay-watchdog.timer`, `smart-dns`, `dnsmasq`, `zapret2` — active;
-  `amneziawg` не выбран/выключен.
+  `retry-relay-watchdog.timer`, `smart-dns`, `dnsmasq`, `zapret2`,
+  `smart-dpi-agent` — active; `amneziawg` не выбран/выключен.
+- SQLite schema `v10`; цели VPN-ядра (`vpn_core_targets`), ручные списки и
+  настройки — в БД; `/etc/amnezia` и `/var/lib/amnezia` — симлинки на новые
+  пути, `awg-quick` пропатчен на `/etc/smart-dpi-vpn/awg/`.
 - SmartDNS — Release48.5, активный профиль из реестра DNS; `install.sh check` —
   PASS=22 FAIL=0 (в VLESS-режиме; в AWG — PASS=25 FAIL=0); панель в Docker —
   `running healthy`.
@@ -163,13 +170,15 @@
 | SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v10, единственный источник истины; см. [STORAGE.md](STORAGE.md)) |
 | Материализованные ассеты | `/var/lib/zapret2/current_strategy` → `current_strategy.<generation>` |
 
-## SQLite-БД zapret2 (v5, DB-only, 9.0.x)
+## SQLite-БД zapret2 (schema v10, DB-only)
 
-- **Статус:** SQLite v5 — единственный источник истины для пресетов, списков,
-  lua/bin-ассетов, конфига и рабочего набора. Файловый fallback и
+- **Статус:** SQLite schema v10 — единственный источник истины для пресетов,
+  списков, lua/bin-ассетов, конфига, рабочего набора, DNS/VPN-реестров,
+  настроек, ручных списков и состояния `vpn-core`. Файловый fallback и
   `ZAPRET_DB_MODE` удалены из рабочего контура; на диске остаются только
   производные runtime-артефакты (`current_strategy.<generation>` и
-  `/opt/zapret2/config`). Импорт ZIP/сети, check, CRUD пресетов/списков,
+  `/opt/zapret2/config`), runtime-кэши и секреты (см.
+  [STORAGE.md](STORAGE.md)). Импорт ZIP/сети, check, CRUD пресетов/списков,
   конфиг-документ и бэкапы работают напрямую с SQLite; старые файловые
   каталоги данных больше не используются.
 - **Модель:** стратегия — функция `(filter, skeleton, targets)`; имя профиля

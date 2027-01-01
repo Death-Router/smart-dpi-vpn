@@ -56,8 +56,6 @@ class FakeHost:
 @pytest.fixture()
 def env(tmp_path):
     st = make_settings(tmp_path)
-    (st.state_dir / "premium").mkdir()
-    (st.state_dir / "premium" / "active_country").write_text("gl\n")
     (st.state_dir / "endpoint").write_text("198.51.100.7\n")
     (st.sysfs_dir / "awg0").mkdir()
     host = FakeHost(
@@ -75,8 +73,7 @@ def env(tmp_path):
 def test_status_tunnel(env):
     data = env["monitor"].status()
     assert data["tunnel"]["up"] is True
-    # Amnezia Premium удалён: старое premium/active_country (gl из фикстуры)
-    # больше не читается, страна живёт в реестре/xray — здесь legacy-поля None.
+    # Страна/сервер живут в реестре VPN и xray; legacy-поле active — None.
     assert data["tunnel"]["active"] is None
     assert data["tunnel"]["active_name"] is None
     assert "pool" not in data["tunnel"]

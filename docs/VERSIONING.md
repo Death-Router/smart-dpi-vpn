@@ -445,3 +445,9 @@ candidate-конфиги) и `workers` (параллельная конверт�
 `state.json`; подписи AWG в UI — `AmneziaWG`; интеграционный тест
 `migrate-legacy-paths.sh` (`test_migrate_legacy_paths.sh`, `MIGRATE_ROOT`)
 (PATCH).
+`9.8.4` — остатки файлового состояния осознанно закреплены как runtime-кэши и
+секреты (`vless/health.json`, `upgrades.json`/`upgrades_check.json`,
+`auth.json`) с обоснованием в `docs/STORAGE.md`; убраны упоминания Amnezia
+Premium из `app/xray.py` (переименован `vpn_state`), `app/split.py` и
+`vless-switch.sh`; актуализирован `docs/CURRENT-STATE-7.md` под 9.8.x,
+schema v10 и новые пути (PATCH).

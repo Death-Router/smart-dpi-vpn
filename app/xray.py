@@ -1,9 +1,9 @@
-"""XRAY-подписка (формат xray-list): отдельный список серверов.
+"""VLESS-подписка (формат xray-list): список серверов и активный транспорт.
 
-Не связана с Amnezia Premium: панель хранит URL подписки (600) и список
-серверов без секретов, а переключение выполняет vless-switch.sh sub.
-Транспорт общий (sing-box TUN vless0), поэтому active — это метка
-`sub/<имя>` в /var/lib/smart-dpi-vpn/vless/active.
+Панель хранит URL подписки (600) и список серверов без секретов, а
+переключение выполняет `vless-switch.sh sub`. Транспорт общий (sing-box TUN
+vless0), поэтому `active` — это метка `sub/<имя>` в
+`/var/lib/smart-dpi-vpn/vless/active`.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ class XrayManager:
         self.failover_backend = failover_backend
         self.settings_loader = settings_loader
         self.state = self.host_root / "var/lib/smart-dpi-vpn/vless"
-        self.premium_state = self.host_root / "var/lib/smart-dpi-vpn/vpn"
+        self.vpn_state = self.host_root / "var/lib/smart-dpi-vpn/vpn"
         self.list_path = self.state / "subscription.json"
         self.url_path = self.state / "subscription.url"
         self._lock = threading.Lock()
@@ -122,7 +122,7 @@ class XrayManager:
             return ""
 
     def transport(self) -> str:
-        value = self._text(self.premium_state / "transport")
+        value = self._text(self.vpn_state / "transport")
         return value if value in ("awg", "vless") else "awg"
 
     def active(self) -> str | None:

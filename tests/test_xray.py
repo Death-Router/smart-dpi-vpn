@@ -124,8 +124,8 @@ def test_servers_sorted_by_country_then_name(tmp_path):
     assert names == ["LTE#12", "LTE#4", "LTE#9", "Франция#42", "Резервный"]
 
 
-def test_active_name_none_for_premium(tmp_path):
-    write_state(tmp_path, active="premium/kz")
+def test_active_name_none_for_unknown_source(tmp_path):
+    write_state(tmp_path, active="legacy/kz")
     mgr = make_manager(tmp_path, FakeControl())
     assert mgr.active_name() is None
 

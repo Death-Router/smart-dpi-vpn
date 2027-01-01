@@ -120,7 +120,6 @@ build_config() {
         file)
             [ -r "$ARG" ] || fail "нет файла $ARG"
             python3 "$TOOL" file "$ARG" --outbound "$TMP_OB" --config "$TMP_CFG" ;;
-        premium) fail "Amnezia Premium удалён — используйте VPN-серверы" ;;
         sub)
             [ -n "$ARG" ] || fail "нет ссылки/файла подписки"
             resolve_sub_source
