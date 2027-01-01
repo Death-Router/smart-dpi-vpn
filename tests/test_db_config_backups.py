@@ -32,6 +32,14 @@ def db_env(tmp_path, monkeypatch):
     monkeypatch.setattr(backups, "BACKUP_ROOT", tmp_path / "backups")
     monkeypatch.setattr(backups, "CONFIG_PATH", tmp_path / "config")
     monkeypatch.setattr(backups, "CONFIG_DIR", tmp_path)
+    host = tmp_path / "host"
+    for env in (
+        "VPN_HOST_PREFIX",
+        "VPN_SETTINGS_PREFIX",
+        "VPN_LISTS_PREFIX",
+        "VPN_REGISTRY_PREFIX",
+    ):
+        monkeypatch.setenv(env, str(host))
     return {"tmp": tmp_path, "db": db_path, "config": tmp_path / "config"}
 
 
