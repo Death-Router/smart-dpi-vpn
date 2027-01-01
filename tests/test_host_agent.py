@@ -292,14 +292,15 @@ def test_agent_wait_unit_paths_validation(tmp_path, monkeypatch):
     assert agent._valid_subscription_source(
         "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/a.yaml"
     )
-    # совместимость этапа 1: старые пути тоже разрешены
-    assert agent._valid_subscription_source(
+    # этап 2 (10.0.0): старые пути больше не разрешены
+    assert not agent._valid_subscription_source(
         "file:///var/lib/amnezia/vpn/subscriptions/a.yaml"
     )
     assert agent._write_host_path_allowed("/var/lib/smart-dpi-vpn/vpn/settings.json")
-    assert agent._write_host_path_allowed("/var/lib/amnezia/vpn/settings.json")
+    assert not agent._write_host_path_allowed("/var/lib/amnezia/vpn/settings.json")
     assert agent._write_host_path_allowed("/etc/smart-dpi-vpn/awg/awg0.conf")
-    assert agent._write_host_path_allowed("/etc/amnezia/amneziawg/awg0.conf")
+    assert not agent._write_host_path_allowed("/etc/amnezia/amneziawg/awg0.conf")
+    assert not agent._write_host_path_allowed("/etc/smart-dpi-vpn/hopeless.txt")
     assert not agent._valid_subscription_source("file:///etc/passwd")
     assert not agent._valid_subscription_source("/etc/passwd")
 
@@ -319,7 +320,8 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "/var/lib/zapret2:/host/var/lib/zapret2:ro" in compose
     assert "/var/lib/smart-dpi-vpn:/host/var/lib/smart-dpi-vpn:ro" in compose
     assert "/var/lib/smart-dpi-vpn/vpn:/host/var/lib/smart-dpi-vpn/vpn:ro" in compose
-    assert "/var/lib/smart-dpi-vpn/vpn/state.json.lock:/host/var/lib/smart-dpi-vpn/vpn/state.json.lock" in compose
+    assert "/var/lib/smart-dpi-vpn/vpn/vpn.lock:/host/var/lib/smart-dpi-vpn/vpn/vpn.lock" in compose
+    assert "state.json.lock" not in compose
     assert "/var/lib/smart-dpi-vpn/vless:/host/var/lib/smart-dpi-vpn/vless:ro" in compose
     assert "/opt/zapret2:/host/opt/zapret2:ro" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
@@ -351,36 +353,16 @@ def test_agent_mode_settings_and_write_unit_errors(tmp_path, monkeypatch):
         mock.write_unit("zapret2.service", "[Unit]\n")
 
 
-def test_agent_write_host_file_policy_and_backups(tmp_path, monkeypatch):
+def test_agent_write_host_file_policy(tmp_path, monkeypatch):
     import os
     import stat
 
     agent = load_agent()
     root = tmp_path / "etc" / "smart-dpi-vpn"
-    root.mkdir(parents=True)
-    hopeless = root / "hopeless.txt"
-    hopeless.write_text("old.example\n", encoding="utf-8")
-    for i in range(12):
-        (root / f"hopeless.txt.bak.20260101-0000{i:02d}").write_text(
-            "x\n", encoding="utf-8"
-        )
     awg_dir = root / "awg"
-    awg_dir.mkdir()
+    awg_dir.mkdir(parents=True)
     awg = awg_dir / "awg0.conf"
-    monkeypatch.setattr(
-        agent, "WRITE_HOST_PATHS", frozenset({str(hopeless), str(awg)})
-    )
-
-    res = agent.handle_request({
-        "op": "write_host_file", "path": str(hopeless),
-        "content": "new.example\n",
-    })
-    assert res == {"ok": True}
-    assert hopeless.read_text(encoding="utf-8") == "new.example\n"
-    backups = list(root.glob("hopeless.txt.bak.*"))
-    assert len(backups) == 10
-    if os.name == "posix":
-        assert stat.S_IMODE(hopeless.stat().st_mode) == 0o600
+    monkeypatch.setattr(agent, "WRITE_HOST_PATHS", frozenset({str(awg)}))
 
     res_awg = agent.handle_request({
         "op": "write_host_file", "path": str(awg), "content": "[Interface]\n",
@@ -388,6 +370,8 @@ def test_agent_write_host_file_policy_and_backups(tmp_path, monkeypatch):
     assert res_awg == {"ok": True}
     assert awg.read_text(encoding="utf-8") == "[Interface]\n"
     assert not list(awg_dir.glob("awg0.conf.bak.*"))
+    if os.name == "posix":
+        assert stat.S_IMODE(awg.stat().st_mode) == 0o600
 
     bad = agent.handle_request({
         "op": "write_host_file", "path": "/etc/passwd", "content": "x",
@@ -397,16 +381,14 @@ def test_agent_write_host_file_policy_and_backups(tmp_path, monkeypatch):
         "op": "write_host_file", "path": str(awg), "content": None,
     })
     assert "недопустимое" in bad_content["error"]
-    link_target = root / "hopeless.txt"
     symlink = root / "link"
     try:
-        symlink.symlink_to(link_target)
+        symlink.symlink_to(awg)
     except OSError:
         pass
     else:
         monkeypatch.setattr(
-            agent, "WRITE_HOST_PATHS",
-            frozenset({str(hopeless), str(awg), str(symlink)}),
+            agent, "WRITE_HOST_PATHS", frozenset({str(awg), str(symlink)}),
         )
         res_link = agent.handle_request({
             "op": "write_host_file", "path": str(symlink), "content": "x",
@@ -491,7 +473,7 @@ def test_agent_vpn_file_writes_delete_and_restrictions(tmp_path, monkeypatch):
     monkeypatch.setattr(
         agent, "_VPN_WRITE_RE",
         re.compile(
-            rf"^{root_str}/(?:settings\.json|state\.json|"
+            rf"^{root_str}/(?:settings\.json|manual-hopeless\.txt|"
             rf"[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\.tmp)$"
         ),
     )
@@ -505,15 +487,15 @@ def test_agent_vpn_file_writes_delete_and_restrictions(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         agent, "WRITE_HOST_MODES",
-        {**agent.WRITE_HOST_MODES, str(root / "state.json"): 0o644},
+        {**agent.WRITE_HOST_MODES, str(root / "settings.json"): 0o644},
     )
-    state = root / "state.json"
+    settings = root / "settings.json"
     tmp = root / "switch-sub.url.tmp"
     sub = root / "subscriptions" / "abc123.yaml"
     awg = root / "awg" / "awg-abc123.conf"
 
     for path, content in (
-        (state, '{"learned": {}}\n'),
+        (settings, '{"fail_policy": "closed"}\n'),
         (tmp, "https://example/sub\n"),
         (sub, "proxies:\n"),
         (awg, "[Interface]\n"),
@@ -523,7 +505,7 @@ def test_agent_vpn_file_writes_delete_and_restrictions(tmp_path, monkeypatch):
         }) == {"ok": True}
         assert path.read_text(encoding="utf-8") == content
     if os.name == "posix":
-        assert stat.S_IMODE(state.stat().st_mode) == 0o644
+        assert stat.S_IMODE(settings.stat().st_mode) == 0o644
         assert stat.S_IMODE(tmp.stat().st_mode) == 0o600
 
     for path in (tmp, sub, awg):
@@ -641,10 +623,10 @@ def test_control_write_host_file_payload_and_errors(monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(ctrl, "_agent_request", fake_request)
-    ctrl.write_host_file("/host/etc/smart-dpi-vpn/hopeless.txt", "example.org\n")
+    ctrl.write_host_file("/host/var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt", "example.org\n")
     assert captured["payload"] == {
         "op": "write_host_file",
-        "path": "/etc/smart-dpi-vpn/hopeless.txt",
+        "path": "/var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt",
         "content": "example.org\n",
     }
     assert captured["timeout"] == 5.0
@@ -653,7 +635,7 @@ def test_control_write_host_file_payload_and_errors(monkeypatch):
         timeout=5.0, bin_path="/bin/true",
     ))
     with pytest.raises(ControlError, match="write_host_file"):
-        mock.write_host_file("/host/etc/smart-dpi-vpn/hopeless.txt", "x")
+        mock.write_host_file("/host/var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt", "x")
 
 
 def test_awg_uses_agent_writer(tmp_path):

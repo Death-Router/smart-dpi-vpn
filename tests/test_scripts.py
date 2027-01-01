@@ -205,13 +205,14 @@ def test_offline_bundle_includes_host_agent_and_version():
     assert 'app\\version.py' in build_ps1 and 'WEB_VERSION' in build_ps1
     assert 'APP_REVISION' in build_sh and 'APP_REVISION' in build_ps1
     assert 'REVISION' in build_sh and 'REVISION' in build_ps1
-    assert 'sdv_host_agent.py smart-dpi-agent.service migrate-legacy-paths.sh README.txt > SHA256SUMS' in build_sh
+    assert 'sdv_host_agent.py smart-dpi-agent.service README.txt > SHA256SUMS' in build_sh
     assert '"$OUTPUT/sdv_host_agent.py"' in build_sh
     assert '"$OUTPUT/smart-dpi-agent.service"' in build_sh
-    assert '"$OUTPUT/migrate-legacy-paths.sh"' in build_sh
-    assert '"sdv_host_agent.py", "smart-dpi-agent.service", "migrate-legacy-paths.sh", "README.txt"' in build_ps1
+    assert 'migrate-legacy-paths.sh' not in build_sh
+    assert '"sdv_host_agent.py", "smart-dpi-agent.service", "README.txt"' in build_ps1
+    assert 'migrate-legacy-paths.sh' not in build_ps1
     assert '$bundleFiles = @($imageArchive, $envPath, $installerPath, $agentPyPath,' in build_ps1
-    assert '$agentUnitPath, $migratePath, $readmePath, $sumPath)' in build_ps1
+    assert '$agentUnitPath, $readmePath, $sumPath)' in build_ps1
     assert 'validate_bundle_files' in installer
     assert 'ask CONTROL_MODE "CONTROL_MODE" "agent"' in installer
 
@@ -264,13 +265,12 @@ def test_install_router_bundle_dry_run_requires_and_accepts_agent_files(tmp_path
                  scripts / "sdv_host_agent.py")
     shutil.copy2(ROOT / "packaging" / "files" / "smart-dpi-agent.service",
                  scripts / "smart-dpi-agent.service")
-    shutil.copy2(ROOT / "packaging" / "scripts" / "migrate-legacy-paths.sh",
-                 scripts / "migrate-legacy-paths.sh")
     ok = subprocess.run(base, capture_output=True, text=True, timeout=30)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert 'CONTROL_MODE: "${CONTROL_MODE}"' in ok.stdout
     assert 'SPLIT_INSTALL_SH: "${SPLIT_INSTALL_SH}"' in ok.stdout
-    assert "/var/lib/smart-dpi-vpn/vpn/state.json.lock" in ok.stdout
+    assert "/var/lib/smart-dpi-vpn/vpn/vpn.lock" in ok.stdout
+    assert "state.json.lock" not in ok.stdout
     assert "cap_drop:" in ok.stdout and "read_only: true" in ok.stdout
 
 

@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 01.01.2027 (версия панели 9.8.4).
+Актуально на 01.01.2027 (версия панели 10.0.0).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -23,7 +23,7 @@ force-обновление zapret2 и перезагрузка роутера.
 
 - `/var/lib/zapret2` остаётся rw: там SQLite-БД и staging обновлений;
   переводить её на агента нецелесообразно (SQLite нужен прямой доступ);
-  rw также остаётся один файл `vpn/state.json.lock` для общего flock с
+  rw также остаётся один файл `vpn/vpn.lock` для общего flock с
   host-скриптами;
 - запустить контейнер панели от non-root пользователя: сейчас UID 0 внутри
   контейнера, но без capabilities (`cap_drop: ALL`) и с `no-new-privileges`;
@@ -168,7 +168,7 @@ VPN-активации, SmartDNS/SmartDNS-install в upgrades и utils.
   CI-порог `fail_under` повышен `90 → 92`; добавлены тесты ветвей
   ошибок/валидации для backup/config/presets/activation/vpn-lists/settings.
 - 9.7.8: `/var/lib/smart-dpi-vpn/vpn` смонтирован read-only (кроме файла
-  `state.json.lock` для flock); запись/удаление настроек, ручных списков,
+  `vpn.lock` для flock); запись/удаление настроек, ручных списков,
   состояния, temp-файлов, `subscriptions/*.yaml`, `awg/*.conf` идёт через
   host-agent по белому списку; `app/hostfs.py` — единый helper.
 - 9.7.7: `/var/lib/smart-dpi-vpn/vless` смонтирован read-only; запись

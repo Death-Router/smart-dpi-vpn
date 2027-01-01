@@ -457,3 +457,14 @@ schema v10 и новые пути (PATCH).
 schema 10 + маркер `vpn_core_runtime.storage=sqlite`, базовые сервисы и
 транспортный юнит, отсутствие legacy-путей в systemd-юнитах; тесты
 `tests/test_preflight_stage2.sh` / `tests/test_preflight_stage2.py` (PATCH).
+`10.0.0` — этап 2 переезда путей: удалён `migrate-legacy-paths.sh`,
+добавлен `retire-legacy-paths.sh` (удаляет совместимые симлинки
+`/etc/amnezia`, `/var/lib/amnezia`, `/var/backups/amnezia-split`,
+`/run/amnezia-smart`, алиас `amneziawg -> awg`; переносит `state.json` и
+`hopeless.txt` в `/var/backups/smart-dpi-vpn/legacy-stage2-*`); lock
+`state.json.lock` переименован в `vpn.lock` (панель, `vpn-core`,
+`docker-compose.yml`, установщики); из host-agent, `db.py`, `hostfs.py`,
+`vpn-core`, компоуза и установщиков убраны старые пути/fallback-и и
+Amnezia Premium; офлайн-бандл больше не содержит `migrate-legacy-paths.sh`;
+`preflight-stage2.sh` остаётся только для проверки машин 9.8.x до обновления
+(MAJOR: несовместимое удаление legacy-путей/схемы совместимости).

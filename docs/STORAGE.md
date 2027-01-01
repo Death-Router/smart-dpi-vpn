@@ -38,24 +38,33 @@ host-скриптов, либо runtime-состояние/логи.
   `vpn_settings.load_settings()`, а списки целей — через `vpn_lists.load_lists()`;
   `settings.json`, `manual-*.txt` нужны только host-скриптам.
 
-## Переезд путей (9.8.0, совместимый этап 1)
+## Переезд путей (9.8.0 этап 1 → 10.0.0 этап 2)
 
 Канонические пути: `/etc/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn`,
 `/var/backups/smart-dpi-vpn`, `/run/smart-dpi-vpn`.
-Старые `/etc/amnezia`, `/var/lib/amnezia`, `/var/backups/amnezia-split`,
-`/run/amnezia-smart` остаются симлинками на новые (совместимость и откат);
-скрипты/агент принимают оба варианта путей. `packaging/scripts/patch-awg-quick.sh`
-(вызывается `install.sh`, `install-amneziawg.sh` и `awg-update.sh`) переводит
-`awg-quick` на `/etc/smart-dpi-vpn/awg/awg0.conf`; симлинк `amneziawg -> awg`
-внутри нового дерева оставлен для старых бинарников и совместимости до этапа 2.
 
-Готовность к этапу 2 (10.0.0) проверяет read-only
-`packaging/scripts/preflight-stage2.sh` (поддерживает `PREFLIGHT_ROOT`,
-`PREFLIGHT_SRC_DIR`, `PREFLIGHT_SYSTEMCTL` для тестов): версию исходников
-≥ 9.8.4, симлинки старых путей, новые файлы/каталоги и права `700`, патч
-`awg-quick`, SQLite schema v10 + маркер `vpn_core_runtime.storage = "sqlite"`,
-активные сервисы/транспорт и отсутствие legacy-путей в systemd-юнитах.
-Тесты: `tests/test_preflight_stage2.sh`, `tests/test_preflight_stage2.py`.
+В 9.8.0 старые `/etc/amnezia`, `/var/lib/amnezia`, `/var/backups/amnezia-split`,
+`/run/amnezia-smart` были оставлены совместимыми симлинками. В **10.0.0
+(этап 2)** они удаляются: `install.sh` вызывает `retire-legacy-paths.sh`,
+который убирает только симлинки на новые каталоги, переносит legacy-файлы
+`vpn/state.json` и `etc/hopeless.txt` в
+`/var/backups/smart-dpi-vpn/legacy-stage2-<метка>/`, удаляет старый
+`state.json.lock` и установленный `migrate-legacy-paths.sh`. Внутренний алиас
+`amneziawg -> awg` тоже удалён; `packaging/scripts/patch-awg-quick.sh`
+(вызывается `install.sh`, `install-amneziawg.sh` и `awg-update.sh`) переводит
+`awg-quick` на `/etc/smart-dpi-vpn/awg/awg0.conf`. Скрипты/агент работают
+только с новыми путями.
+
+Проверка готовности к обновлению на 10.0.0 (запускать на машинах 9.8.x **до**
+обновления): read-only `packaging/scripts/preflight-stage2.sh`
+(`PREFLIGHT_ROOT`, `PREFLIGHT_SRC_DIR`, `PREFLIGHT_SYSTEMCTL` для тестов):
+версия исходников ≥ 9.8.4, симлинки старых путей, новые файлы/каталоги и
+права `700`, патч `awg-quick`, SQLite schema v10 + маркер
+`vpn_core_runtime.storage = "sqlite"`, сервисы/транспорт и отсутствие
+legacy-путей в systemd-юнитах. На 10.0.0 скрипт уже неприменим (симлинков
+больше нет). Тесты: `tests/test_preflight_stage2.sh`,
+`tests/test_preflight_stage2.py`; для `retire-legacy-paths.sh` —
+`tests/test_retire_legacy_paths.sh`.
 
 ## Изменения v10
 
@@ -124,19 +133,18 @@ SQLite — единственный источник истины. Файлам�
   - `/var/lib/zapret2/upgrades_check.json` — кэш проверки версий;
   - `policy-state.json`, `geo/status.json`, `geo/*.zone`,
     `relay-learned.jsonl`, `/run/retry-relay*`.
-- Служебные lock-файлы: `state.json.lock` — общий flock панели и `vpn-core`
-  (несмотря на историческое имя, к state.json больше не относится);
-  переименование в `vpn.lock` — этап 2 (10.0.0), т.к. затрагивает compose и
-  host-agent.
+- Служебный lock-файл: `vpn.lock` — общий flock панели и `vpn-core`
+  (смонтирован rw в контейнер панели; создаётся установщиком).
 - Секреты: `/var/lib/zapret2/managed/auth.json` (пароль панели; читается
   `app/auth.py` отдельно от БД), `/opt/smart-dpi-vpn/secrets`, `.env`,
   сертификаты, `/etc/smart-dpi-vpn/split.env`.
-- `vpn-core` читает legacy `state.json` только если БД ещё не мигрирована
-  (нет маркера `storage = "sqlite"`); если БД есть, но временно недоступна,
-  тик завершается ошибкой без записи в файл.
-- Legacy-бэкапы после миграции v10/переезда путей: `state.json`,
-  `/etc/smart-dpi-vpn/hopeless.txt`; старые каталоги `/etc/amnezia`,
-  `/var/lib/amnezia`, `/var/backups/amnezia-split` до этапа 2 — симлинки на новые.
+- `vpn-core` читает `state.json` только если БД ещё не мигрирована
+  (нет маркера `storage = "sqlite"`, dev/устаревший случай); если БД есть, но
+  временно недоступна, тик завершается ошибкой без записи в файл.
+- Legacy-бэкапы после этапа 2: `state.json` и `/etc/smart-dpi-vpn/hopeless.txt`
+  перенесены установщиком в `/var/backups/smart-dpi-vpn/legacy-stage2-*/`;
+  старые каталоги `/etc/amnezia`, `/var/lib/amnezia`,
+  `/var/backups/amnezia-split`, `/run/amnezia-smart` удалены.
 
 ## Host-утилиты
 
@@ -159,8 +167,7 @@ atomic-write, `state_lock`, чтение списков. Устанавлива�
 и принимает только JSON-запросы из белого списка команд (systemctl,
 journalctl, чтение разрешённых файлов, nft list, ping/curl-пробы, скрипты
 VLESS/DNS/AWG/обновлений), запись трёх фиксированных unit-файлов zapret2
-и запись фиксированных конфигов Amnezia (`/etc/smart-dpi-vpn/hopeless.txt`
-с бэкапами, `/etc/smart-dpi-vpn/awg/awg0.conf`,
+и запись фиксированных конфигов (`/etc/smart-dpi-vpn/awg/awg0.conf`,
 `/var/lib/smart-dpi-vpn/vless/health.json`, `/var/lib/smart-dpi-vpn/vless/active`,
 `/var/lib/smart-dpi-vpn/vpn/*`, `subscriptions/*.yaml`, `awg/*.conf` и их
 удаление), а также создание/чистку
@@ -173,7 +180,7 @@ unit-бэкапы и retention; запись runtime-конфига `/opt/zapret
 `/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`
 (дублирующий `/host/var/lib/zapret2` — read-only), верхний уровень
 `/var/lib/smart-dpi-vpn` — read-only, read-only `vpn/` и `vless/` (rw оставлен
-только файл `vpn/state.json.lock` для flock), read-only `/etc/smart-dpi-vpn`,
+только файл `vpn/vpn.lock` для flock), read-only `/etc/smart-dpi-vpn`,
 read-only `/opt/zapret2`, read-only `/var/backups/zapret2`,
 а из каталога установки панели — только `.env` и каталог `secrets/`; также
 read-only каталоги systemd/скриптов и runtime-состояния.

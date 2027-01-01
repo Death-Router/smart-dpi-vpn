@@ -7,7 +7,7 @@
 
 Файлы в /var/lib/smart-dpi-vpn/vpn (manual-domains.txt, manual-ips.txt,
 manual-hopeless.txt) — только материализованные копии для host-скриптов.
-state.json.lock остаётся общим flock-файлом панели и vpn-core.
+vpn.lock остаётся общим flock-файлом панели и vpn-core.
 """
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ def _vpn_dir() -> Path:
 
 
 def _state_lock_path() -> Path:
-    # Историческое имя файла: смонтировано rw в контейнер панели.
-    return _vpn_dir() / "state.json.lock"
+    # Смонтирован rw в контейнер панели (см. docker-compose.yml).
+    return _vpn_dir() / "vpn.lock"
 
 
 def _manual_paths() -> dict[str, Path]:
@@ -140,7 +140,7 @@ def materialize() -> dict:
 
 @contextlib.contextmanager
 def _state_flock(timeout: float = 60.0) -> Iterator[None]:
-    """Тот же замок state.json.lock, что берёт vpn-core (см. state_lock там).
+    """Тот же замок vpn.lock, что берёт vpn-core (см. state_lock там).
 
     Нужен, чтобы read-modify-write панели не потерялся, пока таймер ядра
     выполняет свой цикл (и наоборот). На Windows (dev-тесты) — no-op.
@@ -169,7 +169,7 @@ def _state_flock(timeout: float = 60.0) -> Iterator[None]:
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f"state.json занят другим процессом (> {timeout:g} с)") from None
+                    raise TimeoutError(f"vpn.lock занят другим процессом (> {timeout:g} с)") from None
                 time.sleep(0.05)
         try:
             yield

@@ -1001,7 +1001,7 @@ def test_migrate_v9_to_v10_vpn_core_targets_and_manual_hopeless(tmp_path, monkey
         conn.close()
 
 
-def test_migrate_v9_to_v10_reads_legacy_amnezia_paths(tmp_path, monkeypatch):
+def test_migrate_v9_to_v10_ignores_removed_amnezia_paths(tmp_path, monkeypatch):
     prefix = tmp_path / "host"
     vpn = prefix / "var/lib/amnezia/vpn"
     vpn.mkdir(parents=True)
@@ -1023,13 +1023,11 @@ def test_migrate_v9_to_v10_reads_legacy_amnezia_paths(tmp_path, monkeypatch):
             );
         """)
         db.init_schema(conn)
+        assert conn.execute("SELECT COUNT(*) FROM vpn_core_targets").fetchone()[0] == 0
         assert conn.execute(
-            "SELECT value FROM vpn_core_targets WHERE kind='learned_domain' AND value='legacy.example'"
-        ).fetchone()["value"] == "legacy.example"
-        row = conn.execute(
-            "SELECT content FROM vpn_manual_lists WHERE name='hopeless'"
-        ).fetchone()
-        assert "legacy-dead.example" in row["content"]
+            "SELECT COUNT(*) FROM vpn_manual_lists WHERE name='hopeless'"
+        ).fetchone()[0] == 0
+        assert (vpn / "state.json").is_file()
     finally:
         conn.close()
 

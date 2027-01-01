@@ -35,6 +35,7 @@ make_files 'hopeless.txt.pre-v10-' '' 4
 make_dirs 'netplan-dns-' 5
 make_dirs 'awg-bin-' 4
 make_dirs 'legacy-conflicts-' 5
+make_dirs 'legacy-stage2-' 5
 make_dirs 'preinstall-' 4
 
 SDV_BACKUP_DIR="$T" bash "$PRUNE"
@@ -50,6 +51,7 @@ count() { find "$T" -maxdepth 1 "$@" | wc -l; }
 [ "$(count -type d -name 'netplan-dns-*')" = 3 ]
 [ "$(count -type d -name 'awg-bin-*')" = 3 ]
 [ "$(count -type d -name 'legacy-conflicts-*')" = 3 ]
+[ "$(count -type d -name 'legacy-stage2-*')" = 3 ]
 [ "$(count -type d -name 'preinstall-*')" = 3 ]
 
 echo OK

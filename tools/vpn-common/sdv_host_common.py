@@ -72,14 +72,14 @@ def atomic_write(path: str, text: str) -> bool:
 
 
 @contextlib.contextmanager
-def state_lock(state_file: str, timeout: float = 60.0) -> Iterator[None]:
-    """Межпроцессный замок state.json (state.json.lock, POSIX flock).
+def state_lock(lock_file: str, timeout: float = 60.0) -> Iterator[None]:
+    """Межпроцессный замок vpn.lock (POSIX flock).
 
     Панель (app/vpn_lists.py) берёт тот же lock, чтобы удаление/очистка
     списка не терялась, если в этот момент идёт тик vpn-core.
     На Windows (dev-округ) fcntl нет — блокировка не действует.
     """
-    path = Path(str(state_file) + ".lock")
+    path = Path(lock_file)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+", encoding="utf-8") as handle:
         try:

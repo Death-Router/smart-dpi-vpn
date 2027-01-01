@@ -59,16 +59,10 @@ ALLOWED_UNITS = frozenset({
 CAT_PATHS = frozenset({
     "/run/retry-relay/status.json",
     "/run/retry-relay-watchdog/state.json",
-    "/var/lib/smart-dpi-vpn/vpn/state.json",
     "/var/lib/smart-dpi-vpn/vpn/policy-state.json",
     "/var/lib/smart-dpi-vpn/vpn/domains.txt",
     "/etc/smart-dpi-vpn/split.env",
     "/opt/smartdns/VERSION",
-    # совместимость этапа 1: старые пути — симлинки на новые
-    "/var/lib/amnezia/vpn/state.json",
-    "/var/lib/amnezia/vpn/policy-state.json",
-    "/var/lib/amnezia/vpn/domains.txt",
-    "/etc/amnezia/split.env",
 })
 
 UNIT_FILES = frozenset({
@@ -78,39 +72,26 @@ UNIT_FILES = frozenset({
 })
 UNIT_DIRS = (Path("/etc/systemd/system"), Path("/usr/lib/systemd/system"))
 WRITE_HOST_PATHS = frozenset({
-    "/etc/smart-dpi-vpn/hopeless.txt",
     "/etc/smart-dpi-vpn/awg/awg0.conf",
     "/var/lib/smart-dpi-vpn/vless/health.json",
     "/var/lib/smart-dpi-vpn/vless/active",
-    # совместимость этапа 1
-    "/etc/amnezia/hopeless.txt",
-    "/etc/amnezia/amneziawg/awg0.conf",
-    "/var/lib/amnezia/vless/health.json",
-    "/var/lib/amnezia/vless/active",
 })
 WRITE_HOST_MODES = {
-    "/etc/smart-dpi-vpn/hopeless.txt": 0o600,
     "/etc/smart-dpi-vpn/awg/awg0.conf": 0o600,
     "/var/lib/smart-dpi-vpn/vless/health.json": 0o600,
     "/var/lib/smart-dpi-vpn/vless/active": 0o644,
-    "/var/lib/smart-dpi-vpn/vpn/state.json": 0o644,
-    "/etc/amnezia/hopeless.txt": 0o600,
-    "/etc/amnezia/amneziawg/awg0.conf": 0o600,
-    "/var/lib/amnezia/vless/health.json": 0o600,
-    "/var/lib/amnezia/vless/active": 0o644,
 }
-_VPN_ROOT_RE = r"/(?:var/lib/smart-dpi-vpn|var/lib/amnezia)"
 _VPN_WRITE_RE = re.compile(
-    rf"^{_VPN_ROOT_RE}/vpn/(?:"
-    r"settings\.json|manual-domains\.txt|manual-ips\.txt|manual-hopeless\.txt|state\.json|"
+    r"^/var/lib/smart-dpi-vpn/vpn/(?:"
+    r"settings\.json|manual-domains\.txt|manual-ips\.txt|manual-hopeless\.txt|"
     r"ping_list\.json|transport|[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.tmp"
     r")$"
 )
 _VPN_SUB_RE = re.compile(
-    rf"^{_VPN_ROOT_RE}/vpn/subscriptions/[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\.(?:yaml|yml)$"
+    r"^/var/lib/smart-dpi-vpn/vpn/subscriptions/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(?:yaml|yml)$"
 )
 _VPN_AWG_RE = re.compile(
-    rf"^{_VPN_ROOT_RE}/vpn/awg/[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}\.conf$"
+    r"^/var/lib/smart-dpi-vpn/vpn/awg/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.conf$"
 )
 BACKUP_DIR = Path("/var/backups/zapret2")
 ZAPRET_DB_PATH = Path("/var/lib/zapret2/zapret2.sqlite3")
@@ -137,11 +118,6 @@ BASH_C_SCRIPTS = frozenset({
     ),
     (
         "[ -f /var/lib/smart-dpi-vpn/retry-relay/intercept.enabled ] && "
-        "/usr/local/sbin/retry-relay-nft.sh apply >/dev/null 2>&1 && "
-        "nft list table inet retry_relay >/dev/null 2>&1 && echo on || echo off"
-    ),
-    (
-        "[ -f /var/lib/amnezia/retry-relay/intercept.enabled ] && "
         "/usr/local/sbin/retry-relay-nft.sh apply >/dev/null 2>&1 && "
         "nft list table inet retry_relay >/dev/null 2>&1 && echo on || echo off"
     ),
@@ -180,20 +156,12 @@ def _arg_list(value: Any) -> list[str]:
     return [_safe_text(item, "arg", 4096) for item in value]
 
 
-_LEGACY_VPN_SUB_PREFIXES = (
-    "/var/lib/smart-dpi-vpn/vpn/subscriptions/",
-    "/var/lib/amnezia/vpn/subscriptions/",
-)
-_LEGACY_VLESS_VPN_PREFIXES = (
+_VPN_SUB_PREFIXES = ("/var/lib/smart-dpi-vpn/vpn/subscriptions/",)
+_VLESS_VPN_PREFIXES = (
     "/var/lib/smart-dpi-vpn/vless/",
     "/var/lib/smart-dpi-vpn/vpn/",
-    "/var/lib/amnezia/vless/",
-    "/var/lib/amnezia/vpn/",
 )
-_LEGACY_VPN_DIR_PREFIXES = (
-    "/var/lib/smart-dpi-vpn/vpn/",
-    "/var/lib/amnezia/vpn/",
-)
+_VPN_DIR_PREFIXES = ("/var/lib/smart-dpi-vpn/vpn/",)
 
 
 def _valid_path(path: str, prefixes: tuple[str, ...]) -> bool:
@@ -208,10 +176,10 @@ def _valid_subscription_source(source: str) -> bool:
     if source.startswith("file://"):
         return _valid_path(
             source[len("file://"):],
-            _LEGACY_VPN_SUB_PREFIXES,
+            _VPN_SUB_PREFIXES,
         )
     return _valid_path(
-        source, _LEGACY_VPN_SUB_PREFIXES
+        source, _VPN_SUB_PREFIXES
     )
 
 
@@ -310,7 +278,7 @@ def _validate_curl(args: list[str]) -> list[str]:
                 if value != "vless-tool/1":
                     raise AgentPolicyError("curl: неверный User-Agent")
             elif arg == "-K":
-                if not _valid_path(value, _LEGACY_VPN_DIR_PREFIXES):
+                if not _valid_path(value, _VPN_DIR_PREFIXES):
                     raise AgentPolicyError("curl: конфиг вне разрешённого каталога")
                 saw_config = True
             elif arg == "-D":
@@ -348,7 +316,7 @@ def _validate_python(args: list[str]) -> list[str]:
             return ["/usr/bin/python3", script, sub, *tail]
         if sub == "ping":
             if not tail or not _valid_path(
-                tail[0], _LEGACY_VLESS_VPN_PREFIXES
+                tail[0], _VLESS_VPN_PREFIXES
             ):
                 raise AgentPolicyError("vless-tool ping: неверный путь")
             if not tail[0].endswith(".json"):
@@ -374,7 +342,7 @@ def _validate_python(args: list[str]) -> list[str]:
             source = tail[0]
             if not (
                 _valid_subscription_source(source)
-                or (_valid_path(source, _LEGACY_VPN_DIR_PREFIXES)
+                or (_valid_path(source, _VPN_DIR_PREFIXES)
                     and source.endswith((".txt", ".url", ".tmp", ".yaml", ".json")))
             ):
                 raise AgentPolicyError("vless-tool sub: неверный источник")
@@ -439,14 +407,14 @@ def _validate_bash(args: list[str]) -> list[str]:
             raise AgentPolicyError("vless-switch: нет подкоманды")
         sub, tail = rest[0], rest[1:]
         if sub == "link" and len(tail) == 1:
-            if not _valid_path(tail[0], _LEGACY_VLESS_VPN_PREFIXES):
+            if not _valid_path(tail[0], _VLESS_VPN_PREFIXES):
                 raise AgentPolicyError("vless-switch link: неверный путь")
             return ["bash", *args]
         if sub == "sub" and tail:
             source = tail[0]
             if not (
                 _valid_subscription_source(source)
-                or (_valid_path(source, _LEGACY_VPN_DIR_PREFIXES)
+                or (_valid_path(source, _VPN_DIR_PREFIXES)
                     and source.endswith((".txt", ".url", ".tmp")))
             ):
                 raise AgentPolicyError("vless-switch sub: неверный источник")
@@ -661,31 +629,6 @@ def write_host_file(path: str, content: Any) -> dict[str, Any]:
     if target.exists() and not target.is_file():
         raise AgentPolicyError(f"write_host_file: не файл: {path}")
     mode = WRITE_HOST_MODES.get(path, 0o600)
-    if target.name == "hopeless.txt" and target.exists():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = target.with_name(f"{target.name}.bak.{stamp}")
-        counter = 1
-        while backup.exists():
-            backup = target.with_name(f"{target.name}.bak.{stamp}-{counter}")
-            counter += 1
-        try:
-            shutil.copy2(target, backup)
-        except OSError as exc:
-            raise AgentPolicyError(
-                f"write_host_file: не удалось создать бэкап: {exc}"
-            ) from exc
-        try:
-            candidates = sorted(
-                (p for p in target.parent.glob(f"{target.name}.bak.*") if p.is_file()),
-                key=lambda item: item.name, reverse=True,
-            )
-            for old in candidates[10:]:
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
-        except OSError:
-            pass
     tmp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
