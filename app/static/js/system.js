@@ -320,7 +320,7 @@ export async function serviceAction(unit, action) {
         message += "\n\nVLESS-транспорт оборвётся; вернуть — кнопкой «Старт» " +
           "или выбором сервера в Smart VPN → Серверы.";
       } else if (unit === "amneziawg") {
-        message += "\n\nAmnezia (AmneziaWG) и маршрут через awg0 перестанут работать.";
+        message += "\n\nAmneziaWG и маршрут через awg0 перестанут работать.";
       } else if (unit === "zapret2") {
         message += "\n\nОбход DPI перестанет работать до запуска.";
       } else if (unit === "retry-relay") {

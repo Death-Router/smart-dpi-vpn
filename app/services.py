@@ -29,7 +29,7 @@ UNITS: tuple[dict, ...] = (
     },
     {
         "unit": "amneziawg",
-        "label": "Amnezia",
+        "label": "AmneziaWG",
         "group": "Smart VPN",
         "desc": "amneziawg-go, TUN awg0",
         "actions": ALLOWED_ACTIONS,
@@ -340,6 +340,9 @@ class ServicesMonitor:
 
         counts: dict[str, int] | None = None
         if self.lists_loader is not None:
+            # SQLite — источник истины: при ошибке не подсовываем устаревший
+            # state.json, а показываем нули.
+            counts = {"learned": 0, "learned_ips": 0, "hopeless": 0}
             try:
                 loaded = self.lists_loader() or {}
                 raw_counts = loaded.get("counts") if isinstance(loaded, dict) else None
@@ -350,7 +353,7 @@ class ServicesMonitor:
                         "hopeless": int(raw_counts.get("hopeless") or 0),
                     }
             except Exception:  # noqa: BLE001 - индикатор не должен ломать статус
-                counts = None
+                pass
         if counts is None:
             state = self._read_host_json("/var/lib/smart-dpi-vpn/vpn/state.json")
             learned_raw = state.get("learned")
@@ -580,7 +583,7 @@ class ServicesMonitor:
     def _awg_tunnel_indicator(self) -> dict:
         def down() -> dict:
             # Если туннеля нет — никаких цифр handshake: «его нет».
-            return {"key": "tunnel", "label": "Туннель Amnezia", "ok": False,
+            return {"key": "tunnel", "label": "Туннель AmneziaWG", "ok": False,
                     "detail": "нет соединения"}
 
         proc = self._run("awg", ["show", "awg0", "latest-handshakes"])
@@ -597,7 +600,7 @@ class ServicesMonitor:
         age = max(0, int(time.time()) - handshake)
         if age >= 180:
             return down()
-        return {"key": "tunnel", "label": "Туннель Amnezia", "ok": True,
+        return {"key": "tunnel", "label": "Туннель AmneziaWG", "ok": True,
                 "detail": f"handshake {age} с назад"}
 
     def _xray_indicator(self) -> dict | None:

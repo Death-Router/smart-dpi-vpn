@@ -419,8 +419,9 @@ def test_presets_misc_error_and_cache_branches(tmp_path, monkeypatch):
     assert any(p.name.startswith("20260101-000000-1-local@Dup") for p in presets.TRASH_DIR.iterdir())
 
 
-def test_split_settings_helpers_and_backup_errors(tmp_path, monkeypatch):
+def test_split_settings_helpers_and_tspu(tmp_path, monkeypatch):
     from app import split as split_mod
+    from app import vpn_lists
 
     with pytest.raises(ValueError, match="SPLIT_CHECK_TIMEOUT"):
         monkeypatch.setenv("SPLIT_CHECK_TIMEOUT", "bad")
@@ -430,73 +431,38 @@ def test_split_settings_helpers_and_backup_errors(tmp_path, monkeypatch):
         split_mod.Settings.from_env()
     monkeypatch.delenv("SPLIT_CHECK_TIMEOUT")
 
-    with pytest.raises(split_mod.SplitError):
-        split_mod._require_text(123, 10, "x")
-    with pytest.raises(split_mod.SplitError, match="Слишком"):
-        split_mod._require_text("123456", 3, "x")
-
-    smart = tmp_path / "smart"
-    (smart / "routed").mkdir(parents=True)
-    (smart / "routed" / "subdir").mkdir()
-    (smart / "routed" / "a.ips").write_text("x", encoding="utf-8")
-    (smart / "routed" / "a.bare").write_text("x", encoding="utf-8")
     settings = split_mod.Settings(
-        hopeless_path=tmp_path / "hopeless.txt",
         state_dir=tmp_path,
         sysfs_dir=tmp_path,
-        smart_dir=smart,
         install_sh="/bin/true",
         iface="awg0",
         check_timeout=5.0,
     )
     monitor = split_mod.SplitMonitor(lambda *a, **k: None, settings)
+    monkeypatch.setattr(
+        vpn_lists,
+        "load_lists",
+        lambda: {
+            "learned": [{"value": "a.example"}],
+            "learned_ips": [{"value": "203.0.113.7"}],
+            "hopeless": [{"value": "dead.example"}],
+            "manual_hopeless": ["manual.example"],
+        },
+    )
     tspu = monitor._tspu()
-    assert any(item["name"] == "a" and item["bare"] for item in tspu["routed"])
+    assert {"name": "a.example", "bare": False} in tspu["routed"]
+    assert {"name": "203.0.113.7", "bare": True} in tspu["routed"]
+    assert tspu["hopeless_auto"] == ["dead.example"]
+    assert tspu["hopeless_manual"] is True
 
-    path = tmp_path / "hopeless.txt"
-    path.write_text("old.example\n", encoding="utf-8")
+    def broken():
+        raise RuntimeError("db down")
 
-    class FixedDateTime(real_datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return real_datetime(2026, 1, 1, 0, 0, 0)
-
-    monkeypatch.setattr(split_mod, "datetime", FixedDateTime)
-    (tmp_path / "hopeless.txt.bak.20260101-000000").write_text("a\n", encoding="utf-8")
-    split_mod._backup_and_write(path, "new.example\n")
-    assert (tmp_path / "hopeless.txt.bak.20260101-000000-1").exists()
-
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            split_mod.shutil, "copy2",
-            lambda *a, **k: (_ for _ in ()).throw(OSError("copy")),
-        )
-        with pytest.raises(split_mod.SplitError, match="бэкап"):
-            split_mod._backup_and_write(path, "new2.example\n")
-
-    import app.fsutil as fsutil
-
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            fsutil, "atomic_write_bytes",
-            lambda *a, **k: (_ for _ in ()).throw(OSError("write")),
-        )
-        monkeypatch.setattr(split_mod, "_prune_backups", lambda *a, **k: None)
-        with pytest.raises(split_mod.SplitError, match="записать"):
-            split_mod._backup_and_write(path, "new3.example\n")
-
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            Path, "glob",
-            lambda self, pattern: (_ for _ in ()).throw(OSError("glob")),
-        )
-        split_mod._prune_backups(path, keep=0)
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            Path, "unlink",
-            lambda self, *a, **k: (_ for _ in ()).throw(OSError("unlink")),
-        )
-        split_mod._prune_backups(path, keep=0)
+    monkeypatch.setattr(vpn_lists, "load_lists", broken)
+    empty = monitor._tspu()
+    assert empty == {
+        "routed": [], "hopeless_auto": [], "hopeless_manual": False, "candidates": 0,
+    }
 
 
 def test_vpn_lists_error_branches(tmp_path, monkeypatch):

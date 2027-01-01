@@ -340,14 +340,14 @@ def test_action_failure_reports_stderr():
         make(responses).action("zapret2", "restart")
 
 
-def test_tunnel_label_is_amnezia():
+def test_tunnel_label_is_amneziawg():
     monitor = make({("systemctl", "show"): show_output()})
     data = monitor.status()
     amnezia = next(
         item for group in data["groups"] for item in group["items"]
         if item["unit"] == "amneziawg"
     )
-    assert amnezia["label"] == "Amnezia"
+    assert amnezia["label"] == "AmneziaWG"
     assert amnezia["desc"] == "amneziawg-go, TUN awg0"
 
 
@@ -538,7 +538,7 @@ def test_v2_vpn_core_lists_loader_prefers_sqlite_counts_and_falls_back():
 
     monitor_broken = ServicesMonitor(host, xray_status=_v2_xray, lists_loader=broken)
     assert monitor_broken.status()["vpn_core"]["lists"] == {
-        "learned": 2, "learned_ips": 1, "hopeless": 1,
+        "learned": 0, "learned_ips": 0, "hopeless": 0,
     }
 
 

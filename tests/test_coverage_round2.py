@@ -32,23 +32,13 @@ def auth_header() -> dict:
 
 def _split_settings(tmp_path: Path) -> tuple[split_mod.Settings, Path]:
     host = tmp_path / "host"
-    for sub in ("etc/smart-dpi-vpn", "var/lib/smart-dpi-vpn", "sys/class/net",
-                "run/smart-dpi-vpn/routed", "run/smart-dpi-vpn/hopeless", "run/smart-dpi-vpn/cand"):
+    for sub in ("etc/smart-dpi-vpn", "var/lib/smart-dpi-vpn", "sys/class/net"):
         (host / sub).mkdir(parents=True, exist_ok=True)
-    smart = host / "run/smart-dpi-vpn"
-    (smart / "routed" / "site.example").write_text("x")
-    (smart / "routed" / "raw.bare").write_text("x")
-    (smart / "routed" / "skip.ips").write_text("x")
-    (smart / "routed" / "skip.chk").write_text("x")
-    (smart / "hopeless" / "bad.example").write_text("x")
-    (smart / "cand" / "c1").write_text("x")
     (host / "sys/class/net/awg0").mkdir(parents=True)
     (host / "var/lib/smart-dpi-vpn/endpoint").write_text("198.51.100.7\n")
     settings = split_mod.Settings(
-        hopeless_path=host / "etc/smart-dpi-vpn/hopeless.txt",
         state_dir=host / "var/lib/smart-dpi-vpn",
         sysfs_dir=host / "sys/class/net",
-        smart_dir=smart,
         install_sh="/bin/true",
         iface="awg0",
         check_timeout=10.0,
@@ -56,8 +46,20 @@ def _split_settings(tmp_path: Path) -> tuple[split_mod.Settings, Path]:
     return settings, host
 
 
-def test_split_monitor_status_logs_health_actions(tmp_path):
+def test_split_monitor_status_logs_health_actions(tmp_path, monkeypatch):
     settings, host = _split_settings(tmp_path)
+    from app import vpn_lists
+
+    monkeypatch.setattr(
+        vpn_lists,
+        "load_lists",
+        lambda: {
+            "learned": [{"value": "site.example"}],
+            "learned_ips": [{"value": "198.51.100.9"}],
+            "hopeless": [{"value": "bad.example"}],
+            "manual_hopeless": [],
+        },
+    )
 
     def host_run(tool, args, timeout=None):
         if tool == "awg" and args[-1] == "latest-handshakes":
@@ -80,8 +82,11 @@ def test_split_monitor_status_logs_health_actions(tmp_path):
     assert tunnel["up"] is True and tunnel["endpoint"] == "198.51.100.7"
     tspu = mon._tspu()
     assert tspu["routed"] == [
-        {"name": "raw", "bare": True}, {"name": "site.example", "bare": False}]
-    assert tspu["hopeless_auto"] == ["bad.example"] and tspu["candidates"] == 1
+        {"name": "site.example", "bare": False},
+        {"name": "198.51.100.9", "bare": True},
+    ]
+    assert tspu["hopeless_auto"] == ["bad.example"]
+    assert tspu["hopeless_manual"] is False and tspu["candidates"] == 0
     res = mon.check()
     assert res["passed"] == 2 and res["failed"] == 1
     logs = mon.logs("tspu", 10)
@@ -135,10 +140,8 @@ def test_split_monitor_errors_and_missing_dirs(tmp_path):
 
     # отсутствующие каталоги состояния — не падаем
     empty_settings = split_mod.Settings(
-        hopeless_path=settings.hopeless_path,
         state_dir=settings.state_dir,
         sysfs_dir=tmp_path / "no-sysfs",
-        smart_dir=tmp_path / "no-smart",
         install_sh="/bin/true", iface="awg0", check_timeout=10.0,
     )
 
@@ -149,17 +152,6 @@ def test_split_monitor_errors_and_missing_dirs(tmp_path):
     tspu = mon2._tspu()
     assert tspu["routed"] == [] and tspu["hopeless_auto"] == [] and tspu["candidates"] == 0
     assert mon2._tunnel_info()["up"] is None
-
-
-def test_split_validate_helpers_failures(tmp_path):
-    # get_hopeless без файла
-    settings, _ = _split_settings(tmp_path)
-    mon = split_mod.SplitMonitor(lambda *a, **k: completed(""), settings)
-    with pytest.raises(split_mod.SplitError, match="не найден"):
-        mon.get_hopeless()
-    # битый номер строки в hopeless
-    with pytest.raises(split_mod.SplitError, match="некорректный домен"):
-        mon.set_hopeless("bad domain\n")
 
 
 # --- vpn_settings ----------------------------------------------------------

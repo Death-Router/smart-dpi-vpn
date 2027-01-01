@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -19,16 +18,11 @@ from pathlib import Path
 from typing import Any
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-_CC_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
-_URL_RE = re.compile(r"^https?://[A-Za-z0-9._:/?=&%#-]+$")
-_DOMAIN_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?)+$")
 _CHECK_LINE_RE = re.compile(r"^(PASS|FAIL)\s+(.+?)\s*$")
 _JOURNAL_PREFIX_RE = re.compile(
     r"^(\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+\S+\s+[^:\[\]]+(?:\[\d+\])?:\s?(.*)$"
 )
 _HEALTH_URL = "https://www.telegram.org/"
-
-MAX_HOPELESS_BYTES = 16384
 
 # Полные названия стран по кодам (для совместимости)
 from app.countries import COUNTRY_NAMES
@@ -40,10 +34,8 @@ class SplitError(RuntimeError):
 
 @dataclass(frozen=True)
 class Settings:
-    hopeless_path: Path
     state_dir: Path
     sysfs_dir: Path
-    smart_dir: Path
     install_sh: str
     iface: str
     check_timeout: float
@@ -66,10 +58,8 @@ class Settings:
             return value
 
         return cls(
-            hopeless_path=path("SPLIT_HOPELESS_PATH", "var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt"),
             state_dir=path("SPLIT_STATE_DIR", "var/lib/smart-dpi-vpn"),
             sysfs_dir=path("SPLIT_SYSFS_DIR", "sys/class/net"),
-            smart_dir=path("SPLIT_SMART_STATE", "run/smart-dpi-vpn"),
             install_sh=(os.getenv("SPLIT_INSTALL_SH") or "/root/smart-dpi-vpn/packaging/install.sh").strip(),
             iface=(os.getenv("SPLIT_IFACE") or "awg0").strip(),
             check_timeout=positive_float("SPLIT_CHECK_TIMEOUT", 150.0),
@@ -83,11 +73,9 @@ class SplitMonitor:
         self,
         run_host: Any,
         settings: Settings,
-        write_host_file: Any = None,
     ) -> None:
         self._run_host = run_host
         self.settings = settings
-        self._write_host_file = write_host_file
 
     def _run(self, tool: str, args: list[str], timeout: float | None = None) -> Any:
         try:
@@ -170,39 +158,35 @@ class SplitMonitor:
         }
 
     def _tspu(self) -> dict:
-        st = self.settings
+        """Списки VPN-ядра из SQLite (совместимый ответ для /api/split/status)."""
         routed: list[dict] = []
-        try:
-            for f in sorted((st.smart_dir / "routed").iterdir()):
-                if not f.is_file():
-                    continue
-                name = f.name
-                if name.endswith((".ips", ".chk", ".vchk")):
-                    continue
-                if name.endswith(".bare"):
-                    routed.append({"name": name[: -len(".bare")], "bare": True})
-                else:
-                    routed.append({"name": name, "bare": False})
-        except OSError:
-            pass
-
         hopeless_auto: list[str] = []
+        hopeless_manual = False
         try:
-            hopeless_auto = sorted(f.name for f in (st.smart_dir / "hopeless").iterdir() if f.is_file())
-        except OSError:
-            pass
+            from app import vpn_lists
 
-        candidates = 0
-        try:
-            candidates = len(list((st.smart_dir / "cand").iterdir()))
-        except OSError:
+            data = vpn_lists.load_lists()
+            for item in data.get("learned", []):
+                value = str(item.get("value") or "")
+                if value:
+                    routed.append({"name": value, "bare": False})
+            for item in data.get("learned_ips", []):
+                value = str(item.get("value") or "")
+                if value:
+                    routed.append({"name": value, "bare": True})
+            hopeless_auto = sorted(
+                str(item.get("value") or "")
+                for item in data.get("hopeless", [])
+                if item.get("value")
+            )
+            hopeless_manual = bool(data.get("manual_hopeless"))
+        except Exception:  # noqa: BLE001 - индикатор не должен ломать статус
             pass
-
         return {
             "routed": routed,
             "hopeless_auto": hopeless_auto,
-            "hopeless_manual": self.settings.hopeless_path.exists(),
-            "candidates": candidates,
+            "hopeless_manual": hopeless_manual,
+            "candidates": 0,
         }
 
     # --- диагностика ----------------------------------------------------------
@@ -272,26 +256,8 @@ class SplitMonitor:
         message = _ANSI_RE.sub("", next((ln.strip() for ln in reversed(out.splitlines()) if ln.strip()), f"{action} выполнен"))
         return {"ok": True, "message": message, "checked_at": _now()}
 
-    # --- hopeless -------------------------------------------------------------
-
-    def get_hopeless(self) -> dict:
-        text = self._read_text(self.settings.hopeless_path)
-        if text is None:
-            raise SplitError("hopeless.txt не найден — Smart VPN установлена?")
-        return {"text": text, "checked_at": _now()}
-
-    def set_hopeless(self, text: str) -> dict:
-        data = _require_text(text, MAX_HOPELESS_BYTES, "hopeless")
-        _validate_hopeless(data)
-        writer = self._write_host_file
-        if callable(writer):
-            try:
-                writer(str(self.settings.hopeless_path), data)
-            except Exception as exc:  # noqa: BLE001 - ошибка агента наружу SplitError
-                raise SplitError(f"Не удалось записать hopeless.txt: {exc}") from exc
-        else:
-            _backup_and_write(self.settings.hopeless_path, data)
-        return {"ok": True, "message": "список безнадёжных обновлён", "checked_at": _now()}
+    # Ручной список «безнадёжных» живёт в SQLite (app.vpn_lists) — API
+    # /api/split/hopeless работает через vpn_lists_store, не через файл.
 
 
 # --- вспомогательное --------------------------------------------------------
@@ -307,62 +273,5 @@ def _strip_journal_prefix(line: str) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _require_text(text: str, limit: int, what: str) -> str:
-    if not isinstance(text, str):
-        raise SplitError(f"Ожидался текст {what}")
-    encoded = text.encode("utf-8", errors="replace")
-    if len(encoded) > limit:
-        raise SplitError(f"Слишком длинный текст {what}: {len(encoded)} > {limit} байт")
-    return text
-
-
-def _validate_hopeless(text: str) -> None:
-    for number, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if not _DOMAIN_RE.match(line):
-            raise SplitError(f"Строка {number}: некорректный домен {line!r}")
-
-
-def _backup_and_write(path: Path, text: str) -> None:
-    if path.exists():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = path.with_name(f"{path.name}.bak.{stamp}")
-        counter = 1
-        while backup.exists():
-            backup = path.with_name(f"{path.name}.bak.{stamp}-{counter}")
-            counter += 1
-        try:
-            shutil.copy2(path, backup)
-        except OSError as exc:
-            raise SplitError(f"Не удалось создать бэкап {backup}: {exc}") from exc
-        _prune_backups(path, keep=10)
-    from app.fsutil import atomic_write_bytes
-
-    try:
-        atomic_write_bytes(path, text.encode("utf-8"), mode=0o600)
-    except OSError as exc:
-        raise SplitError(f"Не удалось записать {path}: {exc}") from exc
-
-
-def _prune_backups(path: Path, keep: int = 10) -> None:
-    """Оставить только keep последних бэкапов (иначе их число растёт безлимитно).
-
-    Сортируем по имени: метка времени в имени новее — значит, имя больше
-    (mtime копии бесполезен: copy2 сохраняет старое время файла).
-    """
-    try:
-        candidates = [p for p in path.parent.glob(f"{path.name}.bak.*") if p.is_file()]
-    except OSError:
-        return
-    candidates.sort(key=lambda item: item.name, reverse=True)
-    for old in candidates[keep:]:
-        try:
-            old.unlink()
-        except OSError:
-            pass
 
 

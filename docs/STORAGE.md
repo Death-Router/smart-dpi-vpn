@@ -61,7 +61,10 @@ host-скриптов, либо runtime-состояние/логи.
   `/etc/amnezia/hopeless.txt`, материализуется в
   `/var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt`);
 - миграция v9→v10 импортирует `state.json` и старый `hopeless.txt` один раз;
-  дальше `state.json` не источник истины (остаётся лежать как legacy-файл).
+  дальше `state.json` не источник истины (остаётся лежать как legacy-файл);
+- если `state.json` (или `hopeless.txt`) есть, но не читается/не JSON-объект,
+  миграция отменяется целиком (schema остаётся v9, маркер SQLite не ставится),
+  чтобы не потерять цели и сохранить legacy-fallback до исправления файла.
 
 ## Изменения v9
 

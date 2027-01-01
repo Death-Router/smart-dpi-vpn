@@ -1042,7 +1042,7 @@ test('renderServices: строки служб, vpn-core, индикаторы и
       { id: 'zapret2', unit: 'zapret2', state: 'active', state_label: 'работает',
         label: 'zapret2', desc: 'обход DPI', actions: ['start', 'stop', 'restart'] },
       { id: 'awg', unit: 'amneziawg', state: 'inactive', state_label: 'остановлен',
-        label: 'Amnezia', desc: 'AWG', actions: ['start', 'restart'] },
+        label: 'AmneziaWG', desc: 'AWG', actions: ['start', 'restart'] },
       { id: 'dns', unit: 'dnsmasq', state: 'active', state_label: 'работает',
         label: 'DNS', desc: '', actions: [] },
     ],

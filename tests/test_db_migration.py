@@ -1034,6 +1034,74 @@ def test_migrate_v9_to_v10_reads_legacy_amnezia_paths(tmp_path, monkeypatch):
         conn.close()
 
 
+@pytest.mark.parametrize("bad_state", ["{broken", "[]"])
+def test_migrate_v9_to_v10_corrupt_state_aborts_migration(tmp_path, monkeypatch, bad_state):
+    prefix = tmp_path / "host"
+    vpn = prefix / "var/lib/smart-dpi-vpn/vpn"
+    vpn.mkdir(parents=True)
+    (vpn / "state.json").write_text(bad_state, encoding="utf-8")
+    monkeypatch.setenv("VPN_LISTS_PREFIX", str(prefix))
+    conn = db.connect(tmp_path / "corrupt_v9.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note) VALUES (9, 'old', 'v9');
+            CREATE TABLE app_state (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+        """)
+        with pytest.raises(ValueError, match="v10:"):
+            db.init_schema(conn)
+        assert conn.execute(
+            "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
+        ).fetchone()[0] == 9
+        assert conn.execute(
+            "SELECT COUNT(*) FROM vpn_core_runtime WHERE key = 'storage'"
+        ).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM vpn_core_targets").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_migrate_v9_to_v10_unreadable_manual_hopeless_aborts(tmp_path, monkeypatch):
+    prefix = tmp_path / "host"
+    vpn = prefix / "var/lib/smart-dpi-vpn/vpn"
+    vpn.mkdir(parents=True)
+    (prefix / "etc/smart-dpi-vpn").mkdir(parents=True)
+    (vpn / "state.json").write_text(json.dumps({"learned": {"a.example": {}}}), encoding="utf-8")
+    manual = prefix / "etc/smart-dpi-vpn/hopeless.txt"
+    manual.write_text("dead.example\n", encoding="utf-8")
+    monkeypatch.setenv("VPN_LISTS_PREFIX", str(prefix))
+    original_read_text = Path.read_text
+
+    def broken_read_text(self, *args, **kwargs):
+        if self.name == "hopeless.txt":
+            raise OSError("permission denied")
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", broken_read_text)
+    conn = db.connect(tmp_path / "manual_v9.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note) VALUES (9, 'old', 'v9');
+            CREATE TABLE app_state (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+        """)
+        with pytest.raises(ValueError, match="hopeless.txt"):
+            db.init_schema(conn)
+        assert conn.execute(
+            "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
+        ).fetchone()[0] == 9
+    finally:
+        conn.close()
+
+
 def test_migrate_v10_new_db_sets_storage_marker(tmp_path):
     conn = db.connect(tmp_path / "new.sqlite3")
     try:

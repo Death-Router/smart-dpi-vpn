@@ -806,14 +806,20 @@ def _migrate_v9_to_v10(conn: sqlite3.Connection) -> None:
     with _legacy_state_lock(prefix):
         state: dict = {}
         if state_path.is_file():
+            # Битый/нечитаемый state.json не должен молча терять цели: отменяем
+            # миграцию (транзакция откатится, schema останется v9, vpn-core
+            # продолжит legacy-fallback), пока файл не починят/не уберут.
             try:
                 raw = json.loads(state_path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    state = raw
-                else:
-                    _LOG.warning("v10: %s не объект JSON — пропущен", state_path)
             except (OSError, ValueError) as exc:
-                _LOG.warning("v10: не удалось прочитать %s: %s", state_path, exc)
+                raise ValueError(
+                    f"v10: не удалось прочитать legacy {state_path}: {exc}"
+                ) from exc
+            if not isinstance(raw, dict):
+                raise ValueError(
+                    f"v10: legacy {state_path} не объект JSON — миграция отменена"
+                )
+            state = raw
         for domain, entry in (state.get("learned") or {}).items():
             if isinstance(domain, str) and domain:
                 conn.execute(
@@ -851,10 +857,14 @@ def _migrate_v9_to_v10(conn: sqlite3.Connection) -> None:
             " VALUES ('storage', ?, ?)",
             (json.dumps("sqlite"), now),
         )
-        try:
-            manual_text = manual_hopeless_path.read_text(encoding="utf-8")
-        except OSError:
-            manual_text = ""
+        manual_text = ""
+        if manual_hopeless_path.is_file():
+            try:
+                manual_text = manual_hopeless_path.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise ValueError(
+                    f"v10: не удалось прочитать {manual_hopeless_path}: {exc}"
+                ) from exc
         if manual_text.strip():
             row = conn.execute(
                 "SELECT content FROM vpn_manual_lists WHERE name = 'hopeless'"

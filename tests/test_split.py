@@ -19,16 +19,11 @@ def make_settings(tmp_path: Path) -> Settings:
         "etc/smart-dpi-vpn",
         "var/lib/smart-dpi-vpn",
         "sys/class/net",
-        "run/smart-dpi-vpn/routed",
-        "run/smart-dpi-vpn/hopeless",
-        "run/smart-dpi-vpn/cand",
     ):
         (host / sub).mkdir(parents=True, exist_ok=True)
     return Settings(
-        hopeless_path=host / "etc/smart-dpi-vpn/hopeless.txt",
         state_dir=host / "var/lib/smart-dpi-vpn",
         sysfs_dir=host / "sys/class/net",
-        smart_dir=host / "run/smart-dpi-vpn",
         install_sh="/root/smart-dpi-vpn/packaging/install.sh",
         iface="awg0",
         check_timeout=150.0,
@@ -94,22 +89,26 @@ def test_status_handshake_age_is_none_without_handshake(env):
     assert data["tunnel"]["handshake_age"] is None
 
 
-def test_status_tspu_entries(env):
-    st = env["settings"]
-    routed = st.smart_dir / "routed"
-    (routed / "api.mixpanel.com").write_text("1 0 0\n")
-    (routed / "api.mixpanel.com.ips").write_text("1.2.3.4\n")
-    (routed / "90.156.232.26.bare").write_text("123\n")
-    (routed / "90.156.232.26.bare.ips").write_text("90.156.232.26\n")
-    (routed / "x.chk").write_text("ok\n")
-    (st.smart_dir / "hopeless" / "wns.notify.trafficmanager.net").write_text("999\n")
-    (st.smart_dir / "cand" / "1.2.3.4").write_text("3\n")
+def test_status_tspu_entries(env, monkeypatch):
+    from app import vpn_lists
+
+    monkeypatch.setattr(
+        vpn_lists,
+        "load_lists",
+        lambda: {
+            "learned": [{"value": "api.mixpanel.com"}],
+            "learned_ips": [{"value": "90.156.232.26"}],
+            "hopeless": [{"value": "wns.notify.trafficmanager.net"}],
+            "manual_hopeless": ["manual.example"],
+        },
+    )
     data = env["monitor"].status()["tspu"]
     assert {"name": "api.mixpanel.com", "bare": False} in data["routed"]
     assert {"name": "90.156.232.26", "bare": True} in data["routed"]
     assert len(data["routed"]) == 2
     assert data["hopeless_auto"] == ["wns.notify.trafficmanager.net"]
-    assert data["candidates"] == 1
+    assert data["hopeless_manual"] is True
+    assert data["candidates"] == 0
 
 
 def test_status_degrades_when_host_unavailable(tmp_path):
@@ -180,18 +179,6 @@ def test_restart_tunnel(env):
     assert data["ok"] is True
     assert ("systemctl", ["restart", "amneziawg"]) in env["host"].calls
 
-
-# --- hopeless -----------------------------------------------------------------
-
-
-def test_hopeless_roundtrip_and_validation(env):
-    st = env["settings"]
-    st.hopeless_path.write_text("# пусто\n")
-    assert "пусто" in env["monitor"].get_hopeless()["text"]
-    env["monitor"].set_hopeless("# вручную\nwns.notify.trafficmanager.net\n")
-    assert "wns" in st.hopeless_path.read_text(encoding="utf-8")
-    with pytest.raises(SplitError, match="некорректный домен"):
-        env["monitor"].set_hopeless("не домен\n")
 
 def test_strip_journal_prefix_with_pid():
     line = "Dec 10 09:41:57 mini-pc-ubuntu smart-vpn[344266]: TSPU: 1.2.3.4 — коннекты"

@@ -656,27 +656,8 @@ def test_control_write_host_file_payload_and_errors(monkeypatch):
         mock.write_host_file("/host/etc/smart-dpi-vpn/hopeless.txt", "x")
 
 
-def test_split_and_awg_use_agent_writer(tmp_path):
-    from app.split import SplitError, SplitMonitor
+def test_awg_uses_agent_writer(tmp_path):
     from app.vpn.activation import _write_awg_runtime
-
-    hopeless_path = tmp_path / "hopeless.txt"
-    settings = types.SimpleNamespace(hopeless_path=hopeless_path)
-    calls = []
-    monitor = SplitMonitor(
-        lambda *a, **k: None,
-        settings,
-        write_host_file=lambda path, content: calls.append((path, content)),
-    )
-    assert monitor.set_hopeless("example.org\n")["ok"] is True
-    assert calls == [(str(hopeless_path), "example.org\n")]
-
-    def fail_writer(path, content):
-        raise RuntimeError("agent down")
-
-    failing = SplitMonitor(lambda *a, **k: None, settings, write_host_file=fail_writer)
-    with pytest.raises(SplitError, match="agent down"):
-        failing.set_hopeless("example.org\n")
 
     class Owner:
         mode = "agent"

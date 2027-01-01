@@ -6,16 +6,21 @@
 # откат на предыдущую версию продолжали работать. Скрипт идемпотентен.
 set -eu
 
-[ "$(id -u)" = 0 ] || { echo "migrate-legacy-paths: нужен root" >&2; exit 1; }
+ROOT="${MIGRATE_ROOT:-}"
+ROOT="${ROOT%/}"
+[ "$(id -u)" = 0 ] || [ -n "$ROOT" ] || {
+    echo "migrate-legacy-paths: нужен root" >&2
+    exit 1
+}
 
-ETC_NEW=/etc/smart-dpi-vpn
-ETC_OLD=/etc/amnezia
-VAR_NEW=/var/lib/smart-dpi-vpn
-VAR_OLD=/var/lib/amnezia
-BAK_NEW=/var/backups/smart-dpi-vpn
-BAK_OLD=/var/backups/amnezia-split
-RUN_NEW=/run/smart-dpi-vpn
-RUN_OLD=/run/amnezia-smart
+ETC_NEW="$ROOT/etc/smart-dpi-vpn"
+ETC_OLD="$ROOT/etc/amnezia"
+VAR_NEW="$ROOT/var/lib/smart-dpi-vpn"
+VAR_OLD="$ROOT/var/lib/amnezia"
+BAK_NEW="$ROOT/var/backups/smart-dpi-vpn"
+BAK_OLD="$ROOT/var/backups/amnezia-split"
+RUN_NEW="$ROOT/run/smart-dpi-vpn"
+RUN_OLD="$ROOT/run/amnezia-smart"
 STAMP=$(date +%Y%m%d-%H%M%S)
 
 log() { [ "${MIGRATE_QUIET:-0}" = 1 ] || echo "[*] paths: $*"; }

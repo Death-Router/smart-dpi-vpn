@@ -436,3 +436,12 @@ candidate-конфиги) и `workers` (параллельная конверт�
 (`patch-awg-quick.sh`) — подготовка к удалению `/etc/amnezia` на этапе 2;
 тесты `test_vpn_core.py`, `test_awg_quick_patch.*`, `test_prune_backups.sh`
 (PATCH).
+`9.8.3` — чистка после переезда путей: `SplitMonitor` больше не пишет в
+`hopeless.txt` (ручной список только через SQLite/`vpn_lists`), `_tspu()`
+читает цели из БД вместо удалённых runtime-каталогов; миграция v9→v10 при
+битом/нечитаемом `state.json` или `hopeless.txt` откатывается (schema
+остаётся v9, legacy-fallback работает), а не ставит маркер SQLite; индикатор
+списков в `services` при ошибке SQLite показывает нули вместо устаревшего
+`state.json`; подписи AWG в UI — `AmneziaWG`; интеграционный тест
+`migrate-legacy-paths.sh` (`test_migrate_legacy_paths.sh`, `MIGRATE_ROOT`)
+(PATCH).

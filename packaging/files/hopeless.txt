@@ -2,6 +2,6 @@
 # Один домен на строку (без http://), '#' — комментарии.
 # Ручные записи действуют до удаления; автоматические ставятся
 # скриптом на 24 ч (down и напрямую, и через VPN) — их видно в журнале:
-#   journalctl -t amnezia-tail | grep безнад
+#   journalctl -t vpn-core | grep безнад
 # Пример:
 # wns.notify.trafficmanager.net
