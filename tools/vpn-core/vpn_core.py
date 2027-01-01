@@ -11,9 +11,9 @@
   * nft set vpn_learned_ip (IP-only learned + ручные IP), set vpn_endpoints
     (endpoint'ы XRAY/AWG) и nozapret (endpoint'ы исключены из дурения).
 
-Запускается таймером vpn-core.timer (10 с). Источник истины состояния —
-SQLite (vpn_core_targets/vpn_core_runtime); state.json — только fallback
-до миграции schema v10 и в файловых тестах.
+Запускается таймером vpn-core.timer (10 с). Единственный источник истины
+состояния — SQLite (vpn_core_targets/vpn_core_runtime, schema v10); файловый
+fallback state.json удалён.
 """
 from __future__ import annotations
 
@@ -73,7 +73,6 @@ def _env_bool(name: str, default: bool) -> bool:
 class CoreConfig:
     vpn_dir: str = "/var/lib/smart-dpi-vpn/vpn"
     events_file: str = "/run/retry-relay/events.jsonl"
-    state_file: str = ""
     lock_file: str = ""
     db_path: str = ""
     domains_file: str = ""
@@ -127,8 +126,6 @@ class CoreConfig:
 
     def __post_init__(self) -> None:
         d = Path(self.vpn_dir)
-        if not self.state_file:
-            self.state_file = str(d / "state.json")
         if not self.lock_file:
             self.lock_file = str(d / "vpn.lock")
         if not self.domains_file:
@@ -256,9 +253,9 @@ class VpnCore:
     def _db_status(self) -> str:
         """ready | absent | error.
 
-        absent — БД ещё не мигрирована/не создана (можно файловый fallback);
-        error — БД есть, но временно недоступна: fallback на state.json запрещён,
-        иначе ядро разойдётся с SQLite.
+        absent — БД ещё не создана/не мигрирована (schema v10 + storage=sqlite);
+        error — БД есть, но временно недоступна. Оба случая теперь фатальны:
+        файлового fallback на state.json больше нет.
         """
         if not self.cfg.db_path or not Path(self.cfg.db_path).is_file():
             return "absent"
@@ -347,21 +344,16 @@ class VpnCore:
             conn.close()
 
     def _load_state(self) -> dict:
+        self.storage = "sqlite"
         status = self._db_status()
-        if status in ("ready", "error"):
-            self.storage = "sqlite"
         if status == "ready":
             return self._load_state_from_db()
         if status == "error":
-            raise RuntimeError("SQLite state недоступно — файловый fallback запрещён")
-        self.storage = "file"
-        try:
-            data = json.loads(Path(self.cfg.state_file).read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return self._normalize_state(data)
-        except (OSError, ValueError):
-            pass
-        return self._normalize_state({})
+            raise RuntimeError("SQLite state недоступно — файловый fallback удалён")
+        raise RuntimeError(
+            "SQLite state не мигрирована (нет schema v10/storage=sqlite) — "
+            "файловый fallback удалён"
+        )
 
     def _save_state_db(self) -> None:
         conn = self._db_connect()
@@ -431,11 +423,8 @@ class VpnCore:
             conn.close()
 
     def save_state(self) -> None:
-        if getattr(self, "storage", "file") == "sqlite":
-            self._save_state_db()
-            return
-        text = json.dumps(self.state, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
-        atomic_write(self.cfg.state_file, text)
+        self.storage = "sqlite"
+        self._save_state_db()
 
     # --- события relay --------------------------------------------------
 
@@ -1287,8 +1276,8 @@ class VpnCore:
             dry_run: bool = False) -> dict:
         """Цикл ядра под общим файловым замком состояния.
 
-        state перечитывается с диска под замком: пока шёл прошлый цикл или
-        пока панель удаляла/очищала записи, state.json мог измениться."""
+        состояние перечитывается из SQLite под замком: пока шёл прошлый цикл
+        или пока панель удаляла/очищала записи, они могли измениться."""
         with state_lock(self.cfg.lock_file):
             self.state = self._load_state()
             return self._run_cycle(now, tunnel_healthy, dry_run)
@@ -1366,9 +1355,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg.events_file = args.events
     if args.vpn_dir:
         cfg.vpn_dir = args.vpn_dir
-        cfg.state_file = cfg.domains_file = cfg.hopeless_file = ""
+        cfg.domains_file = cfg.hopeless_file = ""
         cfg.manual_domains_file = cfg.manual_ips_file = cfg.manual_hopeless_file = ""
-        cfg.db_path = ""
         cfg.__post_init__()
     if args.nft_bin:
         cfg.nft_bin = args.nft_bin

@@ -8,8 +8,8 @@
 
 Каждые 10 с (и после загрузки) читает новые события `/run/retry-relay/events.jsonl`
 (по offset, переживает ротацию) и ведёт состояние в SQLite (schema v10):
-цели — `vpn_core_targets`, служебные поля — `vpn_core_runtime`; legacy
-`state.json` — только fallback до миграции v10 и в файловых тестах:
+цели — `vpn_core_targets`, служебные поля — `vpn_core_runtime`; файловый
+fallback `state.json` удалён (только SQLite schema v10):
 
 | Событие relay | Действие ядра |
 |---|---|
@@ -73,7 +73,6 @@
 systemctl status vpn-core.timer --no-pager
 sudo systemctl start vpn-core.service
 sudo python3 /usr/local/sbin/vpn-core.py --dry-run --verbose   # без изменений nft
-sudo cat /var/lib/smart-dpi-vpn/vpn/state.json | head -40
 sudo cat /var/lib/smart-dpi-vpn/vpn/domains.txt
 sudo nft list set inet awg_split vpn_learned_ip
 sudo nft list set inet awg_split vpn_endpoints

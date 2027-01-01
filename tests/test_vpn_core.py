@@ -16,6 +16,17 @@ NOW = 1_800_000_000
 
 
 def make_core(tmp_path: Path, **kw):
+    from app import db as app_db
+
+    explicit_db = "db_path" in kw and bool(kw["db_path"])
+    db_path = str(kw.get("db_path") or (tmp_path / "zapret2.sqlite3"))
+    kw["db_path"] = db_path
+    if not explicit_db and not Path(db_path).is_file():
+        conn = sqlite3.connect(db_path)
+        try:
+            app_db.init_schema(conn)
+        finally:
+            conn.close()
     cfg = vc.CoreConfig(
         vpn_dir=str(tmp_path / "vpn"),
         events_file=str(tmp_path / "events.jsonl"),
@@ -111,6 +122,7 @@ def test_invalid_and_skipped_domains_are_not_learned_or_hopeless(tmp_path):
     core.state["learned"]["bad domain"] = {"ts": NOW, "oks": 0}
     core.state["hopeless"]["skip.example"] = NOW + 9999
     core.save_state()
+    (t / "vpn").mkdir(parents=True, exist_ok=True)
     (t / "vpn" / "manual-domains.txt").write_text(
         "manual.example\nbad domain\n", encoding="utf-8"
     )
@@ -474,15 +486,20 @@ def test_geoip_exclusions_in_core(tmp_path):
 
 
 def test_run_reloads_state_changed_by_panel(tmp_path):
-    """Правка state.json другим процессом (панель) не затирается циклом ядра."""
+    """Удаление цели панелью в SQLite не затирается циклом ядра."""
     core, t = make_core(tmp_path)
     write_events(t, [{"event": "tunnel_ok", "dst": "203.0.113.50:443", "domain": "keep.example"}])
     core.run(now=NOW, tunnel_healthy=False)
-    state_path = t / "vpn" / "state.json"
-    state = json.loads(state_path.read_text(encoding="utf-8"))
-    assert "keep.example" in state["learned"]
-    state["learned"].pop("keep.example")  # как будто панель удалила запись
-    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    assert core.storage == "sqlite" and "keep.example" in core.state["learned"]
+    conn = sqlite3.connect(core.cfg.db_path)
+    try:
+        conn.execute(
+            "DELETE FROM vpn_core_targets WHERE kind = 'learned_domain' AND value = ?",
+            ("keep.example",),
+        )
+        conn.commit()
+    finally:
+        conn.close()
     core.run(now=NOW + 1, tunnel_healthy=False)
     assert "keep.example" not in core.state["learned"]
     assert read_domains(t) == []
@@ -594,20 +611,19 @@ def test_db_error_does_not_fall_back_to_state_file(tmp_path):
         core2._load_state()
 
 
-def test_db_tables_without_marker_fall_back_to_legacy_file(tmp_path):
+def test_db_tables_without_marker_raise_no_file_fallback(tmp_path):
     db_path = tmp_path / "empty.sqlite3"
     conn = sqlite3.connect(db_path)
     conn.execute("CREATE TABLE vpn_core_runtime(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)")
     conn.execute("CREATE TABLE vpn_core_targets(kind TEXT, value TEXT)")
     conn.commit()
     conn.close()
-    core, t = make_core(tmp_path, db_path=str(db_path))
-    assert core.storage == "file"
-    (t / "vpn").mkdir(parents=True, exist_ok=True)
-    (t / "vpn" / "state.json").write_text(
+    (tmp_path / "vpn").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "vpn" / "state.json").write_text(
         json.dumps({"learned": {"legacy.example": {"ts": NOW, "oks": 0, "last_probe": NOW}}}),
         encoding="utf-8",
     )
-    core2, _ = make_core(tmp_path, db_path=str(db_path))
-    assert core2.storage == "file"
-    assert "legacy.example" in core2.state["learned"]
+    with pytest.raises(RuntimeError, match="SQLite state"):
+        make_core(tmp_path, db_path=str(db_path))
+    with pytest.raises(RuntimeError, match="SQLite state"):
+        make_core(tmp_path, db_path=str(tmp_path / "missing.sqlite3"))

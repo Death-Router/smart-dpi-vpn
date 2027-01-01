@@ -158,7 +158,7 @@
 | Что | Где |
 |---|---|
 | Настройки VPN-блока | SQLite `vpn_settings` → материализованный `/var/lib/smart-dpi-vpn/vpn/settings.json` |
-| Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/smart-dpi-vpn/vpn/vpn.lock` (legacy `state.json` — только fallback/бэкап) |
+| Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/smart-dpi-vpn/vpn/vpn.lock` (legacy `state.json` — только бэкап) |
 | Реестр и источники VPN | SQLite `vpn_servers` / `vpn_sources` / `vpn_source_contents` |
 | Реестр DNS-серверов | SQLite `dns_servers` (активный — `app_state.dns_active_id`) |
 | Загруженные YAML/AWG | SQLite `vpn_source_contents` → `/var/lib/smart-dpi-vpn/vpn/{subscriptions,awg}/` (0600) |

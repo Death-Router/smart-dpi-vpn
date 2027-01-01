@@ -131,9 +131,9 @@ SQLite — единственный источник истины. Файлам�
 - Секреты: `/var/lib/zapret2/managed/auth.json` (пароль панели; читается
   `app/auth.py` отдельно от БД), `/opt/smart-dpi-vpn/secrets`, `.env`,
   сертификаты, `/etc/smart-dpi-vpn/split.env`.
-- `vpn-core` читает `state.json` только если БД ещё не мигрирована
-  (нет маркера `storage = "sqlite"`, dev/устаревший случай); если БД есть, но
-  временно недоступна, тик завершается ошибкой без записи в файл.
+- `vpn-core` работает только с SQLite schema v10 (`storage = "sqlite"`):
+  файловый fallback `state.json` удалён; если БД не мигрирована/недоступна,
+  тик завершается ошибкой без записи в файл.
 - Legacy-бэкапы после этапа 2: `state.json` и `/etc/smart-dpi-vpn/hopeless.txt`
   перенесены установщиком в `/var/backups/smart-dpi-vpn/legacy-stage2-*/`;
   старые каталоги `/etc/amnezia`, `/var/lib/amnezia`,

@@ -478,3 +478,8 @@ DB-loader показывает нули); `prune-old-backups.sh` удаляет 
 SQLite-снимки (`BACKUP_KEEP_PRE_V10=0`) и старые `premium*` каталоги; удалён
 устаревший `preflight-stage2.sh` (и тесты), из `install.sh` убраны
 cleanup-блоки Premium/vpn-smart (PATCH).
+`10.0.3` — `vpn-core` переведён на SQLite-only: удалён файловый fallback
+`state.json` (`CoreConfig.state_file`, загрузка/сохранение вне SQLite),
+`--vpn-dir` больше не сбрасывает путь БД; тесты `test_vpn_core.py` работают с
+временной SQLite schema v10; обновлены `VPN-CORE.md`, `STORAGE.md`,
+`CURRENT-STATE.md` (PATCH).
