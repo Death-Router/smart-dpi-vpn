@@ -44,8 +44,8 @@ patch_awg_quick() {
     case "$rc" in
         0) return 0 ;;
         2)
-            echo "ВНИМАНИЕ: в /usr/bin/awg-quick не найден ожидаемый путь /etc/amnezia/amneziawg/ — проверьте вручную" >&2
-            return 0
+            echo "ОШИБКА: формат awg-quick изменился, путь конфига не найден — установка отменена" >&2
+            return 1
             ;;
         *) echo "не удалось обновить путь в awg-quick" >&2; return 1 ;;
     esac

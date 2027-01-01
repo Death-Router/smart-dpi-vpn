@@ -98,8 +98,8 @@ patch_quick() {
     case "$rc" in
         0) return 0 ;;
         2)
-            log "tools: ВНИМАНИЕ — в awg-quick не найден /etc/amnezia/amneziawg/ (проверьте вручную)"
-            return 0
+            log "tools: ОШИБКА — формат awg-quick изменился, путь конфига не найден; обновление отменено"
+            return 1
             ;;
         *) log "tools: не удалось обновить путь в awg-quick (rc=$rc)"; return 1 ;;
     esac

@@ -468,3 +468,8 @@ schema 10 + маркер `vpn_core_runtime.storage=sqlite`, базовые се�
 Amnezia Premium; офлайн-бандл больше не содержит `migrate-legacy-paths.sh`;
 `preflight-stage2.sh` остаётся только для проверки машин 9.8.x до обновления
 (MAJOR: несовместимое удаление legacy-путей/схемы совместимости).
+`10.0.1` — `patch-awg-quick.sh` rc=2 (другой формат upstream `awg-quick`)
+теперь фатальная ошибка в `awg-update.sh`/`install-amneziawg.sh` с откатом,
+а не предупреждение; иначе после удаления `/etc/amnezia` будущее обновление
+tools могло оставить AWG без конфига. Актуализирован `docs/BACKLOG.md`;
+`docs/CURRENT-STATE-7.md` переименован в `docs/CURRENT-STATE.md` (PATCH).

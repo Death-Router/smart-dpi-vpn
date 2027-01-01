@@ -35,4 +35,11 @@ bash "$PATCH" "$T/missing" 2>/dev/null || rc=$?
 ! grep -qF '/etc/amnezia/amneziawg/' "$ROOT/packaging/bin/awg-quick"
 grep -qF '/etc/smart-dpi-vpn/awg/' "$ROOT/packaging/bin/awg-quick"
 
+# Вызывающие установка/обновление считают rc=2 фатальной ошибкой (не warning).
+for s in packaging/scripts/awg-update.sh packaging/scripts/install-amneziawg.sh; do
+    body=$(sed -n '/patch_quick()\|patch_awg_quick()/,/^}/p' "$ROOT/$s")
+    printf '%s\n' "$body" | grep -q 'return 1'
+    ! printf '%s\n' "$body" | grep -q 'ВНИМАНИЕ'
+done
+
 echo OK
