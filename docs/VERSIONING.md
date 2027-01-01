@@ -483,3 +483,8 @@ cleanup-блоки Premium/vpn-smart (PATCH).
 `--vpn-dir` больше не сбрасывает путь БД; тесты `test_vpn_core.py` работают с
 временной SQLite schema v10; обновлены `VPN-CORE.md`, `STORAGE.md`,
 `CURRENT-STATE.md` (PATCH).
+`10.0.4` — офлайн-бандл (`build-image.sh/.ps1`) включает
+`retire-legacy-paths.sh`; `install-router.sh` вызывает его только если
+роутерный слой уже 10.x (`/usr/local/sbin/vpn-core.py` использует `vpn.lock`),
+иначе оставляет legacy-симлинки и предупреждает; тесты бандла и
+`docs/INSTALL.md` обновлены (PATCH).

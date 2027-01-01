@@ -371,7 +371,7 @@ prepare_host_dirs() {
 
 validate_bundle_files() {
     local name
-    for name in sdv_host_agent.py smart-dpi-agent.service; do
+    for name in sdv_host_agent.py smart-dpi-agent.service retire-legacy-paths.sh; do
         [[ -f "$SCRIPT_DIR/$name" ]] \
             || die "В bundle нет $name (пересоберите bundle)"
     done
@@ -474,6 +474,20 @@ install_host_agent() {
         sleep 0.2
     done
     die "host-agent не создал /run/sdv-agent/agent.sock"
+}
+
+retire_legacy_paths_if_host_ready() {
+    local script="$SCRIPT_DIR/retire-legacy-paths.sh"
+    local core="/usr/local/sbin/vpn-core.py"
+    [[ -f "$script" ]] || return 0
+    if [[ -f "$core" ]] && grep -q 'vpn\.lock' "$core" \
+        && ! grep -q 'state\.json\.lock' "$core"; then
+        log "удаляю legacy-симлинки путей (retire-legacy-paths.sh)"
+        bash "$script" \
+            || warn "retire-legacy-paths.sh завершился с ошибкой — проверьте старые пути вручную"
+    elif [[ -L /etc/amnezia || -L /var/lib/amnezia || -L /etc/smart-dpi-vpn/amneziawg ]]; then
+        warn "legacy-симлинки оставлены: роутерная часть ещё не 10.x (сначала обновите её через install.sh/update-project.sh)"
+    fi
 }
 
 render_env() {
@@ -725,6 +739,7 @@ docker image inspect "${CFG[IMAGE_NAME]}" >/dev/null 2>&1 \
 
 prepare_host_dirs
 install_host_agent
+retire_legacy_paths_if_host_ready
 check_bind_ip
 stop_old
 check_port

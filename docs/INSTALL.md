@@ -484,6 +484,13 @@ sudo update-project.sh --sha <sha> \
 уровня); тогда GitHub не нужен даже для исходников. `--skip-panel` обновляет
 только роутерную часть.
 
+Офлайн-бандл `install-router.sh` (собирается `build-image.sh/.ps1`) ставит
+панель и host-agent; `retire-legacy-paths.sh` входит в бандл и вызывается
+только если роутерная часть уже 10.x (`/usr/local/sbin/vpn-core.py` использует
+`vpn.lock`). На машине со старым host-слоем менее 10.x legacy-симлинки не
+удаляются: сначала обновите роутерную часть через `install.sh` или
+`update-project.sh`.
+
 ## 10. Удаление
 
 ```bash

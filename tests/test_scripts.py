@@ -205,15 +205,17 @@ def test_offline_bundle_includes_host_agent_and_version():
     assert 'app\\version.py' in build_ps1 and 'WEB_VERSION' in build_ps1
     assert 'APP_REVISION' in build_sh and 'APP_REVISION' in build_ps1
     assert 'REVISION' in build_sh and 'REVISION' in build_ps1
-    assert 'sdv_host_agent.py smart-dpi-agent.service README.txt > SHA256SUMS' in build_sh
+    assert 'sdv_host_agent.py smart-dpi-agent.service retire-legacy-paths.sh README.txt > SHA256SUMS' in build_sh
     assert '"$OUTPUT/sdv_host_agent.py"' in build_sh
     assert '"$OUTPUT/smart-dpi-agent.service"' in build_sh
+    assert '"$OUTPUT/retire-legacy-paths.sh"' in build_sh
     assert 'migrate-legacy-paths.sh' not in build_sh
-    assert '"sdv_host_agent.py", "smart-dpi-agent.service", "README.txt"' in build_ps1
+    assert '"sdv_host_agent.py", "smart-dpi-agent.service", "retire-legacy-paths.sh", "README.txt"' in build_ps1
     assert 'migrate-legacy-paths.sh' not in build_ps1
     assert '$bundleFiles = @($imageArchive, $envPath, $installerPath, $agentPyPath,' in build_ps1
-    assert '$agentUnitPath, $readmePath, $sumPath)' in build_ps1
+    assert '$agentUnitPath, $retirePath, $readmePath, $sumPath)' in build_ps1
     assert 'validate_bundle_files' in installer
+    assert 'retire_legacy_paths_if_host_ready' in installer
     assert 'ask CONTROL_MODE "CONTROL_MODE" "agent"' in installer
 
 
@@ -265,6 +267,8 @@ def test_install_router_bundle_dry_run_requires_and_accepts_agent_files(tmp_path
                  scripts / "sdv_host_agent.py")
     shutil.copy2(ROOT / "packaging" / "files" / "smart-dpi-agent.service",
                  scripts / "smart-dpi-agent.service")
+    shutil.copy2(ROOT / "packaging" / "scripts" / "retire-legacy-paths.sh",
+                 scripts / "retire-legacy-paths.sh")
     ok = subprocess.run(base, capture_output=True, text=True, timeout=30)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert 'CONTROL_MODE: "${CONTROL_MODE}"' in ok.stdout
