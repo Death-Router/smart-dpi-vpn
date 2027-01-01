@@ -15,10 +15,68 @@ ROOT="${ROOT%/}"
 ETC_NEW="$ROOT/etc/smart-dpi-vpn"
 VAR_NEW="$ROOT/var/lib/smart-dpi-vpn"
 BAK_NEW="$ROOT/var/backups/smart-dpi-vpn"
+ETC_UNITS="$ROOT/etc/systemd/system"
+USBIN="$ROOT/usr/local/sbin"
 STAMP=$(date +%Y%m%d-%H%M%S)
 BACKUP="$BAK_NEW/legacy-stage2-$STAMP"
 
 log() { [ "${RETIRE_QUIET:-0}" = 1 ] || echo "[*] retire: $*"; }
+
+# Legacy-юниты/скрипты удалённых функций (Amnezia Premium, vpn-smart, старый
+# пул). Оставшиеся с прежних установок таймеры пересоздают /var/lib/amnezia
+# и /etc/amnezia после удаления симлинков этапа 2 — поэтому сначала гасим и
+# убираем их, а уже затем чистим пути. Список фиксированный: чужие юниты не
+# трогаем.
+LEGACY_UNITS="
+vpn-probe.service vpn-probe.timer
+premium-refresh.service premium-refresh.timer
+premium-ping.service premium-ping.timer
+premium-collect.service premium-collect.timer
+vpn-smart.service vpn-smart.timer
+"
+LEGACY_SCRIPTS="
+awg-select.sh probe-servers.sh pool-export.sh pool-import.sh
+premium-switch.sh premium-failover.sh premium_fetch.py
+premium-ping.sh premium-refresh.sh premium-collect.sh
+vpn-smart.sh
+"
+
+cleanup_legacy_units() {
+    local unit unit_file want removed_units=0 removed_scripts=0
+    [ -d "$ETC_UNITS" ] || mkdir -p "$ETC_UNITS" 2>/dev/null || true
+    for unit in $LEGACY_UNITS; do
+        unit_file="$ETC_UNITS/$unit"
+        if [ -z "$ROOT" ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl disable --now "$unit" >/dev/null 2>&1 || true
+            systemctl stop "$unit" >/dev/null 2>&1 || true
+            systemctl disable "$unit" >/dev/null 2>&1 || true
+        fi
+        if [ -e "$unit_file" ] || [ -L "$unit_file" ] || [ -d "$unit_file.d" ]; then
+            rm -f -- "$unit_file"
+            rm -rf -- "$unit_file.d"
+            removed_units=$((removed_units + 1))
+        fi
+        for want in "$ETC_UNITS"/*/"$unit"; do
+            if [ -L "$want" ] || [ -e "$want" ]; then
+                rm -f -- "$want"
+            fi
+        done
+    done
+    if [ -d "$USBIN" ]; then
+        for unit in $LEGACY_SCRIPTS; do
+            if [ -e "$USBIN/$unit" ] || [ -L "$USBIN/$unit" ]; then
+                rm -f -- "$USBIN/$unit"
+                removed_scripts=$((removed_scripts + 1))
+            fi
+        done
+    fi
+    if [ "$removed_units" -gt 0 ] || [ "$removed_scripts" -gt 0 ]; then
+        log "удалены legacy-юниты Premium/vpn-smart: $removed_units, скрипты: $removed_scripts"
+    fi
+    if [ -z "$ROOT" ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+}
 
 remove_link() {
     local link="$1" target="$2"
@@ -47,6 +105,24 @@ backup_file() {
     mv -- "$src" "$BACKUP/$(basename "$src")"
     log "legacy-файл $src перенесён в $BACKUP"
 }
+
+# Настоящий каталог/файл на legacy-пути (например, пересозданный старым
+# таймером /var/lib/amnezia) переносим в бэкап с сохранением относительного
+# пути, чтобы не удалять без следа.
+backup_legacy_path() {
+    local src="$1" rel dest
+    [ -e "$src" ] || return 0
+    [ ! -L "$src" ] || return 0
+    rel="${src#"$ROOT"/}"
+    dest="$BACKUP/$rel"
+    mkdir -p "$(dirname "$dest")"
+    chmod 700 "$BAK_NEW" "$BACKUP" 2>/dev/null || true
+    mv -- "$src" "$dest"
+    log "legacy-путь $src перенесён в $dest"
+}
+
+# 0) Legacy-юниты/скрипты Premium/vpn-smart — до чистки путей.
+cleanup_legacy_units
 
 # 1) Совместимые симлинки старых путей (этап 1)
 remove_link "$ROOT/etc/amnezia" "$ETC_NEW"
@@ -97,13 +173,16 @@ except Exception:
 raise SystemExit(0 if ok else 1)
 PY
 }
-if [ -e "$VAR_NEW/vpn/state.json" ] || [ -e "$ETC_NEW/hopeless.txt" ]; then
-    if db_ready "$ROOT/var/lib/zapret2/zapret2.sqlite3"; then
-        backup_file "$VAR_NEW/vpn/state.json"
-        backup_file "$ETC_NEW/hopeless.txt"
-    else
-        log "SQLite ещё не schema v10/storage=sqlite — legacy-файлы оставлены"
-    fi
+if db_ready "$ROOT/var/lib/zapret2/zapret2.sqlite3"; then
+    # Пересозданные legacy-каталоги после удаления симлинков: сохраняем в
+    # бэкап только при готовой SQLite v10 (на старом слое это ещё живые данные).
+    backup_legacy_path "$ROOT/etc/amnezia"
+    backup_legacy_path "$ROOT/var/lib/amnezia"
+    backup_legacy_path "$ROOT/var/backups/amnezia-split"
+    backup_file "$VAR_NEW/vpn/state.json"
+    backup_file "$ETC_NEW/hopeless.txt"
+elif [ -e "$VAR_NEW/vpn/state.json" ] || [ -e "$ETC_NEW/hopeless.txt" ]; then
+    log "SQLite ещё не schema v10/storage=sqlite - legacy-файлы оставлены"
 fi
 
 # 4) Установленный ранее migrate-legacy-paths.sh больше не нужен

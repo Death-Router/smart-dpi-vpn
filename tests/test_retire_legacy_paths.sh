@@ -23,6 +23,18 @@ make_tree() {
     ln -s smart-dpi-vpn "$H/var/backups/amnezia-split"
     ln -s smart-dpi-vpn "$H/run/amnezia-smart"
     ln -s awg "$H/etc/smart-dpi-vpn/amneziawg"
+    # legacy-хвосты Premium/vpn-smart с прежних установок
+    mkdir -p "$H/etc/systemd/system/multi-user.target.wants" \
+             "$H/etc/systemd/system/premium-ping.timer.d"
+    printf '[Unit]\n' > "$H/etc/systemd/system/premium-ping.timer"
+    printf '[Unit]\n' > "$H/etc/systemd/system/premium-ping.service"
+    printf '[Unit]\n' > "$H/etc/systemd/system/premium-collect.service"
+    printf '[Unit]\n' > "$H/etc/systemd/system/vpn-smart.timer"
+    ln -s /etc/systemd/system/premium-ping.timer \
+        "$H/etc/systemd/system/multi-user.target.wants/premium-ping.timer"
+    printf '#!/bin/bash\n' > "$H/usr/local/sbin/premium-ping.sh"
+    printf '#!/bin/bash\n' > "$H/usr/local/sbin/premium-refresh.sh"
+    printf '#!/bin/bash\n' > "$H/usr/local/sbin/vpn-smart.sh"
     mkdir -p "$H/var/lib/zapret2"
     python3 - "$H/var/lib/zapret2/zapret2.sqlite3" <<'PY'
 import sqlite3
@@ -54,6 +66,15 @@ done
 [ ! -e "$H1/usr/local/sbin/migrate-legacy-paths.sh" ]
 [ -f "$H1/etc/smart-dpi-vpn/split.env" ]
 [ -f "$H1/etc/smart-dpi-vpn/awg/awg0.conf" ]
+for p in etc/systemd/system/premium-ping.timer etc/systemd/system/premium-ping.service \
+         etc/systemd/system/premium-collect.service etc/systemd/system/vpn-smart.timer \
+         etc/systemd/system/premium-ping.timer.d \
+         etc/systemd/system/multi-user.target.wants/premium-ping.timer \
+         usr/local/sbin/premium-ping.sh usr/local/sbin/premium-refresh.sh \
+         usr/local/sbin/vpn-smart.sh; do
+    [ ! -e "$H1/$p" ] && [ ! -L "$H1/$p" ] || {
+        printf 'legacy-хвост не удалён: %s\n' "$p" >&2; exit 1; }
+done
 backup=$(find "$H1/var/backups/smart-dpi-vpn" -maxdepth 1 -type d -name 'legacy-stage2-*')
 [ -n "$backup" ]
 [ -f "$backup/state.json" ]
@@ -95,5 +116,25 @@ mkdir -p "$H3/var/lib/smart-dpi-vpn/vpn"
 RETIRE_ROOT="$H3" RETIRE_QUIET=1 bash "$RETIRE"
 [ -e "$H3/var/lib/smart-dpi-vpn/vpn/vpn.lock" ]
 [ -z "$(find "$H3" -maxdepth 2 -name 'legacy-stage2-*')" ]
+
+# 5) настоящие каталоги, пересозданные legacy-таймером, уходят в бэкап
+H4="$T/host4"
+make_tree "$H4"
+rm -f "$H4/etc/amnezia" "$H4/var/lib/amnezia" "$H4/var/backups/amnezia-split"
+mkdir -p "$H4/var/lib/amnezia/premium" "$H4/etc/amnezia/amneziawg" \
+         "$H4/var/backups/amnezia-split/old"
+printf 'alive\n' > "$H4/var/lib/amnezia/premium/ping-status"
+: > "$H4/var/lib/amnezia/premium/ping.lock"
+printf 'old\n' > "$H4/etc/amnezia/amneziawg/awg0.conf"
+printf 'old\n' > "$H4/var/backups/amnezia-split/old/file"
+RETIRE_ROOT="$H4" RETIRE_QUIET=1 bash "$RETIRE"
+for p in var/lib/amnezia etc/amnezia var/backups/amnezia-split; do
+    [ ! -e "$H4/$p" ] || { printf 'legacy-каталог не перенесён: %s\n' "$p" >&2; exit 1; }
+done
+backup4=$(find "$H4/var/backups/smart-dpi-vpn" -maxdepth 1 -type d -name 'legacy-stage2-*')
+[ -n "$backup4" ]
+[ -f "$backup4/var/lib/amnezia/premium/ping-status" ]
+[ -f "$backup4/etc/amnezia/amneziawg/awg0.conf" ]
+[ -f "$backup4/var/backups/amnezia-split/old/file" ]
 
 echo OK

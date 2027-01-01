@@ -251,6 +251,25 @@ def test_panel_runs_as_non_root_with_matching_permissions():
     assert 'chmod 660 "$f"' in update
 
 
+def test_retire_removes_legacy_premium_and_restarts_vless():
+    retire = (ROOT / "packaging" / "scripts" / "retire-legacy-paths.sh").read_text(
+        encoding="utf-8"
+    )
+    for name in (
+        "vpn-probe.timer", "premium-refresh.timer", "premium-ping.timer",
+        "premium-ping.service", "premium-collect.service", "vpn-smart.timer",
+        "premium-ping.sh", "premium-refresh.sh", "vpn-smart.sh",
+    ):
+        assert name in retire, name
+    assert "cleanup_legacy_units" in retire
+    assert "backup_legacy_path" in retire
+    assert "backup_legacy_path \"$ROOT/var/lib/amnezia\"" in retire
+
+    install = (ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+    assert "systemctl start vless-client" not in install
+    assert install.count("systemctl restart vless-client") >= 2
+
+
 @pytest.mark.skipif(shutil.which("bash") is None, reason="нет bash")
 def test_install_router_bundle_dry_run_requires_and_accepts_agent_files(tmp_path):
     scripts = tmp_path / "bundle"

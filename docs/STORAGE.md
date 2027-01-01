@@ -59,6 +59,15 @@ host-скриптов, либо runtime-состояние/логи.
 Исторический `preflight-stage2.sh` (для машин 9.8.x до обновления) удалён
 в 10.0.2, т.к. все машины переведены на 10.x.
 
+С 10.1.1 `retire-legacy-paths.sh` также идемпотентно гасит и удаляет
+legacy-юниты/скрипты удалённых Premium/vpn-smart (`premium-ping.*`,
+`premium-collect.*`, `premium-refresh.*`, `vpn-probe.*`, `vpn-smart.*`,
+`premium-ping.sh`, `premium-refresh.sh` и т.п.), которые на старых машинах
+пересоздавали удалённые пути. Если после остановки таймеров `/var/lib/amnezia`,
+`/etc/amnezia` или `/var/backups/amnezia-split` существуют как настоящие
+каталоги (не симлинки), при готовой SQLite v10 они переносятся в
+`/var/backups/smart-dpi-vpn/legacy-stage2-*/` с сохранением относительного пути.
+
 ## Изменения v10
 
 - `vpn_core_targets` — автоматические цели `learned_domain`, `learned_ip`,

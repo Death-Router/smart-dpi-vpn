@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 01.01.2027 (версия панели 10.1.0).
+Актуально на 01.01.2027 (версия панели 10.1.1).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -50,6 +50,12 @@ offline-install на тестовом роутере (healthy, агент active
 
 ## Уже закрыто (для контекста)
 
+- 10.1.1: `retire-legacy-paths.sh` идемпотентно удаляет legacy-юниты/скрипты
+  Premium/vpn-smart и переносит пересозданные ими реальные каталоги
+  `/var/lib/amnezia`, `/etc/amnezia`, `/var/backups/amnezia-split` в
+  `legacy-stage2-*`; `install.sh` перезапускает `vless-client` через
+  `systemctl restart` вместо `start`, чтобы обновление не оставляло старый
+  процесс `sing-box` с legacy-путём в argv.
 - 10.1.0: security hardening этап 2 — контейнер панели работает от non-root
   UID/GID 10001 (`Dockerfile USER` + `user:` в compose и offline-бандле);
   идемпотентный `panel-permissions.sh` (вызывается из `install.sh`,

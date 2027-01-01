@@ -333,7 +333,7 @@ EOF
         fi
         if [ -f /var/lib/smart-dpi-vpn/vless/config.json ]; then
             systemctl enable vless-client >/dev/null 2>&1 || true
-            systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал"
+            systemctl restart vless-client 2>/dev/null || warn "vless-client не стартовал"
             ip route replace default dev vless0 table 100 2>/dev/null || true
             ip rule show 2>/dev/null | grep -q 'fwmark 0x100/0x100 lookup 100' \
                 || ip rule add pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null || true
@@ -526,7 +526,7 @@ do_start() {
     systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
     systemctl start smart-dns 2>/dev/null || true
     if [ "$(cat /var/lib/smart-dpi-vpn/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
-        systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
+        systemctl restart vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
     else
         systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
     fi

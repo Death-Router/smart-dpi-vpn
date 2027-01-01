@@ -501,3 +501,12 @@ host-скрипты (`vless-tool`, `vless-switch`, `awg-hook`, `update-project`,
 `UMask=0002`; обновлены тесты (`test_panel_permissions.sh`,
 `test_host_agent`, `test_update_coverage`, `test_scripts`) и документация
 (MINOR: новый режим изоляции контейнера и контракт прав для обновления).
+`10.1.1` - `retire-legacy-paths.sh` идемпотентно останавливает/удаляет
+legacy-юниты и скрипты Premium/vpn-smart (`premium-ping.*`,
+`premium-collect.*`, `premium-refresh.*`, `vpn-probe.*`, `vpn-smart.*`,
+`premium-ping.sh`, `premium-refresh.sh` и др.), а пересозданные ими реальные
+каталоги `/var/lib/amnezia`, `/etc/amnezia`, `/var/backups/amnezia-split`
+переносит в `legacy-stage2-*` (только при готовой SQLite v10); `install.sh`
+перезапускает `vless-client` (`systemctl restart`) вместо no-op `start`, чтобы
+после обновления не оставался старый процесс `sing-box` с legacy-путём в
+argv (PATCH).
