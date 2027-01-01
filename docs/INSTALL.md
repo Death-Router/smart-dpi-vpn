@@ -248,17 +248,6 @@ Amnezia Premium удалена; серверы, источники, их сод�
 из панели) переводится на `/etc/smart-dpi-vpn/awg/awg0.conf` скриптом
 `patch-awg-quick.sh`.
 
-На машинах 9.8.x готовность к обновлению на 10.0.0 можно проверить **до**
-обновления (на 10.0.0 скрипт уже неприменим):
-
-```bash
-sudo bash packaging/scripts/preflight-stage2.sh
-```
-
-Скрипт только читает состояние (симлинки, новые пути/права, `awg-quick`,
-SQLite schema 10 и маркер `storage=sqlite`, сервисы/транспорт, legacy-пути в
-systemd-юнитах) и печатает `PASS`/`FAIL` с итогом `PASS=N FAIL=M`.
-
 > **Порядок важен.** Роутерную часть (`/etc/smart-dpi-vpn/split.env`, сервисы)
 > ставит [§7](#7-установка-роутерной-части), панель — §5. На новой машине
 > сначала выполните §7, затем §5 и действия ниже.
@@ -540,7 +529,6 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | Скрипт | Назначение |
 |---|---|
 | `packaging/scripts/preflight.sh` | проверка готовности, ничего не меняет |
-| `packaging/scripts/preflight-stage2.sh` | read-only проверка готовности к обновлению на 10.0.0 (на машинах 9.8.x) |
 | `packaging/scripts/retire-legacy-paths.sh` | этап 2: удалить legacy-симлинки, убрать старые файлы в бэкап |
 | `packaging/scripts/install-deps.sh` | базовые пакеты apt |
 | `packaging/scripts/install-amneziawg.sh` | awg/awg-quick/amneziawg-go (бандл/релиз/сборка) |

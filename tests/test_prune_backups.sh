@@ -34,6 +34,7 @@ make_files 'hopeless.txt.pre-v10-' '' 4
 
 make_dirs 'netplan-dns-' 5
 make_dirs 'awg-bin-' 4
+make_dirs 'premium-' 4
 make_dirs 'legacy-conflicts-' 5
 make_dirs 'legacy-stage2-' 5
 make_dirs 'preinstall-' 4
@@ -41,7 +42,7 @@ make_dirs 'preinstall-' 4
 SDV_BACKUP_DIR="$T" bash "$PRUNE"
 
 count() { find "$T" -maxdepth 1 "$@" | wc -l; }
-[ "$(count -type f -name 'zapret2-pre-2026-*.sqlite3')" = 3 ]
+[ "$(count -type f -name 'zapret2-pre-2026-*.sqlite3')" = 0 ]
 [ "$(count -type f -name 'zapret2-before-2026-*.sqlite3')" = 3 ]
 [ "$(count -type f -name 'zapret2.config.*')" = 7 ]
 [ "$(count -type f -name 'state.json.pre-v10-*')" = 3 ]
@@ -50,6 +51,7 @@ count() { find "$T" -maxdepth 1 "$@" | wc -l; }
 [ "$(count -type f -name 'paths-pre-9.8.0-*.tar.gz')" = 3 ]
 [ "$(count -type d -name 'netplan-dns-*')" = 3 ]
 [ "$(count -type d -name 'awg-bin-*')" = 3 ]
+[ "$(count -type d -name 'premium-*')" = 3 ]
 [ "$(count -type d -name 'legacy-conflicts-*')" = 3 ]
 [ "$(count -type d -name 'legacy-stage2-*')" = 3 ]
 [ "$(count -type d -name 'preinstall-*')" = 3 ]

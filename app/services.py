@@ -338,11 +338,10 @@ class ServicesMonitor:
         awg.update({"protocol": "awg", "role": "резерв",
                     "active": transport == "awg", "detail": awg_detail})
 
-        counts: dict[str, int] | None = None
+        counts = {"learned": 0, "learned_ips": 0, "hopeless": 0}
         if self.lists_loader is not None:
-            # SQLite — источник истины: при ошибке не подсовываем устаревший
-            # state.json, а показываем нули.
-            counts = {"learned": 0, "learned_ips": 0, "hopeless": 0}
+            # SQLite — источник истины: при ошибке показываем нули, а не
+            # устаревший state.json.
             try:
                 loaded = self.lists_loader() or {}
                 raw_counts = loaded.get("counts") if isinstance(loaded, dict) else None
@@ -354,19 +353,6 @@ class ServicesMonitor:
                     }
             except Exception:  # noqa: BLE001 - индикатор не должен ломать статус
                 pass
-        if counts is None:
-            state = self._read_host_json("/var/lib/smart-dpi-vpn/vpn/state.json")
-            learned_raw = state.get("learned")
-            learned: dict = learned_raw if isinstance(learned_raw, dict) else {}
-            learned_ips_raw = state.get("learned_ips")
-            learned_ips: dict = learned_ips_raw if isinstance(learned_ips_raw, dict) else {}
-            hopeless_raw = state.get("hopeless")
-            hopeless: dict = hopeless_raw if isinstance(hopeless_raw, dict) else {}
-            counts = {
-                "learned": len(learned),
-                "learned_ips": len(learned_ips),
-                "hopeless": len(hopeless),
-            }
         settings = self._settings()
         policy = self._read_host_json("/var/lib/smart-dpi-vpn/vpn/policy-state.json")
         fail_policy = settings.get("fail_policy")

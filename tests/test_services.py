@@ -504,8 +504,12 @@ def test_v2_rows_three_main_blocks():
 
 def test_v2_vpn_core_protocols_lists_policy():
     settings = {"fail_policy": "closed", "dns_mode": "vpn_for_targets"}
-    monitor = ServicesMonitor(_V2Host(settings=settings, domains="a.example\nb.example\n"),
-                              xray_status=_v2_xray, settings_loader=lambda: settings)
+    monitor = ServicesMonitor(
+        _V2Host(settings=settings, domains="a.example\nb.example\n"),
+        xray_status=_v2_xray,
+        settings_loader=lambda: settings,
+        lists_loader=lambda: {"counts": {"learned": 2, "learned_ips": 1, "hopeless": 1}},
+    )
     core = monitor.status()["vpn_core"]
     assert core["timer"]["unit"] == "vpn-core.timer"
     assert core["timer"]["state"] == "active"
@@ -538,6 +542,11 @@ def test_v2_vpn_core_lists_loader_prefers_sqlite_counts_and_falls_back():
 
     monitor_broken = ServicesMonitor(host, xray_status=_v2_xray, lists_loader=broken)
     assert monitor_broken.status()["vpn_core"]["lists"] == {
+        "learned": 0, "learned_ips": 0, "hopeless": 0,
+    }
+    # Без DB-loader старый state.json больше не подсовывается.
+    monitor_no_loader = ServicesMonitor(host, xray_status=_v2_xray)
+    assert monitor_no_loader.status()["vpn_core"]["lists"] == {
         "learned": 0, "learned_ips": 0, "hopeless": 0,
     }
 

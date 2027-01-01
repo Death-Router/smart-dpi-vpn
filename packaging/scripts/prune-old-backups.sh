@@ -11,6 +11,7 @@ KEEP_OTHER="${BACKUP_KEEP_OTHER:-7}"
 KEEP_CONFIG="${BACKUP_KEEP_CONFIG:-5}"
 KEEP_DIRS="${BACKUP_KEEP_DIRS:-3}"
 KEEP_VLESS="${BACKUP_KEEP_VLESS:-5}"
+KEEP_PRE_V10="${BACKUP_KEEP_PRE_V10:-0}"
 [ -n "$DIR" ] && [ "$DIR" != "/" ] && [ -d "$DIR" ] || exit 0
 
 prune_files() {
@@ -39,9 +40,9 @@ prune_dirs() {
     done
 }
 
-# SQLite-снимки (включая ручные pre-v10)
+# SQLite-снимки; ручные pre-v10 снимки после перехода на schema v10 удаляются
 prune_files 'zapret2-before-*.sqlite3' "$KEEP_SQLITE"
-prune_files 'zapret2-pre-*.sqlite3' "$KEEP_SQLITE"
+prune_files 'zapret2-pre-*.sqlite3' "$KEEP_PRE_V10"
 
 # Старое файловое состояние и миграционные бэкапы
 prune_files 'zapret2.config.*' "$KEEP_OTHER"
@@ -66,7 +67,7 @@ prune_files 'netplan-*-*.yaml.*' "$KEEP_CONFIG"
 prune_dirs 'preinstall-*' "$KEEP_DIRS"
 prune_dirs 'netplan-dns-*' "$KEEP_DIRS"
 prune_dirs 'awg-bin-*' "$KEEP_DIRS"
-
+prune_dirs 'premium*' "$KEEP_DIRS"
 prune_dirs 'vpn-registry-*' "$KEEP_DIRS"
 prune_dirs 'legacy-conflicts-*' "$KEEP_DIRS"
 prune_dirs 'legacy-stage2-*' "$KEEP_DIRS"

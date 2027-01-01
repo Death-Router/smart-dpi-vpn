@@ -55,16 +55,9 @@ host-скриптов, либо runtime-состояние/логи.
 `awg-quick` на `/etc/smart-dpi-vpn/awg/awg0.conf`. Скрипты/агент работают
 только с новыми путями.
 
-Проверка готовности к обновлению на 10.0.0 (запускать на машинах 9.8.x **до**
-обновления): read-only `packaging/scripts/preflight-stage2.sh`
-(`PREFLIGHT_ROOT`, `PREFLIGHT_SRC_DIR`, `PREFLIGHT_SYSTEMCTL` для тестов):
-версия исходников ≥ 9.8.4, симлинки старых путей, новые файлы/каталоги и
-права `700`, патч `awg-quick`, SQLite schema v10 + маркер
-`vpn_core_runtime.storage = "sqlite"`, сервисы/транспорт и отсутствие
-legacy-путей в systemd-юнитах. На 10.0.0 скрипт уже неприменим (симлинков
-больше нет). Тесты: `tests/test_preflight_stage2.sh`,
-`tests/test_preflight_stage2.py`; для `retire-legacy-paths.sh` —
-`tests/test_retire_legacy_paths.sh`.
+Тест `retire-legacy-paths.sh` — `tests/test_retire_legacy_paths.sh`.
+Исторический `preflight-stage2.sh` (для машин 9.8.x до обновления) удалён
+в 10.0.2, т.к. все машины переведены на 10.x.
 
 ## Изменения v10
 

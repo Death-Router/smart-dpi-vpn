@@ -473,3 +473,8 @@ Amnezia Premium; офлайн-бандл больше не содержит `mig
 а не предупреждение; иначе после удаления `/etc/amnezia` будущее обновление
 tools могло оставить AWG без конфига. Актуализирован `docs/BACKLOG.md`;
 `docs/CURRENT-STATE-7.md` переименован в `docs/CURRENT-STATE.md` (PATCH).
+`10.0.2` — `services.py` больше не читает legacy `state.json` (при отсутствии
+DB-loader показывает нули); `prune-old-backups.sh` удаляет pre-v10
+SQLite-снимки (`BACKUP_KEEP_PRE_V10=0`) и старые `premium*` каталоги; удалён
+устаревший `preflight-stage2.sh` (и тесты), из `install.sh` убраны
+cleanup-блоки Premium/vpn-smart (PATCH).

@@ -285,22 +285,6 @@ EOF
         warn "zapret2 не найден — дурение не интегрировано (остальное работает)"
     fi
 
-    log "серверы"
-    install -d -m 700 /etc/smart-dpi-vpn/awg
-    # миграция со старого пула: его скрипты и таймеры больше не нужны
-    if ls /etc/smart-dpi-vpn/awg/servers/*.conf >/dev/null 2>&1; then
-        warn "старый пул в /etc/smart-dpi-vpn/awg/servers не используется — перенесите в архив"
-    fi
-    systemctl disable --now vpn-probe.timer premium-refresh.timer 2>/dev/null || true
-    rm -f /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
-          /etc/systemd/system/premium-refresh.service /etc/systemd/system/premium-refresh.timer \
-          /usr/local/sbin/awg-select.sh /usr/local/sbin/probe-servers.sh \
-          /usr/local/sbin/pool-export.sh /usr/local/sbin/pool-import.sh
-    # Amnezia Premium удалена: убираем старые скрипты (состояние — в архиве выше)
-    rm -f /usr/local/sbin/premium-switch.sh /usr/local/sbin/premium-failover.sh \
-          /usr/local/sbin/premium_fetch.py
-    rm -f /var/lib/smart-dpi-vpn/ok-* /var/lib/smart-dpi-vpn/fail-*
-    systemctl daemon-reload
     log "systemd"
     mkdir -p /etc/systemd/system/amneziawg.service.d
     install -m 0644 "$F/10-awg-prestart.conf" /etc/systemd/system/amneziawg.service.d/10-awg-prestart.conf
@@ -315,11 +299,7 @@ EOF
     # без enabled nftables awg_split не загрузится после ребута
     systemctl enable nftables >/dev/null 2>&1 || \
         warn "nftables.service не включён — таблица awg_split не загрузится после ребута"
-    # старый TSPU-детектор (vpn-smart) выведен из эксплуатации: L4 перенесён в vpn-core
-    systemctl stop vpn-smart.timer vpn-smart.service 2>/dev/null || true
-    systemctl disable vpn-smart.timer vpn-smart.service 2>/dev/null || true
-    rm -f /etc/systemd/system/vpn-smart.timer /etc/systemd/system/vpn-smart.service
-    rm -f /usr/local/sbin/vpn-smart.sh; rm -rf /run/smart-dpi-vpn
+    rm -rf /run/smart-dpi-vpn
     # сторож перехвата retry-relay: включён всегда, но инертен без
     # /var/lib/smart-dpi-vpn/retry-relay/intercept.enabled (см. retry-relay-nft.sh)
     systemctl enable retry-relay >/dev/null 2>&1 || true
@@ -407,8 +387,8 @@ do_uninstall() {
     [ -r /etc/smart-dpi-vpn/split.env ] && . /etc/smart-dpi-vpn/split.env
     confirm "Удалить smart-dpi-vpn? (LAN вернётся на прямой+zapret)" || die "отменено"
     log "останавливаю"
-    systemctl stop vpn-smart.timer amneziawg vless-client 2>/dev/null
-    systemctl disable vpn-smart.timer amneziawg vless-client 2>/dev/null
+    systemctl stop amneziawg vless-client 2>/dev/null
+    systemctl disable amneziawg vless-client 2>/dev/null
 
     log "маршруты и nft"
     ip rule del pref 100 fwmark 0x100/0x100 lookup 100 2>/dev/null
@@ -451,9 +431,6 @@ do_uninstall() {
     nft delete table inet retry_relay 2>/dev/null || true
     rm -f /usr/local/sbin/awg-hook.sh /usr/local/sbin/awg-prestart.sh \
           /usr/local/sbin/awg-split-reload.sh \
-          /usr/local/sbin/vpn-smart.sh \
-          /usr/local/sbin/premium-switch.sh /usr/local/sbin/premium-failover.sh \
-          /usr/local/sbin/premium_fetch.py \
           /usr/local/sbin/ensure-main-forward.sh /usr/local/sbin/reload-nftables.sh \
           /usr/local/sbin/vless-switch.sh /usr/local/sbin/vless-off.sh \
           /usr/local/sbin/vless-tool.py /usr/local/sbin/vless-exit-geo.sh \
@@ -471,8 +448,7 @@ do_uninstall() {
           /usr/local/sbin/retire-legacy-paths.sh \
           /usr/local/sbin/patch-awg-quick.sh \
           /usr/local/sbin/zapret2-excludes.sh
-    rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
-          /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \
+    rm -f /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \
           /etc/systemd/system/retry-relay.service \
           /etc/systemd/system/retry-relay-watchdog.service \
           /etc/systemd/system/retry-relay-watchdog.timer \
@@ -533,7 +509,7 @@ do_uninstall() {
 # ------------------------------------------------------------ stop/start
 do_stop() {
     require_root
-    systemctl stop vpn-smart.timer amneziawg vless-client 2>/dev/null
+    systemctl stop amneziawg vless-client 2>/dev/null
     rm -rf /run/smart-dpi-vpn
     log "остановлено: LAN на прямом+zapret, конфиги на месте"
 }
