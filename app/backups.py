@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app import db_store
+from app import db, db_store
 from app.config_store import ConfigError, ConfigNotFound
 from app.fsutil import atomic_write_bytes
 from app.lists import ListError
@@ -507,15 +507,20 @@ def replace_data_root(extracted: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = db_path.with_name(db_path.name + ".restore.tmp")
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.close(fd)
-        shutil.copyfile(snapshot, tmp)
-        os.chmod(tmp, 0o600)
-        for suffix in ("-wal", "-shm"):
-            Path(str(db_path) + suffix).unlink(missing_ok=True)
-        os.replace(tmp, db_path)
-        for suffix in ("-wal", "-shm"):
-            Path(str(db_path) + suffix).unlink(missing_ok=True)
+        with db.maintenance(timeout=10.0):
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.close(fd)
+            shutil.copyfile(snapshot, tmp)
+            os.chmod(tmp, 0o600)
+            for suffix in ("-wal", "-shm"):
+                Path(str(db_path) + suffix).unlink(missing_ok=True)
+            os.replace(tmp, db_path)
+            for suffix in ("-wal", "-shm"):
+                Path(str(db_path) + suffix).unlink(missing_ok=True)
+    except TimeoutError as exc:
+        raise BackupError(
+            f"Не удалось остановить операции с БД перед восстановлением: {exc}"
+        ) from exc
     except OSError as exc:
         tmp.unlink(missing_ok=True)
         raise BackupError(f"Не удалось восстановить данные: {exc}") from exc
@@ -524,6 +529,7 @@ def replace_data_root(extracted: Path) -> None:
     db_store._invalidate_db_mode()
     if not db_store.ensure_ready():
         raise BackupError("Не удалось подготовить БД после восстановления")
+    db_store._secure_db_files()
     try:
         db_store.refresh_materialized_working()
     except Exception as exc:  # noqa: BLE001

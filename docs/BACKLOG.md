@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 01.01.2027 (версия панели 9.7.23).
+Актуально на 01.01.2027 (версия панели 9.7.24).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -96,6 +96,11 @@ VPN-активации, SmartDNS/SmartDNS-install в upgrades и utils.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.24: завершение DB-hardening: `db.maintenance()` (read-write guard на
+  всех соединениях через `_GuardedConnection`, quiesce при `replace_data_root`
+  с таймаутом), единая транзакция на всю цепочку миграций v4→v9 и удаление
+  дублирующих DDL-блоков из v5-v8 (таблицы создаёт `SCHEMA_SQL`), `PRAGMA
+  optimize` в `gc_orphans()`, `_secure_db_files()` на старте/restore.
 - 9.7.23: надёжность БД: `gc_orphans()` (очистка неиспользуемых
   strategies/filters/targets/skeletons/global_sets/asset_blobs, авто при
   старте/сохранении/удалении пресетов и импорте), retention

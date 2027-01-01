@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -447,19 +449,99 @@ def ensure_tables(conn: sqlite3.Connection, names: tuple[str, ...]) -> None:
             conn.execute(stmt)
 
 
+class _ReadWriteLock:
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._readers = 0
+        self._writer = False
+        self._writer_waiting = False
+
+    def acquire_read(self) -> None:
+        with self._cond:
+            while self._writer or self._writer_waiting:
+                self._cond.wait()
+            self._readers += 1
+
+    def release_read(self) -> None:
+        with self._cond:
+            self._readers = max(0, self._readers - 1)
+            if self._readers == 0:
+                self._cond.notify_all()
+
+    def acquire_write(self, timeout: float) -> None:
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._cond:
+            self._writer_waiting = True
+            try:
+                while self._writer or self._readers:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("база данных занята другими операциями")
+                    self._cond.wait(remaining)
+                self._writer = True
+            finally:
+                self._writer_waiting = False
+                self._cond.notify_all()
+
+    def release_write(self) -> None:
+        with self._cond:
+            self._writer = False
+            self._cond.notify_all()
+
+
+_STATE_LOCK = _ReadWriteLock()
+
+
+@contextmanager
+def maintenance(timeout: float = 10.0) -> Iterator[None]:
+    """Эксклюзивный доступ к файлу БД (например, на время подмены при restore)."""
+    _STATE_LOCK.acquire_write(timeout)
+    try:
+        yield
+    finally:
+        _STATE_LOCK.release_write()
+
+
+class _GuardedConnection(sqlite3.Connection):
+    _read_lock_released = False
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            if not self._read_lock_released:
+                self._read_lock_released = True
+                _STATE_LOCK.release_read()
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     """Открыть SQLite-файл с нужными PRAGMA."""
     db_path = Path(path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     is_new = not db_path.exists()
-    conn = sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    if is_new:
-        conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 10000")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    return conn
+    _STATE_LOCK.acquire_read()
+    conn: _GuardedConnection | None = None
+    try:
+        conn = sqlite3.connect(
+            str(db_path), timeout=10.0, isolation_level=None,
+            factory=_GuardedConnection,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        if is_new:
+            conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA busy_timeout = 10000")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        return conn
+    except BaseException:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            _STATE_LOCK.release_read()
+        raise
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -468,50 +550,6 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
 
 def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
     """Убрать файловые пути из схемы и завести метаданные источников пресетов."""
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS preset_sources (
-            preset_id INTEGER NOT NULL REFERENCES presets(id) ON DELETE CASCADE,
-            source_id TEXT NOT NULL,
-            source_path TEXT,
-            source_hash TEXT,
-            version_json TEXT,
-            checked_at TEXT NOT NULL,
-            PRIMARY KEY (preset_id, source_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_preset_sources_source
-            ON preset_sources(source_id);
-        CREATE TABLE IF NOT EXISTS preset_revisions (
-            id INTEGER PRIMARY KEY,
-            set_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            content TEXT NOT NULL,
-            reason TEXT NOT NULL DEFAULT 'delete'
-        );
-        CREATE TABLE IF NOT EXISTS list_revisions (
-            id INTEGER PRIMARY KEY,
-            rel TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            content TEXT NOT NULL,
-            reason TEXT NOT NULL DEFAULT 'save'
-        );
-        CREATE TABLE IF NOT EXISTS documents (
-            key TEXT PRIMARY KEY,
-            content TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS document_revisions (
-            id INTEGER PRIMARY KEY,
-            key TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            content TEXT NOT NULL,
-            reason TEXT NOT NULL DEFAULT 'save'
-        );
-        CREATE INDEX IF NOT EXISTS idx_document_revisions_key
-            ON document_revisions(key);
-        """
-    )
     if "fs_path" in _columns(conn, "asset_files"):
         conn.execute("ALTER TABLE asset_files DROP COLUMN fs_path")
     if "source_path" in _columns(conn, "target_list_files"):
@@ -561,23 +599,6 @@ def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
 
 def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
     """v6: реестр DNS-серверов в том же SQLite (dns_servers + app_state)."""
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS dns_servers (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            protocol TEXT NOT NULL,
-            servers_json TEXT NOT NULL,
-            host_ip TEXT NOT NULL DEFAULT '',
-            pins_json TEXT NOT NULL DEFAULT '[]',
-            dnssec INTEGER NOT NULL DEFAULT 0,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL DEFAULT 0,
-            last_check_json TEXT,
-            updated_at TEXT NOT NULL
-        );
-        """
-    )
     conn.execute(
         "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
         (
@@ -590,67 +611,6 @@ def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
 
 def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
     """v7: VPN-реестр (серверы, источники, tombstone) в SQLite."""
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS vpn_servers (
-            id TEXT PRIMARY KEY,
-            protocol TEXT NOT NULL,
-            host TEXT NOT NULL,
-            port INTEGER NOT NULL,
-            name TEXT NOT NULL,
-            transport TEXT NOT NULL DEFAULT '',
-            security TEXT NOT NULL DEFAULT '',
-            country TEXT NOT NULL DEFAULT '',
-            country_code TEXT NOT NULL DEFAULT '',
-            exit_ip TEXT NOT NULL DEFAULT '',
-            favorite INTEGER NOT NULL DEFAULT 0,
-            enabled INTEGER NOT NULL DEFAULT 1,
-            state TEXT NOT NULL DEFAULT 'reserve',
-            first_seen INTEGER NOT NULL DEFAULT 0,
-            last_seen INTEGER NOT NULL DEFAULT 0,
-            missing_since INTEGER,
-            ping INTEGER,
-            ping_at INTEGER,
-            speed REAL,
-            speed_at INTEGER,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS vpn_server_refs (
-            server_id TEXT NOT NULL REFERENCES vpn_servers(id) ON DELETE CASCADE,
-            source_id TEXT NOT NULL,
-            entry_index INTEGER,
-            name TEXT NOT NULL DEFAULT '',
-            PRIMARY KEY (server_id, source_id)
-        );
-        CREATE TABLE IF NOT EXISTS vpn_sources (
-            id TEXT PRIMARY KEY,
-            kind TEXT NOT NULL,
-            label TEXT NOT NULL DEFAULT '',
-            created_at INTEGER NOT NULL DEFAULT 0,
-            last_refresh INTEGER NOT NULL DEFAULT 0,
-            last_error TEXT,
-            auto_refresh_hours INTEGER NOT NULL DEFAULT 0,
-            url TEXT NOT NULL DEFAULT '',
-            hwid TEXT NOT NULL DEFAULT '',
-            link TEXT NOT NULL DEFAULT '',
-            config_file TEXT NOT NULL DEFAULT '',
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS vpn_deleted_servers (
-            server_id TEXT PRIMARY KEY,
-            deleted_at INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS vpn_deleted_sources (
-            server_id TEXT NOT NULL REFERENCES vpn_deleted_servers(server_id) ON DELETE CASCADE,
-            source_id TEXT NOT NULL,
-            PRIMARY KEY (server_id, source_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_vpn_server_refs_source ON vpn_server_refs(source_id);
-        CREATE INDEX IF NOT EXISTS idx_vpn_sources_kind ON vpn_sources(kind);
-        """
-    )
     conn.execute(
         "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
         (
@@ -663,26 +623,6 @@ def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
 
 def _migrate_v7_to_v8(conn: sqlite3.Connection) -> None:
     """v8: содержимое VPN-источников, настройки и ручные списки в SQLite."""
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS vpn_source_contents (
-            source_id TEXT PRIMARY KEY,
-            content TEXT NOT NULL,
-            content_hash TEXT NOT NULL DEFAULT '',
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS vpn_settings (
-            key TEXT PRIMARY KEY,
-            value_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS vpn_manual_lists (
-            name TEXT PRIMARY KEY,
-            content TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        """
-    )
     conn.execute(
         "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
         (
@@ -758,26 +698,27 @@ def init_schema(conn: sqlite3.Connection) -> None:
             ),
         )
         return
-    if version == 4:
-        _migrate_v4_to_v5(conn)
-        version = 5
-    if version == 5:
-        _migrate_v5_to_v6(conn)
-        version = 6
-    if version == 6:
-        _migrate_v6_to_v7(conn)
-        version = 7
-    if version == 7:
-        _migrate_v7_to_v8(conn)
-        version = 8
-    if version == 8:
-        with transaction(conn):
-            _migrate_v8_to_v9(conn)
-        version = SCHEMA_VERSION
     if version != SCHEMA_VERSION:
-        raise RuntimeError(
-            f"Несовместимая версия схемы: {version} (ожидается {SCHEMA_VERSION})"
-        )
+        with transaction(conn):
+            if version == 4:
+                _migrate_v4_to_v5(conn)
+                version = 5
+            if version == 5:
+                _migrate_v5_to_v6(conn)
+                version = 6
+            if version == 6:
+                _migrate_v6_to_v7(conn)
+                version = 7
+            if version == 7:
+                _migrate_v7_to_v8(conn)
+                version = 8
+            if version == 8:
+                _migrate_v8_to_v9(conn)
+                version = SCHEMA_VERSION
+            if version != SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"Несовместимая версия схемы: {version} (ожидается {SCHEMA_VERSION})"
+                )
 
 
 @contextmanager

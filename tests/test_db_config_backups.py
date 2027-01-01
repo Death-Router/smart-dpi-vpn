@@ -430,6 +430,14 @@ def test_backups_validation_extract_and_replace_errors(db_env, tmp_path, monkeyp
 
     with monkeypatch.context() as mp:
         mp.setattr(
+            backups.db, "maintenance",
+            lambda timeout=10.0: (_ for _ in ()).throw(TimeoutError("busy")),
+        )
+        with pytest.raises(backups.BackupError, match="остановить операции"):
+            backups.replace_data_root(snap)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
             db_store, "refresh_materialized_working",
             lambda: (_ for _ in ()).throw(RuntimeError("refresh failed")),
         )

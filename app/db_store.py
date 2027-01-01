@@ -109,6 +109,7 @@ def _startup_gc() -> None:
         gc_orphans()
     except Exception:  # noqa: BLE001
         logger.exception("Не удалось выполнить GC осиротевших строк БД")
+    _secure_db_files()
 
 
 def ensure_ready() -> bool:
@@ -575,7 +576,12 @@ def gc_orphans() -> dict[str, int]:
     conn = _connect()
     try:
         with db.transaction(conn):
-            return _gc_orphans(conn)
+            result = _gc_orphans(conn)
+        try:
+            conn.execute("PRAGMA optimize")
+        except sqlite3.Error:
+            pass
+        return result
     finally:
         conn.close()
 

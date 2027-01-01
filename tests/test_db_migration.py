@@ -555,6 +555,53 @@ def test_migrate_v4_to_v5_legacy_tables(tmp_path):
         conn.close()
 
 
+def test_db_maintenance_guard_and_connect_failure(tmp_path, monkeypatch):
+    path = tmp_path / "guard.sqlite3"
+    conn = db.connect(path)
+    with pytest.raises(TimeoutError):
+        with db.maintenance(timeout=0.05):
+            pass
+    conn.close()
+    conn.close()  # повторный close не должен дважды отпускать read-lock
+    with db.maintenance(timeout=0.5):
+        pass
+
+    real_connect = db.sqlite3.connect
+    monkeypatch.setattr(
+        db.sqlite3, "connect",
+        lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("fail")),
+    )
+    with pytest.raises(sqlite3.OperationalError):
+        db.connect(tmp_path / "no.sqlite3")
+    monkeypatch.setattr(db.sqlite3, "connect", real_connect)
+    with db.maintenance(timeout=0.1):
+        pass
+
+
+def test_migration_rolls_back_on_error(tmp_path, monkeypatch):
+    conn = db.connect(tmp_path / "mig.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note) VALUES (8, 'old', 'v8');
+        """)
+        monkeypatch.setattr(
+            db, "_migrate_v8_to_v9",
+            lambda _c: (_ for _ in ()).throw(RuntimeError("migration fail")),
+        )
+        with pytest.raises(RuntimeError, match="migration fail"):
+            db.init_schema(conn)
+        assert conn.execute(
+            "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
+        ).fetchone()[0] == 8
+    finally:
+        conn.close()
+
+
 def test_migrate_v8_to_v9_list_content_blob(tmp_path):
     conn = db.connect(tmp_path / "v8.sqlite3")
     try:
