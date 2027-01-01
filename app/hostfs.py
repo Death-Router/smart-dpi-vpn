@@ -6,11 +6,7 @@ from typing import Any
 
 from app.fsutil import atomic_write_bytes
 
-_VPN_PREFIXES = (
-    "/host/var/lib/smart-dpi-vpn/vpn/",
-    # совместимость этапа 1: старый путь — симлинк на новый
-    "/host/var/lib/amnezia/vpn/",
-)
+_VPN_PREFIXES = ("/host/var/lib/smart-dpi-vpn/vpn/",)
 
 
 def _agent_control() -> Any | None:

@@ -186,7 +186,7 @@ def test_apply_core_best_effort_on_error():
 def test_remove_waits_for_external_state_lock(tmp_path, monkeypatch):
     """Панель не должна затирать state, пока его держит другой процесс (vpn-core)."""
     vpn = make_env(tmp_path, monkeypatch)
-    lock = vpn / "state.json.lock"
+    lock = vpn / "vpn.lock"
     holder_code = (
         "import fcntl, sys, time\n"
         "handle = open(sys.argv[1], 'a+')\n"

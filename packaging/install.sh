@@ -72,25 +72,9 @@ snapshot() {
     echo "$d"
 }
 
-# Состояние Premium (ключ подписки vpn://, слоты, last-good): восстановлению
-# без почты подписки не подлежит, поэтому при удалении переносим его в
-# архив, а не удаляем. Каталоги перекрываемы — это нужно тестам.
-PREMIUM_ETC_DIR=${PREMIUM_ETC_DIR:-/etc/smart-dpi-vpn/premium}
-PREMIUM_VAR_DIR=${PREMIUM_VAR_DIR:-/var/lib/smart-dpi-vpn/premium}
-
-backup_premium_state() {
-    local bak="$1"
-    [ -d "$PREMIUM_ETC_DIR" ] || [ -d "$PREMIUM_VAR_DIR" ] || return 1
-    mkdir -p "$bak" || return 1
-    [ -d "$PREMIUM_ETC_DIR" ] && mv "$PREMIUM_ETC_DIR" "$bak/etc-premium" 2>/dev/null
-    [ -d "$PREMIUM_VAR_DIR" ] && mv "$PREMIUM_VAR_DIR" "$bak/var-lib-premium" 2>/dev/null
-    return 0
-}
-
 # ---------------------------------------------------------------- install
 do_install() {
     require_root
-    bash "$DIR/scripts/migrate-legacy-paths.sh"
     detect
     if [ -n "${WAN_GW:-}" ]; then
         log "сеть: WAN=$WAN_IF (GW $WAN_GW) · LAN=$LAN_IF ($LAN_NET)"
@@ -113,7 +97,9 @@ do_install() {
     snapshot >/dev/null
 
     log "split.env"
-    mkdir -p /etc/smart-dpi-vpn
+    install -d -m 755 /etc/smart-dpi-vpn /etc/smart-dpi-vpn/awg /var/lib/smart-dpi-vpn/vpn /run/smart-dpi-vpn
+    install -d -m 700 /var/lib/smart-dpi-vpn /var/backups/smart-dpi-vpn
+    chmod 700 /var/lib/smart-dpi-vpn /var/backups/smart-dpi-vpn 2>/dev/null || true
     [ -f "$ENV_DST" ] && cp -a "$ENV_DST" "$BAK_ROOT/split.env.$(date +%Y%m%d-%H%M%S)" 2>/dev/null
     cat > "$ENV_DST" <<EOF
 # Сгенерировано smart-dpi-vpn install.sh $(date)
@@ -146,7 +132,7 @@ EOF
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
     install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
-    install -m 0755 "$DIR/scripts/migrate-legacy-paths.sh" /usr/local/sbin/migrate-legacy-paths.sh
+    install -m 0755 "$DIR/scripts/retire-legacy-paths.sh" /usr/local/sbin/retire-legacy-paths.sh
     install -m 0755 "$DIR/scripts/patch-awg-quick.sh" /usr/local/sbin/patch-awg-quick.sh
     install -m 0755 "$DIR/scripts/panel-guard.sh" /usr/local/sbin/panel-guard.sh
     install -m 0755 "$DIR/scripts/prune-old-backups.sh" /usr/local/sbin/prune-old-backups.sh
@@ -167,20 +153,10 @@ EOF
     install -m 0755 "$DIR/scripts/vpn-restore-internet.sh" /usr/local/sbin/vpn-restore-internet.sh
     install -m 0755 "$DIR/../tools/host-agent/sdv_host_agent.py" /usr/local/sbin/sdv_host_agent.py
     # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
-    install -d -m 0755 /var/lib/smart-dpi-vpn/vpn
-    [ -e /var/lib/smart-dpi-vpn/vpn/state.json.lock ] || \
-        install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/state.json.lock
-    # транспорт-маркер (awg|vless) перенесён из удалённого premium-каталога
-    if [ -f /var/lib/smart-dpi-vpn/premium/transport ] && [ ! -f /var/lib/smart-dpi-vpn/vpn/transport ]; then
-        install -m 0600 /var/lib/smart-dpi-vpn/premium/transport /var/lib/smart-dpi-vpn/vpn/transport
-    fi
-    if backup_premium_state "/var/backups/smart-dpi-vpn/premium.$(date +%Y%m%d-%H%M%S)"; then
-        log "Amnezia Premium выведена: старое состояние перенесено в архив"
-    fi
+    [ -e /var/lib/smart-dpi-vpn/vpn/vpn.lock ] || \
+        install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/vpn.lock
     [ -f /var/lib/smart-dpi-vpn/vpn/settings.json ] || \
         install -m 0644 "$F/vpn-settings.json" /var/lib/smart-dpi-vpn/vpn/settings.json
-    # Не перезаписываем ручной список при обновлении: он импортируется в SQLite (schema v10).
-    [ -f /etc/smart-dpi-vpn/hopeless.txt ] || install -m 0600 "$F/hopeless.txt" /etc/smart-dpi-vpn/hopeless.txt
     install -d -m 0755 /etc/dnsmasq.d
     install -m 0644 "$F/dnsmasq-vpn-core.conf" /etc/dnsmasq.d/zz-vpn-core-l4.conf
     install -m 0644 "$F/amneziawg.service" \
@@ -410,6 +386,12 @@ EOF
     else
         warn "SmartDNS не установлен — используется прежняя цепочка dnsmasq→resolved→DoT"
     fi
+    # Этап 2 (10.0.0): убрать совместимые симлинки и legacy-файлы после
+    # переезда путей; старые файлы переносятся в бэкап.
+    if [ -x /usr/local/sbin/retire-legacy-paths.sh ]; then
+        /usr/local/sbin/retire-legacy-paths.sh || \
+            warn "retire-legacy-paths.sh завершился с ошибкой — проверьте старые пути вручную"
+    fi
     # Ограничить старые ручные/миграционные бэкапы; ошибки очистки не критичны.
     [ -x /usr/local/sbin/prune-old-backups.sh ] && \
         /usr/local/sbin/prune-old-backups.sh || true
@@ -419,7 +401,6 @@ EOF
 # ------------------------------------------------------------- uninstall
 do_uninstall() {
     require_root
-    bash "$DIR/scripts/migrate-legacy-paths.sh"
     local keep_dns=${1:-}
     # топология нужна, чтобы снять правила LAN↔awg0 по точным именам
     # shellcheck disable=SC1091
@@ -487,6 +468,7 @@ do_uninstall() {
           /usr/local/sbin/vpn-policy-ctl.sh \
           /usr/local/sbin/vpn-restore-internet.sh \
           /usr/local/sbin/migrate-legacy-paths.sh \
+          /usr/local/sbin/retire-legacy-paths.sh \
           /usr/local/sbin/patch-awg-quick.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
@@ -515,10 +497,6 @@ do_uninstall() {
           /etc/systemd/system/zapret2.service.d/20-excludes.conf
     rmdir /etc/systemd/system/zapret2.service.d 2>/dev/null || true
     rm -f /etc/systemd/system/docker.service.d/20-awg-split.conf
-    # состояние Premium не удаляем, а уносим в архив (как ключи ниже)
-    local prem_bak; prem_bak="$BAK_ROOT/premium.$(date +%Y%m%d-%H%M%S)"
-    backup_premium_state "$prem_bak" \
-        && log "состояние Premium сохранено в $prem_bak (ключ vpn:// и слоты)"
     if [ -d /var/lib/smart-dpi-vpn/vless ]; then
         mv /var/lib/smart-dpi-vpn/vless "$BAK_ROOT/vless.$(date +%Y%m%d-%H%M%S)" 2>/dev/null \
             && log "состояние VLESS сохранено в $BAK_ROOT (удалите сами)"

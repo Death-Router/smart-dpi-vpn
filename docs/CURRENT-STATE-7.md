@@ -1,13 +1,15 @@
-# Текущее состояние проекта — smart-dpi-vpn 9.x
+# Текущее состояние проекта — smart-dpi-vpn 10.x
 
 **Снимок:** 01.01.2027 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 9.8.4) · формат версий — [VERSIONING.md](VERSIONING.md).
+(на момент — 10.0.0) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений 20.12.2026–01.01.2027.
-В 9.8.x выполнен переезд путей в неймспейс `smart-dpi-vpn` (старые
-`/etc/amnezia`, `/var/lib/amnezia`, `/var/backups/amnezia-split`,
-`/run/amnezia-smart` — совместимые симлинки до этапа 2 в 10.0.0); `awg-quick`
-переведён на `/etc/smart-dpi-vpn/awg/awg0.conf`.
+В 9.8.x выполнен переезд путей в неймспейс `smart-dpi-vpn`; в 10.0.0
+(этап 2) старые `/etc/amnezia`, `/var/lib/amnezia`,
+`/var/backups/amnezia-split`, `/run/amnezia-smart` и `amneziawg -> awg`
+удалены, legacy-файлы перенесены в бэкап (`retire-legacy-paths.sh`),
+`state.json.lock` заменён на `vpn.lock`; `awg-quick` переведён на
+`/etc/smart-dpi-vpn/awg/awg0.conf`.
 Старый подробный снимок v1.1.0 (19.12.2026, ревизия `c0dac87`) сохранён как
 исторический — [CURRENT-STATE.md](archive/CURRENT-STATE.md); ещё более старые описания —
 [DEVELOPMENT-SUMMARY.md](archive/DEVELOPMENT-SUMMARY.md).
@@ -22,7 +24,7 @@
 - **vpn-core** (`vpn-core.timer`, 10 с) — learned / learned_ips / hopeless,
   TTL и лимиты, L4-детектор UDP/QUIC, endpoint'ы туннеля, policy/hold, DNS-режим.
   Состояние хранится в SQLite (schema v10: `vpn_core_targets` / `vpn_core_runtime`);
-  ядро и панель берут общий **flock** `state.json.lock`, ядро перечитывает
+  ядро и панель берут общий **flock** `vpn.lock`, ядро перечитывает
   состояние из БД под замком перед циклом.
 - **VPN-реестр** (`app/vpn_registry.py` — фасад, реализация в `app/vpn/`;
   SQLite schema v10) — подписки, ручные VLESS-ссылки, AmneziaWG `.conf`,
@@ -142,8 +144,9 @@
   `retry-relay-watchdog.timer`, `smart-dns`, `dnsmasq`, `zapret2`,
   `smart-dpi-agent` — active; `amneziawg` не выбран/выключен.
 - SQLite schema `v10`; цели VPN-ядра (`vpn_core_targets`), ручные списки и
-  настройки — в БД; `/etc/amnezia` и `/var/lib/amnezia` — симлинки на новые
-  пути, `awg-quick` пропатчен на `/etc/smart-dpi-vpn/awg/`.
+  настройки — в БД; `awg-quick` пропатчен на `/etc/smart-dpi-vpn/awg/`,
+  `vpn.lock` — общий flock панели и `vpn-core`; legacy-симлинки удалены в
+  10.0.0.
 - SmartDNS — Release48.5, активный профиль из реестра DNS; `install.sh check` —
   PASS=22 FAIL=0 (в VLESS-режиме; в AWG — PASS=25 FAIL=0); панель в Docker —
   `running healthy`.
@@ -155,7 +158,7 @@
 | Что | Где |
 |---|---|
 | Настройки VPN-блока | SQLite `vpn_settings` → материализованный `/var/lib/smart-dpi-vpn/vpn/settings.json` |
-| Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/smart-dpi-vpn/vpn/state.json.lock` (legacy `state.json` — только fallback/бэкап) |
+| Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/smart-dpi-vpn/vpn/vpn.lock` (legacy `state.json` — только fallback/бэкап) |
 | Реестр и источники VPN | SQLite `vpn_servers` / `vpn_sources` / `vpn_source_contents` |
 | Реестр DNS-серверов | SQLite `dns_servers` (активный — `app_state.dns_active_id`) |
 | Загруженные YAML/AWG | SQLite `vpn_source_contents` → `/var/lib/smart-dpi-vpn/vpn/{subscriptions,awg}/` (0600) |

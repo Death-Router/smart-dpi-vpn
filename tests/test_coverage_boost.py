@@ -520,11 +520,11 @@ def test_vpn_lists_error_branches(tmp_path, monkeypatch):
     except ImportError:
         fcntl = None
     if fcntl is not None:
-        lock_path = vpn / "state.json.lock"
+        lock_path = vpn / "vpn.lock"
         with open(lock_path, "a+", encoding="utf-8") as handle:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             try:
-                with pytest.raises(TimeoutError, match="state.json"):
+                with pytest.raises(TimeoutError, match="vpn.lock"):
                     with vl._state_flock(timeout=0.05):
                         pass
             finally:

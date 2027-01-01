@@ -237,16 +237,19 @@ Amnezia Premium удалена; серверы, источники, их сод�
 а файлы в `/var/lib/smart-dpi-vpn/vpn/` материализуются из БД. Подробности —
 [STORAGE.md](STORAGE.md).
 
-С версии 9.8.0 старые пути `/etc/amnezia`, `/var/lib/amnezia`,
-`/var/backups/amnezia-split` и `/run/amnezia-smart` автоматически переносятся
-в `/etc/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn`, `/var/backups/smart-dpi-vpn`
-и `/run/smart-dpi-vpn` (`packaging/scripts/migrate-legacy-paths.sh`).
-Старые пути остаются симлинками на новые до этапа 2 (10.0.0); `awg-quick`
-(бандл, свежая установка и обновление из панели) переводится на
-`/etc/smart-dpi-vpn/awg/awg0.conf` скриптом `patch-awg-quick.sh`, а симлинк
-`amneziawg -> awg` оставлен для совместимости со старыми бинарниками.
+В 9.8.0 старые пути `/etc/amnezia`, `/var/lib/amnezia`,
+`/var/backups/amnezia-split`, `/run/amnezia-smart` были перенесены в
+`/etc/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn`, `/var/backups/smart-dpi-vpn`
+и `/run/smart-dpi-vpn` и оставлены совместимыми симлинками. В **10.0.0**
+(этап 2) установщик (`retire-legacy-paths.sh`) удаляет эти симлинки и алиас
+`amneziawg -> awg`, а legacy-файлы `state.json` и `hopeless.txt` переносит в
+`/var/backups/smart-dpi-vpn/legacy-stage2-*`; старый `state.json.lock`
+заменяется на `vpn.lock`. `awg-quick` (бандл, свежая установка и обновление
+из панели) переводится на `/etc/smart-dpi-vpn/awg/awg0.conf` скриптом
+`patch-awg-quick.sh`.
 
-Проверить готовность к этапу 2 (10.0.0) без изменений в системе:
+На машинах 9.8.x готовность к обновлению на 10.0.0 можно проверить **до**
+обновления (на 10.0.0 скрипт уже неприменим):
 
 ```bash
 sudo bash packaging/scripts/preflight-stage2.sh
@@ -273,9 +276,9 @@ systemd-юнитах) и печатает `PASS`/`FAIL` с итогом `PASS=N 
   при обновлении подписки страны, пинг и избранное сохраняются;
 - если подписка недоступна напрямую, она скачивается через socks активного
   VLESS; автообновление и автопереключение настраиваются в панели;
-- старые файлы Amnezia Premium (`/var/lib/smart-dpi-vpn/premium`,
-  `/etc/smart-dpi-vpn/premium`) при обновлении переносятся в
-  `/var/backups/smart-dpi-vpn/premium.*`.
+- устаревшие каталоги Amnezia Premium (`/var/lib/smart-dpi-vpn/premium`,
+  `/etc/smart-dpi-vpn/premium`) в 10.0.x не используются; если остались от
+  очень старых версий — удалите их вручную.
 
 ### Состояние
 
@@ -537,7 +540,8 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | Скрипт | Назначение |
 |---|---|
 | `packaging/scripts/preflight.sh` | проверка готовности, ничего не меняет |
-| `packaging/scripts/preflight-stage2.sh` | read-only проверка готовности к этапу 2 (10.0.0) |
+| `packaging/scripts/preflight-stage2.sh` | read-only проверка готовности к обновлению на 10.0.0 (на машинах 9.8.x) |
+| `packaging/scripts/retire-legacy-paths.sh` | этап 2: удалить legacy-симлинки, убрать старые файлы в бэкап |
 | `packaging/scripts/install-deps.sh` | базовые пакеты apt |
 | `packaging/scripts/install-amneziawg.sh` | awg/awg-quick/amneziawg-go (бандл/релиз/сборка) |
 | `packaging/scripts/install-zapret2.sh` | zapret2 из GitHub/архива + юнит |

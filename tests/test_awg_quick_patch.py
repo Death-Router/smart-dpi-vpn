@@ -32,9 +32,9 @@ def test_prune_old_backups_unit_suite():
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="нужен bash")
-def test_migrate_legacy_paths_unit_suite():
+def test_retire_legacy_paths_unit_suite():
     result = subprocess.run(
-        ["bash", str(HERE / "test_migrate_legacy_paths.sh")],
+        ["bash", str(HERE / "test_retire_legacy_paths.sh")],
         capture_output=True,
         text=True,
         check=False,

@@ -54,13 +54,6 @@ done
 
 [ "$(id -u)" = 0 ] || { echo "нужен root (sudo)"; exit 1; }
 
-# Совместимый этап 1: старые пути /etc/smart-dpi-vpn и /var/lib/smart-dpi-vpn → smart-dpi-vpn
-if [ -x /usr/local/sbin/migrate-legacy-paths.sh ]; then
-    /usr/local/sbin/migrate-legacy-paths.sh
-elif [ -f "$SCRIPT_DIR/migrate-legacy-paths.sh" ]; then
-    bash "$SCRIPT_DIR/migrate-legacy-paths.sh"
-fi
-
 # --- docker ---------------------------------------------------------------
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
     echo "Docker/Compose не найдены. Запустите: sudo packaging/scripts/install-docker.sh"
@@ -196,9 +189,11 @@ PY
     AUTH_UPDATED=1
 fi
 
+install -d -m 700 /var/lib/smart-dpi-vpn /var/backups/smart-dpi-vpn
+chmod 700 /var/lib/smart-dpi-vpn /var/backups/smart-dpi-vpn 2>/dev/null || true
 install -d -m 0755 /var/lib/smart-dpi-vpn/vpn
-[ -e /var/lib/smart-dpi-vpn/vpn/state.json.lock ] || \
-    install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/state.json.lock
+[ -e /var/lib/smart-dpi-vpn/vpn/vpn.lock ] || \
+    install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/vpn.lock
 mkdir -p "$DIR/secrets"
 printf '%s' "$PASSWORD" > "$DIR/secrets/web_password"
 chmod 600 "$DIR/secrets/web_password"

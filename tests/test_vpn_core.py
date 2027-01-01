@@ -27,7 +27,6 @@ def make_core(tmp_path: Path, **kw):
         dnsmasq_conf=str(tmp_path / "dnsmasq.conf"),
         manual_hopeless_file=str(tmp_path / "manual-hopeless.txt"),
         dns_reload=False,
-        legacy_manual_hopeless_file=str(tmp_path / "legacy-hopeless.txt"),
         policy_ctl="",
         probe_interval=30,
         probe_batch=5,

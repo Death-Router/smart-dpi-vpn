@@ -352,11 +352,6 @@ validate_config() {
 
 prepare_host_dirs() {
     local backup
-    # Совместимый этап 1: перенести старые пути /etc/amnezia и /var/lib/amnezia
-    if [[ -f "$SCRIPT_DIR/migrate-legacy-paths.sh" ]]; then
-        bash "$SCRIPT_DIR/migrate-legacy-paths.sh" \
-            || die "migrate-legacy-paths.sh завершился с ошибкой"
-    fi
     if [[ ! -d "${CFG[ZAPRET_DATA_ROOT]}" ]]; then
         log "Создаю каталог данных ${CFG[ZAPRET_DATA_ROOT]}"
         install -d -m 755 "${CFG[ZAPRET_DATA_ROOT]}"
@@ -367,15 +362,16 @@ prepare_host_dirs() {
         install -d -m 700 "$backup"
     fi
     [[ -d /var/lib/smart-dpi-vpn ]] || install -d -m 700 /var/lib/smart-dpi-vpn
+    [[ -d /var/backups/smart-dpi-vpn ]] || install -d -m 700 /var/backups/smart-dpi-vpn
     install -d -m 755 /var/lib/smart-dpi-vpn/vpn /var/lib/smart-dpi-vpn/vpn/subscriptions \
         /var/lib/smart-dpi-vpn/vpn/awg /var/lib/smart-dpi-vpn/vless
-    [[ -e /var/lib/smart-dpi-vpn/vpn/state.json.lock ]] \
-        || install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/state.json.lock
+    [[ -e /var/lib/smart-dpi-vpn/vpn/vpn.lock ]] \
+        || install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/vpn.lock
 }
 
 validate_bundle_files() {
     local name
-    for name in sdv_host_agent.py smart-dpi-agent.service migrate-legacy-paths.sh; do
+    for name in sdv_host_agent.py smart-dpi-agent.service; do
         [[ -f "$SCRIPT_DIR/$name" ]] \
             || die "В bundle нет $name (пересоберите bundle)"
     done
@@ -438,7 +434,7 @@ services:
       - ${ZAPRET_DATA_ROOT}:${ZAPRET_DATA_ROOT}
       - /var/lib/smart-dpi-vpn:/host/var/lib/smart-dpi-vpn:ro
       - /var/lib/smart-dpi-vpn/vpn:/host/var/lib/smart-dpi-vpn/vpn:ro
-      - /var/lib/smart-dpi-vpn/vpn/state.json.lock:/host/var/lib/smart-dpi-vpn/vpn/state.json.lock
+      - /var/lib/smart-dpi-vpn/vpn/vpn.lock:/host/var/lib/smart-dpi-vpn/vpn/vpn.lock
       - /var/lib/smart-dpi-vpn/vless:/host/var/lib/smart-dpi-vpn/vless:ro
       - /etc/smart-dpi-vpn:/host/etc/smart-dpi-vpn:ro
       - /opt/zapret2:/host/opt/zapret2:ro
@@ -468,9 +464,6 @@ install_host_agent() {
     [[ -f "$agent_src" && -f "$unit_src" ]] \
         || die "В bundle нет sdv_host_agent.py/smart-dpi-agent.service (пересоберите образ)"
     install -m 0755 "$agent_src" /usr/local/sbin/sdv_host_agent.py
-    if [[ -f "$SCRIPT_DIR/migrate-legacy-paths.sh" ]]; then
-        install -m 0755 "$SCRIPT_DIR/migrate-legacy-paths.sh" /usr/local/sbin/migrate-legacy-paths.sh
-    fi
     install -m 0644 "$unit_src" /etc/systemd/system/smart-dpi-agent.service
     systemctl daemon-reload
     systemctl enable --now smart-dpi-agent.service \

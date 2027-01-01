@@ -716,9 +716,7 @@ def _legacy_vpn_prefix() -> Path:
 @contextlib.contextmanager
 def _legacy_state_lock(prefix: Path) -> Iterator[None]:
     """Не читать state.json, пока vpn-core в старом файловом режиме его пишет."""
-    lock_new = prefix / "var/lib/smart-dpi-vpn/vpn/state.json.lock"
-    lock_old = prefix / "var/lib/amnezia/vpn/state.json.lock"
-    lock_path = lock_new if lock_new.exists() or not lock_old.exists() else lock_old
+    lock_path = prefix / "var/lib/smart-dpi-vpn/vpn/vpn.lock"
     handle = None
     fcntl = None
     try:
@@ -742,7 +740,7 @@ def _legacy_state_lock(prefix: Path) -> Iterator[None]:
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    _LOG.warning("v10: state.json.lock занят дольше 10 с — импорт без блокировки")
+                    _LOG.warning("v10: vpn.lock занят дольше 10 с — импорт без блокировки")
                     break
                 time.sleep(0.05)
         try:
@@ -791,18 +789,8 @@ def _migrate_v9_to_v10(conn: sqlite3.Connection) -> None:
     """v10: цели/состояние vpn-core и ручные «безнадёжные» в SQLite."""
     now = _now()
     prefix = _legacy_vpn_prefix()
-    state_candidates = (
-        prefix / "var/lib/smart-dpi-vpn/vpn/state.json",
-        prefix / "var/lib/amnezia/vpn/state.json",
-    )
-    manual_candidates = (
-        prefix / "etc/smart-dpi-vpn/hopeless.txt",
-        prefix / "etc/amnezia/hopeless.txt",
-    )
-    state_path = next((p for p in state_candidates if p.is_file()), state_candidates[-1])
-    manual_hopeless_path = next(
-        (p for p in manual_candidates if p.is_file()), manual_candidates[-1]
-    )
+    state_path = prefix / "var/lib/smart-dpi-vpn/vpn/state.json"
+    manual_hopeless_path = prefix / "etc/smart-dpi-vpn/hopeless.txt"
     with _legacy_state_lock(prefix):
         state: dict = {}
         if state_path.is_file():

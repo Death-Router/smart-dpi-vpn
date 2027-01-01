@@ -74,6 +74,7 @@ class CoreConfig:
     vpn_dir: str = "/var/lib/smart-dpi-vpn/vpn"
     events_file: str = "/run/retry-relay/events.jsonl"
     state_file: str = ""
+    lock_file: str = ""
     db_path: str = ""
     domains_file: str = ""
     hopeless_file: str = ""
@@ -118,7 +119,6 @@ class CoreConfig:
     dns_query_log: str = "/var/log/dnsmasq-queries.log"
     settings_file: str = ""
     manual_hopeless_file: str = ""
-    legacy_manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
     dnsmasq_conf: str = "/etc/dnsmasq.conf"
     # 5353 занят avahi-daemon (mDNS) на Ubuntu — берём свободный 5354
     dns_proxy_server: str = "127.0.0.1#5354"
@@ -129,6 +129,8 @@ class CoreConfig:
         d = Path(self.vpn_dir)
         if not self.state_file:
             self.state_file = str(d / "state.json")
+        if not self.lock_file:
+            self.lock_file = str(d / "vpn.lock")
         if not self.domains_file:
             self.domains_file = str(d / "domains.txt")
         if not self.hopeless_file:
@@ -147,6 +149,7 @@ class CoreConfig:
         e = os.environ
         cfg = cls(
             vpn_dir=e.get("VPN_CORE_VPN_DIR", "/var/lib/smart-dpi-vpn/vpn"),
+            lock_file=e.get("VPN_CORE_LOCK_FILE", ""),
             db_path=e.get("VPN_CORE_DB", "/var/lib/zapret2/zapret2.sqlite3"),
             events_file=e.get("VPN_CORE_EVENTS", "/run/retry-relay/events.jsonl"),
             vless_dir=e.get("VPN_CORE_VLESS_DIR", "/var/lib/smart-dpi-vpn/vless"),
@@ -175,9 +178,6 @@ class CoreConfig:
             health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
             settings_file=e.get("VPN_CORE_SETTINGS", ""),
             manual_hopeless_file=e.get("VPN_CORE_MANUAL_HOPELESS", ""),
-            legacy_manual_hopeless_file=e.get(
-                "VPN_CORE_LEGACY_MANUAL_HOPELESS", "/etc/amnezia/hopeless.txt"
-            ),
             dnsmasq_conf=e.get("VPN_CORE_DNSMASQ_CONF", "/etc/dnsmasq.conf"),
             dns_reload=_env_bool("VPN_CORE_DNS_RELOAD", True),
             policy_ctl=e.get("VPN_CORE_POLICY_CTL", "/usr/local/sbin/vpn-policy-ctl.sh"),
@@ -1151,15 +1151,10 @@ class VpnCore:
     # --- вывод списков --------------------------------------------------
 
     def _manual_hopeless_lines(self) -> list[str]:
-        paths = [self.cfg.manual_hopeless_file]
-        legacy = self.cfg.legacy_manual_hopeless_file
-        if legacy and legacy != self.cfg.manual_hopeless_file:
-            paths.append(legacy)
-        for path in paths:
-            if not path or not Path(path).exists():
-                continue
-            return read_lines(path)
-        return []
+        path = self.cfg.manual_hopeless_file
+        if not path or not Path(path).exists():
+            return []
+        return read_lines(path)
 
     def write_lists(self, now: int) -> list[str]:
         manual_domains = [norm_domain(x) for x in read_lines(self.cfg.manual_domains_file)]
@@ -1294,7 +1289,7 @@ class VpnCore:
 
         state перечитывается с диска под замком: пока шёл прошлый цикл или
         пока панель удаляла/очищала записи, state.json мог измениться."""
-        with state_lock(self.cfg.state_file):
+        with state_lock(self.cfg.lock_file):
             self.state = self._load_state()
             return self._run_cycle(now, tunnel_healthy, dry_run)
 

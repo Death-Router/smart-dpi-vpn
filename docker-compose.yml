@@ -58,7 +58,7 @@ services:
       # Каталог vpn только для чтения: запись настроек/списков/материализованных
       # файлов идёт через host-agent; rw оставлен только файл flock-замка.
       - /var/lib/smart-dpi-vpn/vpn:/host/var/lib/smart-dpi-vpn/vpn:ro
-      - /var/lib/smart-dpi-vpn/vpn/state.json.lock:/host/var/lib/smart-dpi-vpn/vpn/state.json.lock
+      - /var/lib/smart-dpi-vpn/vpn/vpn.lock:/host/var/lib/smart-dpi-vpn/vpn/vpn.lock
       # Каталог vless только для чтения: health.json/active пишутся
       # через host-agent, остальные файлы меняют только host-скрипты.
       - /var/lib/smart-dpi-vpn/vless:/host/var/lib/smart-dpi-vpn/vless:ro
