@@ -147,6 +147,7 @@ EOF
     install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
     install -m 0755 "$DIR/scripts/migrate-legacy-paths.sh" /usr/local/sbin/migrate-legacy-paths.sh
+    install -m 0755 "$DIR/scripts/patch-awg-quick.sh" /usr/local/sbin/patch-awg-quick.sh
     install -m 0755 "$DIR/scripts/panel-guard.sh" /usr/local/sbin/panel-guard.sh
     install -m 0755 "$DIR/scripts/prune-old-backups.sh" /usr/local/sbin/prune-old-backups.sh
     # шаблон настроек сборки панели (зеркала/прокси); пользовательский не затираем
@@ -214,6 +215,10 @@ EOF
         fi
     else
         warn "архитектура $(uname -m): бандл только для x86_64"
+    fi
+    if [ -x /usr/bin/awg-quick ]; then
+        bash "$DIR/scripts/patch-awg-quick.sh" /usr/bin/awg-quick || \
+            warn "awg-quick: не удалось перевести путь конфига на /etc/smart-dpi-vpn/awg — проверьте вручную"
     fi
     if ! command -v awg >/dev/null 2>&1 || ! command -v amneziawg-go >/dev/null 2>&1; then
         log "доставляю AmneziaWG (сборка/скачивание)…"
@@ -482,6 +487,7 @@ do_uninstall() {
           /usr/local/sbin/vpn-policy-ctl.sh \
           /usr/local/sbin/vpn-restore-internet.sh \
           /usr/local/sbin/migrate-legacy-paths.sh \
+          /usr/local/sbin/patch-awg-quick.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \

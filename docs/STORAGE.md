@@ -44,9 +44,10 @@ host-скриптов, либо runtime-состояние/логи.
 `/var/backups/smart-dpi-vpn`, `/run/smart-dpi-vpn`.
 Старые `/etc/amnezia`, `/var/lib/amnezia`, `/var/backups/amnezia-split`,
 `/run/amnezia-smart` остаются симлинками на новые (совместимость и откат);
-скрипты/агент принимают оба варианта путей. `awg-quick` из upstream ищет
-`/etc/amnezia/amneziawg/awg0.conf` — внутри нового дерева это закрыто
-симлинком `amneziawg -> awg`.
+скрипты/агент принимают оба варианта путей. `packaging/scripts/patch-awg-quick.sh`
+(вызывается `install.sh`, `install-amneziawg.sh` и `awg-update.sh`) переводит
+`awg-quick` на `/etc/smart-dpi-vpn/awg/awg0.conf`; симлинк `amneziawg -> awg`
+внутри нового дерева оставлен для старых бинарников и совместимости до этапа 2.
 
 ## Изменения v10
 
@@ -105,6 +106,9 @@ host-скриптов, либо runtime-состояние/логи.
   обновления и кэш проверки; его читает host-скрипт `update-project.sh`).
 - Служебные lock-файлы: `state.json.lock` — общий flock панели и `vpn-core`
   (несмотря на историческое имя, к state.json больше не относятся).
+- `vpn-core` читает legacy `state.json` только если БД ещё не мигрирована
+  (нет маркера `storage = "sqlite"`); если БД есть, но временно недоступна,
+  тик завершается ошибкой без записи в файл.
 - Legacy-бэкапы после миграции v10/переезда путей: `state.json`,
   `/etc/smart-dpi-vpn/hopeless.txt`; старые каталоги `/etc/amnezia`,
   `/var/lib/amnezia`, `/var/backups/amnezia-split` до этапа 2 — симлинки на новые.

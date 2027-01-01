@@ -23,6 +23,14 @@ NO_RESTART=0
 TOOLS_TAG=""
 GO_TAG=""
 TOOLS_SHA=""
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+if [ -n "${AWG_QUICK_PATCHER:-}" ]; then
+    PATCHER="$AWG_QUICK_PATCHER"
+elif [ -f "$SCRIPT_DIR/patch-awg-quick.sh" ]; then
+    PATCHER="$SCRIPT_DIR/patch-awg-quick.sh"
+else
+    PATCHER=/usr/local/sbin/patch-awg-quick.sh
+fi
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -82,6 +90,21 @@ backup_bins() {
     log "бэкап бинарников: $BACKUP"
 }
 
+patch_quick() {
+    [ -f /usr/bin/awg-quick ] || return 0
+    [ -f "$PATCHER" ] || { log "tools: нет $PATCHER — путь в awg-quick не проверен"; return 1; }
+    local rc=0
+    bash "$PATCHER" /usr/bin/awg-quick || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        2)
+            log "tools: ВНИМАНИЕ — в awg-quick не найден /etc/amnezia/amneziawg/ (проверьте вручную)"
+            return 0
+            ;;
+        *) log "tools: не удалось обновить путь в awg-quick (rc=$rc)"; return 1 ;;
+    esac
+}
+
 install_tools() {
     local tmp url
     url="https://github.com/$TOOLS_REPO/releases/download/$TOOLS_TAG/ubuntu-22.04-amneziawg-tools.zip"
@@ -107,6 +130,10 @@ install_tools() {
     install -m 0755 "$src" /usr/bin/awg || { rm -rf "$tmp"; return 1; }
     if [ -n "$qsrc" ]; then
         install -m 0755 "$qsrc" /usr/bin/awg-quick
+    fi
+    if ! patch_quick; then
+        rm -rf "$tmp"
+        return 1
     fi
     rm -rf "$tmp"
     log "tools: установлен $(/usr/bin/awg --version 2>/dev/null | head -n1)"
@@ -197,6 +224,7 @@ fi
 if [ -n "$GO_TAG" ]; then
     install_go || { exit 1; }
 fi
+patch_quick || { exit 1; }
 
 if [ "$NO_RESTART" = 0 ]; then
     log "перезапускаю amneziawg"

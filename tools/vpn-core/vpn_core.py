@@ -253,13 +253,19 @@ class VpnCore:
         conn.execute("PRAGMA busy_timeout = 10000")
         return conn
 
-    def _db_ready(self) -> bool:
+    def _db_status(self) -> str:
+        """ready | absent | error.
+
+        absent — БД ещё не мигрирована/не создана (можно файловый fallback);
+        error — БД есть, но временно недоступна: fallback на state.json запрещён,
+        иначе ядро разойдётся с SQLite.
+        """
         if not self.cfg.db_path or not Path(self.cfg.db_path).is_file():
-            return False
+            return "absent"
         try:
             conn = self._db_connect()
         except sqlite3.Error:
-            return False
+            return "error"
         try:
             names = {
                 str(row["name"])
@@ -269,15 +275,24 @@ class VpnCore:
                 )
             }
             if len(names) < 2:
-                return False
+                return "absent"
             row = conn.execute(
                 "SELECT value_json FROM vpn_core_runtime WHERE key = 'storage'"
             ).fetchone()
-            return row is not None and json.loads(str(row["value_json"])) == "sqlite"
-        except (sqlite3.Error, ValueError, TypeError):
-            return False
+            if row is None:
+                return "absent"
+            try:
+                marker = json.loads(str(row["value_json"]))
+            except (ValueError, TypeError):
+                return "error"
+            return "ready" if marker == "sqlite" else "absent"
+        except sqlite3.Error:
+            return "error"
         finally:
             conn.close()
+
+    def _db_ready(self) -> bool:
+        return self._db_status() == "ready"
 
     def _load_state_from_db(self) -> dict:
         conn = self._db_connect()
@@ -332,9 +347,13 @@ class VpnCore:
             conn.close()
 
     def _load_state(self) -> dict:
-        if self._db_ready():
+        status = self._db_status()
+        if status in ("ready", "error"):
             self.storage = "sqlite"
+        if status == "ready":
             return self._load_state_from_db()
+        if status == "error":
+            raise RuntimeError("SQLite state недоступно — файловый fallback запрещён")
         self.storage = "file"
         try:
             data = json.loads(Path(self.cfg.state_file).read_text(encoding="utf-8"))

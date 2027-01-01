@@ -6,6 +6,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "vpn-core"))
 import vpn_core as vc  # noqa: E402
@@ -560,6 +562,37 @@ def test_db_state_pending_l4_and_runtime_roundtrip(tmp_path):
     core2.run(now=NOW + 5, tunnel_healthy=False)
     assert "pending.example" in core2.state["learned"]
     assert core2.state["learned"]["pending.example"]["ts"] == NOW + 5
+
+
+def test_db_error_does_not_fall_back_to_state_file(tmp_path):
+    db_path = _make_db(tmp_path)
+    core, t = make_core(tmp_path, db_path=str(db_path))
+    state_path = t / "vpn" / "state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({"learned": {"stale.example": {"ts": NOW}}}), encoding="utf-8")
+    before = state_path.read_text(encoding="utf-8")
+
+    def broken_connect():
+        raise sqlite3.OperationalError("database is locked")
+
+    core._db_connect = broken_connect  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="SQLite state"):
+        core.run(now=NOW, tunnel_healthy=False)
+    assert core.storage == "sqlite"
+    assert state_path.read_text(encoding="utf-8") == before
+    assert "stale.example" not in core.state["learned"]
+
+    # ошибка SQL-запроса при живом подключении — тоже error, не fallback
+    core2, _ = make_core(tmp_path, db_path=str(db_path))
+    class BadConn:
+        def execute(self, *a, **k):
+            raise sqlite3.OperationalError("disk I/O error")
+        def close(self):
+            pass
+    core2._db_connect = lambda: BadConn()  # type: ignore[method-assign]
+    assert core2._db_status() == "error"
+    with pytest.raises(RuntimeError, match="SQLite state"):
+        core2._load_state()
 
 
 def test_db_tables_without_marker_fall_back_to_legacy_file(tmp_path):

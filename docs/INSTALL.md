@@ -242,7 +242,9 @@ Amnezia Premium удалена; серверы, источники, их сод�
 в `/etc/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn`, `/var/backups/smart-dpi-vpn`
 и `/run/smart-dpi-vpn` (`packaging/scripts/migrate-legacy-paths.sh`).
 Старые пути остаются симлинками на новые до этапа 2 (10.0.0); `awg-quick`
-продолжает работать через `amneziawg -> awg`.
+(бандл, свежая установка и обновление из панели) переводится на
+`/etc/smart-dpi-vpn/awg/awg0.conf` скриптом `patch-awg-quick.sh`, а симлинк
+`amneziawg -> awg` оставлен для совместимости со старыми бинарниками.
 
 > **Порядок важен.** Роутерную часть (`/etc/smart-dpi-vpn/split.env`, сервисы)
 > ставит [§7](#7-установка-роутерной-части), панель — §5. На новой машине

@@ -37,10 +37,25 @@ need_go=0
 [ -x /usr/bin/awg-quick ] || need_tools=1
 command -v amneziawg-go >/dev/null 2>&1 || need_go=1
 
+patch_awg_quick() {
+    [ -f /usr/bin/awg-quick ] || return 0
+    local rc=0
+    bash "$SCRIPT_DIR/patch-awg-quick.sh" /usr/bin/awg-quick || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        2)
+            echo "ВНИМАНИЕ: в /usr/bin/awg-quick не найден ожидаемый путь /etc/amnezia/amneziawg/ — проверьте вручную" >&2
+            return 0
+            ;;
+        *) echo "не удалось обновить путь в awg-quick" >&2; return 1 ;;
+    esac
+}
+
 if [ "$need_tools" = 0 ] && [ "$need_go" = 0 ]; then
     echo "AmneziaWG уже установлен:"
     awg --version 2>/dev/null | head -n1
     command -v amneziawg-go
+    patch_awg_quick || exit 1
     exit 0
 fi
 
@@ -116,6 +131,8 @@ if [ "$need_go" = 1 ] || [ "$FROM_SOURCE" = 1 ]; then
         echo "сборка amneziawg-go не удалась"; exit 1; }
     rm -rf "$tmp"
 fi
+
+patch_awg_quick || exit 1
 
 echo
 echo "готово:"

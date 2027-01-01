@@ -421,3 +421,18 @@ candidate-конфиги) и `workers` (параллельная конверт�
 `test_frontend.py`, `test_scripts.py`, `js_unit_tests.js` (PATCH).
 Далее: UI/багфикс → `8.8.4`, новый функционал → `8.9.0`,
 добавление/удаление модуля → `9.0.0`.
+`9.8.0` — переезд путей `/etc/amnezia`, `/var/lib/amnezia`,
+`/var/backups/amnezia-split` в неймспейс `smart-dpi-vpn` с совместимыми
+симлинками этапа 1 (`migrate-legacy-paths.sh`, запускается из `install.sh`,
+`install-panel.sh`, `install-router.sh`); двойной allowlist путей в host-agent.
+`9.8.1` — при свежей установке `/var/lib/smart-dpi-vpn` и
+`/var/backups/smart-dpi-vpn` создаются с правами `700` (PATCH).
+`9.8.2` — `vpn-core` не откатывается на legacy `state.json`, если SQLite
+существует, но временно недоступна (только при реально немигрированной БД);
+`prune-old-backups.sh` расширен на новые типы бэкапов (снимки конфигов,
+`split.env.*`, `netplan-dns-*`, `awg-bin-*`, `legacy-conflicts-*`,
+`state.json.pre-v*`, `paths-pre-*.tar.gz` и др.); `awg-quick` переведён на
+`/etc/smart-dpi-vpn/awg/awg0.conf` в бандле и при установке/обновлении
+(`patch-awg-quick.sh`) — подготовка к удалению `/etc/amnezia` на этапе 2;
+тесты `test_vpn_core.py`, `test_awg_quick_patch.*`, `test_prune_backups.sh`
+(PATCH).
