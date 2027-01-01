@@ -2,8 +2,8 @@
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
-BLOB-ы, а списки целей (hostlist/ipset) импортируются в таблицы-справочники
-target_lists / target_list_items / target_list_files. В presets хранится
+BLOB-ы, а списки целей (hostlist/ipset) хранятся в target_lists.content /
+target_list_files. В presets хранится
 исходный текст пресета (source_content) для редактирования и предпросмотра.
 Файловая система — только runtime-материализация, не источник данных.
 """
@@ -771,7 +771,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
         _migrate_v7_to_v8(conn)
         version = 8
     if version == 8:
-        _migrate_v8_to_v9(conn)
+        with transaction(conn):
+            _migrate_v8_to_v9(conn)
         version = SCHEMA_VERSION
     if version != SCHEMA_VERSION:
         raise RuntimeError(

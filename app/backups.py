@@ -98,13 +98,15 @@ def list_backups() -> dict:
     try:
         preset_rows = conn.execute(
             """
-            SELECT id, set_id, name, created_at, content
+            SELECT id, set_id, name, created_at,
+                   LENGTH(CAST(content AS BLOB)) AS size
             FROM preset_revisions ORDER BY id DESC
             """
         ).fetchall()
         list_rows = conn.execute(
             """
-            SELECT id, rel, created_at, content, reason
+            SELECT id, rel, created_at, reason,
+                   LENGTH(CAST(content AS BLOB)) AS size
             FROM list_revisions ORDER BY id DESC
             """
         ).fetchall()
@@ -115,7 +117,7 @@ def list_backups() -> dict:
         _rev_entry(
             "preset_trash", {
                 "id": int(r["id"]),
-                "size": len(str(r["content"]).encode("utf-8")),
+                "size": int(r["size"] or 0),
                 "created_at": r["created_at"],
             },
             target=f"{r['set_id']}/{r['name']}" if r["set_id"] else r["name"],
@@ -128,7 +130,7 @@ def list_backups() -> dict:
     for r in list_rows:
         row = {
             "id": int(r["id"]),
-            "size": len(str(r["content"]).encode("utf-8")),
+            "size": int(r["size"] or 0),
             "created_at": r["created_at"],
         }
         if r["reason"] == "delete":
@@ -281,17 +283,26 @@ def _atomic_sqlite_backup(destination: Path) -> None:
     tmp = destination.with_name(destination.name + ".tmp")
     if tmp.exists():
         tmp.unlink()
-    src = sqlite3.connect(str(source_path), timeout=10.0)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(fd)
     try:
-        dst = sqlite3.connect(str(tmp))
+        src = sqlite3.connect(str(source_path), timeout=10.0)
         try:
-            src.backup(dst)
+            dst = sqlite3.connect(str(tmp))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
         finally:
-            dst.close()
-    finally:
-        src.close()
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, destination)
+            src.close()
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, destination)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _prune_data_archives(keep: int | None = None) -> list[str]:
@@ -496,7 +507,9 @@ def replace_data_root(extracted: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = db_path.with_name(db_path.name + ".restore.tmp")
     try:
-        shutil.copy2(snapshot, tmp)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+        shutil.copyfile(snapshot, tmp)
         os.chmod(tmp, 0o600)
         for suffix in ("-wal", "-shm"):
             Path(str(db_path) + suffix).unlink(missing_ok=True)
@@ -509,6 +522,8 @@ def replace_data_root(extracted: Path) -> None:
 
     db_store._invalidate_cache()
     db_store._invalidate_db_mode()
+    if not db_store.ensure_ready():
+        raise BackupError("Не удалось подготовить БД после восстановления")
     try:
         db_store.refresh_materialized_working()
     except Exception as exc:  # noqa: BLE001

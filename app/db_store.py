@@ -104,10 +104,18 @@ def _secure_db_files() -> None:
             pass
 
 
+def _startup_gc() -> None:
+    try:
+        gc_orphans()
+    except Exception:  # noqa: BLE001
+        logger.exception("Не удалось выполнить GC осиротевших строк БД")
+
+
 def ensure_ready() -> bool:
     """Подготовить БД v9 при старте: миграция v4-v8 на месте или импорт."""
     if _schema_version(DB_PATH) == db.SCHEMA_VERSION:
         _remember_db_mode(True)
+        _startup_gc()
         return True
     with _ENSURE_LOCK:
         version = _schema_version(DB_PATH)
@@ -128,6 +136,8 @@ def ensure_ready() -> bool:
             _invalidate_cache()
             ok = _schema_version(DB_PATH) == db.SCHEMA_VERSION
             _remember_db_mode(ok)
+            if ok:
+                _startup_gc()
             return ok
         if version is None:
             if (os.getenv("CONTROL_MODE") or "").strip().lower() == "mock":
@@ -147,6 +157,8 @@ def ensure_ready() -> bool:
             _invalidate_cache()
             ok = _schema_version(DB_PATH) == db.SCHEMA_VERSION
             _remember_db_mode(ok)
+            if ok:
+                _startup_gc()
             return ok
         _remember_db_mode(False)
         return False
@@ -518,24 +530,75 @@ def _preset_meta(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     return meta
 
 
+def _gc_orphans(conn: sqlite3.Connection) -> dict[str, int]:
+    """Удалить неиспользуемые content-addressed компоненты стратегий и blob-ассеты."""
+    strategies_deleted = conn.execute(
+        """
+        DELETE FROM strategies WHERE id NOT IN (
+            SELECT strategy_id FROM preset_strategies
+            UNION SELECT strategy_id FROM working_strategies
+        )
+        """
+    ).rowcount
+    filters_deleted = conn.execute(
+        "DELETE FROM filters WHERE id NOT IN (SELECT filter_id FROM strategies)"
+    ).rowcount
+    targets_deleted = conn.execute(
+        "DELETE FROM targets WHERE id NOT IN (SELECT target_id FROM strategies)"
+    ).rowcount
+    skeletons_deleted = conn.execute(
+        "DELETE FROM skeletons WHERE id NOT IN (SELECT skeleton_id FROM strategies)"
+    ).rowcount
+    globals_deleted = conn.execute(
+        """
+        DELETE FROM global_sets WHERE id NOT IN (
+            SELECT global_set_id FROM presets
+            UNION SELECT CAST(value AS INTEGER) FROM app_state
+                  WHERE key = 'working_global_set_id'
+        )
+        """
+    ).rowcount
+    blobs_deleted = conn.execute(
+        "DELETE FROM asset_blobs WHERE hash NOT IN (SELECT blob_hash FROM asset_files)"
+    ).rowcount
+    return {
+        "strategies": max(0, strategies_deleted),
+        "filters": max(0, filters_deleted),
+        "targets": max(0, targets_deleted),
+        "skeletons": max(0, skeletons_deleted),
+        "global_sets": max(0, globals_deleted),
+        "asset_blobs": max(0, blobs_deleted),
+    }
+
+
+def gc_orphans() -> dict[str, int]:
+    conn = _connect()
+    try:
+        with db.transaction(conn):
+            return _gc_orphans(conn)
+    finally:
+        conn.close()
+
+
 def save_preset(name: str, content: str, set_id: str | None = None) -> dict:
     target_set, target_name = preset_mod._split_preset_ref(name, set_id)
     safe_name = _safe_preset_name(target_name)
     conv = _convert(safe_name, content)
     conn = _connect()
     try:
-        existing = conn.execute(
-            "SELECT * FROM presets WHERE set_id = ? AND name = ?",
-            (target_set, safe_name),
-        ).fetchone()
-        meta: dict = {}
-        if existing is not None:
-            meta = _preset_meta(conn, existing)
         with db.transaction(conn):
+            existing = conn.execute(
+                "SELECT * FROM presets WHERE set_id = ? AND name = ?",
+                (target_set, safe_name),
+            ).fetchone()
+            meta: dict = {}
+            if existing is not None:
+                meta = _preset_meta(conn, existing)
             _upsert_preset(
                 conn, set_id=target_set, name=safe_name,
                 raw_text=content, conv=conv, meta=meta,
             )
+            _gc_orphans(conn)
     finally:
         conn.close()
     _invalidate_cache()
@@ -547,16 +610,27 @@ def delete_preset(name: str, set_id: str | None = None) -> None:
     safe_name = _safe_preset_name(target_name)
     conn = _connect()
     try:
-        row = _find_preset_row(conn, safe_name, target_set)
-        content = row["source_content"] or _rendered_preset(conn, int(row["id"]))
-        now = _now()
         with db.transaction(conn):
+            row = _find_preset_row(conn, safe_name, target_set)
+            content = row["source_content"] or _rendered_preset(conn, int(row["id"]))
+            now = _now()
             conn.execute(
                 """
                 INSERT INTO preset_revisions(set_id, name, created_at, content, reason)
                 VALUES (?, ?, ?, ?, 'delete')
                 """,
                 (target_set, safe_name, now, content),
+            )
+            conn.execute(
+                """
+                DELETE FROM preset_revisions
+                WHERE set_id = ? AND name = ? AND id NOT IN (
+                    SELECT id FROM preset_revisions
+                    WHERE set_id = ? AND name = ?
+                    ORDER BY id DESC LIMIT 20
+                )
+                """,
+                (target_set, safe_name, target_set, safe_name),
             )
             conn.execute(
                 "UPDATE presets SET deleted_at = ?, updated_at = ? WHERE id = ?",
@@ -566,6 +640,7 @@ def delete_preset(name: str, set_id: str | None = None) -> None:
                 "DELETE FROM app_state WHERE key = 'active_preset_id' AND value = ?",
                 (str(row["id"]),),
             )
+            _gc_orphans(conn)
     finally:
         conn.close()
     _invalidate_cache()
@@ -577,26 +652,27 @@ def copy_preset(name: str, new_name: str, set_id: str | None = None) -> dict:
     safe_new = _safe_preset_name(new_name)
     conn = _connect()
     try:
-        source = _find_preset_row(conn, safe_source, target_set)
-        exists = conn.execute(
-            "SELECT 1 FROM presets WHERE set_id = ? AND name = ? AND deleted_at IS NULL",
-            (target_set, safe_new),
-        ).fetchone()
-        if exists is not None:
-            raise PresetError(f"Пресет уже существует: {new_name}")
-        content = source["source_content"] or _rendered_preset(conn, int(source["id"]))
-        conv = _convert(safe_new, content)
-        meta = _preset_meta(conn, source)
-        meta.update({
-            "source": source["source_path"],
-            "copied_from": f"{target_set}/{safe_source}",
-            "imported_at": _now(),
-        })
         with db.transaction(conn):
+            source = _find_preset_row(conn, safe_source, target_set)
+            exists = conn.execute(
+                "SELECT 1 FROM presets WHERE set_id = ? AND name = ? AND deleted_at IS NULL",
+                (target_set, safe_new),
+            ).fetchone()
+            if exists is not None:
+                raise PresetError(f"Пресет уже существует: {new_name}")
+            content = source["source_content"] or _rendered_preset(conn, int(source["id"]))
+            conv = _convert(safe_new, content)
+            meta = _preset_meta(conn, source)
+            meta.update({
+                "source": source["source_path"],
+                "copied_from": f"{target_set}/{safe_source}",
+                "imported_at": _now(),
+            })
             _upsert_preset(
                 conn, set_id=target_set, name=safe_new,
                 raw_text=content, conv=conv, meta=meta,
             )
+            _gc_orphans(conn)
     finally:
         conn.close()
     _invalidate_cache()
@@ -829,7 +905,7 @@ __all__ = [
     "ListError", "ListNotFound", "ListValidationError",
     "PresetError", "PresetNotFound",
     "clear_active", "copy_list", "copy_preset", "create_list", "delete_list",
-    "delete_preset", "enabled", "ensure_ready", "get_active", "list_files",
+    "delete_preset", "enabled", "ensure_ready", "gc_orphans", "get_active", "list_files",
     "materialize_current", "preset_for_apply", "presets_index", "preview_data",
     "read_list", "read_preset", "refresh_materialized_working",
     "render_working_option_text", "restore_working_state", "save_list",

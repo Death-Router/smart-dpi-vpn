@@ -140,6 +140,37 @@ def test_db_store_invalid_schema_and_backup_validation(db_env, tmp_path, monkeyp
         backups.restore_preset("bad")
 
 
+def test_gc_orphans_and_delete_retention(db_env, monkeypatch):
+    monkeypatch.setattr(
+        db_store, "convert_preset",
+        lambda data, name: {
+            "global_lines": [],
+            "strategies": [{"name": name, "lines": ["--filter-tcp=443"]}],
+            "ports": {"tcp": "443", "udp": ""},
+            "report": "",
+        },
+    )
+    assert set(db_store.gc_orphans()) >= {"strategies", "asset_blobs"}
+    db_store.save_preset("Repeat", "--filter-tcp=443\n", "local")
+    for i in range(25):
+        db_store.save_preset("Repeat", f"--filter-tcp=443\n# {i}\n", "local")
+        db_store.delete_preset("Repeat", "local")
+    conn = db.connect(db_store.DB_PATH)
+    try:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM preset_revisions "
+            "WHERE set_id = 'local' AND name = 'Repeat'"
+        ).fetchone()[0]
+        assert count <= 20
+        assert conn.execute(
+            "SELECT COUNT(*) FROM strategies WHERE id NOT IN ("
+            "SELECT strategy_id FROM preset_strategies UNION "
+            "SELECT strategy_id FROM working_strategies)"
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def test_enabled_cache_and_presets_index_source_size(db_env, monkeypatch):
     db_store._invalidate_db_mode()
     calls: list[str] = []

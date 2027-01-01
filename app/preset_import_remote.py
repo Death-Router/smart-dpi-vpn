@@ -47,6 +47,7 @@ def check_remote_db(
     conn = db_store._connect()
     stage_root = Path(tempfile.mkdtemp(prefix="zapret-check-"))
     stage_cache: set[tuple[str, str]] = set()
+    pending_sources: list[tuple[int, str, str, str, str, str]] = []
     try:
         source_root = db_migrate._data_root_stored(conn)
         for index, (rel, text) in enumerate(
@@ -127,31 +128,33 @@ def check_remote_db(
                 hashes[source["id"]] = digest
                 incoming_version = preset_mod._preset_version(text)
                 versions[source["id"]] = {**incoming_version, "hash": digest}
-                conn.execute("BEGIN IMMEDIATE")
-                try:
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO preset_sources(
-                            preset_id, source_id, source_path, source_hash,
-                            version_json, checked_at
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            int(row["id"]), source["id"], rel, digest,
-                            json.dumps(
-                                versions[source["id"]],
-                                ensure_ascii=False, sort_keys=True,
-                            ),
-                            now,
-                        ),
-                    )
-                    conn.execute("COMMIT")
-                except BaseException:
-                    conn.execute("ROLLBACK")
-                    raise
+                pending_sources.append((
+                    int(row["id"]), source["id"], rel, digest,
+                    json.dumps(
+                        versions[source["id"]],
+                        ensure_ascii=False, sort_keys=True,
+                    ),
+                    now,
+                ))
                 unchanged += 1
             else:
                 changed += 1
+        if pending_sources:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO preset_sources(
+                        preset_id, source_id, source_path, source_hash,
+                        version_json, checked_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    pending_sources,
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
     finally:
         conn.close()
         shutil.rmtree(stage_root, ignore_errors=True)

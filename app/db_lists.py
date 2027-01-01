@@ -118,35 +118,41 @@ def _validate_list_input(content: str) -> bytes:
 def save_list(name: str, content: str, force: bool = False) -> dict:
     safe = _safe_list_name(name)
     data = _validate_list_input(content)
+    validation = lists_mod.validate_content(content)
+    if not validation["ok"] and not force:
+        raise ListValidationError(validation)
     conn = _connect()
     try:
-        row = _list_row(conn, safe)
-        original = _list_content(conn, row)
-        if original == content:
-            return {**_list_payload(conn, row), "changed": False, "backup": None}
-        validation = lists_mod.validate_content(content)
-        if not validation["ok"] and not force:
-            raise ListValidationError(validation)
-        now = _now()
+        unchanged_payload = None
         with db.transaction(conn):
-            conn.execute(
-                """
-                INSERT INTO list_revisions(rel, created_at, content, reason)
-                VALUES (?, ?, ?, 'save')
-                """,
-                (safe, now, original),
-            )
-            conn.execute(
-                """
-                DELETE FROM list_revisions
-                WHERE rel = ? AND id NOT IN (
-                    SELECT id FROM list_revisions WHERE rel = ?
-                    ORDER BY id DESC LIMIT 10
+            row = _list_row(conn, safe)
+            original = _list_content(conn, row)
+            if original == content:
+                unchanged_payload = {
+                    **_list_payload(conn, row), "changed": False, "backup": None,
+                }
+            else:
+                now = _now()
+                conn.execute(
+                    """
+                    INSERT INTO list_revisions(rel, created_at, content, reason)
+                    VALUES (?, ?, ?, 'save')
+                    """,
+                    (safe, now, original),
                 )
-                """,
-                (safe, safe),
-            )
-            _sync_list_bytes(conn, safe, data, None)
+                conn.execute(
+                    """
+                    DELETE FROM list_revisions
+                    WHERE rel = ? AND id NOT IN (
+                        SELECT id FROM list_revisions WHERE rel = ?
+                        ORDER BY id DESC LIMIT 10
+                    )
+                    """,
+                    (safe, safe),
+                )
+                _sync_list_bytes(conn, safe, data, None)
+        if unchanged_payload is not None:
+            return unchanged_payload
         try:
             refresh_materialized_working()
         except Exception as exc:  # noqa: BLE001
@@ -167,12 +173,12 @@ def create_list(name: str, content: str = "") -> dict:
         raise ListValidationError(validation)
     conn = _connect()
     try:
-        exists = conn.execute(
-            "SELECT 1 FROM target_list_files WHERE rel = ?", (safe,)
-        ).fetchone()
-        if exists is not None:
-            raise ListError(f"Список уже существует: {safe}")
         with db.transaction(conn):
+            exists = conn.execute(
+                "SELECT 1 FROM target_list_files WHERE rel = ?", (safe,)
+            ).fetchone()
+            if exists is not None:
+                raise ListError(f"Список уже существует: {safe}")
             _sync_list_bytes(conn, safe, data, None)
         payload = _list_payload(conn, _list_row(conn, safe))
     finally:
@@ -186,14 +192,14 @@ def copy_list(name: str, new_name: str) -> dict:
     safe_target = _safe_list_name(new_name)
     conn = _connect()
     try:
-        source_row = _list_row(conn, safe_source)
-        exists = conn.execute(
-            "SELECT 1 FROM target_list_files WHERE rel = ?", (safe_target,)
-        ).fetchone()
-        if exists is not None:
-            raise ListError(f"Список уже существует: {safe_target}")
-        content = _list_content(conn, source_row)
         with db.transaction(conn):
+            source_row = _list_row(conn, safe_source)
+            exists = conn.execute(
+                "SELECT 1 FROM target_list_files WHERE rel = ?", (safe_target,)
+            ).fetchone()
+            if exists is not None:
+                raise ListError(f"Список уже существует: {safe_target}")
+            content = _list_content(conn, source_row)
             _sync_list_bytes(conn, safe_target, content.encode("utf-8"), None)
         payload = _list_payload(conn, _list_row(conn, safe_target))
     finally:
@@ -206,16 +212,26 @@ def delete_list(name: str) -> None:
     safe = _safe_list_name(name)
     conn = _connect()
     try:
-        row = _list_row(conn, safe)
-        content = _list_content(conn, row)
-        now = _now()
         with db.transaction(conn):
+            row = _list_row(conn, safe)
+            content = _list_content(conn, row)
+            now = _now()
             conn.execute(
                 """
                 INSERT INTO list_revisions(rel, created_at, content, reason)
                 VALUES (?, ?, ?, 'delete')
                 """,
                 (safe, now, content),
+            )
+            conn.execute(
+                """
+                DELETE FROM list_revisions
+                WHERE rel = ? AND id NOT IN (
+                    SELECT id FROM list_revisions WHERE rel = ?
+                    ORDER BY id DESC LIMIT 10
+                )
+                """,
+                (safe, safe),
             )
             conn.execute("DELETE FROM target_list_files WHERE id = ?", (int(row["id"]),))
             conn.execute(

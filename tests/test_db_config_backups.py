@@ -422,7 +422,7 @@ def test_backups_validation_extract_and_replace_errors(db_env, tmp_path, monkeyp
 
     with monkeypatch.context() as mp:
         mp.setattr(
-            backups.shutil, "copy2",
+            backups.shutil, "copyfile",
             lambda *a, **k: (_ for _ in ()).throw(OSError("copy")),
         )
         with pytest.raises(backups.BackupError, match="подготовить|восстановить"):

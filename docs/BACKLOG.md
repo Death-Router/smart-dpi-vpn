@@ -1,6 +1,6 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 01.01.2027 (версия панели 9.7.22).
+Актуально на 01.01.2027 (версия панели 9.7.23).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
@@ -96,6 +96,15 @@ VPN-активации, SmartDNS/SmartDNS-install в upgrades и utils.
 
 ## Уже закрыто (для контекста)
 
+- 9.7.23: надёжность БД: `gc_orphans()` (очистка неиспользуемых
+  strategies/filters/targets/skeletons/global_sets/asset_blobs, авто при
+  старте/сохранении/удалении пресетов и импорте), retention
+  `preset_revisions` (20) и `list_revisions` при delete (10), read-modify-write
+  в транзакциях (`save_list`/`create_list`/`copy_list`/`delete_list`,
+  `save_preset`/`delete_preset`/`copy_preset`), батчевая запись
+  `preset_sources` в `check_remote_db`, атомарная v8→v9-миграция, бэкапы:
+  `0600` temp-файлы с очисткой при ошибке, `list_backups` без загрузки
+  полных `content`, `replace_data_root` через `ensure_ready()`.
 - 9.7.22: оптимизация БД: SQLite schema v9 — `target_lists.content` вместо
   построчной `target_list_items` (миграция v8→v9, удалены неиспользуемые
   индексы `idx_target_list_items_value/type`); убрано подключение/PRAGMA

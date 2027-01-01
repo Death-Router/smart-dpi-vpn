@@ -428,6 +428,7 @@ def import_files_db(
         shutil.rmtree(stage_root, ignore_errors=True)
 
     db_store._invalidate_cache()
+    db_store.gc_orphans()
     updated = len(imported) - unchanged_count
     older_skipped = sum(
         1 for item in skipped if "старее" in item.get("reason", "")
