@@ -66,17 +66,19 @@ def split_service(action: str) -> dict:
 @router.get("/api/split/hopeless")
 def split_get_hopeless() -> dict:
     try:
-        return m.split.get_hopeless()
-    except SplitError as exc:
+        return m.vpn_lists_store.load_manual_hopeless()
+    except Exception as exc:  # noqa: BLE001 - ошибка БД/хранилища
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.put("/api/split/hopeless")
 def split_put_hopeless(payload: SplitTextPayload) -> dict:
     try:
-        result = m.split.set_hopeless(payload.text)
-    except SplitError as exc:
+        result = m.vpn_lists_store.save_manual_hopeless(payload.text)
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - ошибка БД/хранилища
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     # ручной список «не проверять» общий: relay/VPN-ядро тоже должны его видеть
     result["core_applied"] = m.vpn_lists_store.apply_core(m.control.run_host)
     return result

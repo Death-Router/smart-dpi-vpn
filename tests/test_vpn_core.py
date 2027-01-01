@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -24,6 +25,7 @@ def make_core(tmp_path: Path, **kw):
         dnsmasq_conf=str(tmp_path / "dnsmasq.conf"),
         manual_hopeless_file=str(tmp_path / "manual-hopeless.txt"),
         dns_reload=False,
+        legacy_manual_hopeless_file=str(tmp_path / "legacy-hopeless.txt"),
         policy_ctl="",
         probe_interval=30,
         probe_batch=5,
@@ -483,3 +485,97 @@ def test_run_reloads_state_changed_by_panel(tmp_path):
     core.run(now=NOW + 1, tunnel_healthy=False)
     assert "keep.example" not in core.state["learned"]
     assert read_domains(t) == []
+
+
+def _make_db(tmp_path: Path) -> Path:
+    from app import db as app_db
+
+    db_path = tmp_path / "zapret2.sqlite3"
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        app_db.init_schema(conn)
+    finally:
+        conn.close()
+    return db_path
+
+
+def test_db_state_roundtrip_and_panel_remove(tmp_path, monkeypatch):
+    from app import vpn_lists
+
+    db_path = _make_db(tmp_path)
+    core, t = make_core(tmp_path, db_path=str(db_path),
+                        relay_learn_n=1, relay_hopeless_n=1)
+    write_events(t, [
+        {"event": "tunnel_ok", "dst": "203.0.113.100:443", "domain": "db.example"},
+        {"event": "both_fail", "dst": "203.0.113.101:443", "domain": "dead-db.example"},
+    ])
+    core.run(now=NOW, tunnel_healthy=True)
+    assert core.storage == "sqlite"
+    assert "db.example" in core.state["learned"]
+    assert "dead-db.example" in core.state["hopeless"]
+    assert not (t / "vpn" / "state.json").exists()
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = {
+            (r["kind"], r["value"]) for r in conn.execute(
+                "SELECT kind, value FROM vpn_core_targets"
+            )
+        }
+        assert ("learned_domain", "db.example") in rows
+        assert ("hopeless", "dead-db.example") in rows
+        event_offset = conn.execute(
+            "SELECT value_json FROM vpn_core_runtime WHERE key = 'events_offset'"
+        ).fetchone()[0]
+        assert int(event_offset) > 0
+    finally:
+        conn.close()
+
+    # «панель» удаляет learned-цель из SQLite; следующий тик vpn-core её не воскрешает
+    monkeypatch.setenv("VPN_LISTS_DB_PATH", str(db_path))
+    assert vpn_lists.remove_entry("learned", "db.example")["removed"] is True
+    core.run(now=NOW + 1, tunnel_healthy=False)
+    assert "db.example" not in core.state["learned"]
+    listed = vpn_lists.load_lists(now=NOW + 1)
+    assert [x["value"] for x in listed["learned"]] == []
+    assert [x["value"] for x in listed["hopeless"]] == ["dead-db.example"]
+
+
+def test_db_state_pending_l4_and_runtime_roundtrip(tmp_path):
+    db_path = _make_db(tmp_path)
+    core, t = make_core(tmp_path, db_path=str(db_path), relay_learn_n=2)
+    write_events(t, [
+        {"event": "tunnel_ok", "dst": "203.0.113.110:443", "domain": "pending.example"},
+    ])
+    core.run(now=NOW, tunnel_healthy=False)
+    assert "pending.example" in core.state["pending_learn"]
+    # новый экземпляр ядра читает pending/offset из SQLite, второй успех учит
+    core2, t2 = make_core(tmp_path, db_path=str(db_path), relay_learn_n=2)
+    assert "pending.example" in core2.state["pending_learn"]
+    assert core2.storage == "sqlite"
+    write_events(t2, [
+        {"event": "tunnel_ok", "dst": "203.0.113.110:443", "domain": "pending.example"},
+    ])
+    core2.run(now=NOW + 5, tunnel_healthy=False)
+    assert "pending.example" in core2.state["learned"]
+    assert core2.state["learned"]["pending.example"]["ts"] == NOW + 5
+
+
+def test_db_tables_without_marker_fall_back_to_legacy_file(tmp_path):
+    db_path = tmp_path / "empty.sqlite3"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE vpn_core_runtime(key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)")
+    conn.execute("CREATE TABLE vpn_core_targets(kind TEXT, value TEXT)")
+    conn.commit()
+    conn.close()
+    core, t = make_core(tmp_path, db_path=str(db_path))
+    assert core.storage == "file"
+    (t / "vpn").mkdir(parents=True, exist_ok=True)
+    (t / "vpn" / "state.json").write_text(
+        json.dumps({"learned": {"legacy.example": {"ts": NOW, "oks": 0, "last_probe": NOW}}}),
+        encoding="utf-8",
+    )
+    core2, _ = make_core(tmp_path, db_path=str(db_path))
+    assert core2.storage == "file"
+    assert "legacy.example" in core2.state["learned"]

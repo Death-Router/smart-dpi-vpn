@@ -410,6 +410,7 @@ def build_default_context() -> AppContext:
         control_obj.run_host,
         xray_status=lambda: xray_obj.indicator(),
         settings_loader=vpn_settings_store.load_settings,
+        lists_loader=vpn_lists_store.load_lists,
     )
     config_store_obj = DBConfigStore(
         CONFIG_PATH,

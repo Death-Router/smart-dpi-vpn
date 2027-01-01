@@ -522,6 +522,26 @@ def test_v2_vpn_core_protocols_lists_policy():
     assert core["hold"] is False and core["tunnel_healthy"] is True
 
 
+def test_v2_vpn_core_lists_loader_prefers_sqlite_counts_and_falls_back():
+    host = _V2Host()
+    monitor = ServicesMonitor(
+        host,
+        xray_status=_v2_xray,
+        lists_loader=lambda: {"counts": {"learned": 5, "learned_ips": 2, "hopeless": 3}},
+    )
+    assert monitor.status()["vpn_core"]["lists"] == {
+        "learned": 5, "learned_ips": 2, "hopeless": 3,
+    }
+
+    def broken():
+        raise RuntimeError("db")
+
+    monitor_broken = ServicesMonitor(host, xray_status=_v2_xray, lists_loader=broken)
+    assert monitor_broken.status()["vpn_core"]["lists"] == {
+        "learned": 2, "learned_ips": 1, "hopeless": 1,
+    }
+
+
 def test_v2_settings_loader_takes_precedence_over_host_file():
     host = _V2Host(settings={"fail_policy": "open", "dns_mode": "vpn_for_targets"})
     monitor = ServicesMonitor(

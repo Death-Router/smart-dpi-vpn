@@ -233,7 +233,7 @@ sudo /usr/local/sbin/panel-guard.sh remove  # снять правило (нап�
 ## 6. Серверы VPN (реестр подписок и ссылок)
 
 Amnezia Premium удалена; серверы, источники, их содержимое, настройки VPN и
-ручные списки хранятся в SQLite (`/var/lib/zapret2/zapret2.sqlite3`, schema v9),
+ручные списки хранятся в SQLite (`/var/lib/zapret2/zapret2.sqlite3`, schema v10),
 а файлы в `/var/lib/amnezia/vpn/` материализуются из БД. Подробности —
 [STORAGE.md](STORAGE.md).
 

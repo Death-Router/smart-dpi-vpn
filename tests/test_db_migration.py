@@ -77,6 +77,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
             "vpn_servers", "vpn_server_refs", "vpn_sources",
             "vpn_deleted_servers", "vpn_deleted_sources",
             "vpn_source_contents", "vpn_settings", "vpn_manual_lists",
+            "vpn_core_targets", "vpn_core_runtime",
             "nfqws2_options", "winws2_source_options", "lua_desync_functions",
             "lua_desync_params", "asset_blobs", "asset_files", "target_lists",
             "target_list_files", "global_sets",
@@ -93,7 +94,7 @@ def test_schema_tables_and_foreign_keys(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 9
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 10
     finally:
         conn.close()
 
@@ -185,7 +186,7 @@ def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatc
     assert db_store.ensure_ready() is True
     conn = sqlite3.connect(db_path)
     try:
-        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 9
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 10
         assert conn.execute("SELECT COUNT(*) FROM presets").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM nfqws2_options").fetchone()[0] > 0
         assert conn.execute(
@@ -198,7 +199,7 @@ def test_ensure_ready_creates_empty_db_without_legacy_files(tmp_path, monkeypatc
         conn.close()
 
 
-@pytest.mark.parametrize("old_version", [5, 6, 7, 8])
+@pytest.mark.parametrize("old_version", [5, 6, 7, 8, 9])
 def test_migrate_schema_chain_to_v9(tmp_path, old_version):
     conn = db.connect(tmp_path / "old.sqlite3")
     try:
@@ -237,7 +238,7 @@ def test_migrate_schema_chain_to_v9(tmp_path, old_version):
         db.init_schema(conn)
         assert conn.execute(
             "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
         assert conn.execute("SELECT value FROM app_state WHERE key='keep_me'").fetchone()[0] == "1"
         for table in ("dns_servers", "vpn_servers", "vpn_server_refs", "vpn_sources",
                       "vpn_deleted_servers", "vpn_deleted_sources",
@@ -531,7 +532,7 @@ def test_migrate_v4_to_v5_legacy_tables(tmp_path):
         db.init_schema(conn)
         assert conn.execute(
             "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(asset_files)")}
         assert "fs_path" not in cols
         lcols = {r["name"] for r in conn.execute("PRAGMA table_info(target_list_files)")}
@@ -658,7 +659,7 @@ def test_migrate_v8_to_v9_list_content_blob(tmp_path):
         db.init_schema(conn)
         assert conn.execute(
             "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
         rows = conn.execute(
             "SELECT id, content FROM target_lists ORDER BY id"
         ).fetchall()
@@ -918,3 +919,96 @@ def test_materialize_working_and_verify_error_branches(tmp_path, monkeypatch):
         dbv = mat.verify_database(conn)
     assert dbv["content_hash_mismatch_count"] == 1
     assert dbv["content_hash_mismatches"] == ["zui/P"]
+
+
+def test_migrate_v9_to_v10_vpn_core_targets_and_manual_hopeless(tmp_path, monkeypatch):
+    prefix = tmp_path / "host"
+    vpn = prefix / "var/lib/amnezia/vpn"
+    vpn.mkdir(parents=True)
+    (prefix / "etc/amnezia").mkdir(parents=True)
+    (vpn / "state.json").write_text(json.dumps({
+        "version": 1,
+        "events_offset": 123,
+        "learned": {
+            "learn.example": {"ts": 100, "oks": 2, "last_probe": 90,
+                              "source": "l4", "vf": 1, "ips": ["203.0.113.1"]},
+        },
+        "learned_ips": {"203.0.113.1": {"ts": 99, "source": "l4"}},
+        "hopeless": {"dead.example": 9999999999},
+        "pending_learn": {"p.example": {"n": 1, "ts": 80}},
+        "pending_hopeless": {},
+        "l4": {"cand": {"203.0.113.1": 2}, "last_cycle": 70},
+        "endpoints_added": ["198.51.100.1"],
+        "endpoint_dns": {"eu.example": {"ips": ["198.51.100.2"], "expires": 200}},
+        "last_run": 60,
+    }), encoding="utf-8")
+    (prefix / "etc/amnezia/hopeless.txt").write_text(
+        "# ручной\nmanual-dead.example\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("VPN_LISTS_PREFIX", str(prefix))
+    db_path = tmp_path / "old_v9.sqlite3"
+    conn = db.connect(db_path)
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note) VALUES (9, 'old', 'v9');
+            CREATE TABLE app_state (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            INSERT INTO app_state VALUES ('keep', '1', 'old');
+        """)
+        db.init_schema(conn)
+        assert conn.execute(
+            "SELECT version FROM schema_meta ORDER BY version DESC LIMIT 1"
+        ).fetchone()[0] == 10
+        assert conn.execute("SELECT value FROM app_state WHERE key='keep'").fetchone()[0] == "1"
+        targets = {
+            (r["kind"], r["value"]): r for r in conn.execute(
+                "SELECT * FROM vpn_core_targets"
+            )
+        }
+        assert set(targets) == {
+            ("learned_domain", "learn.example"),
+            ("learned_ip", "203.0.113.1"),
+            ("hopeless", "dead.example"),
+        }
+        learned = targets[("learned_domain", "learn.example")]
+        assert learned["ts"] == 100 and learned["oks"] == 2
+        assert learned["last_probe"] == 90 and learned["source"] == "l4"
+        assert learned["vf"] == 1 and json.loads(learned["ips_json"]) == ["203.0.113.1"]
+        assert targets[("hopeless", "dead.example")]["expires_at"] == 9999999999
+        runtime = {
+            r["key"]: json.loads(r["value_json"])
+            for r in conn.execute("SELECT key, value_json FROM vpn_core_runtime")
+        }
+        assert runtime["storage"] == "sqlite"
+        assert runtime["events_offset"] == 123
+        assert runtime["pending_learn"] == {"p.example": {"n": 1, "ts": 80}}
+        assert runtime["l4"] == {"cand": {"203.0.113.1": 2}, "last_cycle": 70}
+        assert runtime["endpoint_dns"]["eu.example"]["ips"] == ["198.51.100.2"]
+        row = conn.execute(
+            "SELECT content FROM vpn_manual_lists WHERE name = 'hopeless'"
+        ).fetchone()
+        assert "manual-dead.example" in row["content"]
+        # повторный init_schema идемпотентен и не дублирует цели
+        db.init_schema(conn)
+        assert conn.execute("SELECT COUNT(*) FROM vpn_core_targets").fetchone()[0] == 3
+    finally:
+        conn.close()
+
+
+def test_migrate_v10_new_db_sets_storage_marker(tmp_path):
+    conn = db.connect(tmp_path / "new.sqlite3")
+    try:
+        db.init_schema(conn)
+        assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 10
+        row = conn.execute(
+            "SELECT value_json FROM vpn_core_runtime WHERE key='storage'"
+        ).fetchone()
+        assert json.loads(row[0]) == "sqlite"
+    finally:
+        conn.close()

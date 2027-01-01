@@ -121,6 +121,7 @@ class ServicesMonitor:
     run_host: Callable[..., object]  # control.run_host(tool, args, timeout=None)
     xray_status: Callable[[], dict] | None = None  # XrayManager.indicator
     settings_loader: Callable[[], dict] | None = None
+    lists_loader: Callable[[], dict] | None = None
 
     def _settings(self) -> dict:
         try:
@@ -337,15 +338,34 @@ class ServicesMonitor:
         awg.update({"protocol": "awg", "role": "резерв",
                     "active": transport == "awg", "detail": awg_detail})
 
-        state = self._read_host_json("/var/lib/amnezia/vpn/state.json")
+        counts: dict[str, int] | None = None
+        if self.lists_loader is not None:
+            try:
+                loaded = self.lists_loader() or {}
+                raw_counts = loaded.get("counts") if isinstance(loaded, dict) else None
+                if isinstance(raw_counts, dict):
+                    counts = {
+                        "learned": int(raw_counts.get("learned") or 0),
+                        "learned_ips": int(raw_counts.get("learned_ips") or 0),
+                        "hopeless": int(raw_counts.get("hopeless") or 0),
+                    }
+            except Exception:  # noqa: BLE001 - индикатор не должен ломать статус
+                counts = None
+        if counts is None:
+            state = self._read_host_json("/var/lib/amnezia/vpn/state.json")
+            learned_raw = state.get("learned")
+            learned: dict = learned_raw if isinstance(learned_raw, dict) else {}
+            learned_ips_raw = state.get("learned_ips")
+            learned_ips: dict = learned_ips_raw if isinstance(learned_ips_raw, dict) else {}
+            hopeless_raw = state.get("hopeless")
+            hopeless: dict = hopeless_raw if isinstance(hopeless_raw, dict) else {}
+            counts = {
+                "learned": len(learned),
+                "learned_ips": len(learned_ips),
+                "hopeless": len(hopeless),
+            }
         settings = self._settings()
         policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
-        learned_raw = state.get("learned")
-        learned: dict = learned_raw if isinstance(learned_raw, dict) else {}
-        learned_ips_raw = state.get("learned_ips")
-        learned_ips: dict = learned_ips_raw if isinstance(learned_ips_raw, dict) else {}
-        hopeless_raw = state.get("hopeless")
-        hopeless: dict = hopeless_raw if isinstance(hopeless_raw, dict) else {}
         fail_policy = settings.get("fail_policy")
         if fail_policy not in ("closed", "open"):
             fail_policy = "closed"
@@ -356,11 +376,7 @@ class ServicesMonitor:
             "timer": timer,
             "protocols": [vless, awg],
             "active": transport,
-            "lists": {
-                "learned": len(learned),
-                "learned_ips": len(learned_ips),
-                "hopeless": len(hopeless),
-            },
+            "lists": counts,
             "fail_policy": fail_policy,
             "dns_mode": dns_mode,
             "hold": bool(policy.get("hold")),

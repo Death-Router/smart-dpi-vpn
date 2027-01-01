@@ -1,6 +1,6 @@
 # Хранение данных и границы модулей
 
-Актуально для SQLite schema **v9**. Источник истины — `/var/lib/zapret2/zapret2.sqlite3`.
+Актуально для SQLite schema **v10**. Источник истины — `/var/lib/zapret2/zapret2.sqlite3`.
 Файлы на хосте в `/var/lib/amnezia/...` — либо материализованные копии для
 host-скриптов, либо runtime-состояние/логи.
 
@@ -32,10 +32,24 @@ host-скриптов, либо runtime-состояние/логи.
   - `scheduler.py` — ночное обслуживание и автообновление;
   - `ping.py` — пинг VLESS/Hysteria2, GeoIP, скорость.
   `app/vpn_registry.py` остаётся фасадом с прежним API.
-- `app/vpn_settings.py`, `app/vpn_lists.py` — настройки VPN и ручные списки:
-  SQLite — источник истины, файлы материализуются для host-скриптов.
+- `app/vpn_settings.py`, `app/vpn_lists.py` — настройки VPN, ручные списки и
+  цели VPN-ядра: SQLite — источник истины, файлы материализуются для host-скриптов.
   Панель (`services.py`, `xray.py`) читает настройки через DB-loader
-  `vpn_settings.load_settings()`; `settings.json` нужен только host-скриптам.
+  `vpn_settings.load_settings()`, а списки целей — через `vpn_lists.load_lists()`;
+  `settings.json`, `manual-*.txt` нужны только host-скриптам.
+
+## Изменения v10
+
+- `vpn_core_targets` — автоматические цели `learned_domain`, `learned_ip`,
+  `hopeless` (раньше `/var/lib/amnezia/vpn/state.json`);
+- `vpn_core_runtime` — служебное состояние `vpn-core` (`events_offset`,
+  `pending_learn`, `pending_hopeless`, `l4`, `endpoints_added`, `endpoint_dns`,
+  `last_run`) и маркер `storage = "sqlite"`;
+- `vpn_manual_lists` — добавлен ручной список `hopeless` (раньше
+  `/etc/amnezia/hopeless.txt`, материализуется в
+  `/var/lib/amnezia/vpn/manual-hopeless.txt`);
+- миграция v9→v10 импортирует `state.json` и старый `hopeless.txt` один раз;
+  дальше `state.json` не источник истины (остаётся лежать как legacy-файл).
 
 ## Изменения v9
 
@@ -70,9 +84,17 @@ host-скриптов, либо runtime-состояние/логи.
 ## Что остаётся файлами
 
 - Runtime-материализация: `settings.json`, `manual-domains.txt`,
-  `manual-ips.txt`, `subscriptions/*.yaml`, `awg/*.conf`, `/var/lib/amnezia/vless/*`.
-- Runtime-состояние/кэши: `state.json`, `policy-state.json`, `geo/status.json`,
-  `relay-learned.jsonl`, `/run/retry-relay*`.
+  `manual-ips.txt`, `manual-hopeless.txt`, `domains.txt`, `hopeless.txt`,
+  `subscriptions/*.yaml`, `awg/*.conf`, `/var/lib/amnezia/vless/*`,
+  `/opt/zapret2/config`.
+- Runtime-состояние/кэши (не источник истины и восстанавливаются/пересчитываются):
+  `policy-state.json`, `geo/status.json`, `geo/*.zone`, `relay-learned.jsonl`,
+  `/run/retry-relay*`, `vless/health.json` (health/failover/speed-кэш),
+  `/var/lib/zapret2/upgrades.json` и `upgrades_check.json` (состояние задания
+  обновления и кэш проверки; его читает host-скрипт `update-project.sh`).
+- Служебные lock-файлы: `state.json.lock` — общий flock панели и `vpn-core`
+  (несмотря на историческое имя, к state.json больше не относятся).
+- Legacy-бэкапы после миграции v10: `state.json`, `/etc/amnezia/hopeless.txt`.
 - Секреты и системная конфигурация: `/opt/smart-dpi-vpn/secrets`, `.env`,
   сертификаты, `/etc/amnezia/split.env`.
 

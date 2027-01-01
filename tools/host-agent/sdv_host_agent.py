@@ -87,7 +87,7 @@ WRITE_HOST_MODES = {
 }
 _VPN_WRITE_RE = re.compile(
     r"^/var/lib/amnezia/vpn/(?:"
-    r"settings\.json|manual-domains\.txt|manual-ips\.txt|state\.json|"
+    r"settings\.json|manual-domains\.txt|manual-ips\.txt|manual-hopeless\.txt|state\.json|"
     r"ping_list\.json|transport|[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.tmp"
     r")$"
 )

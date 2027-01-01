@@ -27,17 +27,24 @@ def make_env(tmp_path: Path, monkeypatch):
     vpn = tmp_path / "var/lib/amnezia/vpn"
     vpn.mkdir(parents=True)
     (tmp_path / "etc/amnezia").mkdir(parents=True)
-    state = {
-        "learned": {"a.example": {"ts": NOW - 100}, "b.example": {"ts": NOW - 70000}},
-        "learned_ips": {"203.0.113.1": {"ts": NOW - 100}},
-        "hopeless": {"dead.example": NOW + 3600},
-    }
-    (vpn / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    (tmp_path / "etc/amnezia/hopeless.txt").write_text("manual-dead.example\n", encoding="utf-8")
     conn = vl._db_connect()
     try:
+        rows = [
+            ("learned_domain", "a.example", NOW - 100, 0, "[]"),
+            ("learned_domain", "b.example", NOW - 70000, 0, "[]"),
+            ("learned_ip", "203.0.113.1", NOW - 100, 0, "[]"),
+            ("hopeless", "dead.example", 0, NOW + 3600, "[]"),
+        ]
+        for kind, value, ts, expires, ips in rows:
+            conn.execute(
+                "INSERT INTO vpn_core_targets"
+                "(kind,value,ts,oks,last_probe,source,vf,ips_json,expires_at,updated_at)"
+                " VALUES (?,?,?,0,0,'',0,?,?,?)",
+                (kind, value, ts, ips, expires, "2026-01-01T00:00:00+00:00"),
+            )
         vl._put_list_row(conn, "domains", "Manual.Example\n# комментарий\n")
         vl._put_list_row(conn, "ips", "198.51.100.7\n")
+        vl._put_list_row(conn, "hopeless", "# comment\nmanual-dead.example\n")
     finally:
         conn.close()
     return vpn
@@ -58,6 +65,31 @@ def test_load_lists_counts_ttl_and_manual(tmp_path, monkeypatch):
     assert data["manual_ips"] == ["198.51.100.7"]
     assert data["manual_hopeless"] == ["manual-dead.example"]
     assert data["ttl"] == {"domain": 21600, "ip": 3600, "hopeless": 86400}
+
+
+def test_manual_hopeless_roundtrip_and_db_source(tmp_path, monkeypatch):
+    make_env(tmp_path, monkeypatch)
+    # legacy /etc/amnezia/hopeless.txt больше не источник истины
+    (tmp_path / "etc/amnezia/hopeless.txt").write_text("legacy.example\n", encoding="utf-8")
+    (tmp_path / "var/lib/amnezia/vpn/state.json").write_text(
+        json.dumps({"hopeless": {"old.example": 9999999999}}), encoding="utf-8"
+    )
+    data = vl.load_lists(now=NOW)
+    assert data["manual_hopeless"] == ["manual-dead.example"]
+    assert [x["value"] for x in data["hopeless"]] == ["dead.example"]
+    assert vl.load_manual_hopeless()["text"].startswith("# comment")
+    res = vl.save_manual_hopeless("# ручной\nManual-Dead.Example\n")
+    assert res["ok"] is True and res["manual_hopeless"] == ["Manual-Dead.Example"]
+    assert vl.load_lists(now=NOW)["manual_hopeless"] == ["Manual-Dead.Example"]
+    file = tmp_path / "var/lib/amnezia/vpn/manual-hopeless.txt"
+    assert "Manual-Dead.Example" in file.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="некорректный домен"):
+        vl.save_manual_hopeless("not a domain!\n")
+    with pytest.raises(ValueError, match="слишком длинный"):
+        vl.save_manual_hopeless("a" * (vl.MAX_MANUAL_HOPELESS_BYTES + 1))
+    # ошибка валидации не меняет БД и файл
+    assert "Manual-Dead.Example" in vl.load_manual_hopeless()["text"]
+    assert "Manual-Dead.Example" in file.read_text(encoding="utf-8")
 
 
 def test_remove_and_clear(tmp_path, monkeypatch):
@@ -114,12 +146,15 @@ def test_manual_lists_db_materializes_and_survives_file_loss(tmp_path, monkeypat
     assert vl.load_lists(now=NOW)["manual_domains"] == ["example.com", "sub.example.org"]
     (vpn / "manual-domains.txt").unlink()
     (vpn / "manual-ips.txt").unlink()
+    (vpn / "manual-hopeless.txt").unlink()
     assert vl.load_lists(now=NOW)["manual_ips"] == ["198.51.100.9"]
     res = vl.materialize()
     assert res["manual_domains"] == ["example.com", "sub.example.org"]
     assert res["manual_ips"] == ["198.51.100.9"]
+    assert res["manual_hopeless"] == ["manual-dead.example"]
     assert "sub.example.org" in (vpn / "manual-domains.txt").read_text(encoding="utf-8")
     assert "198.51.100.9" in (vpn / "manual-ips.txt").read_text(encoding="utf-8")
+    assert "manual-dead.example" in (vpn / "manual-hopeless.txt").read_text(encoding="utf-8")
 
 
 def test_apply_core_runs_host_command():

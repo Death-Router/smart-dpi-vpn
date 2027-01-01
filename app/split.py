@@ -66,7 +66,7 @@ class Settings:
             return value
 
         return cls(
-            hopeless_path=path("SPLIT_HOPELESS_PATH", "etc/amnezia/hopeless.txt"),
+            hopeless_path=path("SPLIT_HOPELESS_PATH", "var/lib/amnezia/vpn/manual-hopeless.txt"),
             state_dir=path("SPLIT_STATE_DIR", "var/lib/amnezia"),
             sysfs_dir=path("SPLIT_SYSFS_DIR", "sys/class/net"),
             smart_dir=path("SPLIT_SMART_STATE", "run/amnezia-smart"),

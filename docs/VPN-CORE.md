@@ -7,7 +7,9 @@
 ## Что делает
 
 Каждые 10 с (и после загрузки) читает новые события `/run/retry-relay/events.jsonl`
-(по offset, переживает ротацию) и ведёт состояние `/var/lib/amnezia/vpn/state.json`:
+(по offset, переживает ротацию) и ведёт состояние в SQLite (schema v10):
+цели — `vpn_core_targets`, служебные поля — `vpn_core_runtime`; legacy
+`state.json` — только fallback до миграции v10 и в файловых тестах:
 
 | Событие relay | Действие ядра |
 |---|---|
@@ -17,11 +19,11 @@
 | `both_fail`, есть домен | если туннель жив (socks-проба) → hopeless (TTL 24 ч) |
 | `hopeless_skip` | игнор (relay сам не пробует hopeless) |
 
-**Согласованность состояния.** `state.json` меняют и `vpn-core` (таймер), и
-панель (`app/vpn_lists.py` — удаление/очистка списков). Оба берут общий
-файловый замок `state.json.lock` (POSIX `flock`), а ядро перечитывает state
-под замком в начале каждого цикла. Поэтому долгий цикл ядра не затирает
-правку панели, сделанную во время цикла.
+**Согласованность состояния.** `vpn_core_targets` меняют и `vpn-core` (таймер),
+и панель (`app/vpn_lists.py` — удаление/очистка списков). Оба берут общий
+файловый замок `state.json.lock` (POSIX `flock`), а ядро перечитывает состояние
+из SQLite под замком в начале каждого цикла. Поэтому долгий цикл ядра не
+затирает правку панели, сделанную во время цикла.
 
 Также:
 - **TTL:** домен 6 ч, IP-only 1 ч, hopeless 24 ч; **лимит 40** целей (вытесняется
@@ -34,7 +36,8 @@
   выключены по умолчанию (резолв роутера может отличаться от клиентского);
   включаются `--probe-returns` при необходимости.
 - **Ручные списки**: `/var/lib/amnezia/vpn/manual-domains.txt` (включаются в
-  domains.txt навсегда) и `manual-ips.txt` (в nft set `vpn_learned_ip`).
+  domains.txt навсегда), `manual-ips.txt` (в nft set `vpn_learned_ip`) и
+  `manual-hopeless.txt` (ручной «не проверять», источник — `vpn_manual_lists`).
 - **`domains.txt`** — домены, которые relay ведёт сразу через туннель
   (`tunnel_first`); **`hopeless.txt`** — домены, для которых relay сразу
   закрывает соединение (`hopeless_skip`, без 6-секундного ожидания).
@@ -60,7 +63,7 @@
 |---|---|
 | `tools/vpn-core/vpn_core.py` | ядро (stdlib Python, без зависимостей) → `/usr/local/sbin/vpn-core.py` |
 | `packaging/files/vpn-core.service` / `.timer` | oneshot каждые 10 с, `OnBootSec=25s`; включается `install.sh` |
-| `/var/lib/amnezia/vpn/state.json` | learned/learned_ips/hopeless, offset событий, endpoint'ы |
+| `vpn_core_targets`, `vpn_core_runtime` (SQLite v10) | learned/learned_ips/hopeless, offset событий, pending/L4/endpoint'ы |
 | `/var/lib/amnezia/vpn/domains.txt`, `hopeless.txt` | вход для relay |
 | `/var/lib/amnezia/vpn/manual-domains.txt`, `manual-ips.txt` | ручные списки (создаются вручную/панелью) |
 

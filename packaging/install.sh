@@ -176,7 +176,8 @@ EOF
     fi
     [ -f /var/lib/amnezia/vpn/settings.json ] || \
         install -m 0644 "$F/vpn-settings.json" /var/lib/amnezia/vpn/settings.json
-    install -m 0644 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
+    # Не перезаписываем ручной список при обновлении: он импортируется в SQLite (schema v10).
+    [ -f /etc/amnezia/hopeless.txt ] || install -m 0600 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
     install -d -m 0755 /etc/dnsmasq.d
     install -m 0644 "$F/dnsmasq-vpn-core.conf" /etc/dnsmasq.d/zz-vpn-core-l4.conf
     install -m 0644 "$F/amneziawg.service" \

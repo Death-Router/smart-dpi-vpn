@@ -5,13 +5,15 @@
   * learned-домены (TTL 6 ч) и IP-only цели (TTL 1 ч), лимит 40;
   * возврат домена на прямой канал после 3 успешных direct-проб (через zapret);
   * «безнадёжные» домены (TTL 24 ч) — только если туннель жив;
-  * ручные списки (файлы manual-domains.txt / manual-ips.txt);
+  * ручные списки (manual-domains.txt / manual-ips.txt / manual-hopeless.txt);
   * /var/lib/amnezia/vpn/domains.txt — домены для tunnel-first в relay;
   * /var/lib/amnezia/vpn/hopeless.txt — домены, которые relay не пробует;
   * nft set vpn_learned_ip (IP-only learned + ручные IP), set vpn_endpoints
     (endpoint'ы XRAY/AWG) и nozapret (endpoint'ы исключены из дурения).
 
-Запускается таймером vpn-core.timer (10 с), state — /var/lib/amnezia/vpn/state.json.
+Запускается таймером vpn-core.timer (10 с). Источник истины состояния —
+SQLite (vpn_core_targets/vpn_core_runtime); state.json — только fallback
+до миграции schema v10 и в файловых тестах.
 """
 from __future__ import annotations
 
@@ -22,12 +24,14 @@ import logging
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +74,7 @@ class CoreConfig:
     vpn_dir: str = "/var/lib/amnezia/vpn"
     events_file: str = "/run/retry-relay/events.jsonl"
     state_file: str = ""
+    db_path: str = ""
     domains_file: str = ""
     hopeless_file: str = ""
     manual_domains_file: str = ""
@@ -112,7 +117,8 @@ class CoreConfig:
     geoip_update_days: int = 7
     dns_query_log: str = "/var/log/dnsmasq-queries.log"
     settings_file: str = ""
-    manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
+    manual_hopeless_file: str = ""
+    legacy_manual_hopeless_file: str = "/etc/amnezia/hopeless.txt"
     dnsmasq_conf: str = "/etc/dnsmasq.conf"
     # 5353 занят avahi-daemon (mDNS) на Ubuntu — берём свободный 5354
     dns_proxy_server: str = "127.0.0.1#5354"
@@ -131,6 +137,8 @@ class CoreConfig:
             self.manual_domains_file = str(d / "manual-domains.txt")
         if not self.manual_ips_file:
             self.manual_ips_file = str(d / "manual-ips.txt")
+        if not self.manual_hopeless_file:
+            self.manual_hopeless_file = str(d / "manual-hopeless.txt")
         if not self.settings_file:
             self.settings_file = str(d / "settings.json")
 
@@ -139,6 +147,7 @@ class CoreConfig:
         e = os.environ
         cfg = cls(
             vpn_dir=e.get("VPN_CORE_VPN_DIR", "/var/lib/amnezia/vpn"),
+            db_path=e.get("VPN_CORE_DB", "/var/lib/zapret2/zapret2.sqlite3"),
             events_file=e.get("VPN_CORE_EVENTS", "/run/retry-relay/events.jsonl"),
             vless_dir=e.get("VPN_CORE_VLESS_DIR", "/var/lib/amnezia/vless"),
             awg_endpoint_file=e.get("VPN_CORE_AWG_ENDPOINT", "/var/lib/amnezia/endpoint"),
@@ -165,7 +174,10 @@ class CoreConfig:
             socks=e.get("VPN_CORE_SOCKS", "127.0.0.1:10809"),
             health_url=e.get("VPN_CORE_HEALTH_URL", "https://www.telegram.org/"),
             settings_file=e.get("VPN_CORE_SETTINGS", ""),
-            manual_hopeless_file=e.get("VPN_CORE_MANUAL_HOPELESS", "/etc/amnezia/hopeless.txt"),
+            manual_hopeless_file=e.get("VPN_CORE_MANUAL_HOPELESS", ""),
+            legacy_manual_hopeless_file=e.get(
+                "VPN_CORE_LEGACY_MANUAL_HOPELESS", "/etc/amnezia/hopeless.txt"
+            ),
             dnsmasq_conf=e.get("VPN_CORE_DNSMASQ_CONF", "/etc/dnsmasq.conf"),
             dns_reload=_env_bool("VPN_CORE_DNS_RELOAD", True),
             policy_ctl=e.get("VPN_CORE_POLICY_CTL", "/usr/local/sbin/vpn-policy-ctl.sh"),
@@ -212,29 +224,197 @@ class VpnCore:
 
     # --- состояние ------------------------------------------------------
 
-    def _load_state(self) -> dict:
-        defaults: dict[str, Any] = {
+    def _defaults(self) -> dict[str, Any]:
+        return {
             "version": 1, "events_offset": 0, "learned": {}, "learned_ips": {},
             "hopeless": {}, "endpoints_added": [], "last_run": 0,
             "l4": {"cand": {}, "last_cycle": 0},
             "pending_learn": {}, "pending_hopeless": {},
         }
+
+    def _normalize_state(self, raw: Any) -> dict:
+        state = self._defaults()
+        if isinstance(raw, dict):
+            state.update(raw)
+        for key in ("learned", "learned_ips", "hopeless", "pending_learn", "pending_hopeless"):
+            if not isinstance(state.get(key), dict):
+                state[key] = {}
+        if not isinstance(state.get("l4"), dict):
+            state["l4"] = {"cand": {}, "last_cycle": 0}
+        state["l4"].setdefault("cand", {})
+        state["l4"].setdefault("last_cycle", 0)
+        if not isinstance(state.get("endpoints_added"), list):
+            state["endpoints_added"] = []
+        return state
+
+    def _db_connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.cfg.db_path, timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 10000")
+        return conn
+
+    def _db_ready(self) -> bool:
+        if not self.cfg.db_path or not Path(self.cfg.db_path).is_file():
+            return False
+        try:
+            conn = self._db_connect()
+        except sqlite3.Error:
+            return False
+        try:
+            names = {
+                str(row["name"])
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name IN ('vpn_core_targets', 'vpn_core_runtime')"
+                )
+            }
+            if len(names) < 2:
+                return False
+            row = conn.execute(
+                "SELECT value_json FROM vpn_core_runtime WHERE key = 'storage'"
+            ).fetchone()
+            return row is not None and json.loads(str(row["value_json"])) == "sqlite"
+        except (sqlite3.Error, ValueError, TypeError):
+            return False
+        finally:
+            conn.close()
+
+    def _load_state_from_db(self) -> dict:
+        conn = self._db_connect()
+        try:
+            data: dict[str, Any] = {}
+            for row in conn.execute("SELECT key, value_json FROM vpn_core_runtime"):
+                key = str(row["key"])
+                if key == "storage":
+                    continue
+                try:
+                    data[key] = json.loads(str(row["value_json"]))
+                except (ValueError, TypeError):
+                    continue
+            learned: dict[str, dict[str, Any]] = {}
+            learned_ips: dict[str, dict[str, Any]] = {}
+            hopeless: dict[str, int] = {}
+            for row in conn.execute(
+                "SELECT kind, value, ts, oks, last_probe, source, vf, ips_json, expires_at "
+                "FROM vpn_core_targets"
+            ):
+                kind = str(row["kind"])
+                value = str(row["value"])
+                if kind == "learned_domain":
+                    entry: dict[str, Any] = {
+                        "ts": int(row["ts"] or 0),
+                        "oks": int(row["oks"] or 0),
+                        "last_probe": int(row["last_probe"] or 0),
+                    }
+                    if row["source"]:
+                        entry["source"] = str(row["source"])
+                    if int(row["vf"] or 0):
+                        entry["vf"] = int(row["vf"])
+                    try:
+                        ips = json.loads(str(row["ips_json"] or "[]"))
+                    except ValueError:
+                        ips = []
+                    if isinstance(ips, list) and ips:
+                        entry["ips"] = ips
+                    learned[value] = entry
+                elif kind == "learned_ip":
+                    entry = {"ts": int(row["ts"] or 0), "oks": int(row["oks"] or 0)}
+                    if row["source"]:
+                        entry["source"] = str(row["source"])
+                    learned_ips[value] = entry
+                elif kind == "hopeless":
+                    hopeless[value] = int(row["expires_at"] or 0)
+            data["learned"] = learned
+            data["learned_ips"] = learned_ips
+            data["hopeless"] = hopeless
+            return self._normalize_state(data)
+        finally:
+            conn.close()
+
+    def _load_state(self) -> dict:
+        if self._db_ready():
+            self.storage = "sqlite"
+            return self._load_state_from_db()
+        self.storage = "file"
         try:
             data = json.loads(Path(self.cfg.state_file).read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                defaults.update(data)
+                return self._normalize_state(data)
         except (OSError, ValueError):
             pass
-        for key in ("learned", "learned_ips", "hopeless", "pending_learn", "pending_hopeless"):
-            if not isinstance(defaults.get(key), dict):
-                defaults[key] = {}
-        if not isinstance(defaults.get("l4"), dict):
-            defaults["l4"] = {"cand": {}, "last_cycle": 0}
-        defaults["l4"].setdefault("cand", {})
-        defaults["l4"].setdefault("last_cycle", 0)
-        return defaults
+        return self._normalize_state({})
+
+    def _save_state_db(self) -> None:
+        conn = self._db_connect()
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+        def _num(value: Any) -> int:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return 0
+
+        def _text(value: Any) -> str:
+            return str(value or "")
+
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM vpn_core_targets")
+            sql = (
+                "INSERT INTO vpn_core_targets"
+                "(kind, value, ts, oks, last_probe, source, vf, ips_json, expires_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            )
+            for value, raw in (self.state.get("learned") or {}).items():
+                entry = raw if isinstance(raw, dict) else {}
+                ips = entry.get("ips")
+                conn.execute(sql, (
+                    "learned_domain", str(value),
+                    _num(entry.get("ts")), _num(entry.get("oks")),
+                    _num(entry.get("last_probe")), _text(entry.get("source")),
+                    _num(entry.get("vf")),
+                    json.dumps(ips if isinstance(ips, list) else [], ensure_ascii=False),
+                    0, now,
+                ))
+            for value, raw in (self.state.get("learned_ips") or {}).items():
+                entry = raw if isinstance(raw, dict) else {}
+                conn.execute(sql, (
+                    "learned_ip", str(value),
+                    _num(entry.get("ts")), _num(entry.get("oks")), 0,
+                    _text(entry.get("source")), 0, "[]", 0, now,
+                ))
+            for value, raw in (self.state.get("hopeless") or {}).items():
+                conn.execute(sql, (
+                    "hopeless", str(value), 0, 0, 0, "", 0, "[]", _num(raw), now,
+                ))
+            conn.execute("DELETE FROM vpn_core_runtime")
+            for key, value in self.state.items():
+                if key in ("learned", "learned_ips", "hopeless", "storage"):
+                    continue
+                conn.execute(
+                    "INSERT OR REPLACE INTO vpn_core_runtime(key, value_json, updated_at)"
+                    " VALUES (?, ?, ?)",
+                    (str(key), json.dumps(value, ensure_ascii=False, sort_keys=True), now),
+                )
+            conn.execute(
+                "INSERT OR REPLACE INTO vpn_core_runtime(key, value_json, updated_at)"
+                " VALUES ('storage', ?, ?)",
+                (json.dumps("sqlite"), now),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
 
     def save_state(self) -> None:
+        if getattr(self, "storage", "file") == "sqlite":
+            self._save_state_db()
+            return
         text = json.dumps(self.state, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
         atomic_write(self.cfg.state_file, text)
 
@@ -951,6 +1131,17 @@ class VpnCore:
 
     # --- вывод списков --------------------------------------------------
 
+    def _manual_hopeless_lines(self) -> list[str]:
+        paths = [self.cfg.manual_hopeless_file]
+        legacy = self.cfg.legacy_manual_hopeless_file
+        if legacy and legacy != self.cfg.manual_hopeless_file:
+            paths.append(legacy)
+        for path in paths:
+            if not path or not Path(path).exists():
+                continue
+            return read_lines(path)
+        return []
+
     def write_lists(self, now: int) -> list[str]:
         manual_domains = [norm_domain(x) for x in read_lines(self.cfg.manual_domains_file)]
         learned_domains = [d for d in self.state["learned"] if is_valid_domain(d)]
@@ -961,7 +1152,7 @@ class VpnCore:
         hopeless = sorted(
             {d for d, exp in self.state["hopeless"].items()
              if is_valid_domain(d) and int(exp) > now}
-            | {d for d in (norm_domain(x) for x in read_lines(self.cfg.manual_hopeless_file)) if d}
+            | {d for d in (norm_domain(x) for x in self._manual_hopeless_lines()) if d}
         )
         if atomic_write(self.cfg.hopeless_file, "".join(d + "\n" for d in hopeless)):
             self.notes.append(f"hopeless.txt обновлён ({len(hopeless)})")
@@ -1162,7 +1353,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.vpn_dir:
         cfg.vpn_dir = args.vpn_dir
         cfg.state_file = cfg.domains_file = cfg.hopeless_file = ""
-        cfg.manual_domains_file = cfg.manual_ips_file = ""
+        cfg.manual_domains_file = cfg.manual_ips_file = cfg.manual_hopeless_file = ""
+        cfg.db_path = ""
         cfg.__post_init__()
     if args.nft_bin:
         cfg.nft_bin = args.nft_bin

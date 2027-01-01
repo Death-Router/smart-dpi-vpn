@@ -1,18 +1,18 @@
-"""Списки VPN-ядра для панели: чтение/удаление/ручные цели.
+"""Списки VPN-ядра для панели: SQLite — единственный источник истины.
 
-Ручные списки хранятся в SQLite (vpn_manual_lists) и материализуются в
-/var/lib/amnezia/vpn/manual-domains.txt и manual-ips.txt для vpn-core/retry-relay.
-Runtime-состояние по-прежнему в /var/lib/amnezia/vpn/state.json:
-  /var/lib/amnezia/vpn/state.json          — learned / learned_ips / hopeless
-  /var/lib/amnezia/vpn/manual-domains.txt  — материализованные ручные домены
-  /var/lib/amnezia/vpn/manual-ips.txt      — материализованные ручные IP
-  /etc/amnezia/hopeless.txt                — ручной список «не проверять»
+В БД хранятся:
+  * vpn_core_targets — learned-домены, learned-IP и hopeless (TTL-цели);
+  * vpn_manual_lists — ручные domains/ips/hopeless;
+  * vpn_core_runtime — служебное состояние vpn-core (offset событий, L4 и т.п.).
+
+Файлы в /var/lib/amnezia/vpn (manual-domains.txt, manual-ips.txt,
+manual-hopeless.txt) — только материализованные копии для host-скриптов.
+state.json.lock остаётся общим flock-файлом панели и vpn-core.
 """
 from __future__ import annotations
 
 import contextlib
 import ipaddress
-import json
 import re
 import sqlite3
 import threading
@@ -21,14 +21,24 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from app import hostfs, storage
+from app import db, hostfs, storage
 
 DOMAIN_TTL = 21600
 IP_TTL = 3600
 HOPELESS_TTL = 86400
 LISTS = ("learned", "learned_ips", "hopeless")
+_LIST_KIND = {
+    "learned": "learned_domain",
+    "learned_ips": "learned_ip",
+    "hopeless": "hopeless",
+}
+_MANUAL_NAMES = ("domains", "ips", "hopeless")
+MAX_MANUAL_HOPELESS_BYTES = 16384
 _LOCK = threading.Lock()
-_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)([a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*"
+    r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$"
+)
 
 
 def _prefix() -> Path:
@@ -39,20 +49,18 @@ def _vpn_dir() -> Path:
     return _prefix() / "var/lib/amnezia/vpn"
 
 
-def _state_path() -> Path:
-    return _vpn_dir() / "state.json"
+def _state_lock_path() -> Path:
+    # Историческое имя файла: смонтировано rw в контейнер панели.
+    return _vpn_dir() / "state.json.lock"
 
 
-def _manual_domains_path() -> Path:
-    return _vpn_dir() / "manual-domains.txt"
-
-
-def _manual_ips_path() -> Path:
-    return _vpn_dir() / "manual-ips.txt"
-
-
-def _manual_hopeless_path() -> Path:
-    return _prefix() / "etc/amnezia/hopeless.txt"
+def _manual_paths() -> dict[str, Path]:
+    d = _vpn_dir()
+    return {
+        "domains": d / "manual-domains.txt",
+        "ips": d / "manual-ips.txt",
+        "hopeless": d / "manual-hopeless.txt",
+    }
 
 
 def _db_path() -> Path:
@@ -65,7 +73,13 @@ def _db_path() -> Path:
 def _db_connect() -> sqlite3.Connection:
     try:
         return storage.connect(
-            _db_path(), tables=("app_state", "vpn_manual_lists")
+            _db_path(),
+            tables=(
+                "app_state",
+                "vpn_manual_lists",
+                "vpn_core_targets",
+                "vpn_core_runtime",
+            ),
         )
     except (OSError, sqlite3.Error, RuntimeError) as exc:
         raise RuntimeError(f"не удалось открыть БД ручных списков VPN: {exc}") from exc
@@ -78,14 +92,6 @@ def _parse_lines(text: str) -> list[str]:
         if value:
             out.append(value)
     return out
-
-
-def _read_lines(path: Path) -> list[str]:
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    return _parse_lines(text)
 
 
 def _put_list_row(conn: sqlite3.Connection, name: str, content: str) -> None:
@@ -102,59 +108,34 @@ def _read_list_rows(conn: sqlite3.Connection) -> dict[str, str]:
         str(row["name"]): str(row["content"])
         for row in conn.execute("SELECT name, content FROM vpn_manual_lists")
     }
-    return {"domains": rows.get("domains", ""), "ips": rows.get("ips", "")}
+    return {name: rows.get(name, "") for name in _MANUAL_NAMES}
 
 
-def _load_manual_db() -> tuple[list[str], list[str]]:
-    conn = _db_connect()
-    try:
-        rows = _read_list_rows(conn)
-    finally:
-        conn.close()
-    return _parse_lines(rows["domains"]), _parse_lines(rows["ips"])
+def _write_atomic(path: Path, text: str) -> None:
+    # 0600: history of manual targets; local host users have no need to read it.
+    hostfs.write_file(path, text, mode=0o600)
 
 
-def _write_manual_files(domains_content: str, ips_content: str) -> None:
-    _write_atomic(_manual_domains_path(), domains_content)
-    _write_atomic(_manual_ips_path(), ips_content)
+def _write_manual_files(rows: dict[str, str]) -> None:
+    paths = _manual_paths()
+    for name in _MANUAL_NAMES:
+        _write_atomic(paths[name], rows.get(name, ""))
 
 
 def materialize() -> dict:
-    """Записать manual-domains.txt/manual-ips.txt из SQLite для host-скриптов."""
+    """Записать materialized manual-* файлы из SQLite для host-скриптов."""
     with _LOCK, _state_flock():
         conn = _db_connect()
         try:
             rows = _read_list_rows(conn)
         finally:
             conn.close()
-        _write_manual_files(rows["domains"], rows["ips"])
+        _write_manual_files(rows)
     return {
         "manual_domains": _parse_lines(rows["domains"]),
         "manual_ips": _parse_lines(rows["ips"]),
+        "manual_hopeless": _parse_lines(rows["hopeless"]),
     }
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    # 0600: state.json/manual-* содержат историю обращений пользователей,
-    # локальным пользователям хоста читать её незачем.
-    hostfs.write_file(path, text, mode=0o600)
-
-
-def _read_state() -> dict:
-    try:
-        data = json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    for key in LISTS:
-        if not isinstance(data.get(key), dict):
-            data[key] = {}
-    return data
-
-
-def _write_state(data: dict) -> None:
-    _write_atomic(_state_path(), json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
 
 
 @contextlib.contextmanager
@@ -162,15 +143,25 @@ def _state_flock(timeout: float = 60.0) -> Iterator[None]:
     """Тот же замок state.json.lock, что берёт vpn-core (см. state_lock там).
 
     Нужен, чтобы read-modify-write панели не потерялся, пока таймер ядра
-    выполняет свой цикл (и наоборот). На Windows (dev-тесты) — no-op."""
+    выполняет свой цикл (и наоборот). На Windows (dev-тесты) — no-op.
+    """
+    fcntl: Any = None
     try:
-        import fcntl
+        import fcntl as _fcntl
+        fcntl = _fcntl
     except ImportError:  # pragma: no cover - Windows dev
+        pass
+    if fcntl is None:
         yield
         return
-    path = _state_path().with_name(_state_path().name + ".lock")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as handle:
+    path = _state_lock_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "a+", encoding="utf-8")
+    except OSError:
+        yield
+        return
+    with handle:
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -178,9 +169,7 @@ def _state_flock(timeout: float = 60.0) -> Iterator[None]:
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"state.json занят другим процессом (> {timeout:g} с)"
-                    ) from None
+                    raise TimeoutError(f"state.json занят другим процессом (> {timeout:g} с)") from None
                 time.sleep(0.05)
         try:
             yield
@@ -190,34 +179,56 @@ def _state_flock(timeout: float = 60.0) -> Iterator[None]:
 
 def load_lists(now: float | None = None) -> dict:
     now = time.time() if now is None else float(now)
-    state = _read_state()
-    learned = []
-    for value, entry in sorted(state["learned"].items()):
-        ts = int((entry or {}).get("ts") or 0)
-        age = max(0, int(now - ts)) if ts else 0
-        learned.append({"value": value, "age_sec": age,
-                        "ttl_sec": DOMAIN_TTL, "expires_in": max(0, DOMAIN_TTL - age)})
-    learned_ips = []
-    for value, entry in sorted(state["learned_ips"].items()):
-        ts = int((entry or {}).get("ts") or 0)
-        age = max(0, int(now - ts)) if ts else 0
-        learned_ips.append({"value": value, "age_sec": age,
-                            "ttl_sec": IP_TTL, "expires_in": max(0, IP_TTL - age)})
-    hopeless = []
-    for value, expires in sorted(state["hopeless"].items()):
-        try:
-            exp = int(expires)
-        except (TypeError, ValueError):
-            exp = 0
-        hopeless.append({"value": value, "expires_in": max(0, exp - int(now))})
-    manual_domains, manual_ips = _load_manual_db()
+    conn = _db_connect()
+    try:
+        rows = _read_list_rows(conn)
+        targets = conn.execute(
+            "SELECT kind, value, ts, expires_at FROM vpn_core_targets"
+        ).fetchall()
+    finally:
+        conn.close()
+    learned: list[dict[str, Any]] = []
+    learned_ips: list[dict[str, Any]] = []
+    hopeless: list[dict[str, Any]] = []
+    for row in targets:
+        kind = str(row["kind"])
+        value = str(row["value"])
+        if kind == "learned_domain":
+            ts = int(row["ts"] or 0)
+            age = max(0, int(now - ts)) if ts else 0
+            learned.append({
+                "value": value,
+                "age_sec": age,
+                "ttl_sec": DOMAIN_TTL,
+                "expires_in": max(0, DOMAIN_TTL - age),
+            })
+        elif kind == "learned_ip":
+            ts = int(row["ts"] or 0)
+            age = max(0, int(now - ts)) if ts else 0
+            learned_ips.append({
+                "value": value,
+                "age_sec": age,
+                "ttl_sec": IP_TTL,
+                "expires_in": max(0, IP_TTL - age),
+            })
+        elif kind == "hopeless":
+            hopeless.append({
+                "value": value,
+                "expires_in": max(0, int(row["expires_at"] or 0) - int(now)),
+            })
+    learned.sort(key=lambda item: item["value"])
+    learned_ips.sort(key=lambda item: item["value"])
+    hopeless.sort(key=lambda item: item["value"])
+    manual_domains = _parse_lines(rows["domains"])
+    manual_ips = _parse_lines(rows["ips"])
+    manual_hopeless = _parse_lines(rows["hopeless"])
     return {
         "learned": learned,
         "learned_ips": learned_ips,
         "hopeless": hopeless,
         "manual_domains": manual_domains,
         "manual_ips": manual_ips,
-        "manual_hopeless": _read_lines(_manual_hopeless_path()),
+        "manual_hopeless": manual_hopeless,
         "counts": {
             "learned": len(learned),
             "learned_ips": len(learned_ips),
@@ -230,29 +241,51 @@ def load_lists(now: float | None = None) -> dict:
     }
 
 
+def load_manual_hopeless() -> dict:
+    conn = _db_connect()
+    try:
+        text = _read_list_rows(conn)["hopeless"]
+    finally:
+        conn.close()
+    return {"text": text, "checked_at": int(time.time())}
+
+
 def remove_entry(list_name: str, value: str) -> dict:
     if list_name not in LISTS:
         raise ValueError(f"неизвестный список: {list_name!r}")
     value = (value or "").strip()
     if not value:
         raise ValueError("пустое значение")
+    kind = _LIST_KIND[list_name]
     with _LOCK, _state_flock():
-        state = _read_state()
-        removed = state[list_name].pop(value, None) is not None
-        if removed:
-            _write_state(state)
+        conn = _db_connect()
+        try:
+            with db.transaction(conn):
+                cur = conn.execute(
+                    "DELETE FROM vpn_core_targets WHERE kind = ? AND value = ?",
+                    (kind, value),
+                )
+                removed = cur.rowcount > 0
+        finally:
+            conn.close()
     return {"removed": removed, "list": list_name, "value": value}
 
 
 def clear_list(list_name: str) -> dict:
     if list_name not in LISTS:
         raise ValueError(f"неизвестный список: {list_name!r}")
+    kind = _LIST_KIND[list_name]
     with _LOCK, _state_flock():
-        state = _read_state()
-        count = len(state[list_name])
-        state[list_name] = {}
-        _write_state(state)
-    return {"cleared": count, "list": list_name}
+        conn = _db_connect()
+        try:
+            with db.transaction(conn):
+                cur = conn.execute(
+                    "DELETE FROM vpn_core_targets WHERE kind = ?", (kind,)
+                )
+                cleared = cur.rowcount
+        finally:
+            conn.close()
+    return {"cleared": cleared, "list": list_name}
 
 
 def _valid_domain(value: str) -> bool:
@@ -293,20 +326,48 @@ def save_manual(domains_text: str, ips_text: str) -> dict:
     with _LOCK, _state_flock():
         conn = _db_connect()
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
+            with db.transaction(conn):
                 _put_list_row(conn, "domains", domains_content)
                 _put_list_row(conn, "ips", ips_content)
-                conn.execute("COMMIT")
-            except Exception:
-                conn.execute("ROLLBACK")
-                raise
-        except sqlite3.Error as exc:
-            raise RuntimeError(f"не удалось сохранить ручные списки VPN: {exc}") from exc
+            rows = _read_list_rows(conn)
         finally:
             conn.close()
-        _write_manual_files(domains_content, ips_content)
+        _write_manual_files(rows)
     return {"manual_domains": domains, "manual_ips": ips}
+
+
+def save_manual_hopeless(text: str) -> dict:
+    """Сохранить ручной список «не проверять» в SQLite и materialized файл."""
+    if not isinstance(text, str):
+        raise ValueError("ожидался текст списка безнадёжных")
+    raw = text.replace("\r\n", "\n").replace("\r", "\n")
+    if len(raw.encode("utf-8", errors="replace")) > MAX_MANUAL_HOPELESS_BYTES:
+        raise ValueError(
+            f"слишком длинный список безнадёжных: > {MAX_MANUAL_HOPELESS_BYTES} байт"
+        )
+    domains: list[str] = []
+    for number, line in enumerate(raw.splitlines(), 1):
+        value = line.strip()
+        if not value or value.startswith("#"):
+            continue
+        if not _valid_domain(value):
+            raise ValueError(f"Строка {number}: некорректный домен {value!r}")
+        domains.append(value)
+    with _LOCK, _state_flock():
+        conn = _db_connect()
+        try:
+            with db.transaction(conn):
+                _put_list_row(conn, "hopeless", raw)
+            rows = _read_list_rows(conn)
+        finally:
+            conn.close()
+        _write_manual_files(rows)
+    return {
+        "ok": True,
+        "message": "список безнадёжных обновлён",
+        "manual_hopeless": domains,
+        "text": raw,
+    }
 
 
 def apply_core(run_host: Any) -> dict:
@@ -315,5 +376,5 @@ def apply_core(run_host: Any) -> dict:
         proc = run_host("/usr/bin/python3", ["/usr/local/sbin/vpn-core.py"], timeout=40)
         return {"ok": proc.returncode == 0,
                 "detail": ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]}
-    except Exception as exc:  # noqa: BLE001 - best-effort; таймер ядра всё равно подхватит
+    except Exception as exc:  # noqa: BLE001 - best-effort, таймер ядра всё равно подхватит
         return {"ok": False, "detail": str(exc)}

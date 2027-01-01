@@ -1,4 +1,4 @@
-"""SQLite-хранилище zapret2 (пресеты/списки/стратегии), DNS и VPN-данных (v9).
+"""SQLite-хранилище zapret2 (пресеты/списки/стратегии), DNS и VPN-данных (v10).
 
 Стратегия — композиция filter + skeleton + targets; имя профиля хранится
 в привязке к пресету. Бинарные/lua-ассеты лежат в БД как content-addressed
@@ -9,15 +9,20 @@ target_list_files. В presets хранится
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
+import os
 import sqlite3
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
-SCHEMA_VERSION = 9
+_LOG = logging.getLogger(__name__)
+SCHEMA_VERSION = 10
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -122,6 +127,26 @@ CREATE TABLE IF NOT EXISTS vpn_settings (
 CREATE TABLE IF NOT EXISTS vpn_manual_lists (
     name TEXT PRIMARY KEY,
     content TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vpn_core_targets (
+    kind TEXT NOT NULL CHECK (kind IN ('learned_domain', 'learned_ip', 'hopeless')),
+    value TEXT NOT NULL,
+    ts INTEGER NOT NULL DEFAULT 0,
+    oks INTEGER NOT NULL DEFAULT 0,
+    last_probe INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT '',
+    vf INTEGER NOT NULL DEFAULT 0,
+    ips_json TEXT NOT NULL DEFAULT '[]',
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (kind, value)
+);
+
+CREATE TABLE IF NOT EXISTS vpn_core_runtime (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
@@ -678,8 +703,168 @@ def _migrate_v8_to_v9(conn: sqlite3.Connection) -> None:
     )
 
 
+def _legacy_vpn_prefix() -> Path:
+    """Каталог /host (или тестовый префикс) для одноразового импорта v10."""
+    raw = (
+        os.getenv("VPN_LISTS_PREFIX")
+        or os.getenv("VPN_HOST_PREFIX")
+        or "/host"
+    ).strip()
+    return Path(raw.rstrip("/") or "/")
+
+
+@contextlib.contextmanager
+def _legacy_state_lock(prefix: Path) -> Iterator[None]:
+    """Не читать state.json, пока vpn-core в старом файловом режиме его пишет."""
+    lock_path = prefix / "var/lib/amnezia/vpn/state.json.lock"
+    handle = None
+    fcntl = None
+    try:
+        try:
+            import fcntl as _fcntl
+            fcntl = _fcntl
+        except ImportError:  # pragma: no cover - Windows dev
+            fcntl = None
+        if fcntl is None:
+            yield
+            return
+        try:
+            handle = open(lock_path, "a+", encoding="utf-8")
+        except OSError:
+            yield
+            return
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    _LOG.warning("v10: state.json.lock занят дольше 10 с — импорт без блокировки")
+                    break
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        if handle is not None:
+            handle.close()
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _target_row(
+    kind: str, value: str, entry: object, now: str,
+) -> tuple:
+    """Строка vpn_core_targets из элемента legacy state.json."""
+    if kind == "hopeless":
+        return (kind, value, 0, 0, 0, "", 0, "[]", _as_int(entry), now)
+    data = entry if isinstance(entry, dict) else {}
+    ips = data.get("ips")
+    ips_json = json.dumps(ips if isinstance(ips, list) else [], ensure_ascii=False)
+    return (
+        kind,
+        value,
+        _as_int(data.get("ts")),
+        _as_int(data.get("oks")),
+        _as_int(data.get("last_probe")),
+        str(data.get("source") or ""),
+        _as_int(data.get("vf")),
+        ips_json,
+        0,
+        now,
+    )
+
+
+def _migrate_v9_to_v10(conn: sqlite3.Connection) -> None:
+    """v10: цели/состояние vpn-core и ручные «безнадёжные» в SQLite."""
+    now = _now()
+    prefix = _legacy_vpn_prefix()
+    state_path = prefix / "var/lib/amnezia/vpn/state.json"
+    manual_hopeless_path = prefix / "etc/amnezia/hopeless.txt"
+    with _legacy_state_lock(prefix):
+        state: dict = {}
+        if state_path.is_file():
+            try:
+                raw = json.loads(state_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    state = raw
+                else:
+                    _LOG.warning("v10: %s не объект JSON — пропущен", state_path)
+            except (OSError, ValueError) as exc:
+                _LOG.warning("v10: не удалось прочитать %s: %s", state_path, exc)
+        for domain, entry in (state.get("learned") or {}).items():
+            if isinstance(domain, str) and domain:
+                conn.execute(
+                    "INSERT OR REPLACE INTO vpn_core_targets"
+                    "(kind,value,ts,oks,last_probe,source,vf,ips_json,expires_at,updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    _target_row("learned_domain", domain, entry, now),
+                )
+        for ip, entry in (state.get("learned_ips") or {}).items():
+            if isinstance(ip, str) and ip:
+                conn.execute(
+                    "INSERT OR REPLACE INTO vpn_core_targets"
+                    "(kind,value,ts,oks,last_probe,source,vf,ips_json,expires_at,updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    _target_row("learned_ip", ip, entry, now),
+                )
+        for domain, expires in (state.get("hopeless") or {}).items():
+            if isinstance(domain, str) and domain:
+                conn.execute(
+                    "INSERT OR REPLACE INTO vpn_core_targets"
+                    "(kind,value,ts,oks,last_probe,source,vf,ips_json,expires_at,updated_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    _target_row("hopeless", domain, expires, now),
+                )
+        for key, value in state.items():
+            if key in ("learned", "learned_ips", "hopeless"):
+                continue
+            conn.execute(
+                "INSERT OR REPLACE INTO vpn_core_runtime(key,value_json,updated_at)"
+                " VALUES (?,?,?)",
+                (str(key), json.dumps(value, ensure_ascii=False, sort_keys=True), now),
+            )
+        conn.execute(
+            "INSERT OR REPLACE INTO vpn_core_runtime(key,value_json,updated_at)"
+            " VALUES ('storage', ?, ?)",
+            (json.dumps("sqlite"), now),
+        )
+        try:
+            manual_text = manual_hopeless_path.read_text(encoding="utf-8")
+        except OSError:
+            manual_text = ""
+        if manual_text.strip():
+            row = conn.execute(
+                "SELECT content FROM vpn_manual_lists WHERE name = 'hopeless'"
+            ).fetchone()
+            if row is None or not str(row["content"] or "").strip():
+                conn.execute(
+                    "INSERT OR REPLACE INTO vpn_manual_lists(name,content,updated_at)"
+                    " VALUES ('hopeless', ?, ?)",
+                    (manual_text, now),
+                )
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
+        (
+            10,
+            now,
+            "v10: vpn-core targets/runtime and manual hopeless in SQLite",
+        ),
+    )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Создать схему v9 (идемпотентно) и мигрировать v4/v5/v6/v7/v8."""
+    """Создать схему v10 (идемпотентно) и мигрировать v4..v9."""
     mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
     if str(mode or "").lower() != "wal":
         conn.execute("PRAGMA journal_mode = WAL")
@@ -689,14 +874,21 @@ def init_schema(conn: sqlite3.Connection) -> None:
     ).fetchone()
     version = int(row["version"]) if row is not None else None
     if version is None:
-        conn.execute(
-            "INSERT INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
-            (
-                SCHEMA_VERSION,
-                _now(),
-                "v9: DB-only storage + list content blobs + DNS/VPN data",
-            ),
-        )
+        now = _now()
+        with transaction(conn):
+            conn.execute(
+                "INSERT INTO schema_meta(version, applied_at, note) VALUES (?, ?, ?)",
+                (
+                    SCHEMA_VERSION,
+                    now,
+                    "v10: DB-only storage + list content blobs + DNS/VPN data + vpn-core state",
+                ),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO vpn_core_runtime(key,value_json,updated_at)"
+                " VALUES ('storage', ?, ?)",
+                (json.dumps("sqlite"), now),
+            )
         return
     if version != SCHEMA_VERSION:
         with transaction(conn):
@@ -714,6 +906,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 version = 8
             if version == 8:
                 _migrate_v8_to_v9(conn)
+                version = 9
+            if version == 9:
+                _migrate_v9_to_v10(conn)
                 version = SCHEMA_VERSION
             if version != SCHEMA_VERSION:
                 raise RuntimeError(

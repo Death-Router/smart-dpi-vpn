@@ -56,8 +56,11 @@ def test_split_router_success_and_errors(client, monkeypatch):
     monkeypatch.setattr(main.split, "health", lambda: {"code": 204})
     monkeypatch.setattr(main.split, "restart_tunnel", lambda: {"ok": True})
     monkeypatch.setattr(main.split, "service_action", lambda action: {"ok": True, "action": action})
-    monkeypatch.setattr(main.split, "get_hopeless", lambda: {"text": "x"})
-    monkeypatch.setattr(main.split, "set_hopeless", lambda text: {"ok": True, "message": "saved"})
+    monkeypatch.setattr(main.vpn_lists_store, "load_manual_hopeless", lambda: {"text": "x"})
+    monkeypatch.setattr(
+        main.vpn_lists_store, "save_manual_hopeless",
+        lambda text: {"ok": True, "message": "saved"},
+    )
     monkeypatch.setattr(main.vpn_lists_store, "apply_core", lambda run_host: {"ok": True})
     h = auth_header()
     assert client.get("/api/split/status", headers=h).json() == {"tunnel": {"up": True}}
@@ -72,16 +75,20 @@ def test_split_router_success_and_errors(client, monkeypatch):
 
     boom = raiser(SplitError("split fail"))
     for name in ("status", "check", "logs", "health", "restart_tunnel",
-                 "service_action", "get_hopeless", "set_hopeless"):
+                 "service_action"):
         monkeypatch.setattr(main.split, name, boom)
+    monkeypatch.setattr(main.vpn_lists_store, "load_manual_hopeless", raiser(RuntimeError("db fail")))
+    monkeypatch.setattr(main.vpn_lists_store, "save_manual_hopeless", raiser(ValueError("bad list")))
     assert client.get("/api/split/status", headers=h).status_code == 500
     assert client.get("/api/split/check", headers=h).status_code == 500
-    assert client.get("/api/split/logs", headers=h).status_code == 400
+    assert client.get("/api/split/logs?tag=smart&lines=10", headers=h).status_code == 400
     assert client.get("/api/split/health", headers=h).status_code == 500
     assert client.post("/api/split/tunnel/restart", headers=h).status_code == 500
     assert client.post("/api/split/service/stop", headers=h).status_code == 400
     assert client.get("/api/split/hopeless", headers=h).status_code == 500
     assert client.put("/api/split/hopeless", json={"text": "x"}, headers=h).status_code == 400
+    monkeypatch.setattr(main.vpn_lists_store, "save_manual_hopeless", raiser(RuntimeError("db fail")))
+    assert client.put("/api/split/hopeless", json={"text": "x"}, headers=h).status_code == 500
 
 
 # --- vpn_lists -------------------------------------------------------------

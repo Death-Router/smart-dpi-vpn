@@ -113,7 +113,7 @@ def _startup_gc() -> None:
 
 
 def ensure_ready() -> bool:
-    """Подготовить БД v9 при старте: миграция v4-v8 на месте или импорт."""
+    """Подготовить БД v10 при старте: миграция v4-v9 на месте или импорт."""
     if _schema_version(DB_PATH) == db.SCHEMA_VERSION:
         _remember_db_mode(True)
         _startup_gc()
@@ -123,7 +123,7 @@ def ensure_ready() -> bool:
         if version == db.SCHEMA_VERSION:
             _remember_db_mode(True)
             return True
-        if version in (4, 5, 6, 7, 8):
+        if version in (4, 5, 6, 7, 8, 9):
             logger.info("Мигрирую SQLite-БД zapret2 v%d -> v%d: %s",
                         version, db.SCHEMA_VERSION, DB_PATH)
             conn = _connect()

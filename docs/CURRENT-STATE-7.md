@@ -17,10 +17,11 @@
   `LimitNOFILE=65536`.
 - **vpn-core** (`vpn-core.timer`, 10 с) — learned / learned_ips / hopeless,
   TTL и лимиты, L4-детектор UDP/QUIC, endpoint'ы туннеля, policy/hold, DNS-режим.
-  Состояние `state.json` меняют ядро и панель; оба берут общий **flock**
-  `state.json.lock`, ядро перечитывает state под замком перед циклом.
+  Состояние хранится в SQLite (schema v10: `vpn_core_targets` / `vpn_core_runtime`);
+  ядро и панель берут общий **flock** `state.json.lock`, ядро перечитывает
+  состояние из БД под замком перед циклом.
 - **VPN-реестр** (`app/vpn_registry.py` — фасад, реализация в `app/vpn/`;
-  SQLite schema v9) — подписки, ручные VLESS-ссылки, AmneziaWG `.conf`,
+  SQLite schema v10) — подписки, ручные VLESS-ссылки, AmneziaWG `.conf`,
   Clash/Mihomo YAML (VLESS + Hysteria2), содержимое загруженных файлов в БД с
   материализацией в `/var/lib/amnezia/vpn/`; плитки, фильтры и поиск; избранное;
   статусы active/reserve/missing; скрытое состояние missing — 14 дней (★ — бессрочно).
@@ -117,7 +118,7 @@
   Шапка DNS в одну строку: кнопки `Добавить → Из сети → Обновить` в начале
   строки, затем счётчик, SmartDNS-инфо и мониторинг; высота фрэйма — по
   плиткам (без пустого `min-height`), при многих плитках — прокрутка.
-  Реестр DNS — таблица `dns_servers` в SQLite (schema v9; активный профиль в
+  Реестр DNS — таблица `dns_servers` в SQLite (schema v10; активный профиль в
   `app_state.dns_active_id`, старый JSON импортируется один раз),
   `/usr/local/sbin/dns-config.py`.
   Вкладка **Диагностика** — только проверка Smart VPN.
@@ -147,11 +148,11 @@
 | Что | Где |
 |---|---|
 | Настройки VPN-блока | SQLite `vpn_settings` → материализованный `/var/lib/amnezia/vpn/settings.json` |
-| Состояние ядра + lock | `/var/lib/amnezia/vpn/state.json`, `state.json.lock` |
+| Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/amnezia/vpn/state.json.lock` (legacy `state.json` — только fallback/бэкап) |
 | Реестр и источники VPN | SQLite `vpn_servers` / `vpn_sources` / `vpn_source_contents` |
 | Реестр DNS-серверов | SQLite `dns_servers` (активный — `app_state.dns_active_id`) |
 | Загруженные YAML/AWG | SQLite `vpn_source_contents` → `/var/lib/amnezia/vpn/{subscriptions,awg}/` (0600) |
-| Ручные списки | SQLite `vpn_manual_lists` → `manual-domains.txt`, `manual-ips.txt` |
+| Ручные списки | SQLite `vpn_manual_lists` → `manual-domains.txt`, `manual-ips.txt`, `manual-hopeless.txt` |
 | Списки для relay | `domains.txt`, `hopeless.txt` |
 | Ядро | `tools/vpn-core/vpn_core.py` |
 | Relay | `tools/retry-relay/retry_relay.py`, `packaging/files/retry-relay.service` |
@@ -159,7 +160,7 @@
 | SmartDNS | `/opt/smartdns/smartdns` (`VERSION`), `/etc/smart-dns/smartdns.conf`, `smart-dns.service` |
 | DNS-скрипты | `/usr/local/sbin/dns-config.py`, `dns-monitor.py`, `install-smartdns.sh` |
 | Роутерные скрипты | `packaging/scripts/*.sh`, `packaging/install.sh` |
-| SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v9, единственный источник истины; см. [STORAGE.md](STORAGE.md)) |
+| SQLite-БД zapret2 | `/var/lib/zapret2/zapret2.sqlite3` (schema v10, единственный источник истины; см. [STORAGE.md](STORAGE.md)) |
 | Материализованные ассеты | `/var/lib/zapret2/current_strategy` → `current_strategy.<generation>` |
 
 ## SQLite-БД zapret2 (v5, DB-only, 9.0.x)

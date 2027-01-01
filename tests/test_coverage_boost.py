@@ -519,49 +519,34 @@ def test_vpn_lists_error_branches(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match="ручных списков VPN"):
             vl._db_connect()
 
-    assert vl._read_lines(tmp_path / "missing.txt") == []
-    (vpn / "state.json").write_text("{bad", encoding="utf-8")
-    assert vl._read_state()["learned"] == {}
-    (vpn / "state.json").write_text("[]", encoding="utf-8")
-    assert vl._read_state()["learned"] == {}
-    (vpn / "state.json").write_text(
-        json.dumps({"learned": 1, "hopeless": {"x": "bad"}}), encoding="utf-8"
-    )
-    state = vl._read_state()
-    assert state["learned"] == {}
+    assert vl._parse_lines("# c\n\nA.example\n") == ["A.example"]
+    conn = vl._db_connect()
+    try:
+        conn.execute(
+            "INSERT INTO vpn_core_targets"
+            "(kind,value,ts,oks,last_probe,source,vf,ips_json,expires_at,updated_at)"
+            " VALUES ('hopeless','x.example',0,0,0,'',0,'[]',0,'now')"
+        )
+    finally:
+        conn.close()
     data = vl.load_lists(now=100)
     assert data["hopeless"][0]["expires_in"] == 0
 
-    vl.save_manual(".\nexample.com\n", "")
+    vl.save_manual(".\nexample.com\n", "\n198.51.100.9\n")
     assert "example.com" in (vpn / "manual-domains.txt").read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="200"):
         vl.save_manual("\n".join(f"d{i}.example" for i in range(201)), "")
-
-    class FakeConn:
-        def __init__(self, exc):
-            self.exc = exc
-            self.closed = False
-
-        def execute(self, sql, params=()):
-            if sql.startswith("INSERT") or sql.startswith("SELECT"):
-                if self.exc == sqlite3.OperationalError and sql.startswith("INSERT"):
-                    raise sqlite3.OperationalError("db")
-                if isinstance(self.exc, RuntimeError):
-                    raise self.exc
-            return types.SimpleNamespace(fetchone=lambda: None, fetchall=lambda: [])
-
-        def close(self):
-            self.closed = True
+    with pytest.raises(ValueError, match="некорректный IP"):
+        vl.save_manual("", "999.1.1.1\n")
+    with pytest.raises(ValueError, match="ожидался текст"):
+        vl.save_manual_hopeless(None)  # type: ignore[arg-type]
 
     with monkeypatch.context() as mp:
-        fake = FakeConn(RuntimeError("boom"))
-        mp.setattr(vl, "_db_connect", lambda: fake)
-        with pytest.raises(RuntimeError, match="boom"):
-            vl.save_manual("example.com\n", "")
-    with monkeypatch.context() as mp:
-        fake = FakeConn(sqlite3.OperationalError)
-        mp.setattr(vl, "_db_connect", lambda: fake)
-        with pytest.raises(RuntimeError, match="сохранить ручные списки VPN"):
+        mp.setattr(
+            storage_mod, "connect",
+            lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("db")),
+        )
+        with pytest.raises(RuntimeError, match="ручных списков VPN"):
             vl.save_manual("example.com\n", "")
 
     try:
