@@ -436,7 +436,7 @@ def _write(path: str, data: dict) -> None:
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
-    os.chmod(tmp, 0o600)
+    os.chmod(tmp, 0o640)
     os.replace(tmp, path)
 
 
@@ -543,7 +543,7 @@ def cmd_sub(args: Any) -> int:
             tmp = f"{args.save_url}.tmp"
             with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(url + "\n")
-            os.chmod(tmp, 0o600)
+            os.chmod(tmp, 0o640)
             os.replace(tmp, args.save_url)
         supported_count = sum(1 for entry in entries if entry["supported"])
         print(f"подписка: серверов {len(entries)}, поддерживаемых {supported_count}")

@@ -371,8 +371,8 @@ def test_full_update_with_units_and_preserved_files(env):
     backups = list((env["updater"].backup_root).glob("zapret2-*.tar.gz"))
     assert len(backups) == 1
     if os.name == "posix":
-        assert backups[0].stat().st_mode & 0o777 == 0o600
-        assert (install / "config").stat().st_mode & 0o777 == 0o600
+        assert backups[0].stat().st_mode & 0o777 == 0o640
+        assert (install / "config").stat().st_mode & 0o777 == 0o640
         assert (install / "binaries" / "linux-x86_64" / "nfqws2").stat().st_mode & 0o777 == 0o755
         assert (install / "init.d" / "sysv" / "zapret2").stat().st_mode & 0o777 == 0o755
         assert (install / "common" / "base.sh").stat().st_mode & 0o777 == 0o644
@@ -575,7 +575,7 @@ def test_overlay_preserved_and_default_files(env, tmp_path):
     assert preserved == ["config (из config.default)"]
     assert (new / "config").is_file()
     if os.name == "posix":
-        assert (new / "config").stat().st_mode & 0o777 == 0o600
+        assert (new / "config").stat().st_mode & 0o777 == 0o640
 
     tree = tmp_path / "tree"
     (tree / "ipset").mkdir(parents=True)

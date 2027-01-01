@@ -177,3 +177,27 @@ unit-бэкапы и retention; запись runtime-конфига `/opt/zapret
 read-only `/opt/zapret2`, read-only `/var/backups/zapret2`,
 а из каталога установки панели — только `.env` и каталог `secrets/`; также
 read-only каталоги systemd/скриптов и runtime-состояния.
+
+### Non-root UID/GID 10001
+
+С 10.1.0 контейнер панели запускается от непривилегированного пользователя
+`10001:10001` (Dockerfile `USER` + `user:` в compose). Согласованную раздачу
+прав выполняет идемпотентный `packaging/scripts/panel-permissions.sh`
+(устанавливается в `/usr/local/sbin/`, вызывается из `install.sh`,
+`install-panel.sh` и входит в офлайн-бандл `install-router.sh`):
+
+- `/var/lib/zapret2` — владелец `10001:10001`, каталоги `g+s`, файлы `g+rw`;
+  SQLite/WAL/SHM имеют режим `0660`, чтобы root-сервис `vpn-core` (`UMask=0002`
+  и общий `vpn.lock`) и панель могли писать в одну БД;
+- `/var/lib/smart-dpi-vpn`, `/etc/smart-dpi-vpn`, `/opt/zapret2`,
+  `/var/backups/zapret2` — владелец root, группа `10001`, каталоги `g+s`,
+  чтение через группу; `vpn/vpn.lock` — `0660`; файлы, создаваемые
+  host-agent/скриптами, пишутся с режимом `0640` (или `0644` для `active`);
+- `/opt/smart-dpi-vpn/.env` — `0660 root:10001` (in-place синхронизация
+  пароля), `secrets/` — `2770 root:10001`, файлы секретов `0640`;
+  `certs/` — чтение через группу;
+- `/run/sdv-agent/agent.sock` — `0660 root:10001` (агент выставляет группу
+  при старте, helper — при обновлении);
+- новые файлы в `vpn/`, `vless/`, `etc/smart-dpi-vpn/awg/` и `backups/`
+  наследуют группу `10001` благодаря setgid-каталогам, явные режимы
+  `0600` у host-скриптов заменены на `0640`.

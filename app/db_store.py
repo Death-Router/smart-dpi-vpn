@@ -97,9 +97,11 @@ def enabled() -> bool:
 
 
 def _secure_db_files() -> None:
+    # 0660: владелец-панель (10001) и группа панели; root-сервисы (vpn-core)
+    # тоже пишут в БД, поэтому WAL/SHM не должны терять групповые права.
     for suffix in ("", "-wal", "-shm"):
         try:
-            os.chmod(str(DB_PATH) + suffix, 0o600)
+            os.chmod(str(DB_PATH) + suffix, 0o660)
         except OSError:
             pass
 

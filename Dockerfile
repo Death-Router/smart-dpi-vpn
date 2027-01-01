@@ -9,7 +9,10 @@ LABEL org.opencontainers.image.title="zapret2-web" \
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    HOME=/tmp \
+    PANEL_UID=10001 \
+    PANEL_GID=10001
 
 # Зеркала для сборки в сетях с фильтрацией (пусто — штатные источники).
 ARG APT_MIRROR=
@@ -43,11 +46,19 @@ RUN set -eu; \
 ARG APP_REVISION=unknown
 ENV APP_REVISION=${APP_REVISION}
 
+# Непривилегированный пользователь панели: числовой UID/GID 10001 должен
+# совпадать с правами, которые выдаёт packaging/scripts/panel-permissions.sh.
+RUN groupadd --gid 10001 panel \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp \
+      --shell /usr/sbin/nologin panel
+
 COPY app ./app
 COPY tools ./tools
 
 # Конвертер пресетов обращается к /share/zapret/... как на хосте.
 RUN ln -sfn /host/share /share
+
+USER 10001:10001
 
 EXPOSE 8080
 

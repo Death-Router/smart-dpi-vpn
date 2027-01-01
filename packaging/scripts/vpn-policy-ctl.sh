@@ -73,6 +73,7 @@ mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
 if [ -d "$(dirname "$STATE")" ]; then
     printf '{"ts": %s, "policy": "%s", "tunnel_dev": "%s", "healthy": %s, "hold": %s}\n' \
         "$(date +%s)" "$policy" "$dev" "$healthy" "$hold" > "$STATE" 2>/dev/null || true
+    chmod 640 "$STATE" 2>/dev/null || true
 fi
 if [ "${1:-apply}" = "status" ]; then
     cat "$STATE" 2>/dev/null || echo "нет состояния"

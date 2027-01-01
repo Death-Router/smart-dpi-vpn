@@ -1,44 +1,18 @@
 # Отложенные хвосты (TODO / backlog)
 
-Актуально на 01.01.2027 (версия панели 10.0.4).
+Актуально на 01.01.2027 (версия панели 10.1.0).
 Здесь зафиксировано то, что сознательно отложено «на потом».
 
 ## Надо будет доделать
 
-### 1. Security hardening, этап 2 (после внедрения host-agent)
+### 1. Проверка offline-install на чистом железе (операционное)
 
-Уже сделано в 9.7.0–9.7.8: контейнер панели больше не `privileged`, без
-`pid: host` и без монтирования `/`; `read_only: true` + `tmpfs` для `/tmp`,
-`cap_drop: ALL`, `no-new-privileges`; управление хостом идёт через
-`smart-dpi-agent` с белым списком команд; `/etc/smart-dpi-vpn`, верхний уровень
-`/var/lib/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn/vpn`, `/var/lib/smart-dpi-vpn/vless`,
-`/var/backups/zapret2`, `/opt/zapret2` и дублирующий
-`/host/var/lib/zapret2` смонтированы read-only (запись конфигов/списков/
-материализованных файлов/health/active, runtime-config и установка нового
-дерева zapret2, операции бэкапов — через агента), из каталога панели
-доступны только `.env` и `secrets/`; проверено обновление из панели,
-force-обновление zapret2 и перезагрузка роутера.
-
-Осталось:
-
-- `/var/lib/zapret2` остаётся rw: там SQLite-БД и staging обновлений;
-  переводить её на агента нецелесообразно (SQLite нужен прямой доступ);
-  rw также остаётся один файл `vpn/vpn.lock` для общего flock с
-  host-скриптами;
-- запустить контейнер панели от non-root пользователя: сейчас UID 0 внутри
-  контейнера, но без capabilities (`cap_drop: ALL`) и с `no-new-privileges`;
-  для смены UID нужно согласованно раздать права на `/var/lib/zapret2`, а
-  также чтение root-only (0600) файлов `vless/`/`vpn/` и запись/чтение
-  host-скриптами (сейчас это не даёт изоляции сверх отсутствующих
-  capabilities);
-- проверить `scripts/install-router.sh`/offline-bundle на реальном чистом
-  роутере: в 9.7.13–9.7.14 исправлены состав bundle/checksums (добавлены
-  `sdv_host_agent.py`, `smart-dpi-agent.service`), определение версии из
-  `app/version.py`, `APP_REVISION` при сборке (git или файл `REVISION`),
-  `CONTROL_MODE=agent` в интерактивном мастере и `SPLIT_INSTALL_SH` в
-  compose/.env; проверены сборка bundle, SHA256SUMS, dry-run и полный
-  offline-install на роутере (healthy, агент active, `PASS=22`); отдельный
-  прогон на «с нуля» железе ещё нужен.
+Security hardening этап 2 (non-root контейнер панели, UID/GID 10001,
+`panel-permissions.sh`) закрыт в 10.1.0. Остался только отдельный прогон
+`scripts/install-router.sh`/offline-bundle на «с нуля» железе: состав
+bundle/checksums, `APP_REVISION`, `CONTROL_MODE=agent`, `SPLIT_INSTALL_SH`,
+`panel-permissions.sh` в бандле уже проверены dry-run и полным
+offline-install на тестовом роутере (healthy, агент active, `PASS=22`).
 
 ### 2. Постепенно заменять текст-ассерты `test_frontend.py` поведенческими
 
@@ -76,6 +50,16 @@ force-обновление zapret2 и перезагрузка роутера.
 
 ## Уже закрыто (для контекста)
 
+- 10.1.0: security hardening этап 2 — контейнер панели работает от non-root
+  UID/GID 10001 (`Dockerfile USER` + `user:` в compose и offline-бандле);
+  идемпотентный `panel-permissions.sh` (вызывается из `install.sh`,
+  `install-panel.sh`, `install-router.sh`, входит в офлайн-бандл) настраивает
+  права: `/var/lib/zapret2` rw `10001:10001` (каталоги `g+s`, SQLite/WAL/SHM
+  `0660`, `vpn-core.service` `UMask=0002`), state/etc/opt/backups — чтение
+  через группу `10001` (`0640`, setgid-каталоги), `vpn.lock` `0660`,
+  `.env` `0660`, `secrets/` `2770`/файлы `0640`, `certs` чтение, сокет
+  `agent.sock` `0660 root:10001`; host-agent и host-скрипты пишут shared-файлы
+  с `0640`; обновлены тесты (`test_panel_permissions.sh`) и документация.
 - 10.0.4: офлайн-бандл включает `retire-legacy-paths.sh`;
   `install-router.sh` вызывает его только при роутерном слое 10.x (проверка
   `vpn.lock` в `/usr/local/sbin/vpn-core.py`), на старом host-слое оставляет

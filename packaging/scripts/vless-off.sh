@@ -39,6 +39,7 @@ if [ -x /usr/local/sbin/ensure-main-forward.sh ] && [ -n "$LAN_IF" ]; then
 fi
 
 echo awg > "$TRANSPORT_FILE"
+chmod 640 "$TRANSPORT_FILE" 2>/dev/null || true
 log "транспорт переключён обратно на AmneziaWG"
 
 # amneziawg поднимет awg-hook, который вернёт маршрут и NAT в table 100

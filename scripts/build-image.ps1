@@ -429,10 +429,12 @@ Write-Host "    sha256: $imageSha256"
 $agentPyPath = Join-Path $OutputDir "sdv_host_agent.py"
 $agentUnitPath = Join-Path $OutputDir "smart-dpi-agent.service"
 $retirePath = Join-Path $OutputDir "retire-legacy-paths.sh"
+$permsPath = Join-Path $OutputDir "panel-permissions.sh"
 Copy-Item $InstallerSource (Join-Path $OutputDir "install-router.sh") -Force
 Copy-Item (Join-Path $ProjectDir "tools/host-agent/sdv_host_agent.py") $agentPyPath -Force
 Copy-Item (Join-Path $ProjectDir "packaging/files/smart-dpi-agent.service") $agentUnitPath -Force
 Copy-Item (Join-Path $ProjectDir "packaging/scripts/retire-legacy-paths.sh") $retirePath -Force
+Copy-Item (Join-Path $ProjectDir "packaging/scripts/panel-permissions.sh") $permsPath -Force
 
 $envLines = @(
     "# Сгенерировано scripts/build-image.ps1 $(Get-Date -Format o)",
@@ -478,6 +480,7 @@ zapret2-web: PROD-установка на роутер
   - sdv_host_agent.py
   - smart-dpi-agent.service
   - retire-legacy-paths.sh
+  - panel-permissions.sh
   - SHA256SUMS
   - README.txt
 
@@ -521,7 +524,8 @@ $readmeText = $readmeText -replace "`r`n", "`n"
 
 $installerPath = Join-Path $OutputDir "install-router.sh"
 $sumFiles = @($imageArchiveName, "install.env", "install-router.sh",
-    "sdv_host_agent.py", "smart-dpi-agent.service", "retire-legacy-paths.sh", "README.txt")
+    "sdv_host_agent.py", "smart-dpi-agent.service", "retire-legacy-paths.sh",
+    "panel-permissions.sh", "README.txt")
 $sumLines = foreach ($name in $sumFiles) {
     $hash = (Get-FileHash (Join-Path $OutputDir $name) -Algorithm SHA256).Hash.ToLower()
     "$hash  $name"
@@ -530,7 +534,7 @@ $sumPath = Join-Path $OutputDir "SHA256SUMS"
 [System.IO.File]::WriteAllText($sumPath, (($sumLines -join "`n") + "`n"), $utf8NoBom)
 
 $bundleFiles = @($imageArchive, $envPath, $installerPath, $agentPyPath,
-    $agentUnitPath, $retirePath, $readmePath, $sumPath)
+    $agentUnitPath, $retirePath, $permsPath, $readmePath, $sumPath)
 $stageParent = Join-Path ([System.IO.Path]::GetTempPath()) (
     "zapret2-web-package-" + [guid]::NewGuid().ToString("N")
 )

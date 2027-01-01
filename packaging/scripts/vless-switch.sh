@@ -53,7 +53,9 @@ done
 [ -x "$SINGBOX" ] || fail "нет sing-box: $SINGBOX (запустите packaging/scripts/install-vless.sh)"
 [ -x "$TOOL" ] || fail "нет $TOOL"
 mkdir -p "$STATE"
-chmod 700 "$STATE"
+# 2750: панель (группа 10001) читает файлы через ro-mount; setgid сохраняет
+# группу на новых файлах, создаваемых root-скриптами.
+chmod 2750 "$STATE" 2>/dev/null || chmod 750 "$STATE"
 
 LAN_IF=${LAN_IF:-}
 if [ -z "$LAN_IF" ] && [ -r /etc/smart-dpi-vpn/split.env ]; then
@@ -142,7 +144,7 @@ start_and_probe() {
     "$SINGBOX" check -c "$TMP_CFG" >/dev/null 2>&1 || { echo "sing-box отверг конфиг"; return 1; }
     mv -f "$TMP_CFG" "$CFG" || return 1
     [ -f "$TMP_OB" ] && mv -f "$TMP_OB" "$OB"
-    chmod 600 "$CFG" "$OB" 2>/dev/null
+    chmod 640 "$CFG" "$OB" 2>/dev/null
     # Новый endpoint мог быть доменом (Hysteria2): сразу обновляем
     # vpn_endpoints/nozapret через vpn-core, не дожидаясь таймера 10с.
     # Иначе nfqws2 успевает обработать первые пакеты QUIC-рукопожатия.
@@ -192,6 +194,7 @@ restore_prev() {
         [ -f "$BAK/$f" ] && cp -a "$BAK/$f" "$STATE/$f"
     done
     echo "$prev" > "$TRANSPORT_FILE"
+    chmod 640 "$TRANSPORT_FILE" 2>/dev/null || true
     if [ "$prev" = awg ]; then
         systemctl start amneziawg 2>/dev/null
     else
@@ -264,16 +267,18 @@ if [ -x /usr/local/sbin/ensure-main-forward.sh ]; then
 fi
 
 echo vless > "$TRANSPORT_FILE"
+chmod 640 "$TRANSPORT_FILE" 2>/dev/null || true
 echo "$ACTIVE_LABEL" > "$STATE/active"
+chmod 640 "$STATE/active" 2>/dev/null || true
 if [ "$SOURCE" = link ]; then
     # Ручная ссылка: запоминаем её и метаданные, чтобы плитка в панели
     # показывала сервер и могла вернуться на него после подписки.
     umask 077
     printf '%s\n' "$LINK_SRC" > "$STATE/link.url.tmp" && mv -f "$STATE/link.url.tmp" "$STATE/link.url"
-    chmod 600 "$STATE/link.url" 2>/dev/null || true
+    chmod 640 "$STATE/link.url" 2>/dev/null || true
     if [ -f "$META" ]; then
         cp -f "$META" "$STATE/link-meta.json"
-        chmod 600 "$STATE/link-meta.json" 2>/dev/null || true
+        chmod 640 "$STATE/link-meta.json" 2>/dev/null || true
     fi
 fi
 # загрузка должна поднимать именно VLESS-транспорт

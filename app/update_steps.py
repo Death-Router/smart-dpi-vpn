@@ -99,12 +99,12 @@ class UpdateStepsMixin:
             fd = os.open(
                 target,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                0o600,
+                0o640,
             )
             with os.fdopen(fd, "wb") as raw_handle:
                 with tarfile.open(fileobj=raw_handle, mode="w:gz") as archive:
                     archive.add(self.install, arcname=self.install.name)
-            os.chmod(target, 0o600)
+            os.chmod(target, 0o640)
         except (OSError, tarfile.TarError) as exc:
             target.unlink(missing_ok=True)
             raise UpdateError(
@@ -186,7 +186,7 @@ class UpdateStepsMixin:
             default = new / "config.default"
             if default.is_file():
                 shutil.copy2(default, new / "config")
-                os.chmod(new / "config", 0o600)
+                os.chmod(new / "config", 0o640)
                 preserved.append("config (из config.default)")
         return preserved
 
@@ -250,7 +250,7 @@ class UpdateStepsMixin:
                 elif relative in _EXECUTABLES:
                     os.chmod(path, 0o755)
                 elif relative == "config" or name.startswith("config.bak."):
-                    os.chmod(path, 0o600)
+                    os.chmod(path, 0o640)
                 else:
                     os.chmod(path, 0o644)
 

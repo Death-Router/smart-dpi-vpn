@@ -29,6 +29,8 @@ MAX_REQUEST = 2 * 1024 * 1024
 MAX_TIMEOUT = 1800.0
 DEFAULT_SOCKET = "/run/sdv-agent/agent.sock"
 ENV_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# Группа non-root панели (совпадает с UID/GID контейнера и panel-permissions.sh).
+PANEL_GID = int(os.getenv("SDV_PANEL_GID") or "10001")
 
 _UNIT_RE = re.compile(r"^[A-Za-z0-9@_.:-]{1,128}$")
 _IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,32}$")
@@ -77,8 +79,9 @@ WRITE_HOST_PATHS = frozenset({
     "/var/lib/smart-dpi-vpn/vless/active",
 })
 WRITE_HOST_MODES = {
-    "/etc/smart-dpi-vpn/awg/awg0.conf": 0o600,
-    "/var/lib/smart-dpi-vpn/vless/health.json": 0o600,
+    # 0640: конфиги читает non-root панель через группу 10001 (ro-mount).
+    "/etc/smart-dpi-vpn/awg/awg0.conf": 0o640,
+    "/var/lib/smart-dpi-vpn/vless/health.json": 0o640,
     "/var/lib/smart-dpi-vpn/vless/active": 0o644,
 }
 _VPN_WRITE_RE = re.compile(
@@ -628,7 +631,7 @@ def write_host_file(path: str, content: Any) -> dict[str, Any]:
         raise AgentPolicyError(f"write_host_file: недопустимый путь: {path}")
     if target.exists() and not target.is_file():
         raise AgentPolicyError(f"write_host_file: не файл: {path}")
-    mode = WRITE_HOST_MODES.get(path, 0o600)
+    mode = WRITE_HOST_MODES.get(path, 0o640)
     tmp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -649,7 +652,7 @@ def write_host_file(path: str, content: Any) -> dict[str, Any]:
     return {"ok": True}
 
 
-def _write_backup_file(path: Path, data: bytes, mode: int = 0o600) -> None:
+def _write_backup_file(path: Path, data: bytes, mode: int = 0o640) -> None:
     tmp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -708,9 +711,9 @@ def backup_snapshot(content: Any, keep: Any) -> dict[str, Any]:
                 dst.close()
         finally:
             src.close()
-        os.chmod(tmp, 0o600)
+        os.chmod(tmp, 0o640)
         os.replace(tmp, data_path)
-        _write_backup_file(config_path, content.encode("utf-8"), 0o600)
+        _write_backup_file(config_path, content.encode("utf-8"), 0o640)
     except AgentPolicyError:
         raise
     except (OSError, sqlite3.Error) as exc:
@@ -791,7 +794,7 @@ def backup_zapret2_install(version: Any) -> dict[str, Any]:
             with tarfile.open(tmp_name, "r:gz") as archive:
                 if not archive.getmembers():
                     raise AgentPolicyError("backup_zapret2_install: пустой архив")
-            os.chmod(tmp_name, 0o600)
+            os.chmod(tmp_name, 0o640)
             os.replace(tmp_name, target)
         except Exception:
             try:
@@ -912,7 +915,7 @@ def write_zapret2_config(content: Any) -> dict[str, Any]:
         ) as handle:
             tmp_name = handle.name
             handle.write(content)
-        os.chmod(tmp_name, 0o600)
+        os.chmod(tmp_name, 0o640)
         os.replace(tmp_name, target)
     except OSError as exc:
         if tmp_name:
@@ -1161,8 +1164,13 @@ def main(argv: list[str] | None = None) -> int:
             socket_path.unlink()
     except OSError:
         pass
+    os.umask(0o002)
     server = HostAgentServer(str(socket_path), _Handler)
     os.chmod(socket_path, 0o660)
+    try:
+        os.chown(socket_path, -1, PANEL_GID)
+    except (AttributeError, OSError):
+        pass
 
     def _stop(_signum: int, _frame: Any) -> None:
         raise KeyboardInterrupt

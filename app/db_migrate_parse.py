@@ -51,10 +51,10 @@ def _lastrowid(cur: sqlite3.Cursor) -> int:
 
 
 def _secure_db_files(db_path: Path) -> None:
-    """Ограничить права на файлы SQLite (DB + WAL/SHM) до 0600."""
+    """Ограничить права на файлы SQLite (DB + WAL/SHM) до 0660."""
     for suffix in ("", "-wal", "-shm"):
         try:
-            os.chmod(str(db_path) + suffix, 0o600)
+            os.chmod(str(db_path) + suffix, 0o660)
         except OSError:
             pass
 

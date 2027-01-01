@@ -59,7 +59,7 @@ remove_link "$ETC_NEW/amneziawg" "$ETC_NEW/awg"
 
 # 2) Новый lock-файл и удаление старого state.json.lock
 if [ -d "$VAR_NEW/vpn" ]; then
-    [ -e "$VAR_NEW/vpn/vpn.lock" ] || install -m 0644 /dev/null "$VAR_NEW/vpn/vpn.lock"
+    [ -e "$VAR_NEW/vpn/vpn.lock" ] || install -m 0660 /dev/null "$VAR_NEW/vpn/vpn.lock"
     if [ -e "$VAR_NEW/vpn/state.json.lock" ] || [ -L "$VAR_NEW/vpn/state.json.lock" ]; then
         rm -f -- "$VAR_NEW/vpn/state.json.lock"
         log "удалён старый lock $VAR_NEW/vpn/state.json.lock"

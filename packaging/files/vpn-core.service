@@ -12,3 +12,5 @@ Nice=10
 CPUSchedulingPolicy=batch
 NoNewPrivileges=yes
 ProtectHome=yes
+# Новые файлы SQLite (WAL/SHM) должны оставаться доступны группе панели 10001.
+UMask=0002

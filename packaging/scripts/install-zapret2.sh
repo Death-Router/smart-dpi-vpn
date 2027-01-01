@@ -70,7 +70,7 @@ echo "устанавливаем бинарники…"
 
 if [ ! -f "$DEST/config" ]; then
     cp "$DEST/config.default" "$DEST/config"
-    chmod 600 "$DEST/config"
+    chmod 640 "$DEST/config"
     echo "создан $DEST/config из config.default (стратегии настроить в панели)"
 fi
 

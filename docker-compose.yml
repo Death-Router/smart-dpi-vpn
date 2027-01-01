@@ -7,6 +7,8 @@ services:
     image: smart-dpi-vpn:latest
     container_name: smart-dpi-vpn
     restart: unless-stopped
+    # Панель работает от non-root UID/GID 10001 (см. panel-permissions.sh).
+    user: "${PANEL_UID:-10001}:${PANEL_GID:-10001}"
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777

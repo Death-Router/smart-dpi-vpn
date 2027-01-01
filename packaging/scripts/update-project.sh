@@ -82,7 +82,8 @@ try:
 except OSError:
     pass
 PY
-    chmod 600 "$f" 2>/dev/null || true
+    chgrp "${PANEL_GID:-10001}" "$f" 2>/dev/null || true
+    chmod 660 "$f" 2>/dev/null || true
 }
 
 [ "$(id -u)" = 0 ] || { log "FAIL: нужен root"; exit 1; }

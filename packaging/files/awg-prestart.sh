@@ -22,6 +22,7 @@ fi
 [ -n "$ip" ] || exit 0
 
 echo "$ip" > "$EP_CACHE"
+chmod 640 "$EP_CACHE" 2>/dev/null || true
 nft list set inet zapret2 nozapret 2>/dev/null | grep -q "$ip" || \
     nft add element inet zapret2 nozapret { $ip }
 exit 0

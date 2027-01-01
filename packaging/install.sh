@@ -135,6 +135,7 @@ EOF
     install -m 0755 "$DIR/scripts/retire-legacy-paths.sh" /usr/local/sbin/retire-legacy-paths.sh
     install -m 0755 "$DIR/scripts/patch-awg-quick.sh" /usr/local/sbin/patch-awg-quick.sh
     install -m 0755 "$DIR/scripts/panel-guard.sh" /usr/local/sbin/panel-guard.sh
+    install -m 0755 "$DIR/scripts/panel-permissions.sh" /usr/local/sbin/panel-permissions.sh
     install -m 0755 "$DIR/scripts/prune-old-backups.sh" /usr/local/sbin/prune-old-backups.sh
     # шаблон настроек сборки панели (зеркала/прокси); пользовательский не затираем
     install -d -m 0755 /etc/default
@@ -154,7 +155,7 @@ EOF
     install -m 0755 "$DIR/../tools/host-agent/sdv_host_agent.py" /usr/local/sbin/sdv_host_agent.py
     # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
     [ -e /var/lib/smart-dpi-vpn/vpn/vpn.lock ] || \
-        install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/vpn.lock
+        install -m 0660 /dev/null /var/lib/smart-dpi-vpn/vpn/vpn.lock
     [ -f /var/lib/smart-dpi-vpn/vpn/settings.json ] || \
         install -m 0644 "$F/vpn-settings.json" /var/lib/smart-dpi-vpn/vpn/settings.json
     install -d -m 0755 /etc/dnsmasq.d
@@ -375,6 +376,11 @@ EOF
     # Ограничить старые ручные/миграционные бэкапы; ошибки очистки не критичны.
     [ -x /usr/local/sbin/prune-old-backups.sh ] && \
         /usr/local/sbin/prune-old-backups.sh || true
+    # Права для non-root панели (UID/GID 10001): согласованно после установки.
+    if [ -x /usr/local/sbin/panel-permissions.sh ]; then
+        /usr/local/sbin/panel-permissions.sh \
+            || warn "panel-permissions.sh завершился с ошибкой — панель может не запуститься"
+    fi
     log "готово. Диагностика: $0 check"
 }
 
@@ -446,6 +452,7 @@ do_uninstall() {
           /usr/local/sbin/vpn-restore-internet.sh \
           /usr/local/sbin/migrate-legacy-paths.sh \
           /usr/local/sbin/retire-legacy-paths.sh \
+          /usr/local/sbin/panel-permissions.sh \
           /usr/local/sbin/patch-awg-quick.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \

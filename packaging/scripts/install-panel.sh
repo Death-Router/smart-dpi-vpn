@@ -306,8 +306,16 @@ else
     docker build "${build_args[@]}" -t "$IMAGE" "$SOURCE" || { echo "сборка образа не удалась"; exit 1; }
 fi
 
-# --- запуск ----------------------------------------------------------------
+# --- остановить старый контейнер и выдать права non-root панели (10001) -----
 cd "$DIR"
+docker compose down --remove-orphans >/dev/null 2>&1 || true
+PERM_SCRIPT="$SCRIPT_DIR/panel-permissions.sh"
+[ -f "$PERM_SCRIPT" ] || PERM_SCRIPT=/usr/local/sbin/panel-permissions.sh
+[ -f "$PERM_SCRIPT" ] || { echo "нет panel-permissions.sh (установите проект через install.sh)"; exit 1; }
+PANEL_INSTALL_DIR="$DIR" PANEL_DATA_ROOT="$DATA_ROOT" \
+    bash "$PERM_SCRIPT" || { echo "panel-permissions.sh завершился с ошибкой"; exit 1; }
+
+# --- запуск ----------------------------------------------------------------
 docker compose up -d --no-build || { echo "docker compose up не удался"; exit 1; }
 
 PANEL_CONTAINER=$(grep -E '^CONTAINER_NAME=' "$DIR/.env" | cut -d= -f2)

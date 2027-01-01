@@ -371,7 +371,7 @@ def test_agent_write_host_file_policy(tmp_path, monkeypatch):
     assert awg.read_text(encoding="utf-8") == "[Interface]\n"
     assert not list(awg_dir.glob("awg0.conf.bak.*"))
     if os.name == "posix":
-        assert stat.S_IMODE(awg.stat().st_mode) == 0o600
+        assert stat.S_IMODE(awg.stat().st_mode) == 0o640
 
     bad = agent.handle_request({
         "op": "write_host_file", "path": "/etc/passwd", "content": "x",
@@ -506,7 +506,7 @@ def test_agent_vpn_file_writes_delete_and_restrictions(tmp_path, monkeypatch):
         assert path.read_text(encoding="utf-8") == content
     if os.name == "posix":
         assert stat.S_IMODE(settings.stat().st_mode) == 0o644
-        assert stat.S_IMODE(tmp.stat().st_mode) == 0o600
+        assert stat.S_IMODE(tmp.stat().st_mode) == 0o640
 
     for path in (tmp, sub, awg):
         assert agent.handle_request({
@@ -977,7 +977,7 @@ def test_agent_zapret2_config_tree_install_rollback_cleanup(tmp_path, monkeypatc
     }) == {"ok": True}
     assert (install / "config").read_text(encoding="utf-8") == "runtime\n"
     if os.name == "posix":
-        assert stat.S_IMODE((install / "config").stat().st_mode) == 0o600
+        assert stat.S_IMODE((install / "config").stat().st_mode) == 0o640
     assert "недопустимое" in agent.handle_request({
         "op": "write_zapret2_config", "content": None,
     })["error"]

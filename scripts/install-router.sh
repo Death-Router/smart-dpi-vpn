@@ -366,12 +366,13 @@ prepare_host_dirs() {
     install -d -m 755 /var/lib/smart-dpi-vpn/vpn /var/lib/smart-dpi-vpn/vpn/subscriptions \
         /var/lib/smart-dpi-vpn/vpn/awg /var/lib/smart-dpi-vpn/vless
     [[ -e /var/lib/smart-dpi-vpn/vpn/vpn.lock ]] \
-        || install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/vpn.lock
+        || install -m 0660 /dev/null /var/lib/smart-dpi-vpn/vpn/vpn.lock
 }
 
 validate_bundle_files() {
     local name
-    for name in sdv_host_agent.py smart-dpi-agent.service retire-legacy-paths.sh; do
+    for name in sdv_host_agent.py smart-dpi-agent.service retire-legacy-paths.sh \
+                panel-permissions.sh; do
         [[ -f "$SCRIPT_DIR/$name" ]] \
             || die "В bundle нет $name (пересоберите bundle)"
     done
@@ -403,6 +404,7 @@ services:
     image: ${IMAGE_NAME}
     container_name: ${CONTAINER_NAME}
     restart: unless-stopped
+    user: "${PANEL_UID:-10001}:${PANEL_GID:-10001}"
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
@@ -461,12 +463,15 @@ YAML
 install_host_agent() {
     local agent_src="$SCRIPT_DIR/sdv_host_agent.py"
     local unit_src="$SCRIPT_DIR/smart-dpi-agent.service"
-    [[ -f "$agent_src" && -f "$unit_src" ]] \
-        || die "В bundle нет sdv_host_agent.py/smart-dpi-agent.service (пересоберите образ)"
+    local perms_src="$SCRIPT_DIR/panel-permissions.sh"
+    [[ -f "$agent_src" && -f "$unit_src" && -f "$perms_src" ]] \
+        || die "В bundle нет sdv_host_agent.py/smart-dpi-agent.service/panel-permissions.sh"
     install -m 0755 "$agent_src" /usr/local/sbin/sdv_host_agent.py
+    install -m 0755 "$perms_src" /usr/local/sbin/panel-permissions.sh
     install -m 0644 "$unit_src" /etc/systemd/system/smart-dpi-agent.service
     systemctl daemon-reload
-    systemctl enable --now smart-dpi-agent.service \
+    systemctl enable smart-dpi-agent.service >/dev/null 2>&1 || true
+    systemctl restart smart-dpi-agent.service \
         || die "smart-dpi-agent.service не запустился"
     local i
     for i in $(seq 1 30); do
@@ -474,6 +479,16 @@ install_host_agent() {
         sleep 0.2
     done
     die "host-agent не создал /run/sdv-agent/agent.sock"
+}
+
+apply_panel_permissions() {
+    local backup
+    backup="$(host_path "${CFG[ZAPRET_BACKUP_ROOT]}")"
+    PANEL_INSTALL_DIR="${CFG[INSTALL_DIR]}" \
+    PANEL_DATA_ROOT="${CFG[ZAPRET_DATA_ROOT]}" \
+    PANEL_BACKUP_ROOT="$backup" \
+        /usr/local/sbin/panel-permissions.sh \
+        || die "panel-permissions.sh завершился с ошибкой"
 }
 
 retire_legacy_paths_if_host_ready() {
@@ -744,6 +759,7 @@ check_bind_ip
 stop_old
 check_port
 write_files
+apply_panel_permissions
 
 log "Запускаю контейнер"
 ( cd "${CFG[INSTALL_DIR]}" && "${COMPOSE[@]}" up -d --no-build --remove-orphans )

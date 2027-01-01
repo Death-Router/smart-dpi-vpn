@@ -177,7 +177,8 @@ sudo packaging/scripts/install-panel.sh
 - определит LAN-адрес (из `/etc/smart-dpi-vpn/split.env`, если уже установлено,
   иначе `192.168.1.1`);
 - создаст `/opt/smart-dpi-vpn` с `docker-compose.yml` и `.env`;
-- сгенерирует пароль и положит в `secrets/web_password` (chmod 600);
+- сгенерирует пароль и положит в `secrets/web_password` (0640 root:10001 —
+  читает non-root панель, группа 10001);
 - соберёт образ из текущих исходников и запустит контейнер;
 - дождётся статуса `healthy` и напечатает URL, логин и пароль.
 
@@ -273,13 +274,13 @@ Amnezia Premium удалена; серверы, источники, их сод�
 
 ```
 /var/lib/zapret2/zapret2.sqlite3        # источник истины: реестр, source contents, настройки, списки
-/var/lib/smart-dpi-vpn/vpn/settings.json      # материализованные настройки VPN-блока (600)
-/var/lib/smart-dpi-vpn/vpn/manual-domains.txt # материализованные ручные домены (600)
-/var/lib/smart-dpi-vpn/vpn/manual-ips.txt     # материализованные ручные IP (600)
-/var/lib/smart-dpi-vpn/vpn/subscriptions/     # материализованные YAML из vpn_source_contents (600)
-/var/lib/smart-dpi-vpn/vpn/awg/               # материализованные AWG-конфиги (600)
-/var/lib/smart-dpi-vpn/vpn/transport          # awg | vless
-/var/lib/smart-dpi-vpn/vless/config.json      # sing-box конфиг (600)
+/var/lib/smart-dpi-vpn/vpn/settings.json      # материализованные настройки VPN-блока (0640, группа 10001)
+/var/lib/smart-dpi-vpn/vpn/manual-domains.txt # материализованные ручные домены (0640)
+/var/lib/smart-dpi-vpn/vpn/manual-ips.txt     # материализованные ручные IP (0640)
+/var/lib/smart-dpi-vpn/vpn/subscriptions/     # материализованные YAML из vpn_source_contents (0640)
+/var/lib/smart-dpi-vpn/vpn/awg/               # материализованные AWG-конфиги (0640)
+/var/lib/smart-dpi-vpn/vpn/transport          # awg | vless (0640)
+/var/lib/smart-dpi-vpn/vless/config.json      # sing-box конфиг (0640, группа 10001)
 ```
 
 Удалённый вручную сервер из подписки не возвращается при обновлении, пока
@@ -347,7 +348,7 @@ sudo vless-off.sh                                        # вернуться н
 ```
 /var/lib/smart-dpi-vpn/vpn/transport        # awg | vless
 /var/lib/smart-dpi-vpn/vless/active         # id активного сервера/режима
-/var/lib/smart-dpi-vpn/vless/config.json    # sing-box конфиг (600)
+/var/lib/smart-dpi-vpn/vless/config.json    # sing-box конфиг (0640, группа 10001)
 ```
 
 В VLESS-режиме `install.sh check` проверяет TUN `vless0`, юнит
@@ -485,8 +486,11 @@ sudo update-project.sh --sha <sha> \
 только роутерную часть.
 
 Офлайн-бандл `install-router.sh` (собирается `build-image.sh/.ps1`) ставит
-панель и host-agent; `retire-legacy-paths.sh` входит в бандл и вызывается
-только если роутерная часть уже 10.x (`/usr/local/sbin/vpn-core.py` использует
+панель (non-root UID/GID 10001) и host-agent; `panel-permissions.sh` входит
+в бандл и настраивает права на `/var/lib/zapret2`, состояние Smart VPN,
+`/etc/smart-dpi-vpn`, `/opt/zapret2`, бэкапы, `.env`/`secrets` и сокет
+агента. `retire-legacy-paths.sh` также входит в бандл и вызывается только
+если роутерная часть уже 10.x (`/usr/local/sbin/vpn-core.py` использует
 `vpn.lock`). На машине со старым host-слоем менее 10.x legacy-симлинки не
 удаляются: сначала обновите роутерную часть через `install.sh` или
 `update-project.sh`.
@@ -542,6 +546,7 @@ cd /opt/smart-dpi-vpn && sudo docker compose down
 | `packaging/scripts/install-zapret2.sh` | zapret2 из GitHub/архива + юнит |
 | `packaging/scripts/install-docker.sh` | Docker + Compose v2 |
 | `packaging/scripts/install-panel.sh` | панель в Docker (build/load, .env, secrets) |
+| `packaging/scripts/panel-permissions.sh` | права для non-root панели (UID/GID 10001), вызывается install/update |
 | `packaging/scripts/install-vless.sh` | sing-box в `/opt/sing-box` с проверкой sha256 |
 | `packaging/scripts/install-smartdns.sh` | статический SmartDNS в `/opt/smartdns` (GitHub Releases, digest sha256, socks-fallback) |
 | `packaging/scripts/dns-config.py` | реестр/конфиг/проверка/переключение профилей SmartDNS |

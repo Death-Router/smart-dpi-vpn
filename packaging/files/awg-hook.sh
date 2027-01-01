@@ -55,6 +55,7 @@ up)
     fi
     OLD=$(cat "$EP_CACHE" 2>/dev/null)
     echo "$EP" > "$EP_CACHE"
+    chmod 640 "$EP_CACHE" 2>/dev/null || true
 
     # 0. Сброс conntrack при смене выхода: внутренний адрес туннеля
     #    (у стран разные Address) ИЛИ endpoint (у ch/gl/dk адрес общий
@@ -69,7 +70,10 @@ up)
     OLD_ADDR=$(cat "$ADDR_CACHE" 2>/dev/null)
     EP_FULL=$(endpoint_full)
     OLD_FULL=$(cat "$EP_FULL_CACHE" 2>/dev/null)
-    [ -n "$EP_FULL" ] && echo "$EP_FULL" > "$EP_FULL_CACHE"
+    if [ -n "$EP_FULL" ]; then
+        echo "$EP_FULL" > "$EP_FULL_CACHE"
+        chmod 640 "$EP_FULL_CACHE" 2>/dev/null || true
+    fi
 
     flush=0
     [ -n "${NEW_ADDR:-}" ] && [ -n "${OLD_ADDR:-}" ] && [ "$NEW_ADDR" != "$OLD_ADDR" ] && flush=1
@@ -81,7 +85,10 @@ up)
         conntrack -D --reply-src "$OLD_ADDR" >/dev/null 2>&1 || true
         logger -t awg-hook "conntrack flush: $OLD_ADDR -> ${NEW_ADDR:-?} (endpoint ${OLD_FULL:-?} -> ${EP_FULL:-?})" 2>/dev/null || true
     fi
-    [ -n "${NEW_ADDR:-}" ] && echo "$NEW_ADDR" > "$ADDR_CACHE"
+    if [ -n "${NEW_ADDR:-}" ]; then
+        echo "$NEW_ADDR" > "$ADDR_CACHE"
+        chmod 640 "$ADDR_CACHE" 2>/dev/null || true
+    fi
 
     # 1. Таблица 100: всё через awg0, endpoint — напрямую через WAN (иначе петля)
     ip route replace default dev awg0 table $TBL

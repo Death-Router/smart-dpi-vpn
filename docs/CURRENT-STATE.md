@@ -1,7 +1,7 @@
 # Текущее состояние проекта — smart-dpi-vpn 10.x
 
 **Снимок:** 01.01.2027 · версия панели — `WEB_VERSION` в `app/version.py`
-(на момент — 10.0.0) · формат версий — [VERSIONING.md](VERSIONING.md).
+(на момент — 10.1.0) · формат версий — [VERSIONING.md](VERSIONING.md).
 
 Это актуальная карта проекта после серии изменений 20.12.2026–01.01.2027.
 В 9.8.x выполнен переезд путей в неймспейс `smart-dpi-vpn`; в 10.0.0
@@ -136,8 +136,12 @@
 - CI: `ruff check app tests`, `pytest -q`, регрессионный тест конвертера пресетов.
   На 26.12.2026 CI зелёный.
 
-## Состояние на роутере (обновлено 01.01.2027, версия панели 10.0.0)
+## Состояние на роутере (обновлено 01.01.2027, версия панели 10.1.0)
 
+- Контейнер панели работает от non-root UID/GID `10001:10001` (`Dockerfile
+  USER` + `user:` в compose/бандле); права выдаёт идемпотентный
+  `panel-permissions.sh` (вызывается `install.sh`, `install-panel.sh`,
+  `install-router.sh`, входит в офлайн-бандл).
 - Активен транспорт **vless** (TUN `vless0`); конкретный сервер выбирается
   на вкладке Smart VPN → Серверы и может меняться.
 - `vless-client`, `retry-relay`, `vpn-core.timer`, `vpn-dns-proxy`,
@@ -161,7 +165,7 @@
 | Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/smart-dpi-vpn/vpn/vpn.lock` (legacy `state.json` — только бэкап) |
 | Реестр и источники VPN | SQLite `vpn_servers` / `vpn_sources` / `vpn_source_contents` |
 | Реестр DNS-серверов | SQLite `dns_servers` (активный — `app_state.dns_active_id`) |
-| Загруженные YAML/AWG | SQLite `vpn_source_contents` → `/var/lib/smart-dpi-vpn/vpn/{subscriptions,awg}/` (0600) |
+| Загруженные YAML/AWG | SQLite `vpn_source_contents` → `/var/lib/smart-dpi-vpn/vpn/{subscriptions,awg}/` (0640, группа 10001) |
 | Ручные списки | SQLite `vpn_manual_lists` → `manual-domains.txt`, `manual-ips.txt`, `manual-hopeless.txt` |
 | Списки для relay | `domains.txt`, `hopeless.txt` |
 | Ядро | `tools/vpn-core/vpn_core.py` |

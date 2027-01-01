@@ -205,18 +205,50 @@ def test_offline_bundle_includes_host_agent_and_version():
     assert 'app\\version.py' in build_ps1 and 'WEB_VERSION' in build_ps1
     assert 'APP_REVISION' in build_sh and 'APP_REVISION' in build_ps1
     assert 'REVISION' in build_sh and 'REVISION' in build_ps1
-    assert 'sdv_host_agent.py smart-dpi-agent.service retire-legacy-paths.sh README.txt > SHA256SUMS' in build_sh
+    assert 'sdv_host_agent.py smart-dpi-agent.service retire-legacy-paths.sh panel-permissions.sh README.txt > SHA256SUMS' in build_sh
     assert '"$OUTPUT/sdv_host_agent.py"' in build_sh
     assert '"$OUTPUT/smart-dpi-agent.service"' in build_sh
     assert '"$OUTPUT/retire-legacy-paths.sh"' in build_sh
+    assert '"$OUTPUT/panel-permissions.sh"' in build_sh
     assert 'migrate-legacy-paths.sh' not in build_sh
-    assert '"sdv_host_agent.py", "smart-dpi-agent.service", "retire-legacy-paths.sh", "README.txt"' in build_ps1
+    assert '"sdv_host_agent.py", "smart-dpi-agent.service", "retire-legacy-paths.sh",\n    "panel-permissions.sh", "README.txt"' in build_ps1
     assert 'migrate-legacy-paths.sh' not in build_ps1
     assert '$bundleFiles = @($imageArchive, $envPath, $installerPath, $agentPyPath,' in build_ps1
-    assert '$agentUnitPath, $retirePath, $readmePath, $sumPath)' in build_ps1
+    assert '$agentUnitPath, $retirePath, $permsPath, $readmePath, $sumPath)' in build_ps1
     assert 'validate_bundle_files' in installer
     assert 'retire_legacy_paths_if_host_ready' in installer
+    assert 'apply_panel_permissions' in installer
     assert 'ask CONTROL_MODE "CONTROL_MODE" "agent"' in installer
+
+
+def test_panel_runs_as_non_root_with_matching_permissions():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    installer = (ROOT / "scripts" / "install-router.sh").read_text(encoding="utf-8")
+    panel = (ROOT / "packaging" / "scripts" / "install-panel.sh").read_text(encoding="utf-8")
+    full = (ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+    helper = (ROOT / "packaging" / "scripts" / "panel-permissions.sh").read_text(encoding="utf-8")
+
+    assert 'user: "${PANEL_UID:-10001}:${PANEL_GID:-10001}"' in compose
+    assert 'user: "${PANEL_UID:-10001}:${PANEL_GID:-10001}"' in installer
+    assert "useradd --uid 10001 --gid 10001" in dockerfile
+    assert "USER 10001:10001" in dockerfile
+    assert "panel-permissions.sh" in panel
+    assert "PANEL_INSTALL_DIR=\"$DIR\" PANEL_DATA_ROOT=\"$DATA_ROOT\"" in panel
+    assert "install -m 0755 \"$DIR/scripts/panel-permissions.sh\" /usr/local/sbin/panel-permissions.sh" in full
+    assert "/usr/local/sbin/panel-permissions.sh" in full
+    assert "chmod 0660" in helper and "chmod 2770" in helper
+    assert "vpn/vpn.lock" in helper and "chmod 0660" in helper
+    assert "agent.sock" in helper
+    unit = (ROOT / "packaging" / "files" / "vpn-core.service").read_text(encoding="utf-8")
+    assert "UMask=0002" in unit
+    install_zapret2 = (ROOT / "packaging" / "scripts" / "install-zapret2.sh").read_text(
+        encoding="utf-8"
+    )
+    assert 'chmod 640 "$DEST/config"' in install_zapret2
+    update = (ROOT / "packaging" / "scripts" / "update-project.sh").read_text(encoding="utf-8")
+    assert 'chgrp "${PANEL_GID:-10001}" "$f"' in update
+    assert 'chmod 660 "$f"' in update
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="нет bash")
@@ -269,10 +301,13 @@ def test_install_router_bundle_dry_run_requires_and_accepts_agent_files(tmp_path
                  scripts / "smart-dpi-agent.service")
     shutil.copy2(ROOT / "packaging" / "scripts" / "retire-legacy-paths.sh",
                  scripts / "retire-legacy-paths.sh")
+    shutil.copy2(ROOT / "packaging" / "scripts" / "panel-permissions.sh",
+                 scripts / "panel-permissions.sh")
     ok = subprocess.run(base, capture_output=True, text=True, timeout=30)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert 'CONTROL_MODE: "${CONTROL_MODE}"' in ok.stdout
     assert 'SPLIT_INSTALL_SH: "${SPLIT_INSTALL_SH}"' in ok.stdout
+    assert 'user: "${PANEL_UID:-10001}:${PANEL_GID:-10001}"' in ok.stdout
     assert "/var/lib/smart-dpi-vpn/vpn/vpn.lock" in ok.stdout
     assert "state.json.lock" not in ok.stdout
     assert "cap_drop:" in ok.stdout and "read_only: true" in ok.stdout

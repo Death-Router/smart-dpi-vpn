@@ -483,8 +483,21 @@ cleanup-блоки Premium/vpn-smart (PATCH).
 `--vpn-dir` больше не сбрасывает путь БД; тесты `test_vpn_core.py` работают с
 временной SQLite schema v10; обновлены `VPN-CORE.md`, `STORAGE.md`,
 `CURRENT-STATE.md` (PATCH).
-`10.0.4` — офлайн-бандл (`build-image.sh/.ps1`) включает
+`10.0.4` - офлайн-бандл (`build-image.sh/.ps1`) включает
 `retire-legacy-paths.sh`; `install-router.sh` вызывает его только если
 роутерный слой уже 10.x (`/usr/local/sbin/vpn-core.py` использует `vpn.lock`),
 иначе оставляет legacy-симлинки и предупреждает; тесты бандла и
 `docs/INSTALL.md` обновлены (PATCH).
+`10.1.0` - security hardening этап 2: контейнер панели запускается от
+non-root UID/GID 10001 (`Dockerfile USER`, `user:` в compose/offline-бандле);
+новый идемпотентный `packaging/scripts/panel-permissions.sh` (вызывается из
+`install.sh`, `install-panel.sh`, `install-router.sh`, входит в офлайн-бандл)
+выдаёт права группе 10001: `/var/lib/zapret2` rw владельцу 10001 (setgid-
+каталоги, SQLite/WAL/SHM `0660`), чтение state/etc/opt/backups через группу
+(`0640`, setgid-каталоги), `vpn.lock`/`.env` `0660`, `secrets/` `2770` и
+файлы `0640`, сокет `agent.sock` `0660 root:10001`; host-agent и
+host-скрипты (`vless-tool`, `vless-switch`, `awg-hook`, `update-project`,
+`install-zapret2`) пишут shared-файлы с `0640`; `vpn-core.service` получил
+`UMask=0002`; обновлены тесты (`test_panel_permissions.sh`,
+`test_host_agent`, `test_update_coverage`, `test_scripts`) и документация
+(MINOR: новый режим изоляции контейнера и контракт прав для обновления).
