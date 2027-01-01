@@ -104,5 +104,8 @@ if [ -e "$RUN_OLD" ] || [ -L "$RUN_OLD" ]; then
     migrate_dir "$RUN_OLD" "$RUN_NEW"
 fi
 mkdir -p "$RUN_NEW"
+# На свежей машине каталоги создаются здесь же: секреты/бэкапы — только root.
+chmod 700 "$VAR_NEW" "$BAK_NEW" 2>/dev/null || true
+chmod 755 "$ETC_NEW" 2>/dev/null || true
 
 log "готово: $ETC_NEW, $VAR_NEW, $BAK_NEW"
