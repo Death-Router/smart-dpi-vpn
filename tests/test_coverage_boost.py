@@ -524,7 +524,7 @@ def test_vpn_lists_error_branches(tmp_path, monkeypatch):
         with open(lock_path, "a+", encoding="utf-8") as handle:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             try:
-                with pytest.raises(TimeoutError, match="state.json"):
+                with pytest.raises(TimeoutError, match="vpn.lock"):
                     with vl._state_flock(timeout=0.05):
                         pass
             finally:
