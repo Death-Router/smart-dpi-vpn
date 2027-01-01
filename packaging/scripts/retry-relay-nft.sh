@@ -16,13 +16,13 @@
 # добавляется разрешающее правило только для LAN_IF; WAN-доступ закрыт.
 # Перехват ставится на dstnat - 4 — после классификатора awg_split
 # (dstnat - 5), поэтому пакеты с mark 0x100 (VPN-IP-цели) в relay не попадают.
-# LAN_IF берётся из /etc/amnezia/split.env.
+# LAN_IF берётся из /etc/smart-dpi-vpn/split.env.
 set -u
-ENV=${RETRY_ENV:-/etc/amnezia/split.env}
+ENV=${RETRY_ENV:-/etc/smart-dpi-vpn/split.env}
 PORT=${RETRY_RELAY_PORT:-11080}
 TABLE=retry_relay
 COMMENT="retry-relay"
-DESIRED=${RETRY_DESIRED_FILE:-/var/lib/amnezia/retry-relay/intercept.enabled}
+DESIRED=${RETRY_DESIRED_FILE:-/var/lib/smart-dpi-vpn/retry-relay/intercept.enabled}
 
 if [ -r "$ENV" ]; then
     # shellcheck disable=SC1090

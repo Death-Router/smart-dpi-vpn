@@ -10,8 +10,8 @@
 Уже сделано в 9.7.0–9.7.8: контейнер панели больше не `privileged`, без
 `pid: host` и без монтирования `/`; `read_only: true` + `tmpfs` для `/tmp`,
 `cap_drop: ALL`, `no-new-privileges`; управление хостом идёт через
-`smart-dpi-agent` с белым списком команд; `/etc/amnezia`, верхний уровень
-`/var/lib/amnezia`, `/var/lib/amnezia/vpn`, `/var/lib/amnezia/vless`,
+`smart-dpi-agent` с белым списком команд; `/etc/smart-dpi-vpn`, верхний уровень
+`/var/lib/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn/vpn`, `/var/lib/smart-dpi-vpn/vless`,
 `/var/backups/zapret2`, `/opt/zapret2` и дублирующий
 `/host/var/lib/zapret2` смонтированы read-only (запись конфигов/списков/
 материализованных файлов/health/active, runtime-config и установка нового
@@ -167,25 +167,25 @@ VPN-активации, SmartDNS/SmartDNS-install в upgrades и utils.
 - 9.7.9: покрытие поднято `90.05% → 92.26%` (`939 passed, 2 skipped`),
   CI-порог `fail_under` повышен `90 → 92`; добавлены тесты ветвей
   ошибок/валидации для backup/config/presets/activation/vpn-lists/settings.
-- 9.7.8: `/var/lib/amnezia/vpn` смонтирован read-only (кроме файла
+- 9.7.8: `/var/lib/smart-dpi-vpn/vpn` смонтирован read-only (кроме файла
   `state.json.lock` для flock); запись/удаление настроек, ручных списков,
   состояния, temp-файлов, `subscriptions/*.yaml`, `awg/*.conf` идёт через
   host-agent по белому списку; `app/hostfs.py` — единый helper.
-- 9.7.7: `/var/lib/amnezia/vless` смонтирован read-only; запись
+- 9.7.7: `/var/lib/smart-dpi-vpn/vless` смонтирован read-only; запись
   `health.json` (xray watchdog) и `active` (`deactivate_vpn`) идёт через
   host-agent по белому списку путей с сохранением режимов 0600/0644.
 - 9.7.6: `/opt/zapret2` смонтирован read-only; запись runtime-config и
   обновление zapret2 (замена содержимого с сохранением inode каталога и
   откатом) выполняет host-agent; это также чинит обновление zapret2 при
   read-only rootfs и узком mount.
-- 9.7.5: верхний уровень `/var/lib/amnezia` (endpoint/active_server/premium/
+- 9.7.5: верхний уровень `/var/lib/smart-dpi-vpn` (endpoint/active_server/premium/
   retry-relay) и дублирующий `/host/var/lib/zapret2` смонтированы read-only;
   rw оставлены только для `amnezia/vpn`, `amnezia/vless` и прямого
   `/var/lib/zapret2`.
 - 9.7.4: `/var/backups/zapret2` смонтирован read-only; SQLite/config-снимки,
   tar.gz-бэкап `/opt/zapret2`, unit-бэкапы и retention выполняет host-agent.
 - 9.7.3: `read_only` rootfs + `tmpfs`, `cap_drop: ALL`, `no-new-privileges`;
-  `/etc/amnezia` только read-only (hopeless/awg0.conf пишутся host-agent);
+  `/etc/smart-dpi-vpn` только read-only (hopeless/awg0.conf пишутся host-agent);
   из каталога панели смонтированы только `.env` и `secrets/`; в host-agent
   добавлена запись фиксированных конфигов Amnezia; `.env`-синхронизация
   пароля работает через bind-mount файла.

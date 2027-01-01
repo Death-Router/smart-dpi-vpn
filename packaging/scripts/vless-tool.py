@@ -35,8 +35,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-DEFAULT_STATE = "/var/lib/amnezia/vless"
-SUBSCRIPTIONS_DIR = "/var/lib/amnezia/vpn/subscriptions"
+DEFAULT_STATE = "/var/lib/smart-dpi-vpn/vless"
+SUBSCRIPTIONS_DIR = "/var/lib/smart-dpi-vpn/vpn/subscriptions"
 TUN_IF = "vless0"
 # Не пересекается с docker-пулами (172.17.0.0/16 … 172.31.0.0/16) и LAN/WAN.
 # RFC 2544 (198.18.0.0/15) — стандартный диапазон для туннельных интерфейсов.

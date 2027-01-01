@@ -1,7 +1,7 @@
 # Хранение данных и границы модулей
 
 Актуально для SQLite schema **v10**. Источник истины — `/var/lib/zapret2/zapret2.sqlite3`.
-Файлы на хосте в `/var/lib/amnezia/...` — либо материализованные копии для
+Файлы на хосте в `/var/lib/smart-dpi-vpn/...` — либо материализованные копии для
 host-скриптов, либо runtime-состояние/логи.
 
 ## Слои приложения
@@ -38,16 +38,27 @@ host-скриптов, либо runtime-состояние/логи.
   `vpn_settings.load_settings()`, а списки целей — через `vpn_lists.load_lists()`;
   `settings.json`, `manual-*.txt` нужны только host-скриптам.
 
+## Переезд путей (9.8.0, совместимый этап 1)
+
+Канонические пути: `/etc/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn`,
+`/var/backups/smart-dpi-vpn`, `/run/smart-dpi-vpn`.
+Старые `/etc/amnezia`, `/var/lib/amnezia`, `/var/backups/amnezia-split`,
+`/run/amnezia-smart` остаются симлинками на новые (совместимость и откат);
+скрипты/агент принимают оба варианта путей. `awg-quick` из upstream ищет
+`/etc/amnezia/amneziawg/awg0.conf` — внутри нового дерева это закрыто
+симлинком `amneziawg -> awg`.
+
 ## Изменения v10
 
 - `vpn_core_targets` — автоматические цели `learned_domain`, `learned_ip`,
-  `hopeless` (раньше `/var/lib/amnezia/vpn/state.json`);
+  `hopeless` (раньше `/var/lib/amnezia/vpn/state.json`,
+  после переезда путей — `/var/lib/smart-dpi-vpn/vpn/state.json`);
 - `vpn_core_runtime` — служебное состояние `vpn-core` (`events_offset`,
   `pending_learn`, `pending_hopeless`, `l4`, `endpoints_added`, `endpoint_dns`,
   `last_run`) и маркер `storage = "sqlite"`;
 - `vpn_manual_lists` — добавлен ручной список `hopeless` (раньше
   `/etc/amnezia/hopeless.txt`, материализуется в
-  `/var/lib/amnezia/vpn/manual-hopeless.txt`);
+  `/var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt`);
 - миграция v9→v10 импортирует `state.json` и старый `hopeless.txt` один раз;
   дальше `state.json` не источник истины (остаётся лежать как legacy-файл).
 
@@ -75,8 +86,8 @@ host-скриптов, либо runtime-состояние/логи.
 
 ## Legacy
 
-Одноразовые импорты старых JSON/YAML/DNS-файлов удалены: схема v9 работает
-только с SQLite, старые файлы на роутере лежат в `/var/backups/amnezia-split/`.
+Одноразовые импорты старых JSON/YAML/DNS-файлов удалены: схема v10 работает
+только с SQLite, старые файлы на роутере лежат в `/var/backups/smart-dpi-vpn/`.
 Одноразовый конвертер файловых пресетов вынесен из runtime в
 `app/legacy_presets.py` (CLI `scripts/migrate_presets_db.py`); `app/db_store.py`
 его не вызывает.
@@ -85,7 +96,7 @@ host-скриптов, либо runtime-состояние/логи.
 
 - Runtime-материализация: `settings.json`, `manual-domains.txt`,
   `manual-ips.txt`, `manual-hopeless.txt`, `domains.txt`, `hopeless.txt`,
-  `subscriptions/*.yaml`, `awg/*.conf`, `/var/lib/amnezia/vless/*`,
+  `subscriptions/*.yaml`, `awg/*.conf`, `/var/lib/smart-dpi-vpn/vless/*`,
   `/opt/zapret2/config`.
 - Runtime-состояние/кэши (не источник истины и восстанавливаются/пересчитываются):
   `policy-state.json`, `geo/status.json`, `geo/*.zone`, `relay-learned.jsonl`,
@@ -94,9 +105,11 @@ host-скриптов, либо runtime-состояние/логи.
   обновления и кэш проверки; его читает host-скрипт `update-project.sh`).
 - Служебные lock-файлы: `state.json.lock` — общий flock панели и `vpn-core`
   (несмотря на историческое имя, к state.json больше не относятся).
-- Legacy-бэкапы после миграции v10: `state.json`, `/etc/amnezia/hopeless.txt`.
+- Legacy-бэкапы после миграции v10/переезда путей: `state.json`,
+  `/etc/smart-dpi-vpn/hopeless.txt`; старые каталоги `/etc/amnezia`,
+  `/var/lib/amnezia`, `/var/backups/amnezia-split` до этапа 2 — симлинки на новые.
 - Секреты и системная конфигурация: `/opt/smart-dpi-vpn/secrets`, `.env`,
-  сертификаты, `/etc/amnezia/split.env`.
+  сертификаты, `/etc/smart-dpi-vpn/split.env`.
 
 ## Host-утилиты
 
@@ -119,10 +132,10 @@ atomic-write, `state_lock`, чтение списков. Устанавлива�
 и принимает только JSON-запросы из белого списка команд (systemctl,
 journalctl, чтение разрешённых файлов, nft list, ping/curl-пробы, скрипты
 VLESS/DNS/AWG/обновлений), запись трёх фиксированных unit-файлов zapret2
-и запись фиксированных конфигов Amnezia (`/etc/amnezia/hopeless.txt`
-с бэкапами, `/etc/amnezia/amneziawg/awg0.conf`,
-`/var/lib/amnezia/vless/health.json`, `/var/lib/amnezia/vless/active`,
-`/var/lib/amnezia/vpn/*`, `subscriptions/*.yaml`, `awg/*.conf` и их
+и запись фиксированных конфигов Amnezia (`/etc/smart-dpi-vpn/hopeless.txt`
+с бэкапами, `/etc/smart-dpi-vpn/awg/awg0.conf`,
+`/var/lib/smart-dpi-vpn/vless/health.json`, `/var/lib/smart-dpi-vpn/vless/active`,
+`/var/lib/smart-dpi-vpn/vpn/*`, `subscriptions/*.yaml`, `awg/*.conf` и их
 удаление), а также создание/чистку
 бэкапов: SQLite-снимок с config-архивом, tar.gz-бэкап `/opt/zapret2`,
 unit-бэкапы и retention; запись runtime-конфига `/opt/zapret2/config` и
@@ -132,8 +145,8 @@ unit-бэкапы и retention; запись runtime-конфига `/opt/zapret
 `read_only: true`, `cap_drop: ALL`, `no-new-privileges` и без монтирования
 `/`: в него пробрасываются только каталог сокета агента, `/var/lib/zapret2`
 (дублирующий `/host/var/lib/zapret2` — read-only), верхний уровень
-`/var/lib/amnezia` — read-only, read-only `vpn/` и `vless/` (rw оставлен
-только файл `vpn/state.json.lock` для flock), read-only `/etc/amnezia`,
+`/var/lib/smart-dpi-vpn` — read-only, read-only `vpn/` и `vless/` (rw оставлен
+только файл `vpn/state.json.lock` для flock), read-only `/etc/smart-dpi-vpn`,
 read-only `/opt/zapret2`, read-only `/var/backups/zapret2`,
 а из каталога установки панели — только `.env` и каталог `secrets/`; также
 read-only каталоги systemd/скриптов и runtime-состояния.

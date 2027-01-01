@@ -3,7 +3,7 @@
 Не связана с Amnezia Premium: панель хранит URL подписки (600) и список
 серверов без секретов, а переключение выполняет vless-switch.sh sub.
 Транспорт общий (sing-box TUN vless0), поэтому active — это метка
-`sub/<имя>` в /var/lib/amnezia/vless/active.
+`sub/<имя>` в /var/lib/smart-dpi-vpn/vless/active.
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ OFF = "/usr/local/sbin/vless-off.sh"
 EXIT_GEO = "/usr/local/sbin/vless-exit-geo.sh"
 SINGBOX = "/opt/sing-box/sing-box"
 # пути С ХОСТА (для аргументов host-скриптов); self.*_path — через /host
-HOST_LIST = "/var/lib/amnezia/vless/subscription.json"
-HOST_URL = "/var/lib/amnezia/vless/subscription.url"
-HOST_LINK_URL = "/var/lib/amnezia/vless/link.url"
+HOST_LIST = "/var/lib/smart-dpi-vpn/vless/subscription.json"
+HOST_URL = "/var/lib/smart-dpi-vpn/vless/subscription.url"
+HOST_LINK_URL = "/var/lib/smart-dpi-vpn/vless/link.url"
 PROBE_URL = "https://www.google.com/generate_204"
 # Замер реальной скорости через туннель (socks). 3 МБ — компромисс между
 # точностью и трафиком; результат живёт SPEED_TTL и участвует в выборе сервера.
@@ -71,8 +71,8 @@ class XrayManager:
         # умеет HWID-подписки и свежие списки серверов.
         self.failover_backend = failover_backend
         self.settings_loader = settings_loader
-        self.state = self.host_root / "var/lib/amnezia/vless"
-        self.premium_state = self.host_root / "var/lib/amnezia/vpn"
+        self.state = self.host_root / "var/lib/smart-dpi-vpn/vless"
+        self.premium_state = self.host_root / "var/lib/smart-dpi-vpn/vpn"
         self.list_path = self.state / "subscription.json"
         self.url_path = self.state / "subscription.url"
         self._lock = threading.Lock()

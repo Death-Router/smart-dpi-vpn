@@ -51,7 +51,7 @@ def test_registry_merge_legacy_deleted(tmp_path, monkeypatch):
 
 def test_migrate_placeholder_cleanup_and_duplicate_active(tmp_path, monkeypatch):
     _env(tmp_path, monkeypatch)
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True)
     servers = {
         "srv-drop": _server("srv-drop", {"ph-1": {}}),
@@ -84,7 +84,7 @@ def test_migrate_keeps_existing_active_and_without_legacy_files(
     tmp_path, monkeypatch,
 ):
     _env(tmp_path, monkeypatch)
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True)
     servers = {
         "srv-keep": _server("srv-keep", {"ph-1": {}, "sub-real": {}},
@@ -120,7 +120,7 @@ def test_migrate_keeps_existing_active_and_without_legacy_files(
 
 def test_migrate_subscription_entries_edge_cases(tmp_path, monkeypatch):
     _env(tmp_path, monkeypatch)
-    vless = tmp_path / "var/lib/amnezia/vless"
+    vless = tmp_path / "var/lib/smart-dpi-vpn/vless"
     vless.mkdir(parents=True)
     entries = [
         {"index": 0, "name": "DE#1", "supported": True,
@@ -199,7 +199,7 @@ def test_registry_add_merge_and_errors(tmp_path, monkeypatch):
     # remove_source: неизвестный, awg_config с файлом, manual_link
     with pytest.raises(ValueError, match="неизвестный источник"):
         vr.remove_source("nope")
-    cfg = tmp_path / "var/lib/amnezia/vpn/awg/x.conf"
+    cfg = tmp_path / "var/lib/smart-dpi-vpn/vpn/awg/x.conf"
     cfg.parent.mkdir(parents=True)
     cfg.write_text("conf", encoding="utf-8")
     servers, sources = vr._load()

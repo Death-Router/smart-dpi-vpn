@@ -78,7 +78,7 @@ def _switch_resume(run_host: Any) -> dict:
         if result["relay"]:
             applied = run_host(
                 "bash",
-                ["-c", "[ -f /var/lib/amnezia/retry-relay/intercept.enabled ] && "
+                ["-c", "[ -f /var/lib/smart-dpi-vpn/retry-relay/intercept.enabled ] && "
                        "/usr/local/sbin/retry-relay-nft.sh apply >/dev/null 2>&1 && "
                        "nft list table inet retry_relay >/dev/null 2>&1 && echo on || echo off"],
                 timeout=20,
@@ -329,7 +329,7 @@ _AWG_DROP_KEYS = {"dns", "saveconfig", "table"} | _AWG_HOOK_KEYS
 
 
 def _awg_runtime_text(text: str) -> str:
-    """Конфиг для /etc/amnezia/amneziawg/awg0.conf: без DNS/Table и ЛЮБЫХ
+    """Конфиг для /etc/smart-dpi-vpn/awg/awg0.conf: без DNS/Table и ЛЮБЫХ
     пользовательских хуков (PreUp/PostUp/PreDown/PostDown), с нашими
     PostUp/PostDown awg-hook (table 100 → awg0, NAT, endpoint → WAN).
 
@@ -421,12 +421,12 @@ def _activate_awg(sid_server: str, run_host: Any) -> dict:
     if text is None:
         raise RuntimeError("не читается AWG-конфиг")
     prefix = _prefix()
-    transport_path = prefix / "var/lib/amnezia/vpn/transport"
+    transport_path = prefix / "var/lib/smart-dpi-vpn/vpn/transport"
     try:
         prev_transport = transport_path.read_text(encoding="utf-8").strip()
     except OSError:
         prev_transport = ""
-    runtime = prefix / "etc/amnezia/amneziawg/awg0.conf"
+    runtime = prefix / "etc/smart-dpi-vpn/awg/awg0.conf"
     _write_awg_runtime(run_host, runtime, _awg_runtime_text(text))
     try:
         if prev_transport == "vless":
@@ -462,7 +462,7 @@ def sync_active_from_xray(now: float | None = None) -> dict:
     now = _now(now)
     migrated = migrate_from_xray(now)
     try:
-        transport = (_prefix() / "var/lib/amnezia/vpn/transport").read_text(
+        transport = (_prefix() / "var/lib/smart-dpi-vpn/vpn/transport").read_text(
             encoding="utf-8").strip()
     except OSError:
         transport = ""

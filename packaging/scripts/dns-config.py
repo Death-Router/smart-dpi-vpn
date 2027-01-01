@@ -45,11 +45,11 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-SPLIT_ENV = Path(os.getenv("SPLIT_ENV_FILE", "/etc/amnezia/split.env"))
-TRANSPORT_FILE = Path(os.getenv("VPN_TRANSPORT_FILE", "/var/lib/amnezia/vpn/transport"))
+SPLIT_ENV = Path(os.getenv("SPLIT_ENV_FILE", "/etc/smart-dpi-vpn/split.env"))
+TRANSPORT_FILE = Path(os.getenv("VPN_TRANSPORT_FILE", "/var/lib/smart-dpi-vpn/vpn/transport"))
 RESOLV_RUN = Path(os.getenv("RESOLV_RUN_FILE", "/run/systemd/resolve/resolv.conf"))
 NETPLAN_DIR = Path(os.getenv("NETPLAN_DIR", "/etc/netplan"))
-BACKUP_DIR = Path(os.getenv("DNS_BACKUP_DIR", "/var/backups/amnezia-split"))
+BACKUP_DIR = Path(os.getenv("DNS_BACKUP_DIR", "/var/backups/smart-dpi-vpn"))
 VLESS_ROUTE_UP = os.getenv("VLESS_ROUTE_UP", "/usr/local/sbin/vless-route-up.sh")
 NETPLAN_BIN = os.getenv("NETPLAN_BIN", "/usr/sbin/netplan")
 RESOLVECTL_BIN = os.getenv("RESOLVECTL_BIN", "resolvectl")

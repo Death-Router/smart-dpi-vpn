@@ -12,7 +12,7 @@ set -u
 
 SCRIPT_TAG=awg-update
 LOG=/var/lib/zapret2/awg-update.log
-BACKUP_ROOT=/var/backups/amnezia-split
+BACKUP_ROOT=/var/backups/smart-dpi-vpn
 GO_VERSION=1.25.0
 GO_SHA256=2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613
 TOOLS_REPO=amnezia-vpn/amneziawg-tools

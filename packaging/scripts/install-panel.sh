@@ -54,6 +54,13 @@ done
 
 [ "$(id -u)" = 0 ] || { echo "нужен root (sudo)"; exit 1; }
 
+# Совместимый этап 1: старые пути /etc/smart-dpi-vpn и /var/lib/smart-dpi-vpn → smart-dpi-vpn
+if [ -x /usr/local/sbin/migrate-legacy-paths.sh ]; then
+    /usr/local/sbin/migrate-legacy-paths.sh
+elif [ -f "$SCRIPT_DIR/migrate-legacy-paths.sh" ]; then
+    bash "$SCRIPT_DIR/migrate-legacy-paths.sh"
+fi
+
 # --- docker ---------------------------------------------------------------
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
     echo "Docker/Compose не найдены. Запустите: sudo packaging/scripts/install-docker.sh"
@@ -95,7 +102,7 @@ lan_if_from_addr() {
 
 if [ -z "$BIND" ]; then
     # значение может содержать inline-комментарий: "enp3s0  # LAN"
-    LAN_IF=$(grep -E '^LAN_IF=' /etc/amnezia/split.env 2>/dev/null \
+    LAN_IF=$(grep -E '^LAN_IF=' /etc/smart-dpi-vpn/split.env 2>/dev/null \
         | cut -d= -f2 | cut -d'#' -f1 | tr -d ' ')
     if [ -n "${LAN_IF:-}" ]; then
         BIND=$(ip -4 -o addr show dev "$LAN_IF" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
@@ -108,7 +115,7 @@ if [ -z "$BIND" ]; then
         fi
         if [ -n "${LAN_IF:-}" ]; then
             BIND=$(ip -4 -o addr show dev "$LAN_IF" 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
-            echo "[!] /etc/amnezia/split.env не найден — LAN-интерфейс определён как $LAN_IF." >&2
+            echo "[!] /etc/smart-dpi-vpn/split.env не найден — LAN-интерфейс определён как $LAN_IF." >&2
             echo "[!] Если это неверно, задайте явно: --bind <IP> (роутерную часть лучше ставить первой)." >&2
         fi
     fi
@@ -189,9 +196,9 @@ PY
     AUTH_UPDATED=1
 fi
 
-install -d -m 0755 /var/lib/amnezia/vpn
-[ -e /var/lib/amnezia/vpn/state.json.lock ] || \
-    install -m 0644 /dev/null /var/lib/amnezia/vpn/state.json.lock
+install -d -m 0755 /var/lib/smart-dpi-vpn/vpn
+[ -e /var/lib/smart-dpi-vpn/vpn/state.json.lock ] || \
+    install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/state.json.lock
 mkdir -p "$DIR/secrets"
 printf '%s' "$PASSWORD" > "$DIR/secrets/web_password"
 chmod 600 "$DIR/secrets/web_password"

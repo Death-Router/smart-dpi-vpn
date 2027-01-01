@@ -443,7 +443,7 @@ getent hosts example.com
    sudo YES=1 WAN_IF=ppp0 WAN_GW= LAN_IF=enp3s0 \
         LAN_NET=192.168.0.0/24 bash packaging/install.sh install
    ```
-   (в `/etc/amnezia/split.env` будет `WAN_IF=ppp0` и пустой `WAN_GW=`;
+   (в `/etc/smart-dpi-vpn/split.env` будет `WAN_IF=ppp0` и пустой `WAN_GW=`;
    скрипты `install.sh`, `awg-hook.sh`, `vpn-restore-internet.sh` и
    панель поддерживают такой point-to-point WAN без шлюза).
 3. Остальные шаги (LAN DHCP/NAT/firewall, установка zapret2, SmartDNS,
@@ -736,8 +736,8 @@ sudo YES=1 WAN_IF=ppp0 WAN_GW= LAN_IF=enp3s0 \
 
 Что делает `install.sh install`:
 
-- сохраняет снимок текущих конфигов в `/var/backups/amnezia-split/`;
-- создаёт `/etc/amnezia/split.env` с `WAN_IF`, `WAN_GW`, `LAN_IF`,
+- сохраняет снимок текущих конфигов в `/var/backups/smart-dpi-vpn/`;
+- создаёт `/etc/smart-dpi-vpn/split.env` с `WAN_IF`, `WAN_GW`, `LAN_IF`,
   `LAN_NET`;
 - ставит скрипты/юниты `retry-relay`, `retry-relay-watchdog`, `vpn-core`,
   `vpn-dns-proxy`, `smart-dns`, `vless-client`, `amneziawg`;
@@ -752,7 +752,7 @@ sudo YES=1 WAN_IF=ppp0 WAN_GW= LAN_IF=enp3s0 \
 Проверьте `split.env`:
 
 ```bash
-cat /etc/amnezia/split.env
+cat /etc/smart-dpi-vpn/split.env
 ```
 
 Ожидаемо:
@@ -765,7 +765,7 @@ LAN_NET=192.168.0.0/24
 ```
 
 > Если провайдер поменяет DHCP-шлюз на другой (бывает редко), обновите
-> `WAN_GW` в `/etc/amnezia/split.env` или просто перезапустите
+> `WAN_GW` в `/etc/smart-dpi-vpn/split.env` или просто перезапустите
 > `sudo bash packaging/install.sh install` — он пересоздаст файл.
 
 ### 6.4. Установка веб-панели
@@ -854,8 +854,8 @@ systemctl is-active retry-relay vpn-core.timer vpn-dns-proxy smart-dns zapret2 d
 
 ```bash
 systemctl is-active vless-client
-cat /var/lib/amnezia/vless/active
-cat /var/lib/amnezia/vless/outbound.json
+cat /var/lib/smart-dpi-vpn/vless/active
+cat /var/lib/smart-dpi-vpn/vless/outbound.json
 curl -sS -m 8 --socks5-hostname 127.0.0.1:10809 https://api.ipify.org; echo
 ```
 
@@ -927,7 +927,7 @@ sudo bash packaging/install.sh status
 sudo /usr/local/sbin/panel-guard.sh check; echo guard_rc=$?
 docker ps
 systemctl is-active nftables dnsmasq smart-dns retry-relay vpn-core.timer vpn-dns-proxy
-cat /etc/amnezia/split.env
+cat /etc/smart-dpi-vpn/split.env
 ip -br addr
 ip route
 ```
@@ -964,17 +964,17 @@ sudo /usr/local/sbin/update-project.sh --ref main
 
 - Основная БД: `/var/lib/zapret2/zapret2.sqlite3` (SQLite schema v8,
   VPN-серверы, источники, настройки, DNS, пресеты).
-- Автоматические/ручные бэкапы: `/var/backups/amnezia-split/`;
+- Автоматические/ручные бэкапы: `/var/backups/smart-dpi-vpn/`;
   `prune-old-backups.sh` оставляет 3 последних SQLite-снапшота и по 7
   остальных.
-- Секреты: `/opt/smart-dpi-vpn/secrets/web_password` и `/etc/amnezia/`.
+- Секреты: `/opt/smart-dpi-vpn/secrets/web_password` и `/etc/smart-dpi-vpn/`.
 - Сделать снимок БД вручную:
   ```bash
   ts=$(date +%Y%m%d-%H%M%S)
   sudo python3 - <<PY
   import sqlite3
   src = sqlite3.connect("/var/lib/zapret2/zapret2.sqlite3")
-  dst = sqlite3.connect("/var/backups/amnezia-split/zapret2-manual-$ts.sqlite3")
+  dst = sqlite3.connect("/var/backups/smart-dpi-vpn/zapret2-manual-$ts.sqlite3")
   src.backup(dst); dst.close(); src.close()
   PY
   ```
@@ -983,7 +983,7 @@ sudo /usr/local/sbin/update-project.sh --ref main
 
 ```bash
 ip route show default
-sudo nano /etc/amnezia/split.env     # обновить WAN_GW=
+sudo nano /etc/smart-dpi-vpn/split.env     # обновить WAN_GW=
 # или повторить: sudo bash packaging/install.sh install
 ```
 

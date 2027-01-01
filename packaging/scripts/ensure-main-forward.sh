@@ -18,7 +18,7 @@
 # использует --iface vless0 для VLESS-транспорта).
 set -u
 LAN_IF=""
-BAK_ROOT=/var/backups/amnezia-split
+BAK_ROOT=/var/backups/smart-dpi-vpn
 IFACE=awg0
 ACTION=ensure
 _bak_given=0
@@ -36,8 +36,8 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-if [ -z "$LAN_IF" ] && [ -r /etc/amnezia/split.env ]; then
-    . /etc/amnezia/split.env
+if [ -z "$LAN_IF" ] && [ -r /etc/smart-dpi-vpn/split.env ]; then
+    . /etc/smart-dpi-vpn/split.env
     LAN_IF=${LAN_IF:-}
 fi
 [ -n "$LAN_IF" ] || { echo "не задан LAN-интерфейс" >&2; exit 2; }
@@ -139,7 +139,7 @@ dedupe_rule "$REV_RULE"
 # VLESS-транспорт: правила LAN<->vless0 тоже живут только в runtime,
 # поэтому при обычном ensure для awg0 возвращаем и их.
 if [ "$IFACE" = awg0 ] \
-   && [ "$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
+   && [ "$(cat /var/lib/smart-dpi-vpn/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
     bash "$0" "$LAN_IF" "$BAK_ROOT" --iface vless0 >/dev/null 2>&1 || true
 fi
 exit 0

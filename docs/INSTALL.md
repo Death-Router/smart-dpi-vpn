@@ -118,7 +118,7 @@ sudo packaging/scripts/install-amneziawg.sh
 `/usr/local/sbin/awg-update.sh`: качает `ubuntu-22.04-amneziawg-tools.zip`
 (сверяет sha256), собирает `amneziawg-go` из исходников нужного тега
 (Go 1.25 скачивается при необходимости), делает бэкап бинарников в
-`/var/backups/amnezia-split/awg-bin-*`, перезапускает `amneziawg` и
+`/var/backups/smart-dpi-vpn/awg-bin-*`, перезапускает `amneziawg` и
 проверяет handshake; при ошибке — откат. Журнал: `/var/lib/zapret2/awg-update.log`,
 состояние заданий — `/var/lib/zapret2/upgrades.json`.
 
@@ -174,7 +174,7 @@ sudo packaging/scripts/install-panel.sh
 
 Скрипт сам:
 
-- определит LAN-адрес (из `/etc/amnezia/split.env`, если уже установлено,
+- определит LAN-адрес (из `/etc/smart-dpi-vpn/split.env`, если уже установлено,
   иначе `192.168.1.1`);
 - создаст `/opt/smart-dpi-vpn` с `docker-compose.yml` и `.env`;
 - сгенерирует пароль и положит в `secrets/web_password` (chmod 600);
@@ -217,7 +217,7 @@ healthcheck сам переключается на HTTPS. Альтернатив
 `iifname <WAN_IF> tcp dport <WEB_PORT> drop` в prerouting ДО Docker DNAT —
 опубликованный порт панели идёт мимо `INPUT`, поэтому без этого правила он
 был бы доступен с WAN-интерфейса даже при `WEB_BIND` на LAN-адресе. WAN_IF
-берётся из `/etc/amnezia/split.env` (или default route), порт — из
+берётся из `/etc/smart-dpi-vpn/split.env` (или default route), порт — из
 `/opt/smart-dpi-vpn/.env`. Проверка:
 
 ```bash
@@ -234,10 +234,17 @@ sudo /usr/local/sbin/panel-guard.sh remove  # снять правило (нап�
 
 Amnezia Premium удалена; серверы, источники, их содержимое, настройки VPN и
 ручные списки хранятся в SQLite (`/var/lib/zapret2/zapret2.sqlite3`, schema v10),
-а файлы в `/var/lib/amnezia/vpn/` материализуются из БД. Подробности —
+а файлы в `/var/lib/smart-dpi-vpn/vpn/` материализуются из БД. Подробности —
 [STORAGE.md](STORAGE.md).
 
-> **Порядок важен.** Роутерную часть (`/etc/amnezia/split.env`, сервисы)
+С версии 9.8.0 старые пути `/etc/amnezia`, `/var/lib/amnezia`,
+`/var/backups/amnezia-split` и `/run/amnezia-smart` автоматически переносятся
+в `/etc/smart-dpi-vpn`, `/var/lib/smart-dpi-vpn`, `/var/backups/smart-dpi-vpn`
+и `/run/smart-dpi-vpn` (`packaging/scripts/migrate-legacy-paths.sh`).
+Старые пути остаются симлинками на новые до этапа 2 (10.0.0); `awg-quick`
+продолжает работать через `amneziawg -> awg`.
+
+> **Порядок важен.** Роутерную часть (`/etc/smart-dpi-vpn/split.env`, сервисы)
 > ставит [§7](#7-установка-роутерной-части), панель — §5. На новой машине
 > сначала выполните §7, затем §5 и действия ниже.
 
@@ -254,21 +261,21 @@ Amnezia Premium удалена; серверы, источники, их сод�
   при обновлении подписки страны, пинг и избранное сохраняются;
 - если подписка недоступна напрямую, она скачивается через socks активного
   VLESS; автообновление и автопереключение настраиваются в панели;
-- старые файлы Amnezia Premium (`/var/lib/amnezia/premium`,
-  `/etc/amnezia/premium`) при обновлении переносятся в
-  `/var/backups/amnezia-split/premium.*`.
+- старые файлы Amnezia Premium (`/var/lib/smart-dpi-vpn/premium`,
+  `/etc/smart-dpi-vpn/premium`) при обновлении переносятся в
+  `/var/backups/smart-dpi-vpn/premium.*`.
 
 ### Состояние
 
 ```
 /var/lib/zapret2/zapret2.sqlite3        # источник истины: реестр, source contents, настройки, списки
-/var/lib/amnezia/vpn/settings.json      # материализованные настройки VPN-блока (600)
-/var/lib/amnezia/vpn/manual-domains.txt # материализованные ручные домены (600)
-/var/lib/amnezia/vpn/manual-ips.txt     # материализованные ручные IP (600)
-/var/lib/amnezia/vpn/subscriptions/     # материализованные YAML из vpn_source_contents (600)
-/var/lib/amnezia/vpn/awg/               # материализованные AWG-конфиги (600)
-/var/lib/amnezia/vpn/transport          # awg | vless
-/var/lib/amnezia/vless/config.json      # sing-box конфиг (600)
+/var/lib/smart-dpi-vpn/vpn/settings.json      # материализованные настройки VPN-блока (600)
+/var/lib/smart-dpi-vpn/vpn/manual-domains.txt # материализованные ручные домены (600)
+/var/lib/smart-dpi-vpn/vpn/manual-ips.txt     # материализованные ручные IP (600)
+/var/lib/smart-dpi-vpn/vpn/subscriptions/     # материализованные YAML из vpn_source_contents (600)
+/var/lib/smart-dpi-vpn/vpn/awg/               # материализованные AWG-конфиги (600)
+/var/lib/smart-dpi-vpn/vpn/transport          # awg | vless
+/var/lib/smart-dpi-vpn/vless/config.json      # sing-box конфиг (600)
 ```
 
 Удалённый вручную сервер из подписки не возвращается при обновлении, пока
@@ -334,9 +341,9 @@ sudo vless-off.sh                                        # вернуться н
 Состояние:
 
 ```
-/var/lib/amnezia/vpn/transport        # awg | vless
-/var/lib/amnezia/vless/active         # id активного сервера/режима
-/var/lib/amnezia/vless/config.json    # sing-box конфиг (600)
+/var/lib/smart-dpi-vpn/vpn/transport        # awg | vless
+/var/lib/smart-dpi-vpn/vless/active         # id активного сервера/режима
+/var/lib/smart-dpi-vpn/vless/config.json    # sing-box конфиг (600)
 ```
 
 В VLESS-режиме `install.sh check` проверяет TUN `vless0`, юнит
@@ -356,7 +363,7 @@ sudo packaging/install.sh install
 
 - определит WAN/LAN/шлюз (или возьмите из переменных `WAN_IF=... LAN_IF=...
   WAN_GW=... LAN_NET=...`; `YES=1` — без вопросов);
-- сделает снапшот текущих конфигов в `/var/backups/amnezia-split/`;
+- сделает снапшот текущих конфигов в `/var/backups/smart-dpi-vpn/`;
 - положит скрипты, юниты, nft-шаблон и бинарники AWG;
 - добавит в `/etc/nftables.conf` `include "/etc/nftables.d/*.nft"`,
   чтобы таблица `awg_split` загружалась при старте, а не только из хука;
@@ -371,8 +378,8 @@ sudo packaging/install.sh install
 - поставит `zapret2-excludes.sh` в `ExecStartPost`, потому что в nft-бэкенде
   `IPSET_HOOK` не вызывается, если сет `nozapret` уже существует,
   и наполнит его исключения заново после каждого старта zapret2;
-- подготовит каталоги состояния `/var/lib/amnezia/vpn` и
-  `/var/lib/amnezia/vless`;
+- подготовит каталоги состояния `/var/lib/smart-dpi-vpn/vpn` и
+  `/var/lib/smart-dpi-vpn/vless`;
 - включит `vpn-core.timer` (цикл 10 с), `retry-relay`,
   `retry-relay-watchdog.timer` и `smart-dns`.
 
@@ -410,7 +417,7 @@ awg show awg0 latest-handshakes
 curl -s -o /dev/null -w '%{http_code}\n' --interface awg0 https://www.telegram.org/
 
 # что сейчас в VPN (TSPU-блоки)
-cat /var/lib/amnezia/vpn/domains.txt
+cat /var/lib/smart-dpi-vpn/vpn/domains.txt
 nft list set inet awg_split dst_vpn
 
 # журнал relay и ядра
@@ -481,8 +488,8 @@ sudo packaging/install.sh uninstall --keep-dns # флаг оставлен дл�
 ```
 
 Ключи, конфиги туннеля и состояние VLESS/старых Premium-файлов переносятся
-в `/var/backups/amnezia-split/` (`vless.*`, `premium.*`, `amneziawg.keys.*`,
-не удаляются автоматически). Реестр серверов `/var/lib/amnezia/vpn/`
+в `/var/backups/smart-dpi-vpn/` (`vless.*`, `premium.*`, `amneziawg.keys.*`,
+не удаляются автоматически). Реестр серверов `/var/lib/smart-dpi-vpn/vpn/`
 остаётся на месте. SmartDNS при удалении снимается (юнит `smart-dns.service`
 и `/etc/smart-dns`), поэтому DNS всегда возвращается к доустановочному
 состоянию по снапшоту; `--keep-dns` сейчас этот возврат не отключает

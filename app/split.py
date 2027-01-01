@@ -1,4 +1,4 @@
-"""Мониторинг и управление Smart VPN (amnezia-split) на хосте.
+"""Мониторинг и управление Smart VPN (smart-dpi-vpn) на хосте.
 
 Читает состояние Smart VPN из файлов (через монтирование /host) и
 выполняет команды на хосте через nsenter, используя готовый
@@ -66,10 +66,10 @@ class Settings:
             return value
 
         return cls(
-            hopeless_path=path("SPLIT_HOPELESS_PATH", "var/lib/amnezia/vpn/manual-hopeless.txt"),
-            state_dir=path("SPLIT_STATE_DIR", "var/lib/amnezia"),
+            hopeless_path=path("SPLIT_HOPELESS_PATH", "var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt"),
+            state_dir=path("SPLIT_STATE_DIR", "var/lib/smart-dpi-vpn"),
             sysfs_dir=path("SPLIT_SYSFS_DIR", "sys/class/net"),
-            smart_dir=path("SPLIT_SMART_STATE", "run/amnezia-smart"),
+            smart_dir=path("SPLIT_SMART_STATE", "run/smart-dpi-vpn"),
             install_sh=(os.getenv("SPLIT_INSTALL_SH") or "/root/smart-dpi-vpn/packaging/install.sh").strip(),
             iface=(os.getenv("SPLIT_IFACE") or "awg0").strip(),
             check_timeout=positive_float("SPLIT_CHECK_TIMEOUT", 150.0),

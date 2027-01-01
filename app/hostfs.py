@@ -6,7 +6,11 @@ from typing import Any
 
 from app.fsutil import atomic_write_bytes
 
-_VPN_PREFIX = "/host/var/lib/amnezia/vpn/"
+_VPN_PREFIXES = (
+    "/host/var/lib/smart-dpi-vpn/vpn/",
+    # совместимость этапа 1: старый путь — симлинк на новый
+    "/host/var/lib/amnezia/vpn/",
+)
 
 
 def _agent_control() -> Any | None:
@@ -37,7 +41,7 @@ def delete_file(path: Path) -> None:
     target = str(path)
     if (
         control is not None
-        and target.startswith(_VPN_PREFIX)
+        and target.startswith(_VPN_PREFIXES)
         and callable(getattr(control, "delete_host_file", None))
     ):
         control.delete_host_file(target)

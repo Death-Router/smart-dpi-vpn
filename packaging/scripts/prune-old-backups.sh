@@ -1,10 +1,10 @@
 #!/bin/bash
 # prune-old-backups.sh [backup_dir]
-# Оставляет последние N файлов каждого типа в /var/backups/amnezia-split.
+# Оставляет последние N файлов каждого типа в /var/backups/smart-dpi-vpn.
 # SQLite-снапшоты крупные — храним 3; мелкие миграционные/конфиг-бэкапы — 7.
 set -u
 
-DIR="${1:-${AMNEZIA_BACKUP_DIR:-/var/backups/amnezia-split}}"
+DIR="${1:-${SDV_BACKUP_DIR:-${AMNEZIA_BACKUP_DIR:-/var/backups/smart-dpi-vpn}}}"
 KEEP_SQLITE="${BACKUP_KEEP_SQLITE:-3}"
 KEEP_OTHER="${BACKUP_KEEP_OTHER:-7}"
 [ -d "$DIR" ] || exit 0

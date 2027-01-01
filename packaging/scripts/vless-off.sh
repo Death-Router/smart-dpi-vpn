@@ -4,10 +4,10 @@
 # Останавливает sing-box, снимает маршрут table 100 -> vless0 и правила
 # LAN<->vless0 в основной FORWARD, пишет transport=awg и поднимает amneziawg.
 set -u
-STATE=${VLESS_STATE:-/var/lib/amnezia/vless}
-TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
+STATE=${VLESS_STATE:-/var/lib/smart-dpi-vpn/vless}
+TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/smart-dpi-vpn/vpn/transport}
 UNIT=vless-client
-BAK_ROOT=/var/backups/amnezia-split
+BAK_ROOT=/var/backups/smart-dpi-vpn
 
 log() { logger -t vless-switch "$*" 2>/dev/null || true; echo "$*"; }
 [ "$(id -u)" = 0 ] || { echo "ошибка: нужен root" >&2; exit 1; }
@@ -19,9 +19,9 @@ if [ "$transport" != vless ]; then
 fi
 
 LAN_IF=${LAN_IF:-}
-if [ -z "$LAN_IF" ] && [ -r /etc/amnezia/split.env ]; then
+if [ -z "$LAN_IF" ] && [ -r /etc/smart-dpi-vpn/split.env ]; then
     # shellcheck disable=SC1091
-    . /etc/amnezia/split.env
+    . /etc/smart-dpi-vpn/split.env
     LAN_IF=${LAN_IF:-}
 fi
 

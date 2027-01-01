@@ -45,7 +45,7 @@ def make_manager(tmp_path: Path, control: FakeControl) -> XrayManager:
 
 
 def write_state(tmp_path: Path, active: str = "sub/DE#1") -> None:
-    state = tmp_path / "var/lib/amnezia/vless"
+    state = tmp_path / "var/lib/smart-dpi-vpn/vless"
     state.mkdir(parents=True)
     (state / "active").write_text(active + "\n", encoding="utf-8")
     (state / "subscription.url").write_text(
@@ -76,14 +76,14 @@ def write_state(tmp_path: Path, active: str = "sub/DE#1") -> None:
         ),
         encoding="utf-8",
     )
-    prem = tmp_path / "var/lib/amnezia/vpn"
+    prem = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     prem.mkdir(parents=True)
     (prem / "transport").write_text("vless\n", encoding="utf-8")
 
 
 def test_servers_get_country_name_and_flag(tmp_path):
     write_state(tmp_path)
-    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    path = tmp_path / "var/lib/smart-dpi-vpn/vless/subscription.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["entries"][0].update(
         {
@@ -103,7 +103,7 @@ def test_servers_get_country_name_and_flag(tmp_path):
 
 
 def test_servers_sorted_by_country_then_name(tmp_path):
-    state = tmp_path / "var/lib/amnezia/vless"
+    state = tmp_path / "var/lib/smart-dpi-vpn/vless"
     state.mkdir(parents=True)
     entries = [
         {"index": 0, "name": "LTE#4", "supported": True,
@@ -243,7 +243,7 @@ def test_indicator_uses_cached_probe(tmp_path):
 
 def test_active_country_from_exit_geo(tmp_path):
     write_state(tmp_path)
-    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    path = tmp_path / "var/lib/smart-dpi-vpn/vless/subscription.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["entries"][0].update(
         {"exit_country_code": "de", "exit_country": "Germany"}
@@ -266,7 +266,7 @@ def test_active_country_none_when_unknown(tmp_path):
 
 def write_servers(tmp_path: Path, entries: list[dict], active: str = "sub/DE#1") -> None:
     write_state(tmp_path, active)
-    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    path = tmp_path / "var/lib/smart-dpi-vpn/vless/subscription.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["entries"] = entries
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -292,7 +292,7 @@ def test_health_defaults_and_toggle(tmp_path):
     assert health["last_failover"] is None
 
     assert mgr.set_failover_enabled(False)["enabled"] is False
-    path = tmp_path / "var/lib/amnezia/vless/health.json"
+    path = tmp_path / "var/lib/smart-dpi-vpn/vless/health.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved["enabled"] is False
 
@@ -545,7 +545,7 @@ def test_bench_saves_speed_for_active_server(tmp_path, monkeypatch):
     assert result["mbit"] == 42.0
     assert mgr.speeds()["DE#1"]["mbit"] == 42.0
     saved = json.loads(
-        (tmp_path / "var/lib/amnezia/vless/health.json").read_text(encoding="utf-8")
+        (tmp_path / "var/lib/smart-dpi-vpn/vless/health.json").read_text(encoding="utf-8")
     )
     assert saved["speeds"]["DE#1"]["mbit"] == 42.0
 
@@ -603,7 +603,7 @@ def test_failover_skips_slow_server(tmp_path, monkeypatch):
 
 def test_indicator_includes_active_endpoint(tmp_path):
     write_state(tmp_path)
-    meta = tmp_path / "var/lib/amnezia/vless/active-meta.json"
+    meta = tmp_path / "var/lib/smart-dpi-vpn/vless/active-meta.json"
     meta.write_text(
         json.dumps({"index": 0, "name": "DE#1", "server": "1.2.3.4", "port": 443}),
         encoding="utf-8",
@@ -615,7 +615,7 @@ def test_indicator_includes_active_endpoint(tmp_path):
 
 
 def write_link_state(tmp_path: Path, name: str = "Мой сервер") -> None:
-    state = tmp_path / "var/lib/amnezia/vless"
+    state = tmp_path / "var/lib/smart-dpi-vpn/vless"
     state.mkdir(parents=True, exist_ok=True)
     (state / "link.url").write_text(
         "vless://uuid@5.6.7.8:443?security=tls#%D0%9C%D0%BE%D0%B9\n",
@@ -662,7 +662,7 @@ def test_link_active_name_and_servers(tmp_path):
 def test_link_tile_from_active_outbound_without_meta(tmp_path):
     """Импорт старой версией: link-meta.json нет, но ссылка активна."""
     write_state(tmp_path, active="link")
-    state = tmp_path / "var/lib/amnezia/vless"
+    state = tmp_path / "var/lib/smart-dpi-vpn/vless"
     (state / "outbound.json").write_text(
         json.dumps(
             {
@@ -724,7 +724,7 @@ def test_xray_failover_vpn_off_backend_error_and_link_branches(tmp_path):
     res = mgr.failover()
     assert res["ok"] is False and "VPN" in res["error"]
 
-    state = tmp_path / "var/lib/amnezia/vless"
+    state = tmp_path / "var/lib/smart-dpi-vpn/vless"
     (state / "active").write_text("link\n", encoding="utf-8")
     (state / "outbound.json").write_text(
         json.dumps({"type": "vless", "server": "5.6.7.8", "server_port": 443,
@@ -738,7 +738,7 @@ def test_xray_failover_vpn_off_backend_error_and_link_branches(tmp_path):
 
 
 def test_xray_servers_invalid_and_health_disabled(tmp_path):
-    state = tmp_path / "var/lib/amnezia/vless"
+    state = tmp_path / "var/lib/smart-dpi-vpn/vless"
     state.mkdir(parents=True)
     (state / "subscription.json").write_text("not json", encoding="utf-8")
     mgr = make_manager(tmp_path, FakeControl())
@@ -794,7 +794,7 @@ def test_xray_misc_branches(tmp_path, monkeypatch):
     assert bad_mgr._tune("x", 5) == 5
 
     # servers: не-список и не-dict записи
-    vless = tmp_path / "var/lib/amnezia/vless"
+    vless = tmp_path / "var/lib/smart-dpi-vpn/vless"
     sub_path = vless / "subscription.json"
     sub_path.write_text(json.dumps({"entries": "bad"}), encoding="utf-8")
     assert mgr.servers() == []
@@ -925,7 +925,7 @@ def test_xray_misc_branches(tmp_path, monkeypatch):
 
 def test_xray_failover_invalid_candidate_indices(tmp_path):
     write_state(tmp_path)
-    path = tmp_path / "var/lib/amnezia/vless/subscription.json"
+    path = tmp_path / "var/lib/smart-dpi-vpn/vless/subscription.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["entries"] += [
         {"index": None, "name": "NoIndex", "supported": True},

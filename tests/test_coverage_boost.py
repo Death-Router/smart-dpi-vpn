@@ -65,11 +65,11 @@ def test_vpn_common_materialize_storage_and_hostfs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         common.posixpath, "normpath",
-        lambda path: "/var/lib/amnezia/vpn/subscriptions/../a.yaml",
+        lambda path: "/var/lib/smart-dpi-vpn/vpn/subscriptions/../a.yaml",
     )
     with pytest.raises(ValueError, match="недопустимый путь"):
         common._validate_subscription_url(
-            "file:///var/lib/amnezia/vpn/subscriptions/../a.yaml"
+            "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/../a.yaml"
         )
     monkeypatch.setattr(common.posixpath, "normpath", __import__("posixpath").normpath)
     assert common._as_int("bad", 7) == 7
@@ -505,7 +505,7 @@ def test_vpn_lists_error_branches(tmp_path, monkeypatch):
     from app import storage as storage_mod
     from app import vpn_lists as vl
 
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True)
     monkeypatch.setenv("VPN_LISTS_PREFIX", str(tmp_path))
     monkeypatch.setenv("VPN_LISTS_DB_PATH", str(tmp_path / "zapret2.sqlite3"))
@@ -797,21 +797,21 @@ def test_activation_helpers_and_error_paths(tmp_path, monkeypatch):
                 act._activate_awg("s", run_zero)
 
     # sync_active_from_xray: missing files and matching branches
-    (tmp_path / "var/lib/amnezia/vpn").mkdir(parents=True)
-    (tmp_path / "var/lib/amnezia/vless").mkdir(parents=True)
+    (tmp_path / "var/lib/smart-dpi-vpn/vpn").mkdir(parents=True)
+    (tmp_path / "var/lib/smart-dpi-vpn/vless").mkdir(parents=True)
     with monkeypatch.context() as mp:
         mp.setattr(act, "migrate_from_xray", lambda now: {"migrated": False})
         mp.setattr(act, "_prefix", lambda: tmp_path)
         mp.setattr(act, "_load", lambda: ({}, {}))
         res = act.sync_active_from_xray(now=100)
         assert res["active"] is None
-    (tmp_path / "var/lib/amnezia/vpn" / "transport").write_text(
+    (tmp_path / "var/lib/smart-dpi-vpn/vpn" / "transport").write_text(
         "vless\n", encoding="utf-8"
     )
-    (tmp_path / "var/lib/amnezia/vless" / "active").write_text(
+    (tmp_path / "var/lib/smart-dpi-vpn/vless" / "active").write_text(
         "sub/Name\n", encoding="utf-8"
     )
-    (tmp_path / "var/lib/amnezia/vless" / "active-meta.json").write_text(
+    (tmp_path / "var/lib/smart-dpi-vpn/vless" / "active-meta.json").write_text(
         json.dumps({"server": "1.2.3.4", "port": 443}), encoding="utf-8"
     )
     with monkeypatch.context() as mp:

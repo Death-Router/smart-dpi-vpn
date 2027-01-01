@@ -1,20 +1,20 @@
 #!/bin/bash
 # Настройка маршрутизации/NAT для failover-туннеля AmneziaWG (awg0).
 # Вызывается из PostUp/PostDown в awg0.conf.
-# Сеть берётся из /etc/amnezia/split.env (генерирует install.sh).
+# Сеть берётся из /etc/smart-dpi-vpn/split.env (генерирует install.sh).
 #
 # Пути переопределяются переменными (нужно тестам, в бою не задаются):
 #   AWG_ENV_FILE, AWG_CONF_FILE, AWG_STATE_DIR, AWG_TRANSPORT_FILE
 set -u
-ENV=${AWG_ENV_FILE:-/etc/amnezia/split.env}
+ENV=${AWG_ENV_FILE:-/etc/smart-dpi-vpn/split.env}
 [ -r "$ENV" ] || { echo "awg-hook: нет $ENV — запустите install.sh" >&2; exit 1; }
 . "$ENV"
 : "${WAN_IF:?}" "${LAN_NET:?}"
 
-CONF=${AWG_CONF_FILE:-/etc/amnezia/amneziawg/awg0.conf}
+CONF=${AWG_CONF_FILE:-/etc/smart-dpi-vpn/awg/awg0.conf}
 TBL=100
-STATE=${AWG_STATE_DIR:-/var/lib/amnezia}
-TRANSPORT_FILE=${AWG_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
+STATE=${AWG_STATE_DIR:-/var/lib/smart-dpi-vpn}
+TRANSPORT_FILE=${AWG_TRANSPORT_FILE:-/var/lib/smart-dpi-vpn/vpn/transport}
 EP_CACHE=$STATE/endpoint
 EP_FULL_CACHE=$STATE/endpoint-full
 ADDR_CACHE=$STATE/awg-address

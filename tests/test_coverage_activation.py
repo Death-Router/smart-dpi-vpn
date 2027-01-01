@@ -142,7 +142,7 @@ def test_failover_sync_error_and_sync_active_meta(monkeypatch, tmp_path):
     res = act.failover(lambda *a, **k: None)
     assert res["ok"] is False
 
-    vless = tmp_path / "var/lib/amnezia/vless"
+    vless = tmp_path / "var/lib/smart-dpi-vpn/vless"
     vless.mkdir(parents=True)
     (vless / "active").write_text("sub/NAME\n", encoding="utf-8")
     (vless / "active-meta.json").write_text(

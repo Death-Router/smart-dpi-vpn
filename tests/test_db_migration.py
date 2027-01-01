@@ -923,9 +923,9 @@ def test_materialize_working_and_verify_error_branches(tmp_path, monkeypatch):
 
 def test_migrate_v9_to_v10_vpn_core_targets_and_manual_hopeless(tmp_path, monkeypatch):
     prefix = tmp_path / "host"
-    vpn = prefix / "var/lib/amnezia/vpn"
+    vpn = prefix / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True)
-    (prefix / "etc/amnezia").mkdir(parents=True)
+    (prefix / "etc/smart-dpi-vpn").mkdir(parents=True)
     (vpn / "state.json").write_text(json.dumps({
         "version": 1,
         "events_offset": 123,
@@ -942,7 +942,7 @@ def test_migrate_v9_to_v10_vpn_core_targets_and_manual_hopeless(tmp_path, monkey
         "endpoint_dns": {"eu.example": {"ips": ["198.51.100.2"], "expires": 200}},
         "last_run": 60,
     }), encoding="utf-8")
-    (prefix / "etc/amnezia/hopeless.txt").write_text(
+    (prefix / "etc/smart-dpi-vpn/hopeless.txt").write_text(
         "# ручной\nmanual-dead.example\n", encoding="utf-8"
     )
     monkeypatch.setenv("VPN_LISTS_PREFIX", str(prefix))
@@ -997,6 +997,39 @@ def test_migrate_v9_to_v10_vpn_core_targets_and_manual_hopeless(tmp_path, monkey
         # повторный init_schema идемпотентен и не дублирует цели
         db.init_schema(conn)
         assert conn.execute("SELECT COUNT(*) FROM vpn_core_targets").fetchone()[0] == 3
+    finally:
+        conn.close()
+
+
+def test_migrate_v9_to_v10_reads_legacy_amnezia_paths(tmp_path, monkeypatch):
+    prefix = tmp_path / "host"
+    vpn = prefix / "var/lib/amnezia/vpn"
+    vpn.mkdir(parents=True)
+    (prefix / "etc/amnezia").mkdir(parents=True)
+    (vpn / "state.json").write_text(json.dumps({
+        "learned": {"legacy.example": {"ts": 10, "oks": 0}},
+    }), encoding="utf-8")
+    (prefix / "etc/amnezia/hopeless.txt").write_text("legacy-dead.example\n", encoding="utf-8")
+    monkeypatch.setenv("VPN_LISTS_PREFIX", str(prefix))
+    conn = db.connect(tmp_path / "legacy_v9.sqlite3")
+    try:
+        conn.executescript("""
+            CREATE TABLE schema_meta (
+                version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, note TEXT
+            );
+            INSERT INTO schema_meta(version, applied_at, note) VALUES (9, 'old', 'v9');
+            CREATE TABLE app_state (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+        """)
+        db.init_schema(conn)
+        assert conn.execute(
+            "SELECT value FROM vpn_core_targets WHERE kind='learned_domain' AND value='legacy.example'"
+        ).fetchone()["value"] == "legacy.example"
+        row = conn.execute(
+            "SELECT content FROM vpn_manual_lists WHERE name='hopeless'"
+        ).fetchone()
+        assert "legacy-dead.example" in row["content"]
     finally:
         conn.close()
 

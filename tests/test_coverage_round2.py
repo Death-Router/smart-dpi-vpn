@@ -32,10 +32,10 @@ def auth_header() -> dict:
 
 def _split_settings(tmp_path: Path) -> tuple[split_mod.Settings, Path]:
     host = tmp_path / "host"
-    for sub in ("etc/amnezia", "var/lib/amnezia", "sys/class/net",
-                "run/amnezia-smart/routed", "run/amnezia-smart/hopeless", "run/amnezia-smart/cand"):
+    for sub in ("etc/smart-dpi-vpn", "var/lib/smart-dpi-vpn", "sys/class/net",
+                "run/smart-dpi-vpn/routed", "run/smart-dpi-vpn/hopeless", "run/smart-dpi-vpn/cand"):
         (host / sub).mkdir(parents=True, exist_ok=True)
-    smart = host / "run/amnezia-smart"
+    smart = host / "run/smart-dpi-vpn"
     (smart / "routed" / "site.example").write_text("x")
     (smart / "routed" / "raw.bare").write_text("x")
     (smart / "routed" / "skip.ips").write_text("x")
@@ -43,10 +43,10 @@ def _split_settings(tmp_path: Path) -> tuple[split_mod.Settings, Path]:
     (smart / "hopeless" / "bad.example").write_text("x")
     (smart / "cand" / "c1").write_text("x")
     (host / "sys/class/net/awg0").mkdir(parents=True)
-    (host / "var/lib/amnezia/endpoint").write_text("198.51.100.7\n")
+    (host / "var/lib/smart-dpi-vpn/endpoint").write_text("198.51.100.7\n")
     settings = split_mod.Settings(
-        hopeless_path=host / "etc/amnezia/hopeless.txt",
-        state_dir=host / "var/lib/amnezia",
+        hopeless_path=host / "etc/smart-dpi-vpn/hopeless.txt",
+        state_dir=host / "var/lib/smart-dpi-vpn",
         sysfs_dir=host / "sys/class/net",
         smart_dir=smart,
         install_sh="/bin/true",
@@ -209,7 +209,7 @@ def test_vpn_settings_validation_all_types(tmp_path, monkeypatch):
 
 def test_vpn_settings_geo_status(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vpn"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     geo = vdir / "geo"
     geo.mkdir(parents=True)
     vs.save_settings({"skip_countries": ["ru"]})
@@ -289,7 +289,7 @@ def test_upgrades_router_cache_stale_and_errors(monkeypatch):
 
 def test_registry_sync_link_subscription_and_due(monkeypatch, tmp_path):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vless"
     vdir.mkdir(parents=True)
     (vdir / "active").write_text("link\n", encoding="utf-8")
     (vdir / "link.url").write_text(

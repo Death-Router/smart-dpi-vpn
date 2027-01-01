@@ -88,7 +88,7 @@ def test_restore_internet_error_returns_502(client, monkeypatch):
 def test_detect_bind_ip_prefers_lan_over_wan():
     text = (ROOT / "scripts" / "install-router.sh").read_text(encoding="utf-8")
     body = text.split("detect_bind_ip() {", 1)[1].split("\n}\n", 1)[0]
-    assert "/etc/amnezia/split.env" in body and "LAN_IF" in body
+    assert "/etc/smart-dpi-vpn/split.env" in body and "LAN_IF" in body
     assert "wan" in body and "192\\.168\\." in body
 
 
@@ -190,7 +190,7 @@ def test_hopeless_backups_pruned_and_private(tmp_path):
 
 def test_vpn_settings_saved_private(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_SETTINGS_PREFIX", str(tmp_path))
-    p = tmp_path / "var/lib/amnezia/vpn/settings.json"
+    p = tmp_path / "var/lib/smart-dpi-vpn/vpn/settings.json"
     saved = vpn_settings.save_settings({"fail_policy": "open"})
     assert saved["fail_policy"] == "open"
     assert vpn_settings.load_settings()["fail_policy"] == "open"
@@ -202,7 +202,7 @@ def test_vpn_settings_saved_private(tmp_path, monkeypatch):
 def test_vpn_lists_saved_private(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_LISTS_PREFIX", str(tmp_path))
     vpn_lists.save_manual("example.com\n", "203.0.113.5\n")
-    vdir = tmp_path / "var/lib/amnezia/vpn"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     if os.name == "posix":
         assert stat.S_IMODE((vdir / "manual-domains.txt").stat().st_mode) == 0o600
         assert stat.S_IMODE((vdir / "manual-ips.txt").stat().st_mode) == 0o600
@@ -215,4 +215,4 @@ def test_registry_save_load_thread_safe_shape(tmp_path, monkeypatch):
     assert data["sources"] and data["sources"][0]["id"] == sid
     _, sources = vpn_registry._load()
     assert sources[sid]["url"] == "https://sub.example/x"
-    assert not (tmp_path / "var/lib/amnezia/vpn/sources.json").exists()
+    assert not (tmp_path / "var/lib/smart-dpi-vpn/vpn/sources.json").exists()

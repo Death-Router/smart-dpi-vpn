@@ -102,7 +102,7 @@ def ping_servers(run_host: Any, now: float | None = None, timeout: float | None 
                 by_index[str(i)] = rec["id"]
             list_path = _vpn_dir() / "ping_list.json"
             _write_json(list_path, {"url": "", "entries": entries})
-        host_path = "/var/lib/amnezia/vpn/ping_list.json"
+        host_path = "/var/lib/smart-dpi-vpn/vpn/ping_list.json"
         proc = run_host("python3", [
             "/usr/local/sbin/vless-tool.py", "ping", host_path,
             "--json", "--timeout", str(timeout),

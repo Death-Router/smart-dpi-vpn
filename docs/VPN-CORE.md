@@ -35,15 +35,15 @@
   сбрасывается при неудаче). Дополнительные curl direct-пробы из ядра
   выключены по умолчанию (резолв роутера может отличаться от клиентского);
   включаются `--probe-returns` при необходимости.
-- **Ручные списки**: `/var/lib/amnezia/vpn/manual-domains.txt` (включаются в
+- **Ручные списки**: `/var/lib/smart-dpi-vpn/vpn/manual-domains.txt` (включаются в
   domains.txt навсегда), `manual-ips.txt` (в nft set `vpn_learned_ip`) и
   `manual-hopeless.txt` (ручной «не проверять», источник — `vpn_manual_lists`).
 - **`domains.txt`** — домены, которые relay ведёт сразу через туннель
   (`tunnel_first`); **`hopeless.txt`** — домены, для которых relay сразу
   закрывает соединение (`hopeless_skip`, без 6-секундного ожидания).
 - **Endpoint'ы туннелей:** собирает серверы из
-  `/var/lib/amnezia/vless/outbound.json`, `subscription.json` (supported),
-  `link-meta.json`, `/var/lib/amnezia/endpoint` (AWG); пишет их в nft set
+  `/var/lib/smart-dpi-vpn/vless/outbound.json`, `subscription.json` (supported),
+  `link-meta.json`, `/var/lib/smart-dpi-vpn/endpoint` (AWG); пишет их в nft set
   `vpn_endpoints` (в `awg_split`, чтобы трафик самого туннеля не маркировался
   0x100) и добавляет в `zapret2/nozapret` (исключение из дурения).
   **Это закрывает пробел: endpoint'ы XRAY раньше не были в nozapret.**
@@ -64,8 +64,8 @@
 | `tools/vpn-core/vpn_core.py` | ядро (stdlib Python, без зависимостей) → `/usr/local/sbin/vpn-core.py` |
 | `packaging/files/vpn-core.service` / `.timer` | oneshot каждые 10 с, `OnBootSec=25s`; включается `install.sh` |
 | `vpn_core_targets`, `vpn_core_runtime` (SQLite v10) | learned/learned_ips/hopeless, offset событий, pending/L4/endpoint'ы |
-| `/var/lib/amnezia/vpn/domains.txt`, `hopeless.txt` | вход для relay |
-| `/var/lib/amnezia/vpn/manual-domains.txt`, `manual-ips.txt` | ручные списки (создаются вручную/панелью) |
+| `/var/lib/smart-dpi-vpn/vpn/domains.txt`, `hopeless.txt` | вход для relay |
+| `/var/lib/smart-dpi-vpn/vpn/manual-domains.txt`, `manual-ips.txt` | ручные списки (создаются вручную/панелью) |
 
 ## Проверка
 
@@ -73,8 +73,8 @@
 systemctl status vpn-core.timer --no-pager
 sudo systemctl start vpn-core.service
 sudo python3 /usr/local/sbin/vpn-core.py --dry-run --verbose   # без изменений nft
-sudo cat /var/lib/amnezia/vpn/state.json | head -40
-sudo cat /var/lib/amnezia/vpn/domains.txt
+sudo cat /var/lib/smart-dpi-vpn/vpn/state.json | head -40
+sudo cat /var/lib/smart-dpi-vpn/vpn/domains.txt
 sudo nft list set inet awg_split vpn_learned_ip
 sudo nft list set inet awg_split vpn_endpoints
 sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
@@ -109,15 +109,15 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
   (`vpn_hold`); отдельного ping-цикла нет.
 
 Пороги — env `VPN_CORE_L4_*` (цикл 30 с, 2/5/3, hopeless ×3). Старые списки
-`dst_vpn`/`/run/amnezia-smart` больше не используются; вкладка «VPN-цели»
+`dst_vpn`/`/run/smart-dpi-vpn` больше не используются; вкладка «VPN-цели»
 показывает только списки ядра.
 
 ## Блок C: fail_policy и dns_mode
 
-Настройки: `/var/lib/amnezia/vpn/settings.json` (по умолчанию
+Настройки: `/var/lib/smart-dpi-vpn/vpn/settings.json` (по умолчанию
 `{"fail_policy":"closed","dns_mode":"direct"}`), API:
 `GET /api/vpn/settings`, `PUT /api/vpn/settings` (панель → хост-файл
-`/host/var/lib/amnezia/vpn/settings.json`; после PUT вызываются
+`/host/var/lib/smart-dpi-vpn/vpn/settings.json`; после PUT вызываются
 `vpn-policy-ctl.sh apply` и прогон `vpn-core.py`).
 
 ### fail_policy (по умолчанию `closed` → fail-closed)
@@ -133,7 +133,7 @@ sudo nft list set inet zapret2 nozapret | grep -E '185\.86|185\.230|37\.235'
 - relay: при `fail_policy=open` для learned-домена с мёртвым туннелем делает
   fallback direct (`fallback_direct_ok`); при `closed` — закрывает соединение
   (`both_fail`), в direct не пускает;
-- состояние: `/var/lib/amnezia/vpn/policy-state.json`; журнал `vpn-policy`.
+- состояние: `/var/lib/smart-dpi-vpn/vpn/policy-state.json`; журнал `vpn-policy`.
 
 ### dns_mode (по умолчанию `direct`)
 

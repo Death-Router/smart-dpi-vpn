@@ -12,16 +12,16 @@
 #   2. поднимает vless-client.service и ПРОВЕРЯЕТ реальный трафик через socks;
 #   3. только при успехе переключает маршрут: останавливает amneziawg,
 #      ставит default dev vless0 в table 100 и правила LAN<->vless0 в FORWARD;
-#   4. пишет состояние (/var/lib/amnezia/vpn/transport = vless).
+#   4. пишет состояние (/var/lib/smart-dpi-vpn/vpn/transport = vless).
 #
 # При неудаче проверки прежний транспорт продолжает работать.
 set -u
-STATE=${VLESS_STATE:-/var/lib/amnezia/vless}
-TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
+STATE=${VLESS_STATE:-/var/lib/smart-dpi-vpn/vless}
+TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/smart-dpi-vpn/vpn/transport}
 TOOL=/usr/local/sbin/vless-tool.py
 SINGBOX=/opt/sing-box/sing-box
 UNIT=vless-client
-BAK_ROOT=/var/backups/amnezia-split
+BAK_ROOT=/var/backups/smart-dpi-vpn
 PROBE_URL=${VLESS_PROBE_URL:-https://www.google.com/generate_204}
 MAX_TRY=${VLESS_SUB_MAX_TRY:-12}
 
@@ -56,12 +56,12 @@ mkdir -p "$STATE"
 chmod 700 "$STATE"
 
 LAN_IF=${LAN_IF:-}
-if [ -z "$LAN_IF" ] && [ -r /etc/amnezia/split.env ]; then
+if [ -z "$LAN_IF" ] && [ -r /etc/smart-dpi-vpn/split.env ]; then
     # shellcheck disable=SC1091
-    . /etc/amnezia/split.env
+    . /etc/smart-dpi-vpn/split.env
     LAN_IF=${LAN_IF:-}
 fi
-[ -n "$LAN_IF" ] || fail "не найден LAN_IF (нужен /etc/amnezia/split.env)"
+[ -n "$LAN_IF" ] || fail "не найден LAN_IF (нужен /etc/smart-dpi-vpn/split.env)"
 
 TMP_OB="$STATE/outbound.json.new"
 TMP_CFG="$STATE/config.json.new"

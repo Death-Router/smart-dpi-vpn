@@ -117,9 +117,9 @@ ip daddr @tg_awg   counter meta mark set meta mark | 0x100
 Новый слой поверх `vless`/`xray`-менеджеров:
 
 ```
-/var/lib/amnezia/transport/awg.enabled     # 0|1
-/var/lib/amnezia/transport/xray.enabled    # 0|1
-/var/lib/amnezia/transport/primary         # awg|xray
+/var/lib/smart-dpi-vpn/transport/awg.enabled     # 0|1
+/var/lib/smart-dpi-vpn/transport/xray.enabled    # 0|1
+/var/lib/smart-dpi-vpn/transport/primary         # awg|xray
 ```
 
 API (эскиз):

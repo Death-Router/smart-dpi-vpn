@@ -54,13 +54,13 @@ def load_agent():
                   "https://www.google.com/generate_204"]),
         ("curl", ["-4", "-sS", "-L", "-D", "-", "-o", "/dev/null", "-m", "20",
                   "-A", "vless-tool/1", "-K",
-                  "/var/lib/amnezia/vpn/curl-title.conf.tmp"]),
+                  "/var/lib/smart-dpi-vpn/vpn/curl-title.conf.tmp"]),
         ("python3", ["/usr/local/sbin/vless-tool.py", "ping",
-                     "/var/lib/amnezia/vless/subscription.json", "--json",
+                     "/var/lib/smart-dpi-vpn/vless/subscription.json", "--json",
                      "--timeout", "2.0"]),
         ("python3", ["/usr/local/sbin/vless-tool.py", "geo-ip", "1.2.3.4"]),
         ("python3", ["/usr/local/sbin/vless-tool.py", "sub",
-                     "/var/lib/amnezia/vpn/refresh-sub.url.tmp", "--list",
+                     "/var/lib/smart-dpi-vpn/vpn/refresh-sub.url.tmp", "--list",
                      "--hwid", "test-hwid"]),
         ("/usr/bin/python3", ["/usr/local/sbin/dns-config.py", "list"]),
         ("/usr/bin/python3", ["/usr/local/sbin/dns-config.py", "add", "My",
@@ -74,10 +74,10 @@ def load_agent():
         ("bash", ["/usr/local/sbin/vless-off.sh"]),
         ("bash", ["/usr/local/sbin/vless-exit-geo.sh"]),
         ("bash", ["/usr/local/sbin/vless-switch.sh", "sub",
-                  "/var/lib/amnezia/vpn/switch-sub.url.tmp",
+                  "/var/lib/smart-dpi-vpn/vpn/switch-sub.url.tmp",
                   "--index", "3", "--hwid", "hw"]),
         ("bash", ["/usr/local/sbin/vless-switch.sh", "link",
-                  "/var/lib/amnezia/vless/link.url"]),
+                  "/var/lib/smart-dpi-vpn/vless/link.url"]),
         ("bash", ["/opt/smart-dpi-vpn.src/packaging/install.sh", "check"]),
         ("bash", ["/usr/local/sbin/awg-update.sh", "install",
                   "--tools-tag", "v3.1.1", "--tools-sha", "a" * 64,
@@ -285,13 +285,21 @@ def test_agent_server_large_and_bad_requests(tmp_path, monkeypatch):
 
 def test_agent_wait_unit_paths_validation(tmp_path, monkeypatch):
     agent = load_agent()
-    assert agent._valid_path("/var/lib/amnezia/vpn/x.tmp", ("/var/lib/amnezia/vpn/",))
-    assert not agent._valid_path("/var/lib/amnezia/vpn/../etc/x", ("/var/lib/amnezia/vpn/",))
-    assert not agent._valid_path("/etc/shadow", ("/var/lib/amnezia/vpn/",))
+    assert agent._valid_path("/var/lib/smart-dpi-vpn/vpn/x.tmp", ("/var/lib/smart-dpi-vpn/vpn/",))
+    assert not agent._valid_path("/var/lib/smart-dpi-vpn/vpn/../etc/x", ("/var/lib/smart-dpi-vpn/vpn/",))
+    assert not agent._valid_path("/etc/shadow", ("/var/lib/smart-dpi-vpn/vpn/",))
     assert agent._valid_subscription_source("https://example.com/sub")
+    assert agent._valid_subscription_source(
+        "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/a.yaml"
+    )
+    # совместимость этапа 1: старые пути тоже разрешены
     assert agent._valid_subscription_source(
         "file:///var/lib/amnezia/vpn/subscriptions/a.yaml"
     )
+    assert agent._write_host_path_allowed("/var/lib/smart-dpi-vpn/vpn/settings.json")
+    assert agent._write_host_path_allowed("/var/lib/amnezia/vpn/settings.json")
+    assert agent._write_host_path_allowed("/etc/smart-dpi-vpn/awg/awg0.conf")
+    assert agent._write_host_path_allowed("/etc/amnezia/amneziawg/awg0.conf")
     assert not agent._valid_subscription_source("file:///etc/passwd")
     assert not agent._valid_subscription_source("/etc/passwd")
 
@@ -306,13 +314,13 @@ def test_compose_uses_host_agent_and_unprivileged_container():
     assert "no-new-privileges:true" in compose
     assert "CONTROL_MODE: ${CONTROL_MODE:-agent}" in compose
     assert "/run/sdv-agent:/run/sdv-agent:rslave" in compose
-    assert "/etc/amnezia:/host/etc/amnezia:ro" in compose
+    assert "/etc/smart-dpi-vpn:/host/etc/smart-dpi-vpn:ro" in compose
     assert "/var/backups/zapret2:/host/var/backups/zapret2:ro" in compose
     assert "/var/lib/zapret2:/host/var/lib/zapret2:ro" in compose
-    assert "/var/lib/amnezia:/host/var/lib/amnezia:ro" in compose
-    assert "/var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:ro" in compose
-    assert "/var/lib/amnezia/vpn/state.json.lock:/host/var/lib/amnezia/vpn/state.json.lock" in compose
-    assert "/var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro" in compose
+    assert "/var/lib/smart-dpi-vpn:/host/var/lib/smart-dpi-vpn:ro" in compose
+    assert "/var/lib/smart-dpi-vpn/vpn:/host/var/lib/smart-dpi-vpn/vpn:ro" in compose
+    assert "/var/lib/smart-dpi-vpn/vpn/state.json.lock:/host/var/lib/smart-dpi-vpn/vpn/state.json.lock" in compose
+    assert "/var/lib/smart-dpi-vpn/vless:/host/var/lib/smart-dpi-vpn/vless:ro" in compose
     assert "/opt/zapret2:/host/opt/zapret2:ro" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/secrets:" in compose
     assert "${INSTALL_DIR:-/opt/smart-dpi-vpn}/.env:" in compose
@@ -348,7 +356,7 @@ def test_agent_write_host_file_policy_and_backups(tmp_path, monkeypatch):
     import stat
 
     agent = load_agent()
-    root = tmp_path / "etc" / "amnezia"
+    root = tmp_path / "etc" / "smart-dpi-vpn"
     root.mkdir(parents=True)
     hopeless = root / "hopeless.txt"
     hopeless.write_text("old.example\n", encoding="utf-8")
@@ -356,7 +364,7 @@ def test_agent_write_host_file_policy_and_backups(tmp_path, monkeypatch):
         (root / f"hopeless.txt.bak.20260101-0000{i:02d}").write_text(
             "x\n", encoding="utf-8"
         )
-    awg_dir = root / "amneziawg"
+    awg_dir = root / "awg"
     awg_dir.mkdir()
     awg = awg_dir / "awg0.conf"
     monkeypatch.setattr(
@@ -452,7 +460,7 @@ def test_xray_and_vless_active_use_agent_writers(tmp_path):
     manager = XrayManager(control, tmp_path / "host")
     manager._health["fails"] = 2
     manager._save_health_locked()
-    assert control.writes[-1][0].endswith("/var/lib/amnezia/vless/health.json")
+    assert control.writes[-1][0].endswith("/var/lib/smart-dpi-vpn/vless/health.json")
     assert '"fails": 2' in control.writes[-1][1]
 
     path = tmp_path / "vless" / "active"
@@ -579,7 +587,7 @@ def test_hostfs_agent_and_local_paths(tmp_path):
             self.deletes.append(path)
 
     control = WriteControl()
-    vpn_file = Path("/host/var/lib/amnezia/vpn/settings.json")
+    vpn_file = Path("/host/var/lib/smart-dpi-vpn/vpn/settings.json")
     with context_scope(AppContext(control=control)):
         hostfs.write_file(vpn_file, "DATA=1\n")
         assert control.writes == [(str(vpn_file), "DATA=1\n")]
@@ -605,10 +613,10 @@ def test_control_delete_host_file_payload_and_errors(monkeypatch):
         return {"ok": True, "removed": True}
 
     monkeypatch.setattr(ctrl, "_agent_request", fake_request)
-    ctrl.delete_host_file("/host/var/lib/amnezia/vpn/switch-sub.url.tmp")
+    ctrl.delete_host_file("/host/var/lib/smart-dpi-vpn/vpn/switch-sub.url.tmp")
     assert captured["payload"] == {
         "op": "delete_host_file",
-        "path": "/var/lib/amnezia/vpn/switch-sub.url.tmp",
+        "path": "/var/lib/smart-dpi-vpn/vpn/switch-sub.url.tmp",
     }
     assert captured["timeout"] == 5.0
     mock = ServiceControl(Settings(
@@ -616,7 +624,7 @@ def test_control_delete_host_file_payload_and_errors(monkeypatch):
         timeout=5.0, bin_path="/bin/true",
     ))
     with pytest.raises(ControlError, match="delete_host_file"):
-        mock.delete_host_file("/host/var/lib/amnezia/vpn/x.tmp")
+        mock.delete_host_file("/host/var/lib/smart-dpi-vpn/vpn/x.tmp")
 
 
 def test_control_write_host_file_payload_and_errors(monkeypatch):
@@ -633,10 +641,10 @@ def test_control_write_host_file_payload_and_errors(monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(ctrl, "_agent_request", fake_request)
-    ctrl.write_host_file("/host/etc/amnezia/hopeless.txt", "example.org\n")
+    ctrl.write_host_file("/host/etc/smart-dpi-vpn/hopeless.txt", "example.org\n")
     assert captured["payload"] == {
         "op": "write_host_file",
-        "path": "/etc/amnezia/hopeless.txt",
+        "path": "/etc/smart-dpi-vpn/hopeless.txt",
         "content": "example.org\n",
     }
     assert captured["timeout"] == 5.0
@@ -645,7 +653,7 @@ def test_control_write_host_file_payload_and_errors(monkeypatch):
         timeout=5.0, bin_path="/bin/true",
     ))
     with pytest.raises(ControlError, match="write_host_file"):
-        mock.write_host_file("/host/etc/amnezia/hopeless.txt", "x")
+        mock.write_host_file("/host/etc/smart-dpi-vpn/hopeless.txt", "x")
 
 
 def test_split_and_awg_use_agent_writer(tmp_path):
@@ -683,7 +691,7 @@ def test_split_and_awg_use_agent_writer(tmp_path):
             self.written.append((path, content))
 
     owner = Owner()
-    runtime = tmp_path / "etc" / "amnezia" / "amneziawg" / "awg0.conf"
+    runtime = tmp_path / "etc" / "smart-dpi-vpn" / "awg" / "awg0.conf"
     _write_awg_runtime(owner.run_host, runtime, "[Interface]\n")
     assert owner.written == [(str(runtime), "[Interface]\n")]
     assert not runtime.exists()

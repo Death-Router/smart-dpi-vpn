@@ -166,7 +166,7 @@ def test_extended_settings_defaults_validation(tmp_path):
 
 
 def test_settings_db_mode_persists_and_materializes(tmp_path):
-    p = tmp_path / "var/lib/amnezia/vpn/settings.json"
+    p = tmp_path / "var/lib/smart-dpi-vpn/vpn/settings.json"
     saved = vs.save_settings({"fail_policy": "open", "dns_mode": "vpn_for_targets",
                               "relay_learn_n": 3})
     assert saved["relay_learn_n"] == 3 and saved["fail_policy"] == "open"

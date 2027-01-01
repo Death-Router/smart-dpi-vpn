@@ -13,7 +13,7 @@ _LOCK = threading.RLock()
 _VLESS_RE = re.compile(r"^vless://[^\s]+@[^\s]+:\d+", re.I)
 _URL_RE = re.compile(r"^(?:https?|file)://\S+$", re.I)
 # file://-подписки разрешены только для YAML, загруженных панелью.
-_FILE_SUB_DIR = "/var/lib/amnezia/vpn/subscriptions/"
+_FILE_SUB_DIR = "/var/lib/smart-dpi-vpn/vpn/subscriptions/"
 
 
 def _validate_subscription_url(url: str) -> str:
@@ -27,7 +27,7 @@ def _validate_subscription_url(url: str) -> str:
         path = posixpath.normpath(unquote(parsed.path or ""))
         if not path.startswith(_FILE_SUB_DIR) or path == _FILE_SUB_DIR.rstrip("/"):
             raise ValueError(
-                "file:// подписка допустима только из /var/lib/amnezia/vpn/subscriptions/"
+                "file:// подписка допустима только из /var/lib/smart-dpi-vpn/vpn/subscriptions/"
             )
         if any(part in ("..", "") for part in path[len(_FILE_SUB_DIR):].split("/")):
             raise ValueError("недопустимый путь file:// подписки")

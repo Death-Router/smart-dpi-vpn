@@ -23,7 +23,7 @@ def test_storage_helper_edges(tmp_path, monkeypatch):
     vs._unlink_quiet(None)
     assert vs._vless_off_flag() is False
 
-    vless = tmp_path / "var/lib/amnezia/vless"
+    vless = tmp_path / "var/lib/smart-dpi-vpn/vless"
     vless.mkdir(parents=True)
     (vless / "active").write_text("off\n", encoding="utf-8")
     assert vs._vless_off_flag() is True
@@ -106,7 +106,7 @@ def test_storage_db_edges(tmp_path, monkeypatch):
 
 def test_storage_legacy_files_and_content_paths(tmp_path, monkeypatch):
     _env(tmp_path, monkeypatch)
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True)
     assert vs._read_legacy_registry_files() == ({}, {}, None)
 
@@ -148,13 +148,13 @@ def test_storage_legacy_files_and_content_paths(tmp_path, monkeypatch):
                   lambda _u: (_ for _ in ()).throw(ValueError("bad url")))
         assert vs._source_content_path({
             "kind": "subscription",
-            "url": "file:///var/lib/amnezia/vpn/subscriptions/a.yaml",
+            "url": "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/a.yaml",
         }) is None
     for url in (
-        "file://remote/var/lib/amnezia/vpn/subscriptions/a.yaml",
+        "file://remote/var/lib/smart-dpi-vpn/vpn/subscriptions/a.yaml",
         "file:///tmp/a.yaml",
-        "file:///var/lib/amnezia/vpn/subscriptions/",
-        "file:///var/lib/amnezia/vpn/subscriptions/a.txt",
+        "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/",
+        "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/a.txt",
         "https://example.com/a.yaml",
     ):
         assert vs._source_content_path({"kind": "subscription", "url": url}) is None
@@ -183,12 +183,12 @@ def test_storage_legacy_files_and_content_paths(tmp_path, monkeypatch):
 
 def test_storage_import_legacy_source_contents_edges(tmp_path, monkeypatch):
     _env(tmp_path, monkeypatch)
-    sub_dir = tmp_path / "var/lib/amnezia/vpn/subscriptions"
+    sub_dir = tmp_path / "var/lib/smart-dpi-vpn/vpn/subscriptions"
     sub_dir.mkdir(parents=True)
     (sub_dir / "empty.yaml").write_text("   \n", encoding="utf-8")
     (sub_dir / "bad.yaml").write_bytes(b"\xff\xfe\x00")
     (sub_dir / "ok.yaml").write_text("proxies:\n  - name: x\n", encoding="utf-8")
-    base = "file:///var/lib/amnezia/vpn/subscriptions/"
+    base = "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/"
     sources = {
         "bad-type": "not-a-dict",
         "sub-empty": {"kind": "subscription", "url": base + "empty.yaml"},

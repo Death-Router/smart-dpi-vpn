@@ -10,15 +10,15 @@
 #   3. останавливает vless-client и amneziawg, чистит table 100;
 #   4. восстанавливает основной default-маршрут через WAN (если пропал);
 #   5. убирает DNS-блок vpn-core из /etc/dnsmasq.conf (если был vpn_for_targets);
-#   6. проверяет dnsmasq и пишет состояние в /var/lib/amnezia/vpn/restore-state.json.
+#   6. проверяет dnsmasq и пишет состояние в /var/lib/smart-dpi-vpn/vpn/restore-state.json.
 #
 # Zapret2 не трогаем: штатный интернет — это прямой WAN (с текущим DPI-обходом).
 # Настройки/списки/серверы/реестр не удаляются — только останавливаются сервисы.
 set -u
 
 LOG_TAG=vpn-restore
-STATE=/var/lib/amnezia/vpn/restore-state.json
-ENV_FILE=/etc/amnezia/split.env
+STATE=/var/lib/smart-dpi-vpn/vpn/restore-state.json
+ENV_FILE=/etc/smart-dpi-vpn/split.env
 
 log() { logger -t "$LOG_TAG" "$*" 2>/dev/null || true; echo "$*"; }
 

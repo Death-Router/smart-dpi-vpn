@@ -103,8 +103,8 @@
   `read_only` rootfs, `cap_drop: ALL` и `no-new-privileges`: управление хостом
   идёт через ограниченный `smart-dpi-agent` по Unix-сокету
   (`/run/sdv-agent/agent.sock`), а в контейнер смонтированы только нужные
-  каталоги данных/конфигов (`/etc/amnezia`, верхний уровень
-  `/var/lib/amnezia` (включая `vpn/` и `vless/`), `/opt/zapret2` и бэкапы —
+  каталоги данных/конфигов (`/etc/smart-dpi-vpn`, верхний уровень
+  `/var/lib/smart-dpi-vpn` (включая `vpn/` и `vless/`), `/opt/zapret2` и бэкапы —
   read-only, из каталога панели — только `.env` и `secrets/`).
 
 ## Установка на роутер
@@ -137,7 +137,7 @@ sudo packaging/scripts/install-panel.sh     # панель (соберёт об�
 sudo packaging/install.sh check             # PASS/FAIL
 ```
 
-Порядок важен: `install.sh install` создаёт `/etc/amnezia/split.env`, из
+Порядок важен: `install.sh install` создаёт `/etc/smart-dpi-vpn/split.env`, из
 которого панель берёт LAN-адрес для привязки. Панель умеет определить его и
 сама, но тогда она предупредит в выводе; надёжнее ставить её после роутерной
 части или задать `--bind <LAN-IP>`. `install.sh install` также ставит движок
@@ -214,7 +214,7 @@ tests/              pytest (API, парсеры, валидация, фронт�
 ## Происхождение
 
 Проект собран из двух самостоятельных репозиториев: **zapret2-web**
-(панель) и **amnezia-split** (Smart VPN). Они продолжают жить отдельно;
+(панель) и **smart-dpi-vpn** (Smart VPN). Они продолжают жить отдельно;
 здесь — их интеграция.
 
 ## Лицензия

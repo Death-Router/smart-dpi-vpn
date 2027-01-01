@@ -5,9 +5,9 @@
 # хендшейк. Иначе первые пакеты хендшейка попадают в NFQUEUE и дурятся —
 # туннель может не подняться (гонка PostUp-хука против хендшейка).
 set -u
-CONF=/etc/amnezia/amneziawg/awg0.conf
-mkdir -p /var/lib/amnezia
-EP_CACHE=/var/lib/amnezia/endpoint
+CONF=/etc/smart-dpi-vpn/awg/awg0.conf
+mkdir -p /var/lib/smart-dpi-vpn
+EP_CACHE=/var/lib/smart-dpi-vpn/endpoint
 
 nft list table inet zapret2 >/dev/null 2>&1 || exit 0   # zapret2 не поднят — нечего исключать
 

@@ -53,10 +53,10 @@ LAN TCP 80/443 → nft redirect :11080 → retry-relay
 | socks timeout | 5.0 с |
 | half-close таймаут | 30.0 с (`--half-close-timeout`): после EOF с одной стороны ждём вторую половину, потом закрываем — иначе половинно-открытые сессии копят сокеты и упираются в `EMFILE` |
 | буфер | 16384 байт |
-| VPN-домены | `/var/lib/amnezia/vpn/domains.txt` (по строке; `example.com` = сам домен и поддомены); для learned раз в `direct_retry_interval` пробуется direct |
-| tunnel-only домены | `/var/lib/amnezia/vpn/manual-domains.txt` — ручные домены из панели всегда идут сразу через туннель, без direct-проб и возврата на direct |
-| hopeless-домены | `/var/lib/amnezia/vpn/hopeless.txt` — relay сразу закрывает соединение (`hopeless_skip`) |
-| learned / events / status | `/var/lib/amnezia/vpn/relay-learned.jsonl`, `/run/retry-relay/events.jsonl`, `status.json` |
+| VPN-домены | `/var/lib/smart-dpi-vpn/vpn/domains.txt` (по строке; `example.com` = сам домен и поддомены); для learned раз в `direct_retry_interval` пробуется direct |
+| tunnel-only домены | `/var/lib/smart-dpi-vpn/vpn/manual-domains.txt` — ручные домены из панели всегда идут сразу через туннель, без direct-проб и возврата на direct |
+| hopeless-домены | `/var/lib/smart-dpi-vpn/vpn/hopeless.txt` — relay сразу закрывает соединение (`hopeless_skip`) |
+| learned / events / status | `/var/lib/smart-dpi-vpn/vpn/relay-learned.jsonl`, `/run/retry-relay/events.jsonl`, `status.json` |
 
 Переопределяются аргументами командной строки (`--connect-timeout`,
 `--first-byte-timeout`, `--ports` пока нет — порты в nft-скрипте через
@@ -91,7 +91,7 @@ sudo systemctl disable --now retry-relay
 `retry-relay-nft.sh enable` создаёт отдельную таблицу `inet retry_relay`:
 `prerouting priority dstnat - 4` (после классификатора `awg_split` на
 `dstnat - 5`) — пакеты с `mark 0x100` (VPN-IP-цели) в relay не попадают;
-`lan_private` исключены; `LAN_IF` берётся из `/etc/amnezia/split.env`.
+`lan_private` исключены; `LAN_IF` берётся из `/etc/smart-dpi-vpn/split.env`.
 В `ip filter INPUT` (политика `drop`) добавляется правило
 `iifname LAN_IF tcp dport 11080 accept comment "retry-relay"` — иначе
 перенаправленный на LAN-адрес пакет будет отброшен; WAN-доступ к relay
@@ -102,7 +102,7 @@ sudo systemctl disable --now retry-relay
 ### Устойчивость: watchdog, автозапуск, ротация
 
 - **Желаемое состояние:** `enable` пишет
-  `/var/lib/amnezia/retry-relay/intercept.enabled`; `disable` его удаляет.
+  `/var/lib/smart-dpi-vpn/retry-relay/intercept.enabled`; `disable` его удаляет.
   `apply`/`remove` меняют только правила (нужны watchdog'у).
 - **`retry-relay-watchdog.timer`** (каждые 10 с, `OnBootSec=20s`) +
   `retry-relay-watchdog.service`: если перехват включён, а `retry-relay` не

@@ -13,7 +13,7 @@
 set -u
 GUARD_FILE=${PANEL_GUARD_FILE:-/etc/nftables.d/15-sddpi-guard.nft}
 ENV_FILE=${PANEL_ENV_FILE:-/opt/smart-dpi-vpn/.env}
-SPLIT_ENV_FILE=${SPLIT_ENV_FILE:-/etc/amnezia/split.env}
+SPLIT_ENV_FILE=${SPLIT_ENV_FILE:-/etc/smart-dpi-vpn/split.env}
 
 log() { echo "panel-guard: $*"; }
 

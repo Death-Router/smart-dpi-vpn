@@ -6,8 +6,8 @@
   * возврат домена на прямой канал после 3 успешных direct-проб (через zapret);
   * «безнадёжные» домены (TTL 24 ч) — только если туннель жив;
   * ручные списки (manual-domains.txt / manual-ips.txt / manual-hopeless.txt);
-  * /var/lib/amnezia/vpn/domains.txt — домены для tunnel-first в relay;
-  * /var/lib/amnezia/vpn/hopeless.txt — домены, которые relay не пробует;
+  * /var/lib/smart-dpi-vpn/vpn/domains.txt — домены для tunnel-first в relay;
+  * /var/lib/smart-dpi-vpn/vpn/hopeless.txt — домены, которые relay не пробует;
   * nft set vpn_learned_ip (IP-only learned + ручные IP), set vpn_endpoints
     (endpoint'ы XRAY/AWG) и nozapret (endpoint'ы исключены из дурения).
 
@@ -71,7 +71,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 @dataclass
 class CoreConfig:
-    vpn_dir: str = "/var/lib/amnezia/vpn"
+    vpn_dir: str = "/var/lib/smart-dpi-vpn/vpn"
     events_file: str = "/run/retry-relay/events.jsonl"
     state_file: str = ""
     db_path: str = ""
@@ -79,10 +79,10 @@ class CoreConfig:
     hopeless_file: str = ""
     manual_domains_file: str = ""
     manual_ips_file: str = ""
-    vless_dir: str = "/var/lib/amnezia/vless"
-    awg_endpoint_file: str = "/var/lib/amnezia/endpoint"
+    vless_dir: str = "/var/lib/smart-dpi-vpn/vless"
+    awg_endpoint_file: str = "/var/lib/smart-dpi-vpn/endpoint"
     wan_if: str = ""
-    split_env: str = "/etc/amnezia/split.env"
+    split_env: str = "/etc/smart-dpi-vpn/split.env"
     nft_bin: str = "nft"
     nft_table: str = "awg_split"
     zapret_table: str = "zapret2"
@@ -146,12 +146,12 @@ class CoreConfig:
     def from_env(cls) -> "CoreConfig":
         e = os.environ
         cfg = cls(
-            vpn_dir=e.get("VPN_CORE_VPN_DIR", "/var/lib/amnezia/vpn"),
+            vpn_dir=e.get("VPN_CORE_VPN_DIR", "/var/lib/smart-dpi-vpn/vpn"),
             db_path=e.get("VPN_CORE_DB", "/var/lib/zapret2/zapret2.sqlite3"),
             events_file=e.get("VPN_CORE_EVENTS", "/run/retry-relay/events.jsonl"),
-            vless_dir=e.get("VPN_CORE_VLESS_DIR", "/var/lib/amnezia/vless"),
-            awg_endpoint_file=e.get("VPN_CORE_AWG_ENDPOINT", "/var/lib/amnezia/endpoint"),
-            split_env=e.get("VPN_CORE_SPLIT_ENV", "/etc/amnezia/split.env"),
+            vless_dir=e.get("VPN_CORE_VLESS_DIR", "/var/lib/smart-dpi-vpn/vless"),
+            awg_endpoint_file=e.get("VPN_CORE_AWG_ENDPOINT", "/var/lib/smart-dpi-vpn/endpoint"),
+            split_env=e.get("VPN_CORE_SPLIT_ENV", "/etc/smart-dpi-vpn/split.env"),
             nft_bin=e.get("VPN_CORE_NFT_BIN", "nft"),
             wan_if=e.get("VPN_CORE_WAN_IF", ""),
             domain_ttl=_env_int("VPN_CORE_DOMAIN_TTL", 21600),

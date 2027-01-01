@@ -81,7 +81,7 @@ User-Agent для мультиклиентских подписок; `7.3.1` —
 (`WEB_TLS_CERT`/`WEB_TLS_KEY`), валидация обновлений (awg-update, sing-box
 checksums, проект по коммиту с retention), вырезание AWG-хуков, валидация
 доменов и разделение geo/skip, `file://`-подписки только из
-`/var/lib/amnezia/vpn/subscriptions/`, CSRF/лимиты тела, лимиты соединений
+`/var/lib/smart-dpi-vpn/vpn/subscriptions/`, CSRF/лимиты тела, лимиты соединений
 и кэшей retry-relay, retention бэкапов `vless-switch`, актуализация docs
 (MINOR: новые TLS-переменные и CLI-валидаторы).
 `7.7.1` — гонка ping и GeoIP: `ping_servers` сохранял реестр из снимка,

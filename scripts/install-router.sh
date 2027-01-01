@@ -94,8 +94,8 @@ detect_bind_ip() {
     local ip="" wan_if="" lan_if=""
     if command -v ip >/dev/null 2>&1; then
         # 1) LAN-интерфейс из split.env (его пишет роутерная часть)
-        if [ -r /etc/amnezia/split.env ]; then
-            lan_if=$(grep -E '^LAN_IF=' /etc/amnezia/split.env 2>/dev/null \
+        if [ -r /etc/smart-dpi-vpn/split.env ]; then
+            lan_if=$(grep -E '^LAN_IF=' /etc/smart-dpi-vpn/split.env 2>/dev/null \
                 | tail -n1 | cut -d= -f2 | cut -d'#' -f1 | tr -d ' \r')
         fi
         if [ -n "$lan_if" ]; then
@@ -352,6 +352,11 @@ validate_config() {
 
 prepare_host_dirs() {
     local backup
+    # Совместимый этап 1: перенести старые пути /etc/amnezia и /var/lib/amnezia
+    if [[ -f "$SCRIPT_DIR/migrate-legacy-paths.sh" ]]; then
+        bash "$SCRIPT_DIR/migrate-legacy-paths.sh" \
+            || die "migrate-legacy-paths.sh завершился с ошибкой"
+    fi
     if [[ ! -d "${CFG[ZAPRET_DATA_ROOT]}" ]]; then
         log "Создаю каталог данных ${CFG[ZAPRET_DATA_ROOT]}"
         install -d -m 755 "${CFG[ZAPRET_DATA_ROOT]}"
@@ -361,16 +366,16 @@ prepare_host_dirs() {
         log "Создаю каталог бэкапов $backup"
         install -d -m 700 "$backup"
     fi
-    [[ -d /var/lib/amnezia ]] || install -d -m 700 /var/lib/amnezia
-    install -d -m 755 /var/lib/amnezia/vpn /var/lib/amnezia/vpn/subscriptions \
-        /var/lib/amnezia/vpn/awg /var/lib/amnezia/vless
-    [[ -e /var/lib/amnezia/vpn/state.json.lock ]] \
-        || install -m 0644 /dev/null /var/lib/amnezia/vpn/state.json.lock
+    [[ -d /var/lib/smart-dpi-vpn ]] || install -d -m 700 /var/lib/smart-dpi-vpn
+    install -d -m 755 /var/lib/smart-dpi-vpn/vpn /var/lib/smart-dpi-vpn/vpn/subscriptions \
+        /var/lib/smart-dpi-vpn/vpn/awg /var/lib/smart-dpi-vpn/vless
+    [[ -e /var/lib/smart-dpi-vpn/vpn/state.json.lock ]] \
+        || install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/state.json.lock
 }
 
 validate_bundle_files() {
     local name
-    for name in sdv_host_agent.py smart-dpi-agent.service; do
+    for name in sdv_host_agent.py smart-dpi-agent.service migrate-legacy-paths.sh; do
         [[ -f "$SCRIPT_DIR/$name" ]] \
             || die "В bundle нет $name (пересоберите bundle)"
     done
@@ -431,11 +436,11 @@ services:
       - /run/sdv-agent:/run/sdv-agent:rslave
       - ${ZAPRET_DATA_ROOT}:/host${ZAPRET_DATA_ROOT}:ro
       - ${ZAPRET_DATA_ROOT}:${ZAPRET_DATA_ROOT}
-      - /var/lib/amnezia:/host/var/lib/amnezia:ro
-      - /var/lib/amnezia/vpn:/host/var/lib/amnezia/vpn:ro
-      - /var/lib/amnezia/vpn/state.json.lock:/host/var/lib/amnezia/vpn/state.json.lock
-      - /var/lib/amnezia/vless:/host/var/lib/amnezia/vless:ro
-      - /etc/amnezia:/host/etc/amnezia:ro
+      - /var/lib/smart-dpi-vpn:/host/var/lib/smart-dpi-vpn:ro
+      - /var/lib/smart-dpi-vpn/vpn:/host/var/lib/smart-dpi-vpn/vpn:ro
+      - /var/lib/smart-dpi-vpn/vpn/state.json.lock:/host/var/lib/smart-dpi-vpn/vpn/state.json.lock
+      - /var/lib/smart-dpi-vpn/vless:/host/var/lib/smart-dpi-vpn/vless:ro
+      - /etc/smart-dpi-vpn:/host/etc/smart-dpi-vpn:ro
       - /opt/zapret2:/host/opt/zapret2:ro
       - "${INSTALL_DIR}/secrets:/host/opt/smart-dpi-vpn/secrets:rslave"
       - "${INSTALL_DIR}/.env:/host/opt/smart-dpi-vpn/.env"
@@ -463,6 +468,9 @@ install_host_agent() {
     [[ -f "$agent_src" && -f "$unit_src" ]] \
         || die "В bundle нет sdv_host_agent.py/smart-dpi-agent.service (пересоберите образ)"
     install -m 0755 "$agent_src" /usr/local/sbin/sdv_host_agent.py
+    if [[ -f "$SCRIPT_DIR/migrate-legacy-paths.sh" ]]; then
+        install -m 0755 "$SCRIPT_DIR/migrate-legacy-paths.sh" /usr/local/sbin/migrate-legacy-paths.sh
+    fi
     install -m 0644 "$unit_src" /etc/systemd/system/smart-dpi-agent.service
     systemctl daemon-reload
     systemctl enable --now smart-dpi-agent.service \

@@ -15,7 +15,7 @@ set -u
 UNIT=${WATCHDOG_RELAY_UNIT:-retry-relay}
 PORT=${RETRY_RELAY_PORT:-11080}
 NFT=${RETRY_NFT_BIN:-/usr/local/sbin/retry-relay-nft.sh}
-DESIRED=${RETRY_DESIRED_FILE:-/var/lib/amnezia/retry-relay/intercept.enabled}
+DESIRED=${RETRY_DESIRED_FILE:-/var/lib/smart-dpi-vpn/retry-relay/intercept.enabled}
 STATE_DIR=${WATCHDOG_STATE_DIR:-/run/retry-relay-watchdog}
 TABLE=retry_relay
 COMMENT="retry-relay"

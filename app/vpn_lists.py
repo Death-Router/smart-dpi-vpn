@@ -5,7 +5,7 @@
   * vpn_manual_lists — ручные domains/ips/hopeless;
   * vpn_core_runtime — служебное состояние vpn-core (offset событий, L4 и т.п.).
 
-Файлы в /var/lib/amnezia/vpn (manual-domains.txt, manual-ips.txt,
+Файлы в /var/lib/smart-dpi-vpn/vpn (manual-domains.txt, manual-ips.txt,
 manual-hopeless.txt) — только материализованные копии для host-скриптов.
 state.json.lock остаётся общим flock-файлом панели и vpn-core.
 """
@@ -46,7 +46,7 @@ def _prefix() -> Path:
 
 
 def _vpn_dir() -> Path:
-    return _prefix() / "var/lib/amnezia/vpn"
+    return _prefix() / "var/lib/smart-dpi-vpn/vpn"
 
 
 def _state_lock_path() -> Path:

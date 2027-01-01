@@ -9,10 +9,10 @@
 # fail_policy=open: таблица удержания снимается — трафик идёт напрямую.
 # Таблица vpn_hold: prerouting/output priority dstnat - 4 (после
 # классификатора awg_split на dstnat - 5, который ставит mark 0x100).
-# Настройки: /var/lib/amnezia/vpn/settings.json (fail_policy).
+# Настройки: /var/lib/smart-dpi-vpn/vpn/settings.json (fail_policy).
 set -u
-SETTINGS=${VPN_POLICY_SETTINGS:-/var/lib/amnezia/vpn/settings.json}
-STATE=${VPN_POLICY_STATE:-/var/lib/amnezia/vpn/policy-state.json}
+SETTINGS=${VPN_POLICY_SETTINGS:-/var/lib/smart-dpi-vpn/vpn/settings.json}
+STATE=${VPN_POLICY_STATE:-/var/lib/smart-dpi-vpn/vpn/policy-state.json}
 TABLE=vpn_hold
 
 policy=$(python3 - "$SETTINGS" <<'PY'

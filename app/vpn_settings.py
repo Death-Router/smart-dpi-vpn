@@ -1,7 +1,7 @@
-"""Настройки VPN-ядра: /var/lib/amnezia/vpn/settings.json.
+"""Настройки VPN-ядра: /var/lib/smart-dpi-vpn/vpn/settings.json.
 
 Панель работает в контейнере и видит файл хоста как
-/host/var/lib/amnezia/vpn/settings.json (префикс — VPN_SETTINGS_PREFIX).
+/host/var/lib/smart-dpi-vpn/vpn/settings.json (префикс — VPN_SETTINGS_PREFIX).
 Пишут/читают его также vpn-core, vpn-policy-ctl, retry-relay.
 """
 from __future__ import annotations
@@ -133,7 +133,7 @@ _CACHE_DATA: dict = {}
 
 
 def settings_path() -> Path:
-    return storage.host_prefix("VPN_SETTINGS_PREFIX") / "var/lib/amnezia/vpn/settings.json"
+    return storage.host_prefix("VPN_SETTINGS_PREFIX") / "var/lib/smart-dpi-vpn/vpn/settings.json"
 
 
 def _db_path() -> Path:

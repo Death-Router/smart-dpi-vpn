@@ -23,7 +23,7 @@
 - **VPN-реестр** (`app/vpn_registry.py` — фасад, реализация в `app/vpn/`;
   SQLite schema v10) — подписки, ручные VLESS-ссылки, AmneziaWG `.conf`,
   Clash/Mihomo YAML (VLESS + Hysteria2), содержимое загруженных файлов в БД с
-  материализацией в `/var/lib/amnezia/vpn/`; плитки, фильтры и поиск; избранное;
+  материализацией в `/var/lib/smart-dpi-vpn/vpn/`; плитки, фильтры и поиск; избранное;
   статусы active/reserve/missing; скрытое состояние missing — 14 дней (★ — бессрочно).
 - **Транспорт** — один активный: `transport=vless` (sing-box 1.14.11 на
   роутере; обновляется через `Update`, TUN `vless0`, VLESS/REALITY, WS,
@@ -147,11 +147,11 @@
 
 | Что | Где |
 |---|---|
-| Настройки VPN-блока | SQLite `vpn_settings` → материализованный `/var/lib/amnezia/vpn/settings.json` |
-| Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/amnezia/vpn/state.json.lock` (legacy `state.json` — только fallback/бэкап) |
+| Настройки VPN-блока | SQLite `vpn_settings` → материализованный `/var/lib/smart-dpi-vpn/vpn/settings.json` |
+| Состояние ядра + lock | SQLite `vpn_core_targets` / `vpn_core_runtime`; lock — `/var/lib/smart-dpi-vpn/vpn/state.json.lock` (legacy `state.json` — только fallback/бэкап) |
 | Реестр и источники VPN | SQLite `vpn_servers` / `vpn_sources` / `vpn_source_contents` |
 | Реестр DNS-серверов | SQLite `dns_servers` (активный — `app_state.dns_active_id`) |
-| Загруженные YAML/AWG | SQLite `vpn_source_contents` → `/var/lib/amnezia/vpn/{subscriptions,awg}/` (0600) |
+| Загруженные YAML/AWG | SQLite `vpn_source_contents` → `/var/lib/smart-dpi-vpn/vpn/{subscriptions,awg}/` (0600) |
 | Ручные списки | SQLite `vpn_manual_lists` → `manual-domains.txt`, `manual-ips.txt`, `manual-hopeless.txt` |
 | Списки для relay | `domains.txt`, `hopeless.txt` |
 | Ядро | `tools/vpn-core/vpn_core.py` |

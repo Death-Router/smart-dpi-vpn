@@ -9,13 +9,13 @@
 # Переменные для тестов:
 #   AWG_PROBE_CONF  исходный конфиг (по умолчанию awg0.conf)
 #   AWG_PROBE_IF    имя временного интерфейса (awgprobe)
-#   AWG_PROBE_DIR   каталог конфигов (по умолчанию /etc/amnezia/amneziawg)
+#   AWG_PROBE_DIR   каталог конфигов (по умолчанию /etc/smart-dpi-vpn/awg)
 set -u
-CONF=${AWG_PROBE_CONF:-/etc/amnezia/amneziawg/awg0.conf}
+CONF=${AWG_PROBE_CONF:-/etc/smart-dpi-vpn/awg/awg0.conf}
 # TEST-NET-1: служебный адрес, чтобы не трогать маршрут до резолверов (1.1.1.1)
 TARGET=${AWG_PROBE_TARGET:-192.0.2.1}
 IF=${AWG_PROBE_IF:-awgprobe}
-DIR=${AWG_PROBE_DIR:-/etc/amnezia/amneziawg}
+DIR=${AWG_PROBE_DIR:-/etc/smart-dpi-vpn/awg}
 TMP=$(mktemp /tmp/awgprobe-XXXXXX.conf) || exit 2
 PROBE_CONF="$DIR/$IF.conf"
 # Одновременно может идти проба из vpn-smart и из перебора стран — сериализуем,

@@ -18,7 +18,7 @@ def _prefix() -> Path:
     return storage.host_prefix("VPN_REGISTRY_PREFIX")
 
 
-_HOST_VPN_DIR = "/var/lib/amnezia/vpn"
+_HOST_VPN_DIR = "/var/lib/smart-dpi-vpn/vpn"
 _NIGHTLY_STATE_KEY = "vpn_nightly_state"
 _MIGRATION_STATE_KEY = "vpn_legacy_registry_migration"
 _CONTENTS_STATE_KEY = "vpn_legacy_source_contents_imported"
@@ -68,11 +68,11 @@ def _db_connect() -> sqlite3.Connection:
 
 
 def _vpn_dir() -> Path:
-    return _prefix() / "var/lib/amnezia/vpn"
+    return _prefix() / "var/lib/smart-dpi-vpn/vpn"
 
 
 def _vless_dir() -> Path:
-    return _prefix() / "var/lib/amnezia/vless"
+    return _prefix() / "var/lib/smart-dpi-vpn/vless"
 
 
 def _host_vpn_file(name: str) -> str:
@@ -459,7 +459,7 @@ def _write_deleted_db(conn: sqlite3.Connection, deleted: dict[str, dict]) -> Non
 def _read_legacy_registry_files() -> tuple[dict, dict, dict | None]:
     """Прочитать legacy JSON-реестр (registry.json или зеркала servers/sources).
 
-    До перехода на SQLite реестр хранился в /var/lib/amnezia/vpn/registry.json.
+    До перехода на SQLite реестр хранился в /var/lib/smart-dpi-vpn/vpn/registry.json.
     Возвращает (servers, sources, deleted_or_None); пустые dict, если файлов нет.
     """
     vpn_dir = _vpn_dir()

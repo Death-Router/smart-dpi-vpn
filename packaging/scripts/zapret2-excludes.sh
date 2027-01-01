@@ -28,7 +28,7 @@ case "$LIST" in
     *) LIST="$LIST 91.105.192.0/23 91.108.0.0/16 95.161.64.0/20 149.154.160.0/20 185.76.151.0/24" ;;
 esac
 
-EP=$(cat /var/lib/amnezia/endpoint 2>/dev/null || true)
+EP=$(cat /var/lib/smart-dpi-vpn/endpoint 2>/dev/null || true)
 [ -n "${EP:-}" ] && LIST="$LIST $EP"
 
 for n in $LIST; do

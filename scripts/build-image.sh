@@ -324,7 +324,8 @@ printf '    sha256: %s\n' "$IMAGE_SHA256"
 cp -f "$SELF_DIR/install-router.sh" "$OUTPUT/install-router.sh"
 cp -f "$ROOT/tools/host-agent/sdv_host_agent.py" "$OUTPUT/sdv_host_agent.py"
 cp -f "$ROOT/packaging/files/smart-dpi-agent.service" "$OUTPUT/smart-dpi-agent.service"
-chmod 755 "$OUTPUT/install-router.sh" "$OUTPUT/sdv_host_agent.py"
+cp -f "$ROOT/packaging/scripts/migrate-legacy-paths.sh" "$OUTPUT/migrate-legacy-paths.sh"
+chmod 755 "$OUTPUT/install-router.sh" "$OUTPUT/sdv_host_agent.py" "$OUTPUT/migrate-legacy-paths.sh"
 chmod 644 "$OUTPUT/smart-dpi-agent.service" "$IMAGE_TAR"
 
 COMPOSE_PROJECT_NAME="$CONTAINER_NAME"
@@ -368,6 +369,7 @@ zapret2-web: PROD-установка на роутер
   - install-router.sh
   - sdv_host_agent.py
   - smart-dpi-agent.service
+  - migrate-legacy-paths.sh
   - SHA256SUMS
   - README.txt
 
@@ -404,13 +406,13 @@ chmod 644 "$README"
 
 ( cd "$OUTPUT" && sha256sum \
     "$IMAGE_ARCHIVE_NAME" install.env install-router.sh \
-    sdv_host_agent.py smart-dpi-agent.service README.txt > SHA256SUMS )
+    sdv_host_agent.py smart-dpi-agent.service migrate-legacy-paths.sh README.txt > SHA256SUMS )
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/zapret2-web-package.XXXXXX")"
 mkdir -p "$STAGE/$BUNDLE_NAME"
 cp "$OUTPUT/$IMAGE_ARCHIVE_NAME" "$ENV_PATH" \
    "$OUTPUT/install-router.sh" "$OUTPUT/sdv_host_agent.py" \
-   "$OUTPUT/smart-dpi-agent.service" \
+   "$OUTPUT/smart-dpi-agent.service" "$OUTPUT/migrate-legacy-paths.sh" \
    "$README" "$OUTPUT/SHA256SUMS" \
    "$STAGE/$BUNDLE_NAME/"
 umask 077

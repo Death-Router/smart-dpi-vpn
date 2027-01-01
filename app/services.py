@@ -352,7 +352,7 @@ class ServicesMonitor:
             except Exception:  # noqa: BLE001 - индикатор не должен ломать статус
                 counts = None
         if counts is None:
-            state = self._read_host_json("/var/lib/amnezia/vpn/state.json")
+            state = self._read_host_json("/var/lib/smart-dpi-vpn/vpn/state.json")
             learned_raw = state.get("learned")
             learned: dict = learned_raw if isinstance(learned_raw, dict) else {}
             learned_ips_raw = state.get("learned_ips")
@@ -365,7 +365,7 @@ class ServicesMonitor:
                 "hopeless": len(hopeless),
             }
         settings = self._settings()
-        policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
+        policy = self._read_host_json("/var/lib/smart-dpi-vpn/vpn/policy-state.json")
         fail_policy = settings.get("fail_policy")
         if fail_policy not in ("closed", "open"):
             fail_policy = "closed"
@@ -384,7 +384,7 @@ class ServicesMonitor:
         }
 
     def _wan_indicator(self) -> dict:
-        env = self._read_host_text("/etc/amnezia/split.env")
+        env = self._read_host_text("/etc/smart-dpi-vpn/split.env")
         wan_if = wan_gw = ""
         for line in env.splitlines():
             line = line.strip()
@@ -461,7 +461,7 @@ class ServicesMonitor:
             dns_mode = "direct"
         dns_state = self._dns_state()
         dns_on = bool(dns_state.get("ok"))
-        domains = [x for x in self._read_host_text("/var/lib/amnezia/vpn/domains.txt").splitlines() if x.strip()]
+        domains = [x for x in self._read_host_text("/var/lib/smart-dpi-vpn/vpn/domains.txt").splitlines() if x.strip()]
         if dns_mode == "vpn_for_targets":
             dns_detail = dns_state["detail"] + (
                 f" · через VPN: {len(domains)} дом." if domains else " · через VPN (список пуст)"
@@ -470,7 +470,7 @@ class ServicesMonitor:
             dns_detail = dns_state["detail"] + " · напрямую"
         dns_item = {"key": "dns", "label": "DNS", "ok": dns_on, "detail": dns_detail}
 
-        policy = self._read_host_json("/var/lib/amnezia/vpn/policy-state.json")
+        policy = self._read_host_json("/var/lib/smart-dpi-vpn/vpn/policy-state.json")
         fail_policy = settings.get("fail_policy")
         if fail_policy not in ("closed", "open"):
             fail_policy = "closed"

@@ -24,9 +24,9 @@ NOW = 1_800_000_000
 
 def make_env(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("VPN_LISTS_PREFIX", str(tmp_path))
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True)
-    (tmp_path / "etc/amnezia").mkdir(parents=True)
+    (tmp_path / "etc/smart-dpi-vpn").mkdir(parents=True)
     conn = vl._db_connect()
     try:
         rows = [
@@ -69,9 +69,9 @@ def test_load_lists_counts_ttl_and_manual(tmp_path, monkeypatch):
 
 def test_manual_hopeless_roundtrip_and_db_source(tmp_path, monkeypatch):
     make_env(tmp_path, monkeypatch)
-    # legacy /etc/amnezia/hopeless.txt больше не источник истины
-    (tmp_path / "etc/amnezia/hopeless.txt").write_text("legacy.example\n", encoding="utf-8")
-    (tmp_path / "var/lib/amnezia/vpn/state.json").write_text(
+    # legacy /etc/smart-dpi-vpn/hopeless.txt больше не источник истины
+    (tmp_path / "etc/smart-dpi-vpn/hopeless.txt").write_text("legacy.example\n", encoding="utf-8")
+    (tmp_path / "var/lib/smart-dpi-vpn/vpn/state.json").write_text(
         json.dumps({"hopeless": {"old.example": 9999999999}}), encoding="utf-8"
     )
     data = vl.load_lists(now=NOW)
@@ -81,7 +81,7 @@ def test_manual_hopeless_roundtrip_and_db_source(tmp_path, monkeypatch):
     res = vl.save_manual_hopeless("# ручной\nManual-Dead.Example\n")
     assert res["ok"] is True and res["manual_hopeless"] == ["Manual-Dead.Example"]
     assert vl.load_lists(now=NOW)["manual_hopeless"] == ["Manual-Dead.Example"]
-    file = tmp_path / "var/lib/amnezia/vpn/manual-hopeless.txt"
+    file = tmp_path / "var/lib/smart-dpi-vpn/vpn/manual-hopeless.txt"
     assert "Manual-Dead.Example" in file.read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="некорректный домен"):
         vl.save_manual_hopeless("not a domain!\n")

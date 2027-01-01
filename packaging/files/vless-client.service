@@ -6,8 +6,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStartPre=/bin/sh -c 'test -r /var/lib/amnezia/vless/config.json'
-ExecStart=/opt/sing-box/sing-box run -c /var/lib/amnezia/vless/config.json
+ExecStartPre=/bin/sh -c 'test -r /var/lib/smart-dpi-vpn/vless/config.json'
+ExecStart=/opt/sing-box/sing-box run -c /var/lib/smart-dpi-vpn/vless/config.json
 # маршрут помеченных пакетов и правила FORWARD живут только в runtime —
 # восстанавливаем их после каждого старта (загрузка, рестарт, docker и т.п.).
 # Скрипт ждёт появления TUN vless0 (sing-box создаёт его не мгновенно) и

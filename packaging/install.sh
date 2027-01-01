@@ -1,5 +1,5 @@
 #!/bin/bash
-# amnezia-split: установка/удаление/управление.
+# smart-dpi-vpn: установка/удаление/управление.
 # Солянка: zapret2 (дурение DPI) + AmneziaWG-туннель + smart-vpn
 # (в VPN уходит только недоступное напрямую) + TSPU-детектор + DoT-DNS.
 #
@@ -25,8 +25,8 @@ set -u
 DIR=$(cd "$(dirname "$0")" && pwd)
 F="$DIR/files"
 B="$DIR/bin"
-ENV_DST=/etc/amnezia/split.env
-BAK_ROOT=/var/backups/amnezia-split
+ENV_DST=/etc/smart-dpi-vpn/split.env
+BAK_ROOT=/var/backups/smart-dpi-vpn
 YES=${YES:-0}
 
 log()  { echo -e "\e[1;32m[*]\e[0m $*"; }
@@ -75,8 +75,8 @@ snapshot() {
 # Состояние Premium (ключ подписки vpn://, слоты, last-good): восстановлению
 # без почты подписки не подлежит, поэтому при удалении переносим его в
 # архив, а не удаляем. Каталоги перекрываемы — это нужно тестам.
-PREMIUM_ETC_DIR=${PREMIUM_ETC_DIR:-/etc/amnezia/premium}
-PREMIUM_VAR_DIR=${PREMIUM_VAR_DIR:-/var/lib/amnezia/premium}
+PREMIUM_ETC_DIR=${PREMIUM_ETC_DIR:-/etc/smart-dpi-vpn/premium}
+PREMIUM_VAR_DIR=${PREMIUM_VAR_DIR:-/var/lib/smart-dpi-vpn/premium}
 
 backup_premium_state() {
     local bak="$1"
@@ -90,6 +90,7 @@ backup_premium_state() {
 # ---------------------------------------------------------------- install
 do_install() {
     require_root
+    bash "$DIR/scripts/migrate-legacy-paths.sh"
     detect
     if [ -n "${WAN_GW:-}" ]; then
         log "сеть: WAN=$WAN_IF (GW $WAN_GW) · LAN=$LAN_IF ($LAN_NET)"
@@ -112,10 +113,10 @@ do_install() {
     snapshot >/dev/null
 
     log "split.env"
-    mkdir -p /etc/amnezia
+    mkdir -p /etc/smart-dpi-vpn
     [ -f "$ENV_DST" ] && cp -a "$ENV_DST" "$BAK_ROOT/split.env.$(date +%Y%m%d-%H%M%S)" 2>/dev/null
     cat > "$ENV_DST" <<EOF
-# Сгенерировано amnezia-split install.sh $(date)
+# Сгенерировано smart-dpi-vpn install.sh $(date)
 WAN_IF=$WAN_IF
 LAN_IF=$LAN_IF
 WAN_GW=$WAN_GW
@@ -145,6 +146,7 @@ EOF
     install -m 0755 "$DIR/scripts/awg-probe.sh" /usr/local/sbin/awg-probe.sh
     install -m 0755 "$DIR/scripts/awg-update.sh" /usr/local/sbin/awg-update.sh
     install -m 0755 "$DIR/scripts/update-project.sh" /usr/local/sbin/update-project.sh
+    install -m 0755 "$DIR/scripts/migrate-legacy-paths.sh" /usr/local/sbin/migrate-legacy-paths.sh
     install -m 0755 "$DIR/scripts/panel-guard.sh" /usr/local/sbin/panel-guard.sh
     install -m 0755 "$DIR/scripts/prune-old-backups.sh" /usr/local/sbin/prune-old-backups.sh
     # шаблон настроек сборки панели (зеркала/прокси); пользовательский не затираем
@@ -164,20 +166,20 @@ EOF
     install -m 0755 "$DIR/scripts/vpn-restore-internet.sh" /usr/local/sbin/vpn-restore-internet.sh
     install -m 0755 "$DIR/../tools/host-agent/sdv_host_agent.py" /usr/local/sbin/sdv_host_agent.py
     # настройки VPN-ядра: не перезаписываем существующие (fail_policy/dns_mode)
-    install -d -m 0755 /var/lib/amnezia/vpn
-    [ -e /var/lib/amnezia/vpn/state.json.lock ] || \
-        install -m 0644 /dev/null /var/lib/amnezia/vpn/state.json.lock
+    install -d -m 0755 /var/lib/smart-dpi-vpn/vpn
+    [ -e /var/lib/smart-dpi-vpn/vpn/state.json.lock ] || \
+        install -m 0644 /dev/null /var/lib/smart-dpi-vpn/vpn/state.json.lock
     # транспорт-маркер (awg|vless) перенесён из удалённого premium-каталога
-    if [ -f /var/lib/amnezia/premium/transport ] && [ ! -f /var/lib/amnezia/vpn/transport ]; then
-        install -m 0600 /var/lib/amnezia/premium/transport /var/lib/amnezia/vpn/transport
+    if [ -f /var/lib/smart-dpi-vpn/premium/transport ] && [ ! -f /var/lib/smart-dpi-vpn/vpn/transport ]; then
+        install -m 0600 /var/lib/smart-dpi-vpn/premium/transport /var/lib/smart-dpi-vpn/vpn/transport
     fi
-    if backup_premium_state "/var/backups/amnezia-split/premium.$(date +%Y%m%d-%H%M%S)"; then
+    if backup_premium_state "/var/backups/smart-dpi-vpn/premium.$(date +%Y%m%d-%H%M%S)"; then
         log "Amnezia Premium выведена: старое состояние перенесено в архив"
     fi
-    [ -f /var/lib/amnezia/vpn/settings.json ] || \
-        install -m 0644 "$F/vpn-settings.json" /var/lib/amnezia/vpn/settings.json
+    [ -f /var/lib/smart-dpi-vpn/vpn/settings.json ] || \
+        install -m 0644 "$F/vpn-settings.json" /var/lib/smart-dpi-vpn/vpn/settings.json
     # Не перезаписываем ручной список при обновлении: он импортируется в SQLite (schema v10).
-    [ -f /etc/amnezia/hopeless.txt ] || install -m 0600 "$F/hopeless.txt" /etc/amnezia/hopeless.txt
+    [ -f /etc/smart-dpi-vpn/hopeless.txt ] || install -m 0600 "$F/hopeless.txt" /etc/smart-dpi-vpn/hopeless.txt
     install -d -m 0755 /etc/dnsmasq.d
     install -m 0644 "$F/dnsmasq-vpn-core.conf" /etc/dnsmasq.d/zz-vpn-core-l4.conf
     install -m 0644 "$F/amneziawg.service" \
@@ -303,10 +305,10 @@ EOF
     fi
 
     log "серверы"
-    install -d -m 700 /etc/amnezia/amneziawg
+    install -d -m 700 /etc/smart-dpi-vpn/awg
     # миграция со старого пула: его скрипты и таймеры больше не нужны
-    if ls /etc/amnezia/amneziawg/servers/*.conf >/dev/null 2>&1; then
-        warn "старый пул в /etc/amnezia/amneziawg/servers не используется — перенесите в архив"
+    if ls /etc/smart-dpi-vpn/awg/servers/*.conf >/dev/null 2>&1; then
+        warn "старый пул в /etc/smart-dpi-vpn/awg/servers не используется — перенесите в архив"
     fi
     systemctl disable --now vpn-probe.timer premium-refresh.timer 2>/dev/null || true
     rm -f /etc/systemd/system/vpn-probe.service /etc/systemd/system/vpn-probe.timer \
@@ -316,7 +318,7 @@ EOF
     # Amnezia Premium удалена: убираем старые скрипты (состояние — в архиве выше)
     rm -f /usr/local/sbin/premium-switch.sh /usr/local/sbin/premium-failover.sh \
           /usr/local/sbin/premium_fetch.py
-    rm -f /var/lib/amnezia/ok-* /var/lib/amnezia/fail-*
+    rm -f /var/lib/smart-dpi-vpn/ok-* /var/lib/smart-dpi-vpn/fail-*
     systemctl daemon-reload
     log "systemd"
     mkdir -p /etc/systemd/system/amneziawg.service.d
@@ -336,9 +338,9 @@ EOF
     systemctl stop vpn-smart.timer vpn-smart.service 2>/dev/null || true
     systemctl disable vpn-smart.timer vpn-smart.service 2>/dev/null || true
     rm -f /etc/systemd/system/vpn-smart.timer /etc/systemd/system/vpn-smart.service
-    rm -f /usr/local/sbin/vpn-smart.sh; rm -rf /run/amnezia-smart
+    rm -f /usr/local/sbin/vpn-smart.sh; rm -rf /run/smart-dpi-vpn
     # сторож перехвата retry-relay: включён всегда, но инертен без
-    # /var/lib/amnezia/retry-relay/intercept.enabled (см. retry-relay-nft.sh)
+    # /var/lib/smart-dpi-vpn/retry-relay/intercept.enabled (см. retry-relay-nft.sh)
     systemctl enable retry-relay >/dev/null 2>&1 || true
     systemctl restart retry-relay 2>/dev/null || warn "retry-relay не стартовал"
     systemctl enable retry-relay-watchdog.timer >/dev/null 2>&1 || true
@@ -347,27 +349,27 @@ EOF
     systemctl start  vpn-core.timer 2>/dev/null || true
     systemctl enable vpn-dns-proxy >/dev/null 2>&1 || true
     systemctl restart vpn-dns-proxy 2>/dev/null || warn "vpn-dns-proxy не стартовал"
-    rm -rf /run/amnezia-smart 2>/dev/null   # чистый старт состояния
+    rm -rf /run/smart-dpi-vpn 2>/dev/null   # чистый старт состояния
 
     # Транспорт: awg (по умолчанию) или vless. В VLESS-режиме awg0 не
     # поднимаем — его PostUp перезаписал бы маршрут table 100 на awg0.
-    transport=$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)
+    transport=$(cat /var/lib/smart-dpi-vpn/vpn/transport 2>/dev/null || echo awg)
     if [ "$transport" = vless ]; then
         systemctl disable amneziawg >/dev/null 2>&1 || true
         systemctl stop amneziawg 2>/dev/null || true
         # Пересобрать config.json из outbound.json новым vless-tool: в старых
         # конфигах не было явного DNS (sing-box не резолвил сервер без
         # systemd-resolved/link-DNS). outbound.json — источник истины.
-        if [ -f /var/lib/amnezia/vless/outbound.json ] && [ -x /usr/local/sbin/vless-tool.py ]; then
+        if [ -f /var/lib/smart-dpi-vpn/vless/outbound.json ] && [ -x /usr/local/sbin/vless-tool.py ]; then
             if python3 /usr/local/sbin/vless-tool.py build \
-                --outbound-file /var/lib/amnezia/vless/outbound.json \
-                --config /var/lib/amnezia/vless/config.json >/dev/null 2>&1; then
+                --outbound-file /var/lib/smart-dpi-vpn/vless/outbound.json \
+                --config /var/lib/smart-dpi-vpn/vless/config.json >/dev/null 2>&1; then
                 log "VLESS: sing-box config.json пересобран (DNS SmartDNS явно)"
             else
                 warn "VLESS: не удалось пересобрать config.json из outbound.json"
             fi
         fi
-        if [ -f /var/lib/amnezia/vless/config.json ]; then
+        if [ -f /var/lib/smart-dpi-vpn/vless/config.json ]; then
             systemctl enable vless-client >/dev/null 2>&1 || true
             systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал"
             ip route replace default dev vless0 table 100 2>/dev/null || true
@@ -377,9 +379,9 @@ EOF
                 /usr/local/sbin/ensure-main-forward.sh "$LAN_IF" "$BAK_ROOT" --iface vless0 || true
             log "транспорт VLESS: awg0 не поднимаю, маршрут vless0 восстановлен"
         else
-            warn "transport=vless, но нет /var/lib/amnezia/vless/config.json — переключите VLESS в панели"
+            warn "transport=vless, но нет /var/lib/smart-dpi-vpn/vless/config.json — переключите VLESS в панели"
         fi
-    elif [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
+    elif [ -f /etc/smart-dpi-vpn/awg/awg0.conf ]; then
         systemctl enable amneziawg >/dev/null 2>&1
         systemctl start  amneziawg
     else
@@ -412,11 +414,12 @@ EOF
 # ------------------------------------------------------------- uninstall
 do_uninstall() {
     require_root
+    bash "$DIR/scripts/migrate-legacy-paths.sh"
     local keep_dns=${1:-}
     # топология нужна, чтобы снять правила LAN↔awg0 по точным именам
     # shellcheck disable=SC1091
-    [ -r /etc/amnezia/split.env ] && . /etc/amnezia/split.env
-    confirm "Удалить amnezia-split? (LAN вернётся на прямой+zapret)" || die "отменено"
+    [ -r /etc/smart-dpi-vpn/split.env ] && . /etc/smart-dpi-vpn/split.env
+    confirm "Удалить smart-dpi-vpn? (LAN вернётся на прямой+zapret)" || die "отменено"
     log "останавливаю"
     systemctl stop vpn-smart.timer amneziawg vless-client 2>/dev/null
     systemctl disable vpn-smart.timer amneziawg vless-client 2>/dev/null
@@ -449,7 +452,7 @@ do_uninstall() {
         # наши элементы из nozapret (endpoint + подсети Telegram)
         if nft list set inet zapret2 nozapret >/dev/null 2>&1; then
             for ip in 91.105.192.0/23 91.108.0.0/16 95.161.64.0/20 149.154.160.0/20 185.76.151.0/24 \
-                      "$(cat /var/lib/amnezia/endpoint 2>/dev/null)"; do
+                      "$(cat /var/lib/smart-dpi-vpn/endpoint 2>/dev/null)"; do
                 [ -n "$ip" ] && nft delete element inet zapret2 nozapret { "$ip" } 2>/dev/null
             done
         fi
@@ -478,6 +481,7 @@ do_uninstall() {
           /usr/local/sbin/vpn-dns-proxy.py /usr/local/sbin/dns-config.py \
           /usr/local/sbin/vpn-policy-ctl.sh \
           /usr/local/sbin/vpn-restore-internet.sh \
+          /usr/local/sbin/migrate-legacy-paths.sh \
           /usr/local/sbin/zapret2-excludes.sh
     rm -f /etc/systemd/system/vpn-smart.service /etc/systemd/system/vpn-smart.timer \
           /etc/systemd/system/amneziawg.service /etc/systemd/system/vless-client.service \
@@ -497,7 +501,7 @@ do_uninstall() {
         sed -i '/^[[:space:]]*maxsize 50M[[:space:]]*$/d' /etc/logrotate.d/rsyslog
     fi
     systemctl restart systemd-journald 2>/dev/null || true
-    rm -rf /var/lib/amnezia/retry-relay
+    rm -rf /var/lib/smart-dpi-vpn/retry-relay
     rm -f /etc/dnsmasq.d/zz-vpn-core-l4.conf
     rm -rf /etc/systemd/system/amneziawg.service.d
     # только свои drop-in'ы: в этом каталоге могут быть чужие правки zapret2
@@ -509,13 +513,13 @@ do_uninstall() {
     local prem_bak; prem_bak="$BAK_ROOT/premium.$(date +%Y%m%d-%H%M%S)"
     backup_premium_state "$prem_bak" \
         && log "состояние Premium сохранено в $prem_bak (ключ vpn:// и слоты)"
-    if [ -d /var/lib/amnezia/vless ]; then
-        mv /var/lib/amnezia/vless "$BAK_ROOT/vless.$(date +%Y%m%d-%H%M%S)" 2>/dev/null \
+    if [ -d /var/lib/smart-dpi-vpn/vless ]; then
+        mv /var/lib/smart-dpi-vpn/vless "$BAK_ROOT/vless.$(date +%Y%m%d-%H%M%S)" 2>/dev/null \
             && log "состояние VLESS сохранено в $BAK_ROOT (удалите сами)"
     fi
-    rm -f /etc/amnezia/hopeless.txt
+    rm -f /etc/smart-dpi-vpn/hopeless.txt
     rm -f "$ENV_DST"
-    rm -rf /run/amnezia-smart
+    rm -rf /run/smart-dpi-vpn
 
     log "ключи и конфиги туннеля"
     # SmartDNS удалён выше; drop-in убран, поэтому возвращаем прежний DNS
@@ -533,10 +537,10 @@ do_uninstall() {
         warn "снапшота DNS нет — оставляю текущие настройки DNS"
     fi
 
-    if [ -d /etc/amnezia/amneziawg ]; then
-        mv /etc/amnezia/amneziawg "$BAK_ROOT/amneziawg.keys.$(date +%Y%m%d-%H%M%S)" 2>/dev/null \
+    if [ -d /etc/smart-dpi-vpn/awg ]; then
+        mv /etc/smart-dpi-vpn/awg "$BAK_ROOT/amneziawg.keys.$(date +%Y%m%d-%H%M%S)" 2>/dev/null \
             && log "конфиги/ключи сохранены в $BAK_ROOT (удалите сами)" \
-            || rm -rf /etc/amnezia/amneziawg
+            || rm -rf /etc/smart-dpi-vpn/awg
     fi
     systemctl daemon-reload
     log "удалено. zapret2 продолжает работать как раньше."
@@ -546,7 +550,7 @@ do_uninstall() {
 do_stop() {
     require_root
     systemctl stop vpn-smart.timer amneziawg vless-client 2>/dev/null
-    rm -rf /run/amnezia-smart
+    rm -rf /run/smart-dpi-vpn
     log "остановлено: LAN на прямом+zapret, конфиги на месте"
 }
 do_start() {
@@ -554,7 +558,7 @@ do_start() {
     [ -f "$ENV_DST" ] || die "нет $ENV_DST — сначала install"
     systemctl start vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer 2>/dev/null || true
     systemctl start smart-dns 2>/dev/null || true
-    if [ "$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
+    if [ "$(cat /var/lib/smart-dpi-vpn/vpn/transport 2>/dev/null || echo awg)" = vless ]; then
         systemctl start vless-client 2>/dev/null || warn "vless-client не стартовал (нет config.json?)"
     else
         systemctl start amneziawg 2>/dev/null || warn "amneziawg не стартовал (нет awg0.conf?)"
@@ -567,9 +571,9 @@ do_status() {
     for u in amneziawg vless-client vpn-core.timer vpn-dns-proxy retry-relay retry-relay-watchdog.timer dnsmasq smart-dns zapret2; do
         printf "%-20s %s\n" "$u" "$(systemctl is-active $u 2>/dev/null)"
     done
-    echo "транспорт: $(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)"
-    if [ -f /var/lib/amnezia/vless/active ]; then
-        echo "VLESS: $(cat /var/lib/amnezia/vless/active 2>/dev/null)"
+    echo "транспорт: $(cat /var/lib/smart-dpi-vpn/vpn/transport 2>/dev/null || echo awg)"
+    if [ -f /var/lib/smart-dpi-vpn/vless/active ]; then
+        echo "VLESS: $(cat /var/lib/smart-dpi-vpn/vless/active 2>/dev/null)"
     fi
 }
 do_check() {
@@ -578,8 +582,8 @@ do_check() {
     ck() { if eval "$2" >/dev/null 2>&1; then echo -e "\e[1;32mPASS\e[0m $1"; pass=$((pass+1));
            else echo -e "\e[1;31mFAIL\e[0m $1"; fail=$((fail+1)); fi; }
     local transport
-    transport=$(cat /var/lib/amnezia/vpn/transport 2>/dev/null || echo awg)
-    ck "split.env"               '[ -r /etc/amnezia/split.env ]'
+    transport=$(cat /var/lib/smart-dpi-vpn/vpn/transport 2>/dev/null || echo awg)
+    ck "split.env"               '[ -r /etc/smart-dpi-vpn/split.env ]'
     ck "fwmark-правило"           'ip rule show | grep -q "fwmark 0x100"'
     ck "nft set vpn_learned_ip"   'nft list set inet awg_split vpn_learned_ip'
     ck "nft set tg_always"        'nft list set inet awg_split tg_always | grep -q 149.154'
@@ -592,11 +596,11 @@ do_check() {
     ck "vpn-dns-proxy active"     'systemctl is-active --quiet vpn-dns-proxy'
     ck "retry-relay active"       'systemctl is-active --quiet retry-relay'
     ck "watchdog retry активен"   'systemctl is-active --quiet retry-relay-watchdog.timer'
-    ck "nozapret endpoint"        '[ -n "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/amnezia/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
+    ck "nozapret endpoint"        '[ -n "$(cat /var/lib/smart-dpi-vpn/endpoint 2>/dev/null)" ] && grep -q "$(cat /var/lib/smart-dpi-vpn/endpoint 2>/dev/null)" <(nft list set inet zapret2 nozapret 2>/dev/null)'
     ck "панель закрыта с WAN"     '/usr/local/sbin/panel-guard.sh check'
     ck "host-agent active"        'systemctl is-active --quiet smart-dpi-agent'
     if [ "$transport" = vless ]; then
-        ck "транспорт vless"          '[ "$(cat /var/lib/amnezia/vpn/transport)" = vless ]'
+        ck "транспорт vless"          '[ "$(cat /var/lib/smart-dpi-vpn/vpn/transport)" = vless ]'
         ck "TUN vless0"               'ip link show vless0'
         ck "vless-client active"      'systemctl is-active --quiet vless-client'
         ck "выход через VLESS (socks)" 'curl -s -o /dev/null -m 8 --socks5-hostname 127.0.0.1:10809 https://www.google.com/generate_204'

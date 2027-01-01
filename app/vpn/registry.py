@@ -398,7 +398,7 @@ def add_uploaded_subscription(filename: str, content: str, label: str = "") -> s
     """Сохранить загруженный Clash/Mihomo YAML в SQLite и добавить file:// источник.
 
     Содержимое хранится в vpn_source_contents и материализуется в
-    /var/lib/amnezia/vpn/subscriptions/<sha12>.yaml (0600) для vless-tool."""
+    /var/lib/smart-dpi-vpn/vpn/subscriptions/<sha12>.yaml (0600) для vless-tool."""
     content = content or ""
     if not re.search(r"(?m)^proxies\s*:", content):
         raise ValueError("это не Clash/Mihomo YAML: нет списка proxies")

@@ -26,7 +26,7 @@ def completed(stdout="", returncode=0, stderr=""):
 
 def make_env(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vless"
     vdir.mkdir(parents=True)
     entries = [
         {"index": 0, "name": "DE#1", "supported": True, "server": "203.0.113.10", "port": 443,
@@ -116,7 +116,7 @@ def test_migration_prefers_legacy_registry_json_with_sources_and_active(
 ):
     """При переходе на SQLite импортируем registry.json, а не старый subscription."""
     make_env_with_link(tmp_path, monkeypatch)
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True, exist_ok=True)
     legacy, hwid = _legacy_registry_fixture()
     (vpn / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
@@ -159,7 +159,7 @@ def test_migration_repairs_placeholder_from_legacy_registry(tmp_path, monkeypatc
     # 9.6.6 не оставляла маркер миграции
     _clear_migration_marker(tmp_path)
 
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True, exist_ok=True)
     legacy, _ = _legacy_registry_fixture()
     (vpn / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
@@ -188,7 +188,7 @@ def test_migration_repair_keeps_sources_added_after_bad_migration(
         "server": "203.0.113.99", "port": 443,
     }], now=NOW)
 
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True, exist_ok=True)
     legacy, _ = _legacy_registry_fixture()
     (vpn / "registry.json").write_text(json.dumps(legacy), encoding="utf-8")
@@ -208,7 +208,7 @@ def test_migration_repair_keeps_sources_added_after_bad_migration(
 def test_migration_reads_split_legacy_mirrors(tmp_path, monkeypatch):
     """Если registry.json нет, берём пару servers.json + sources.json."""
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     vpn.mkdir(parents=True)
     legacy, hwid = _legacy_registry_fixture()
     (vpn / "servers.json").write_text(
@@ -236,9 +236,9 @@ def test_migration_does_not_reread_legacy_json_after_marker(tmp_path, monkeypatc
 
 def test_migration_stores_awg_and_yaml_source_contents(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vless"
     vdir.mkdir(parents=True)
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     (vpn / "awg").mkdir(parents=True)
     (vpn / "subscriptions").mkdir(parents=True)
     awg_text = AWG_SAMPLE
@@ -255,7 +255,7 @@ def test_migration_stores_awg_and_yaml_source_contents(tmp_path, monkeypatch):
             },
             "sub-yaml": {
                 "id": "sub-yaml", "kind": "subscription", "label": "YAML",
-                "url": "file:///var/lib/amnezia/vpn/subscriptions/abc.yaml",
+                "url": "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/abc.yaml",
                 "created_at": NOW, "last_refresh": NOW,
                 "last_error": None, "auto_refresh_hours": 0,
             },
@@ -286,9 +286,9 @@ def test_migration_stores_awg_and_yaml_source_contents(tmp_path, monkeypatch):
 def test_migration_backfills_contents_for_existing_db(tmp_path, monkeypatch):
     """БД уже восстановлена 9.6.7 без содержимого — 9.6.8 добирает из файлов."""
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vless"
     vdir.mkdir(parents=True)
-    vpn = tmp_path / "var/lib/amnezia/vpn"
+    vpn = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     (vpn / "awg").mkdir(parents=True)
     awg_text = AWG_SAMPLE
     (vpn / "awg" / "fury.conf").write_text(awg_text, encoding="utf-8")
@@ -336,7 +336,7 @@ def test_sync_active_prefers_meta_host_port_over_duplicate_name(
         "url": "https://dup.example/sub", "auto_refresh_hours": 0,
     }
     vr._save(servers, sources)
-    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vless"
     (vdir / "active").write_text("sub/Same name\n", encoding="utf-8")
     (vdir / "active-meta.json").write_text(json.dumps({
         "name": "Same name", "server": "203.0.113.20", "port": 443,
@@ -371,7 +371,7 @@ def test_sync_active_meta_distinguishes_same_host_port_names(tmp_path, monkeypat
         "url": "https://bal.example/sub", "auto_refresh_hours": 0,
     }
     vr._save(servers, sources)
-    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vless"
     (vdir / "active").write_text("sub/Balancer-PL-tw\n", encoding="utf-8")
     (vdir / "active-meta.json").write_text(json.dumps({
         "name": "Balancer-PL-tw", "server": "136.234.179.84", "port": 443,
@@ -473,7 +473,7 @@ def test_refresh_subscription_uses_host_tool_and_autoactivates(tmp_path, monkeyp
     stats = vr.refresh_subscription(sid, run_host, now=NOW + 10)
     assert calls[0][0] == "python3" and "/usr/local/sbin/vless-tool.py" in calls[0][1]
     # URL подписки (с токеном) передаётся файлом, а не аргументом (виден в ps)
-    assert calls[0][1][2].startswith("/var/lib/amnezia/vpn/")
+    assert calls[0][1][2].startswith("/var/lib/smart-dpi-vpn/vpn/")
     assert not any("https://" in arg for arg in calls[0][1])
     assert not (vdir.parent / "vpn" / "refresh-sub.url.tmp").exists()
     assert stats["seen"] == 1
@@ -501,7 +501,7 @@ def test_activate_manual_link_marks_active(tmp_path, monkeypatch):
     sw = [a for t, a in calls if t == "bash" and a and a[0].endswith("vless-switch.sh")]
     assert sw and sw[0][1] == "link"
     # ссылка передаётся файлом (путь в argv), UUID не светится в ps
-    assert sw[0][2].startswith("/var/lib/amnezia/vpn/")
+    assert sw[0][2].startswith("/var/lib/smart-dpi-vpn/vpn/")
     assert not any("vless://" in arg for arg in sw[0])
     servers = {s["id"]: s for s in vr.payload()["servers"]}
     assert servers["vless:203.0.113.50:8443"]["state"] == "active"
@@ -624,7 +624,7 @@ def test_activate_vless_subscription_passes_hwid(tmp_path, monkeypatch):
     assert res["ok"] is True
     sw = [a for t, a in calls if t == "bash" and a and a[0].endswith("vless-switch.sh")]
     assert sw and sw[0][1] == "sub"
-    assert sw[0][2].startswith("/var/lib/amnezia/vpn/")
+    assert sw[0][2].startswith("/var/lib/smart-dpi-vpn/vpn/")
     assert not any("https://" in arg for arg in sw[0])
     assert "--hwid" in sw[0] and hwid in sw[0]
 
@@ -717,7 +717,7 @@ PersistentKeepalive = 25
 def test_add_awg_config_and_activate(tmp_path, monkeypatch):
     vdir, _ = make_env(tmp_path, monkeypatch)
     vr.migrate_from_xray(now=NOW)
-    premium = tmp_path / "var/lib/amnezia/vpn"
+    premium = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     premium.mkdir(parents=True, exist_ok=True)
     (premium / "transport").write_text("vless\n", encoding="utf-8")
     sid = vr.add_awg_config(AWG_SAMPLE, "FuryNet AWG · Германия")
@@ -742,7 +742,7 @@ def test_add_awg_config_and_activate(tmp_path, monkeypatch):
     res = vr.activate_server("awg:78.137.110.215:21014", run_host)
     assert res["ok"] is True and res["active"] == "awg:78.137.110.215:21014"
     assert "handshake" in res["message"]
-    runtime = tmp_path / "etc/amnezia/amneziawg/awg0.conf"
+    runtime = tmp_path / "etc/smart-dpi-vpn/awg/awg0.conf"
     text = runtime.read_text(encoding="utf-8")
     assert "PostUp = /usr/local/sbin/awg-hook.sh up" in text
     assert "PostDown = /usr/local/sbin/awg-hook.sh down" in text
@@ -831,7 +831,7 @@ def test_relay_wrapper_selects_awg_bind_or_socks():
     unit = (root / "packaging/files/retry-relay.service").read_text(encoding="utf-8")
     assert "--bind-iface awg0" in sh
     assert "--socks 127.0.0.1:10809" in sh
-    assert 'TRANSPORT=$(cat /var/lib/amnezia/vpn/transport' in sh
+    assert 'TRANSPORT=$(cat /var/lib/smart-dpi-vpn/vpn/transport' in sh
     assert "ExecStart=/usr/local/sbin/retry-relay-run.sh" in unit
     assert "retry-relay-run.sh" in (root / "packaging/install.sh").read_text(encoding="utf-8")
 
@@ -888,7 +888,7 @@ def test_deactivate_vpn_runs_restore_and_clears_active(tmp_path, monkeypatch):
     assert calls == [("bash", ["/usr/local/sbin/vpn-restore-internet.sh"])]
     data = vr.payload()
     assert data["counts"]["active"] == 0 and data["active"] is None
-    vdir = tmp_path / "var/lib/amnezia/vless"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vless"
     assert (vdir / "active").read_text(encoding="utf-8").strip() == "off"
     # sync по active-файлу не должен «воскрешать» активный сервер
     vr.sync_active_from_xray(now=NOW + 1)
@@ -971,18 +971,18 @@ def test_merge_subscription_uid_unique_and_hysteria2(tmp_path, monkeypatch):
 
 def test_file_url_subscription_accepted(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    assert vr.detect_source("file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml") == "subscription"
-    sid = vr.add_subscription("file:///var/lib/amnezia/vpn/subscriptions/geodema.yaml", "Geodema Network")
+    assert vr.detect_source("file:///var/lib/smart-dpi-vpn/vpn/subscriptions/geodema.yaml") == "subscription"
+    sid = vr.add_subscription("file:///var/lib/smart-dpi-vpn/vpn/subscriptions/geodema.yaml", "Geodema Network")
     src = next(s for s in vr.payload()["sources"] if s["id"] == sid)
     assert src["url_hint"].startswith("локальный файл:")
 
 
 @pytest.mark.parametrize("url", [
     "file:///etc/passwd",
-    "file:///var/lib/amnezia/vpn/subscriptions/../../secret.yaml",
-    "file:///var/lib/amnezia/vpn/sources.json",
-    "file:///var/lib/amnezia/vpn/subscriptions/note.txt",
-    "file://evil.example/var/lib/amnezia/vpn/subscriptions/x.yaml",
+    "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/../../secret.yaml",
+    "file:///var/lib/smart-dpi-vpn/vpn/sources.json",
+    "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/note.txt",
+    "file://evil.example/var/lib/smart-dpi-vpn/vpn/subscriptions/x.yaml",
     "ftp://example.com/sub",
 ])
 def test_add_subscription_rejects_untrusted_file_urls(tmp_path, monkeypatch, url):
@@ -1002,8 +1002,8 @@ def test_add_uploaded_subscription_saves_yaml_and_file_url(tmp_path, monkeypatch
     src = sources[sid]
     digest = hashlib.sha1(content.encode("utf-8")).hexdigest()[:12]
     assert src["kind"] == "subscription" and src["label"] == "Моя подписка"
-    assert src["url"] == f"file:///var/lib/amnezia/vpn/subscriptions/{digest}.yaml"
-    up_dir = tmp_path / "var/lib/amnezia/vpn/subscriptions"
+    assert src["url"] == f"file:///var/lib/smart-dpi-vpn/vpn/subscriptions/{digest}.yaml"
+    up_dir = tmp_path / "var/lib/smart-dpi-vpn/vpn/subscriptions"
     files = list(up_dir.glob("*.yaml"))
     assert len(files) == 1 and files[0].read_text(encoding="utf-8") == content
     hint = next(s for s in vr.payload()["sources"] if s["id"] == sid)["url_hint"]
@@ -1099,7 +1099,7 @@ def test_ping_does_not_overwrite_concurrent_country_detection(tmp_path, monkeypa
                 {"ip": "203.0.113.99", "country_code": "ru",
                  "country": "Russian Federation"}))
         detected.append(vr.detect_server_country(target, geo_run_host))
-        list_path = tmp_path / "var/lib/amnezia/vpn/ping_list.json"
+        list_path = tmp_path / "var/lib/smart-dpi-vpn/vpn/ping_list.json"
         entries = json.loads(list_path.read_text(encoding="utf-8"))["entries"]
         results = {str(i): {"ok": True, "ms": 11 + i} for i in range(len(entries))}
         return completed(stdout=json.dumps({"results": results, "at": NOW + 60}))
@@ -1270,7 +1270,7 @@ def test_deleted_server_tombstone_cleared_with_source_removal(tmp_path, monkeypa
 
 def test_registry_stored_in_sqlite_without_json_mirrors(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vpn"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     sid = vr.add_subscription("https://sub.example/second")
     _, sources = vr._load()
     assert sid in sources
@@ -1291,7 +1291,7 @@ def test_uploaded_subscription_content_stored_and_rematerialized(tmp_path, monke
     )
     sid = vr.add_uploaded_subscription("upload.yaml", content, "Upload")
     path = (
-        tmp_path / "var/lib/amnezia/vpn/subscriptions"
+        tmp_path / "var/lib/smart-dpi-vpn/vpn/subscriptions"
         / f"{hashlib.sha1(content.encode('utf-8')).hexdigest()[:12]}.yaml"
     )
     assert path.read_text(encoding="utf-8") == content
@@ -1323,7 +1323,7 @@ def test_uploaded_subscription_content_stored_and_rematerialized(tmp_path, monke
 def test_awg_content_stored_and_survives_file_loss(tmp_path, monkeypatch):
     make_env(tmp_path, monkeypatch)
     sid = vr.add_awg_config(AWG_SAMPLE, "FuryNet AWG")
-    path = tmp_path / "var/lib/amnezia/vpn/awg" / f"{sid}.conf"
+    path = tmp_path / "var/lib/smart-dpi-vpn/vpn/awg" / f"{sid}.conf"
     assert path.is_file()
     db = tmp_path / "var/lib/zapret2/zapret2.sqlite3"
     conn = sqlite3.connect(db)
@@ -1376,7 +1376,7 @@ def test_save_writes_only_changed_registry_rows(tmp_path, monkeypatch):
 
 def test_nightly_state_stored_in_sqlite(tmp_path, monkeypatch):
     monkeypatch.setenv("VPN_REGISTRY_PREFIX", str(tmp_path))
-    vdir = tmp_path / "var/lib/amnezia/vpn"
+    vdir = tmp_path / "var/lib/smart-dpi-vpn/vpn"
     assert vr._read_nightly_state() == {}
     vr._write_nightly_state({"date": "2026-12-31", "last_run": 456})
     assert vr._read_nightly_state() == {"date": "2026-12-31", "last_run": 456}
@@ -1399,7 +1399,7 @@ def test_ping_servers_includes_hysteria2_and_hides_source_url(tmp_path, monkeypa
     seen = {}
 
     def run_host(tool, args, timeout=None):
-        vpn_dir = tmp_path / "var/lib/amnezia/vpn"
+        vpn_dir = tmp_path / "var/lib/smart-dpi-vpn/vpn"
         data = json.loads((vpn_dir / "ping_list.json").read_text(encoding="utf-8"))
         seen["entries"] = data["entries"]
         seen["args"] = list(args)
@@ -1414,9 +1414,9 @@ def test_ping_servers_includes_hysteria2_and_hides_source_url(tmp_path, monkeypa
     hy = [e for e in seen["entries"] if e.get("protocol") == "hysteria2"]
     assert len(hy) == 1
     assert hy[0]["entry_index"] == 2 and hy[0]["hwid"] == ""
-    assert hy[0]["source"] == "/var/lib/amnezia/vpn/ping-sub-0.url.tmp"
+    assert hy[0]["source"] == "/var/lib/smart-dpi-vpn/vpn/ping-sub-0.url.tmp"
     assert seen["temp_exists"] is True
-    assert not (tmp_path / "var/lib/amnezia/vpn/ping-sub-0.url.tmp").exists()
+    assert not (tmp_path / "var/lib/smart-dpi-vpn/vpn/ping-sub-0.url.tmp").exists()
     assert "sub.example" not in seen["raw_list"]
     assert "--hy2-timeout" in seen["args"]
     servers = {s["id"]: s for s in vr.payload(now=NOW + 20)["servers"]}
@@ -1468,7 +1468,7 @@ def test_nightly_maintenance_refreshes_all_and_runs_once_a_day(tmp_path, monkeyp
     assert vr.nightly_due(ts + 3600) is False  # в этот день уже было
     assert vr.nightly_if_due(object(), now=ts + 3600) is None
     assert vr._read_nightly_state()["last_run"] == ts
-    assert not (tmp_path / "var/lib/amnezia/vpn/nightly.json").exists()
+    assert not (tmp_path / "var/lib/smart-dpi-vpn/vpn/nightly.json").exists()
     next_day = ts + 86400
     assert vr.nightly_due(next_day) is True
     vset.save_settings({"nightly_maintenance": False})

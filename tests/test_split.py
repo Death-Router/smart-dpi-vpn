@@ -16,19 +16,19 @@ from app.split import (
 def make_settings(tmp_path: Path) -> Settings:
     host = tmp_path / "host"
     for sub in (
-        "etc/amnezia",
-        "var/lib/amnezia",
+        "etc/smart-dpi-vpn",
+        "var/lib/smart-dpi-vpn",
         "sys/class/net",
-        "run/amnezia-smart/routed",
-        "run/amnezia-smart/hopeless",
-        "run/amnezia-smart/cand",
+        "run/smart-dpi-vpn/routed",
+        "run/smart-dpi-vpn/hopeless",
+        "run/smart-dpi-vpn/cand",
     ):
         (host / sub).mkdir(parents=True, exist_ok=True)
     return Settings(
-        hopeless_path=host / "etc/amnezia/hopeless.txt",
-        state_dir=host / "var/lib/amnezia",
+        hopeless_path=host / "etc/smart-dpi-vpn/hopeless.txt",
+        state_dir=host / "var/lib/smart-dpi-vpn",
         sysfs_dir=host / "sys/class/net",
-        smart_dir=host / "run/amnezia-smart",
+        smart_dir=host / "run/smart-dpi-vpn",
         install_sh="/root/smart-dpi-vpn/packaging/install.sh",
         iface="awg0",
         check_timeout=150.0,

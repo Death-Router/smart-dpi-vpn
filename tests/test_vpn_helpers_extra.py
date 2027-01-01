@@ -10,10 +10,10 @@ def test_validate_subscription_url_edge_cases():
     assert common._validate_subscription_url("https://example.com/sub") == "https://example.com/sub"
     for bad in (
         "ftp://example.com/sub",
-        "file://evil.example/var/lib/amnezia/vpn/subscriptions/a.yaml",
-        "file:///var/lib/amnezia/vpn/subscriptions/a.txt",
-        "file:///var/lib/amnezia/vpn/subscriptions/../a.yaml",
-        "file:///var/lib/amnezia/vpn/subscriptions/",
+        "file://evil.example/var/lib/smart-dpi-vpn/vpn/subscriptions/a.yaml",
+        "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/a.txt",
+        "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/../a.yaml",
+        "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/",
     ):
         with pytest.raises(ValueError):
             common._validate_subscription_url(bad)
@@ -30,7 +30,7 @@ def test_model_helpers_and_public_source_hints():
         {"id": "awg-1", "kind": "awg_config"}, {}
     )["url_hint"] == "AmneziaWG .conf"
     local = models._public_source(
-        {"id": "sub-1", "kind": "subscription", "url": "file:///var/lib/amnezia/vpn/subscriptions/a.yaml"},
+        {"id": "sub-1", "kind": "subscription", "url": "file:///var/lib/smart-dpi-vpn/vpn/subscriptions/a.yaml"},
         {},
     )
     assert local["url_hint"].startswith("локальный файл:")

@@ -444,10 +444,10 @@ class _V2Host:
         if tool == "cat":
             path = args[0]
             data = {
-                "/var/lib/amnezia/vpn/settings.json": json.dumps(self.settings),
-                "/var/lib/amnezia/vpn/state.json": json.dumps(self.state),
-                "/var/lib/amnezia/vpn/policy-state.json": json.dumps(self.policy),
-                "/var/lib/amnezia/vpn/domains.txt": self.domains,
+                "/var/lib/smart-dpi-vpn/vpn/settings.json": json.dumps(self.settings),
+                "/var/lib/smart-dpi-vpn/vpn/state.json": json.dumps(self.state),
+                "/var/lib/smart-dpi-vpn/vpn/policy-state.json": json.dumps(self.policy),
+                "/var/lib/smart-dpi-vpn/vpn/domains.txt": self.domains,
                 "/run/retry-relay/status.json": json.dumps({
                     "connections": 209, "direct_ok": 195, "direct_fail": 13,
                     "tunnel_ok": 7, "tunnel_first_ok": 1, "both_fail": 6,
@@ -456,8 +456,8 @@ class _V2Host:
                     "healthy": 1, "desired": 1, "table": 1, "input": 1,
                     "auto_off": 0, "action": "ok",
                 }),
-                "/etc/amnezia/split.env": self.split_env,
-                "/var/lib/amnezia/vpn/dns-servers.json": (
+                "/etc/smart-dpi-vpn/split.env": self.split_env,
+                "/var/lib/smart-dpi-vpn/vpn/dns-servers.json": (
                     json.dumps(self.dns_servers) if self.dns_servers is not None else ""
                 ),
             }

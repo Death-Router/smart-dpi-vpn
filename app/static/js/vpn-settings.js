@@ -29,7 +29,7 @@ export function renderVpnSettingsSummary(core) {
       " IP · " + (lists.hopeless || 0) + " безнад.";
     if (listsBox) {
       listsBox.textContent = "Авто-цели ведёт VPN-ядро (learned, TTL 6 ч/1 ч, hopeless 24 ч, лимит 40). " +
-        "Ручные списки — файлы на роутере: /var/lib/amnezia/vpn/manual-domains.txt и manual-ips.txt; " +
+        "Ручные списки — файлы на роутере: /var/lib/smart-dpi-vpn/vpn/manual-domains.txt и manual-ips.txt; " +
         "добавлять и редактировать ручные цели можно в разделе «VPN-цели» → «Ручные цели VPN-блока».";
     }
   }

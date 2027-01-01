@@ -9,8 +9,8 @@
 # Операция заметная (интернет коротко прерывается на каждом сервере),
 # поэтому запускается только вручную из панели.
 set -u
-STATE=${VLESS_STATE:-/var/lib/amnezia/vless}
-TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/amnezia/vpn/transport}
+STATE=${VLESS_STATE:-/var/lib/smart-dpi-vpn/vless}
+TRANSPORT_FILE=${VPN_TRANSPORT_FILE:-/var/lib/smart-dpi-vpn/vpn/transport}
 TOOL=/usr/local/sbin/vless-tool.py
 SWITCH=/usr/local/sbin/vless-switch.sh
 URLFILE="$STATE/subscription.url"
