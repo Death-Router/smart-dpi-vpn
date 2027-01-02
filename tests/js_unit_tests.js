@@ -137,6 +137,8 @@ const document = {
 
 const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 const pending = () => new Promise(() => {});
+const startupFetches = [];
+const startupIntervals = [];
 let fetchMock = null;
 function jsonResponse(data) {
   return Promise.resolve({
@@ -168,9 +170,16 @@ setGlobal('sessionStorage', storage);
 setGlobal('localStorage', storage);
 setGlobal('addEventListener', () => {});
 setGlobal('removeEventListener', () => {});
-setGlobal('fetch', (url, options) => (fetchMock ? fetchMock(url, options) : pending()));
+setGlobal('fetch', (url, options) => {
+  if (fetchMock) return fetchMock(url, options);
+  startupFetches.push(String(url));
+  return pending();
+});
 setGlobal('setTimeout', () => 1);
-setGlobal('setInterval', () => 1);
+setGlobal('setInterval', (fn, ms) => {
+  startupIntervals.push({ name: fn && fn.name, ms });
+  return 1;
+});
 setGlobal('clearTimeout', () => {});
 setGlobal('clearInterval', () => {});
 setGlobal('requestAnimationFrame', () => 1);
@@ -250,6 +259,66 @@ function byId(node, id) {
   let found = null;
   walk(node, (n) => { if (n.id === id) found = n; });
   return found;
+}
+function installFakeTimers() {
+  const real = {
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+    setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+  };
+  let next = 1;
+  const timeouts = [];
+  const intervals = [];
+  globalThis.setTimeout = (fn, ms) => {
+    const item = { id: next++, fn, ms, cleared: false };
+    timeouts.push(item);
+    return item.id;
+  };
+  globalThis.clearTimeout = (id) => {
+    const item = timeouts.find((t) => t.id === id);
+    if (item) item.cleared = true;
+  };
+  globalThis.setInterval = (fn, ms) => {
+    const item = { id: next++, fn, ms, cleared: false };
+    intervals.push(item);
+    return item.id;
+  };
+  globalThis.clearInterval = (id) => {
+    const item = intervals.find((t) => t.id === id);
+    if (item) item.cleared = true;
+  };
+  return {
+    timeouts, intervals,
+    activeTimeout(ms) { return timeouts.find((t) => t.ms === ms && !t.cleared); },
+    activeInterval(ms) { return intervals.find((t) => t.ms === ms && !t.cleared); },
+    restore() {
+      globalThis.setTimeout = real.setTimeout;
+      globalThis.clearTimeout = real.clearTimeout;
+      globalThis.setInterval = real.setInterval;
+      globalThis.clearInterval = real.clearInterval;
+    },
+  };
+}
+function streamResponse(events) {
+  const text = events.map((e) => JSON.stringify(e)).join('\n') + '\n';
+  const encoder = new TextEncoder();
+  let sent = false;
+  return {
+    status: 200, ok: true,
+    body: {
+      getReader() {
+        return {
+          async read() {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: encoder.encode(text) };
+          },
+        };
+      },
+    },
+  };
+}
+async function flush(count = 30) {
+  for (let i = 0; i < count; i += 1) await Promise.resolve();
 }
 
 const NOW = 1800000000;
@@ -511,6 +580,7 @@ test('renderVpnRegistry: счётчики, источники и плитки', 
   const srcBtns0 = byTag(srcTiles[0], 'BUTTON').map((b) => b.textContent);
   eq(srcBtns0.join('|'), '⟳ Обновить|Удалить');
   eq(byTag(srcTiles[0], 'INPUT')[0].checked, true);
+  ok(byClass(srcTiles[0], 'vpn-source-filter').length === 1);
   eq(srcTiles[1].className, 'vpn-source-tile kind-manual_link');
   eq(byClass(srcTiles[1], 'badge')[0].textContent, 'ссылка');
   eq(byClass(srcTiles[1], 'badge')[0].className, 'badge inactive');
@@ -587,6 +657,12 @@ test('vpnListItem: кнопка удаления danger идёт после TTL'
     eq(row.children[3].tagName, 'BUTTON');
     ok(row.children[3].className.includes('danger'), row.children[3].className);
   }
+  let called = 0;
+  const btn = G.dangerIconButton('Удалить', () => { called += 1; });
+  ok(btn.classList.contains('danger'));
+  eq(btn.title, 'Удалить');
+  btn.click();
+  eq(called, 1);
 });
 
 test('detectVpnServerCountry: кнопка только без страны и POST geo', async () => {
@@ -1578,11 +1654,12 @@ test('syncDnsAddHint / openAddDnsServer / closeAddDnsServer', () => {
   G.syncDnsAddHint();
   eq(elements['dns-add-crypto'].hidden, true);
   ok(elements['dns-add-hint'].textContent.includes('UDP/53'));
+  ok(elements['dns-add-servers'].placeholder.includes('1.1.1.1'));
   elements['dns-add-protocol'].value = 'doh';
   G.syncDnsAddHint();
   eq(elements['dns-add-crypto'].hidden, false);
   ok(elements['dns-add-hint'].textContent.includes('DoH'));
-  ok(elements['dns-add-servers'].placeholder.includes('https://'));
+  ok(elements['dns-add-servers'].placeholder.includes('https://cloudflare-dns.com/dns-query'));
 
   elements['dns-add-name'].value = 'old';
   elements['dns-add-servers'].value = '1.1.1.1';
@@ -1846,6 +1923,672 @@ test('saveVpnSettings: payload, валидация и ошибка', async () =>
   });
   eq(elements['vpn-settings-result'].textContent, 'ошибка: save failed');
   eq(document.getElementById('btn-vpn-settings-save').disabled, false);
+});
+
+test('promptDialog: extra-кнопка и ввод значения', async () => {
+  const extra = document.getElementById('dialog-extra');
+  const pExtra = G.promptDialog('Добавить?', { extraLabel: 'Добавить AWG/YAML' });
+  ok(!extra.classList.contains('hidden'));
+  eq(extra.textContent, 'Добавить AWG/YAML');
+  extra.onclick();
+  eq(JSON.stringify(await pExtra), JSON.stringify({ extra: true }));
+  eq(elements['dialog-ok'].disabled, false);
+
+  const pValue = G.promptDialog('Название', { defaultValue: 'Default', okLabel: 'ОК' });
+  eq(elements['dialog-input'].value, 'Default');
+  ok(!elements['dialog-input-wrap'].classList.contains('hidden'));
+  ok(extra.classList.contains('hidden'));
+  elements['dialog-input'].value = 'Моё имя';
+  G.resolveDialog(true);
+  eq(await pValue, 'Моё имя');
+});
+
+test('formatUpgradeLogLine / formatUpgradeLog / refreshUpgradesLog', async () => {
+  const iso = '2027-01-01T10:05:09Z';
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  const expected = pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() +
+    ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) +
+    '  начало';
+  eq(G.formatUpgradeLogLine(iso + ' начало'), expected);
+  eq(G.formatUpgradeLogLine('просто текст'), 'просто текст');
+  eq(G.formatUpgradeLog([iso + ' начало', 'вторая']), expected + '\nвторая');
+
+  const log = elements['upgrades-log'];
+  log.hidden = true;
+  log.scrollHeight = 321;
+  log.scrollTop = 0;
+  await withFetch((url) => {
+    if (url === '/api/upgrades/status') return jsonResponse({ log: [iso + ' строка'] });
+    throw new Error('unexpected fetch ' + url);
+  }, async () => { await G.refreshUpgradesLog(); });
+  eq(log.hidden, false);
+  ok(log.textContent.startsWith(pad(d.getDate()) + '.'), log.textContent);
+  eq(log.scrollTop, 321);
+});
+
+test('renderUpgradesButton / upgradesHasUpdates / loadUpgradesBadge', async () => {
+  eq(G.upgradesHasUpdates({ items: [{ update_available: true }] }), true);
+  eq(G.upgradesHasUpdates({ items: [{ update_available: false }] }), false);
+  eq(G.upgradesHasUpdates(null), false);
+  const btn = elements['btn-upgrades'];
+  G.renderUpgradesButton(true);
+  ok(btn.classList.contains('has-updates'));
+  ok(btn.title.includes('Есть обновления'));
+  G.renderUpgradesButton(false);
+  ok(!btn.classList.contains('has-updates'));
+  ok(btn.title.includes('актуальны'));
+  await withFetch((url) => {
+    if (url === '/api/upgrades/status') return jsonResponse({ upgrades: { available: true } });
+    throw new Error('unexpected fetch ' + url);
+  }, async () => { await G.loadUpgradesBadge(); });
+  ok(btn.classList.contains('has-updates'));
+  G.renderUpgradesButton(false);
+});
+
+test('openUpgrades и кнопка «Проверить»: force-проверка', async () => {
+  const calls = [];
+  await withFetch((url) => {
+    calls.push(url);
+    if (url === '/api/upgrades/status') {
+      return jsonResponse({ log: [], running: false, project_update: false });
+    }
+    if (url === '/api/upgrades/check?refresh=1') return jsonResponse({ items: [] });
+    return jsonResponse({});
+  }, async () => {
+    G.openUpgrades();
+    ok(!elements['upgrades-overlay'].classList.contains('hidden'));
+    await flush(50);
+    ok(calls.includes('/api/upgrades/check?refresh=1'), calls.join('\n'));
+    G.closeUpgrades();
+    ok(elements['upgrades-overlay'].classList.contains('hidden'));
+
+    calls.length = 0;
+    elements['btn-upgrades-check'].click();
+    await flush(50);
+    ok(calls.includes('/api/upgrades/check?refresh=1'));
+  });
+});
+
+test('waitPanelReload: ждёт сброса project_update и перезагружает страницу', async () => {
+  const realNow = Date.now;
+  const timers = installFakeTimers();
+  const realLocation = globalThis.location;
+  let reloads = 0;
+  const loc = Object.assign({}, realLocation, { reload() { reloads += 1; } });
+  globalThis.location = loc;
+  globalThis.document;
+  let now = 1800000000000;
+  Date.now = () => now;
+  try {
+    let polls = 0;
+    await withFetch((url) => {
+      if (url === '/api/upgrades/status') {
+        polls += 1;
+        return jsonResponse({ project_update: polls === 1 });
+      }
+      return jsonResponse({});
+    }, async () => {
+      G.waitPanelReload();
+      const interval = timers.activeInterval(3000);
+      ok(interval, 'нет интервала ожидания панели');
+      await interval.fn();
+      ok(elements['upgrades-status'].textContent.includes('панель перезапускается… ждём'));
+      now += 3000;
+      await interval.fn();
+      ok(elements['upgrades-status'].textContent.includes('новая панель отвечает'));
+      const reloadTimer = timers.activeTimeout(800);
+      ok(reloadTimer, 'нет таймера перезагрузки');
+      reloadTimer.fn();
+      eq(reloads, 1);
+    });
+  } finally {
+    Date.now = realNow;
+    globalThis.location = realLocation;
+    timers.restore();
+  }
+});
+
+test('loadUpgradesStatus: после finished_at обновляет версии и перепроверяет', async () => {
+  const calls = [];
+  const finished = '2027-01-02T10:11:12+00:00';
+  await withFetch((url) => {
+    calls.push(url);
+    if (url === '/api/upgrades/status') {
+      return jsonResponse({ running: false, project_update: false, log: [], finished_at: finished });
+    }
+    if (url === '/api/upgrades/check?refresh=1') return jsonResponse({ items: [] });
+    if (url === '/api/version') {
+      return jsonResponse({ web_version: '10.1.1', web_revision: 'abc', version: 'v1',
+        user: 'admin', auth_enabled: true });
+    }
+    if (url === '/api/awg/versions') return jsonResponse({ tools: '1', go: '2' });
+    if (url === '/api/xray/versions') {
+      return jsonResponse({ installed: true, version: '1', transport: 'vless', active: 'x' });
+    }
+    if (url === '/api/smartdns/versions') {
+      return jsonResponse({ installed: true, version: 'R', active: true });
+    }
+    if (url === '/api/status') return jsonResponse({ state: 'active', active_since: null });
+    return jsonResponse({});
+  }, async () => {
+    await G.loadUpgradesStatus();
+    for (let i = 0; i < 100 && modules['upgrades.js'].upgradesChecking; i += 1) {
+      await Promise.resolve();
+    }
+    await flush(50);
+  });
+  for (const url of ['/api/version', '/api/awg/versions', '/api/xray/versions',
+    '/api/smartdns/versions', '/api/upgrades/check?refresh=1']) {
+    ok(calls.includes(url), `не запрошен ${url}: ${calls.join(', ')}`);
+  }
+  G.clearUpgradesRetry();
+});
+
+test('loadVpnSettings: заполняет поля, подсказки, сводку и GeoIP', async () => {
+  const mod = modules['vpn-settings.js'];
+  const settings = {
+    fail_policy: 'open', dns_mode: 'vpn_for_targets',
+    health_url: 'https://example.com/health',
+    skip_suffixes: ['ru', 'example.com'],
+    skip_countries: ['ru', 'by'],
+    l4_enabled: true, probe_returns: true, nightly_maintenance: false,
+  };
+  for (const [id, key, label, lo] of mod.VPN_SETTINGS_NUM) {
+    document.getElementById(id).value = '';
+    settings[key] = lo;
+  }
+  await withFetch((url) => {
+    if (url === '/api/vpn/settings') return jsonResponse(settings);
+    if (url === '/api/services') {
+      return jsonResponse({ vpn_core: {
+        timer: { state_label: 'active' }, fail_policy: 'open', hold: false,
+        lists: { learned: 2, learned_ips: 1, hopeless: 0 },
+      } });
+    }
+    if (url === '/api/vpn/geo/status') {
+      return jsonResponse({
+        codes: ['ru', 'by'], countries: { ru: {}, by: { error: 'boom' } },
+        total_networks: 5, updated_at: 1800000000,
+      });
+    }
+    return jsonResponse({});
+  }, async () => {
+    await G.loadVpnSettings();
+    await flush();
+  });
+  eq(elements['set-fail-open'].checked, true);
+  eq(elements['set-fail-closed'].checked, false);
+  eq(elements['set-dns-vpn'].checked, true);
+  eq(elements['set-dns-direct'].checked, false);
+  eq(elements['set-l4-enabled'].checked, true);
+  eq(elements['set-probe-returns'].checked, true);
+  eq(elements['set-nightly-enabled'].checked, false);
+  for (const [id, key, label, lo] of mod.VPN_SETTINGS_NUM) {
+    eq(document.getElementById(id).value, String(lo), key);
+  }
+  eq(document.getElementById('set-health-url').value, 'https://example.com/health');
+  eq(document.getElementById('set-skip-suffixes').value, 'ru\nexample.com');
+  eq(document.getElementById('set-skip-countries').value, 'ru, by');
+  ok(elements['set-fail-policy-hint'].textContent.includes('напрямую'));
+  ok(elements['set-dns-mode-hint'].textContent.includes('127.0.0.1:5354'));
+  ok(elements['vpn-settings-info'].textContent.startsWith('обновлено '));
+  ok(elements['vpn-settings-summary'].textContent.includes('списки: 2 domains · 1 IP'));
+  ok(elements['vpn-settings-lists-info'].textContent.includes('VPN-ядро'));
+  ok(elements['geoip-status'].textContent.includes('RU/BY · 5 сетей'));
+  ok(elements['geoip-status'].textContent.includes('ошибки: BY'));
+  eq(elements['vpn-settings-result'].textContent, '');
+
+  await withFetch((url) => {
+    if (url === '/api/vpn/settings') {
+      return Promise.resolve({ status: 500, ok: false, json: async () => ({ detail: 'boom' }) });
+    }
+    return jsonResponse({});
+  }, async () => { await G.loadVpnSettings(); });
+  ok(elements['vpn-settings-result'].textContent.includes('не удалось прочитать настройки'));
+  ok(elements['vpn-settings-info'].textContent.includes('ошибка: boom'));
+});
+
+test('refreshGeoip: POST, тост и повторная загрузка статуса', async () => {
+  const calls = [];
+  elements['btn-geoip-refresh'].disabled = false;
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET' });
+    if (url === '/api/vpn/geo/refresh') return jsonResponse({ ok: true, detail: 'done' });
+    if (url === '/api/vpn/geo/status') return jsonResponse({ codes: [], countries: {}, total_networks: 0 });
+    if (url === '/api/vpn/settings') return jsonResponse({ fail_policy: 'closed', dns_mode: 'direct', health_url: 'https://e/h' });
+    if (url === '/api/services') return jsonResponse({});
+    return jsonResponse({});
+  }, async () => {
+    await G.refreshGeoip();
+    await flush();
+  });
+  ok(calls.some((c) => c.url === '/api/vpn/geo/refresh' && c.method === 'POST'));
+  ok(calls.some((c) => c.url === '/api/vpn/geo/status'));
+  eq(elements['btn-geoip-refresh'].disabled, false);
+});
+
+test('openPasswordModal / submitPasswordChange: валидация, смена и ошибка', async () => {
+  G.openPasswordModal();
+  ok(!elements['password-overlay'].classList.contains('hidden'));
+  eq(elements['pw-current'].value, '');
+  eq(elements['pw-new'].value, '');
+  eq(elements['pw-show'].checked, false);
+  G.setPasswordVisibility(true);
+  eq(elements['pw-current'].type, 'text');
+  G.setPasswordVisibility(false);
+  eq(elements['pw-current'].type, 'password');
+
+  const ev = { preventDefault() {} };
+  await G.submitPasswordChange(ev);
+  eq(elements['pw-error'].textContent, 'Введите текущий пароль');
+  elements['pw-current'].value = 'oldpass';
+  elements['pw-new'].value = 'short';
+  elements['pw-confirm'].value = 'short';
+  await G.submitPasswordChange(ev);
+  ok(elements['pw-error'].textContent.includes('от 12 до 128'));
+  elements['pw-new'].value = 'newpassword123';
+  elements['pw-confirm'].value = 'different12345';
+  await G.submitPasswordChange(ev);
+  ok(elements['pw-error'].textContent.includes('не совпадают'));
+
+  elements['pw-confirm'].value = 'newpassword123';
+  const calls = [];
+  await withFetch((url, options = {}) => {
+    calls.push({ url, options });
+    if (url === '/api/auth/password') return jsonResponse({ user: 'admin' });
+    if (url === '/') return jsonResponse({});
+    return jsonResponse({});
+  }, async () => { await G.submitPasswordChange(ev); });
+  const post = calls.find((c) => c.url === '/api/auth/password');
+  ok(post, 'POST смены пароля не вызван');
+  eq(post.options.method, 'POST');
+  eq(JSON.stringify(JSON.parse(post.options.body)), JSON.stringify({
+    current_password: 'oldpass', new_password: 'newpassword123',
+  }));
+  ok(!elements['password-overlay'].classList.contains('hidden') === false);
+  eq(elements['pw-submit'].disabled, false);
+  const rootCall = calls.find((c) => c.url === '/');
+  ok(rootCall && rootCall.options.headers.Authorization.startsWith('Basic '));
+
+  G.openPasswordModal();
+  elements['pw-current'].value = 'oldpass';
+  elements['pw-new'].value = 'newpassword123';
+  elements['pw-confirm'].value = 'newpassword123';
+  await withFetch((url) => {
+    if (url === '/api/auth/password') {
+      return Promise.resolve({ status: 400, ok: false, json: async () => ({ detail: 'неверный пароль' }) });
+    }
+    return jsonResponse({});
+  }, async () => { await G.submitPasswordChange(ev); });
+  eq(elements['pw-error'].textContent, 'неверный пароль');
+  ok(!elements['password-overlay'].classList.contains('hidden'));
+  G.closePasswordModal();
+});
+
+test('restoreInternet: подтверждение, отмена и POST', async () => {
+  const calls = [];
+  elements['btn-restore-internet'].disabled = false;
+  elements['btn-restore-internet'].textContent = 'Восстановить штатный интернет';
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', options });
+    if (url === '/api/vpn/restore-internet') return jsonResponse({ message: 'готово' });
+    if (url === '/api/services') return jsonResponse({ rows: [], vpn_core: {} });
+    if (url === '/api/split/status') {
+      return jsonResponse({ tunnel: { endpoint: '1.2.3.4', active: 'x', active_name: 'x', transfer: [0, 0] } });
+    }
+    if (url === '/api/vpn/servers') return jsonResponse(REGISTRY_FIXTURE);
+    if (url === '/api/xray/health') return jsonResponse({ enabled: true });
+    return jsonResponse({});
+  }, async () => {
+    let p = G.restoreInternet();
+    G.resolveDialog(false);
+    await p;
+    eq(calls.filter((c) => c.url === '/api/vpn/restore-internet').length, 0);
+
+    p = G.restoreInternet();
+    G.resolveDialog(true);
+    await p;
+    await flush();
+  });
+  const post = calls.find((c) => c.url === '/api/vpn/restore-internet');
+  ok(post, 'POST restore-internet не вызван');
+  eq(post.method, 'POST');
+  ok(calls.some((c) => c.url === '/api/services'));
+  eq(elements['btn-restore-internet'].disabled, false);
+  eq(elements['btn-restore-internet'].textContent, 'Восстановить штатный интернет');
+});
+
+test('addVpnSource: extra кликает по выбору файла', async () => {
+  const fileInput = document.getElementById('vpn-awg-file');
+  const oldClick = fileInput.click;
+  let clicked = 0;
+  fileInput.click = () => { clicked += 1; };
+  try {
+    const p = G.addVpnSource();
+    const extra = document.getElementById('dialog-extra');
+    ok(!extra.classList.contains('hidden'));
+    extra.onclick();
+    await p;
+    eq(clicked, 1);
+  } finally {
+    fileInput.click = oldClick;
+  }
+});
+
+test('importVpnAwgFile: YAML, AWG и непонятный файл', async () => {
+  const calls = [];
+  const makeEvent = (name, text) => ({
+    target: { value: name, files: [{ name, text: async () => text }] },
+  });
+  await withFetch((url, options = {}) => {
+    calls.push({ url, options });
+    if (url === '/api/vpn/sources') {
+      const body = JSON.parse(options.body);
+      if (body.kind === 'awg_config') return jsonResponse(REGISTRY_FIXTURE);
+      return jsonResponse({ ...REGISTRY_FIXTURE, refresh: { added: 2 } });
+    }
+    if (url === '/api/vpn/servers') return jsonResponse(REGISTRY_FIXTURE);
+    if (url === '/api/xray/health') return jsonResponse({});
+    if (url === '/api/services') return jsonResponse({ rows: [], vpn_core: {} });
+    if (url === '/api/split/status') {
+      return jsonResponse({ tunnel: { endpoint: '1.2.3.4', active: 'x', active_name: 'x', transfer: [0, 0] } });
+    }
+    return jsonResponse({});
+  }, async () => {
+    const toast = () => elements['toasts'].children.map((c) => c.textContent).join(' ');
+    let p = G.importVpnAwgFile(makeEvent('sub.yaml', 'proxies:\n  - name: A\n'));
+    await flush(10);
+    ok(elements['dialog-title'].textContent.includes('YAML'));
+    elements['dialog-input'].value = 'Моя подписка';
+    G.resolveDialog(true);
+    await p;
+    await flush();
+    let post = calls.filter((c) => c.url === '/api/vpn/sources').pop();
+    ok(post, 'YAML POST не вызван');
+    let body = JSON.parse(post.options.body);
+    eq(body.kind, 'yaml_config');
+    eq(body.filename, 'sub.yaml');
+    eq(body.label, 'Моя подписка');
+    ok(body.config.startsWith('proxies:'));
+    ok(toast().includes('YAML-подписка добавлена'));
+
+    calls.length = 0;
+    p = G.importVpnAwgFile(makeEvent('srv.conf', '[Interface]\nPrivateKey = x\n'));
+    await flush(10);
+    ok(elements['dialog-title'].textContent.includes('AmneziaWG'));
+    eq(elements['dialog-input'].value, 'srv');
+    elements['dialog-input'].value = 'FuryNet';
+    G.resolveDialog(true);
+    await p;
+    post = calls.filter((c) => c.url === '/api/vpn/sources').pop();
+    ok(post, 'AWG POST не вызван');
+    body = JSON.parse(post.options.body);
+    eq(body.kind, 'awg_config');
+    eq(body.label, 'FuryNet');
+    ok(toast().includes('AWG-сервер добавлен'));
+
+    calls.length = 0;
+    await G.importVpnAwgFile(makeEvent('bad.txt', 'просто текст'));
+    eq(calls.filter((c) => c.url === '/api/vpn/sources').length, 0);
+    ok(toast().includes('Не понял файл'));
+  });
+});
+
+test('openNetDialog / updateNetOverwriteHint / streamPresetTask', async () => {
+  elements['net-overwrite'].checked = true;
+  G.updateNetOverwriteHint();
+  ok(elements['net-overwrite-hint'].classList.contains('on'));
+  ok(elements['net-overwrite-hint'].textContent.includes('только более новые версии'));
+  elements['net-overwrite'].checked = false;
+  G.updateNetOverwriteHint();
+  ok(!elements['net-overwrite-hint'].classList.contains('on'));
+  ok(elements['net-overwrite-hint'].textContent.includes('существующие пресеты'));
+
+  G.openNetDialog();
+  ok(!elements['net-update-overlay'].classList.contains('hidden'));
+  G.closeNetDialog();
+  ok(elements['net-update-overlay'].classList.contains('hidden'));
+
+  // JSON-режим
+  const jsonCalls = [];
+  const progress = [];
+  await withFetch((url, options = {}) => {
+    jsonCalls.push({ url, options });
+    return Promise.resolve(streamResponse([
+      { type: 'progress', stage: 'import', fraction: 0.5, message: 'половина' },
+      { type: 'result', data: { ok: true } },
+    ]));
+  }, async () => {
+    const result = await G.streamPresetTask('/api/presets/sync/stream',
+      { source: 's1', overwrite: false }, (e) => progress.push(e));
+    eq(result.ok, true);
+  });
+  eq(jsonCalls[0].url, '/api/presets/sync/stream');
+  eq(jsonCalls[0].options.headers['Content-Type'], 'application/json');
+  eq(jsonCalls[0].options.body, JSON.stringify({ source: 's1', overwrite: false }));
+  eq(progress.length, 1);
+  eq(progress[0].stage, 'import');
+
+  // FormData: без ручного Content-Type (границу ставит fetch)
+  const formCalls = [];
+  const form = new FormData();
+  form.append('set', 'local');
+  await withFetch((url, options = {}) => {
+    formCalls.push({ url, options });
+    return Promise.resolve(streamResponse([{ type: 'result', data: { imported: [] } }]));
+  }, async () => { await G.streamPresetTask('/api/presets/import/stream', form, () => {}); });
+  eq(formCalls[0].options.headers['Content-Type'], undefined);
+  ok(formCalls[0].options.body instanceof FormData);
+
+  await withFetch(() => Promise.resolve(
+    streamResponse([{ type: 'error', message: 'сбой потока' }])
+  ), async () => {
+    let err = null;
+    try { await G.streamPresetTask('/api/presets/sync/stream', {}, () => {}); }
+    catch (e) { err = e; }
+    ok(err && err.message === 'сбой потока');
+  });
+});
+
+test('renderPresetTabs: пустые наборы тоже видны', async () => {
+  const fixture = {
+    data_root: '', active: null, sources: [],
+    sets: [
+      { id: 'local', title: 'Локальные', count: 0 },
+      { id: 'zapret2-gui', title: 'Zapret2 GUI', count: 0 },
+    ],
+    presets: [],
+  };
+  await withFetch((url) => {
+    if (url === '/api/presets') return jsonResponse(fixture);
+    return jsonResponse({});
+  }, async () => { await G.loadPresets(); });
+  const tabs = byTag(elements['preset-tabs'], 'BUTTON');
+  eq(tabs.length, 3);
+  eq(byTag(tabs[2], 'SPAN').map((s) => s.textContent).join('|'), 'Zapret2 GUI|0');
+  tabs[2].click();
+  eq(elements['preset-body'].children[0].className, 'strategy-empty');
+  ok(elements['preset-body'].children[0].textContent.includes('Zapret2 GUI'));
+});
+
+test('showInlineView / hideInlineView: переключение и активная кнопка', () => {
+  modules['core.js'].showInlineView('preset-view');
+  ok(elements['preset-view'].classList.contains('hidden') === false);
+  ok(elements['schema-view'].classList.contains('hidden'));
+  modules['core.js'].hideInlineView('preset-view');
+  ok(elements['preset-view'].classList.contains('hidden'));
+});
+
+test('renderDnsServers / loadDnsServers / autoCheck / openDnsLog', async () => {
+  const fixture = JSON.parse(JSON.stringify(DNS_SERVERS_FIXTURE));
+  fixture.servers[0].ips = ['1.1.1.1'];
+  fixture.servers[1].ips = ['77.88.8.8'];
+  const unchecked = JSON.parse(JSON.stringify(fixture));
+  unchecked.servers[1].last_check = null;
+  const calls = [];
+  const monitor = {
+    checked_at: new Date(1800000000 * 1000).toISOString(),
+    resolvers: [
+      { ip: '1.1.1.1', verdict: 'ok', ok: 3, total: 3, avg_ms: 10, dot: { ok: true, ms: 5 } },
+      { ip: '77.88.8.8', verdict: 'warn', ok: 2, total: 3, avg_ms: 20, dot: { ok: false },
+        fails: [{ domain: 'x.example', kind: 'timeout' }] },
+    ],
+    cached: false,
+  };
+  await withFetch((url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET' });
+    if (url === '/api/dns/servers') return jsonResponse(unchecked);
+    if (url === '/api/dns/status') return jsonResponse(monitor);
+    if (url === '/api/dns/servers/check-unchecked') return jsonResponse(fixture);
+    return jsonResponse({});
+  }, async () => {
+    await G.loadDnsServers(true);
+    await flush();
+  });
+  ok(calls.some((c) => c.url === '/api/dns/servers' && c.method === 'GET'));
+  ok(calls.some((c) => c.url === '/api/dns/status'));
+  ok(calls.some((c) => c.url === '/api/dns/servers/check-unchecked' && c.method === 'POST'));
+  eq(elements['dns-servers-count'].textContent, '(всего 2 · активен 1 · резерв 1)');
+  ok(elements['dns-servers-info'].textContent.includes('SmartDNS Release48.5 активен'));
+  ok(elements['dns-servers-info'].textContent.includes('policy routing: OK'));
+  ok(elements['dns-monitor-info'].textContent.includes('мониторинг:'));
+  eq(elements['dns-servers-list'].children.length, 2);
+  const tiles = elements['dns-servers-list'].children;
+  eq(tiles[0].className, 'vpn-tile dns-tile state-active');
+  eq(byClass(tiles[0], 'vpn-tile-state')[0].textContent, 'активен');
+  eq(byClass(tiles[1], 'vpn-tile-state')[0].textContent, 'резерв');
+  ok(allText(tiles[0]).includes('DoH'));
+  ok(allText(tiles[1]).includes('SPKI pin') && allText(tiles[1]).includes('DNSSEC'));
+  ok(allText(tiles[0]).includes('Проверка: OK'));
+  ok(allText(tiles[1]).includes('Проверка: частично'));
+  const btnTitles = byTag(tiles[1], 'BUTTON').map((b) => b.title);
+  ok(btnTitles.includes('Подключить') && btnTitles.includes('Проверить DNS')
+    && btnTitles.includes('Лог проверки и мониторинга')
+    && btnTitles.includes('Удалить DNS-сервер'));
+
+  G.openDnsLog('dns-2');
+  ok(!elements['dns-log-overlay'].classList.contains('hidden'));
+  ok(elements['dns-log-title'].textContent.includes('Яндекс'));
+  ok(elements['dns-log-body'].textContent.includes('Проверка профиля') === false
+    || elements['dns-log-body'].children.length >= 4);
+  const logText = allText(elements['dns-log-body']);
+  ok(logText.includes('Проверка профиля'));
+  ok(logText.includes('Мониторинг резолверов'));
+  ok(logText.includes('77.88.8.8'));
+  ok(logText.includes('таймаут'), logText);
+  G.closeDnsLog();
+  ok(elements['dns-log-overlay'].classList.contains('hidden'));
+});
+
+test('DNS import: дефолты, загрузка списка, проверка и импорт', async () => {
+  G.openDnsImport();
+  ok(!elements['dns-import-overlay'].classList.contains('hidden'));
+  ok(elements['dns-import-urls'].value.includes('yogadns.com/resolvers/resolvers.md'));
+  ok(elements['dns-import-urls'].value.includes('raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers'));
+  eq(elements['dns-import-test-domain'].value, 'iana.org');
+  eq(elements['dns-import-concurrency'].value, '15');
+
+  elements['dns-import-urls'].value = 'https://a/list\nhttps://b/list';
+  const calls = [];
+  const items = [
+    { name: 'A', protocol: 'doh', servers: ['https://a/dns'], supported: true },
+    { name: 'B', protocol: 'dot', servers: ['1.1.1.1'], supported: true },
+  ];
+  await withFetch((url, options = {}) => {
+    const method = options.method || 'GET';
+    calls.push({ url, method, body: options.body || '' });
+    if (url === '/api/dns/servers/fetch-list') {
+      return jsonResponse({ items, totals: { total: 2, supported: 2, unsupported: 0 }, sources: [] });
+    }
+    if (url === '/api/dns/servers/test') {
+      const body = JSON.parse(options.body);
+      return jsonResponse({ check: { ok: true, partial: false, ms: 12, protocol: body.protocol } });
+    }
+    if (url === '/api/dns/servers' && method === 'POST') return jsonResponse(DNS_SERVERS_FIXTURE);
+    if (url === '/api/dns/servers') return jsonResponse(DNS_SERVERS_FIXTURE);
+    if (url === '/api/dns/status') return jsonResponse({ resolvers: [] });
+    return jsonResponse({});
+  }, async () => {
+    await G.loadDnsImportList();
+    const load = calls.find((c) => c.url === '/api/dns/servers/fetch-list');
+    ok(load && load.method === 'POST');
+    eq(JSON.stringify(JSON.parse(load.body)), JSON.stringify({
+      urls: ['https://a/list', 'https://b/list'],
+    }));
+    ok(elements['dns-import-info'].textContent.includes('Найдено: 2'));
+    ok(elements['dns-import-results-pane'].hidden === false);
+    ok(elements['dns-import-settings-pane'].hidden === true);
+    eq(elements['dns-import-list'].children.length, 2);
+
+    elements['dns-import-mark-all'].checked = true;
+    G.toggleDnsImportMarkAll();
+    await G.checkDnsImportEntries(false);
+    const tests = calls.filter((c) => c.url === '/api/dns/servers/test');
+    eq(tests.length, 2);
+    const firstTest = JSON.parse(tests[0].body);
+    eq(firstTest.test_host, 'iana.org');
+    ok(elements['dns-import-result-status'].textContent.includes('Проверено: 2'));
+    ok(elements['dns-import-result-status'].textContent.includes('OK: 2'));
+
+    await G.importDnsMarked();
+    await flush();
+    const posts = calls.filter((c) => c.url === '/api/dns/servers' && c.method === 'POST');
+    eq(posts.length, 2);
+    const firstPost = JSON.parse(posts[0].body);
+    eq(firstPost.name, 'A');
+    eq(firstPost.protocol, 'doh');
+    eq(JSON.stringify(firstPost.servers), JSON.stringify(['https://a/dns']));
+    ok(elements['dns-import-overlay'].classList.contains('hidden'));
+  });
+});
+
+test('wire: стартовая загрузка и интервалы', () => {
+  ok(startupFetches.includes('/api/dns/servers'), startupFetches.join(', '));
+  ok(startupFetches.includes('/api/services'));
+  ok(startupIntervals.some((x) => x.name === 'loadServices' && x.ms === 8000),
+    JSON.stringify(startupIntervals));
+  ok(startupIntervals.some((x) => x.name === 'loadUpgradesBadge' && x.ms === 300000),
+    JSON.stringify(startupIntervals));
+});
+
+test('loadAwgVersions / loadXrayVersions / loadSmartdnsVersion', async () => {
+  await withFetch((url) => {
+    if (url === '/api/awg/versions') return jsonResponse({ tools: '1.2', go: '3.4' });
+    if (url === '/api/xray/versions') {
+      return jsonResponse({ installed: true, version: '1.14.11', transport: 'vless', active: 'DE' });
+    }
+    if (url === '/api/smartdns/versions') {
+      return jsonResponse({ installed: true, version: 'Release48.5', active: true });
+    }
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadAwgVersions();
+    await G.loadXrayVersions();
+    await G.loadSmartdnsVersion();
+  });
+  eq(elements['awg-versions'].textContent, 'awg 1.2 · amneziawg-go 3.4');
+  eq(elements['xray-versions'].textContent, 'VLESS sing-box v1.14.11');
+  ok(elements['xray-versions'].title.includes('активен: DE'));
+  eq(elements['smartdns-versions'].textContent, 'SmartDNS Release48.5');
+  ok(elements['smartdns-versions'].title.includes('smart-dns активен'));
+
+  await withFetch((url) => {
+    if (url === '/api/awg/versions') {
+      return Promise.resolve({ status: 500, ok: false, json: async () => ({ detail: 'boom' }) });
+    }
+    if (url === '/api/xray/versions') return jsonResponse({ installed: false });
+    if (url === '/api/smartdns/versions') return jsonResponse({ installed: false, error: 'нет' });
+    throw new Error('unexpected fetch ' + url);
+  }, async () => {
+    await G.loadAwgVersions();
+    await G.loadXrayVersions();
+    await G.loadSmartdnsVersion();
+  });
+  eq(elements['awg-versions'].textContent, 'версии недоступны');
+  eq(elements['awg-versions'].title, 'boom');
+  eq(elements['xray-versions'].textContent, 'VLESS sing-box не установлен');
+  eq(elements['smartdns-versions'].textContent, 'SmartDNS не установлен');
 });
 
 await runTests();

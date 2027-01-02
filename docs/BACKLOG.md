@@ -14,30 +14,7 @@ bundle/checksums, `APP_REVISION`, `CONTROL_MODE=agent`, `SPLIT_INSTALL_SH`,
 `panel-permissions.sh` в бандле уже проверены dry-run и полным
 offline-install на тестовом роутере (healthy, агент active, `PASS=22`).
 
-### 2. Постепенно заменять текст-ассерты `test_frontend.py` поведенческими
-
-В 8.0.1 DOM-заглушка `tests/js_unit_tests.js` покрывает все доменные рендеры:
-`renderListList` / `renderListEdit` / `renderListModal`, `renderPresetList` /
-`renderPresetPreview` / `renderPresetEdit`, `renderStrategyList` /
-`renderStrategyImport`, `renderBackupTabs` / `renderBackupBody`,
-`renderSchemaBody`, `renderServices` (плюс прежние `renderStatus`,
-`renderIndicators`, `renderVpnCore`, `renderVpnSettingsSummary`,
-`renderVpnLists`, `renderVpnRegistry`).
-
-Что осталось:
-
-- переносить проверки поведения из `test_frontend.py` в Node DOM-тесты по мере
-  правок соответствующих мест (в 9.7.11–9.7.15 перенесены `confirmDialog`,
-  `clearVpnTargets`, geo-кнопка `detectVpnServerCountry`, порядок/danger
-  кнопки удаления в `vpnListItem`, `saveVpnManual`, `removeVpnListEntry`,
-  `clearVpnHopeless`, `vpnServerAction`, `addVpnSource`, `checkUpgrades`
-  (очередь force/throttle-retry), DNS «Добавить»/draft-check/`dnsServerAction`,
-  `refreshVpnSource`/`removeVpnSource`, `saveVpnSettings` (payload/валидация/
-  ошибка)); JS-тестов 38;
-- текстовыми оставить инварианты: подключение module-скрипта/порядок,
-  CSP-требования, отсутствие inline-обработчиков/`style.cssText`.
-
-### 3. Крупные модули (сознательно отложено)
+### 2. Крупные модули (сознательно отложено)
 
 Закрыто в 9.7.19–9.7.20: `db_migrate.py`, `update.py`, `preset_import_db.py`,
 `legacy_presets.py` разнесены на фасады и подмодули.
@@ -50,6 +27,16 @@ offline-install на тестовом роутере (healthy, агент active
 
 ## Уже закрыто (для контекста)
 
+- Поведенческие проверки фронтенда перенесены из `test_frontend.py` в Node
+  DOM-тесты `tests/js_unit_tests.js` (57 тестов): обновления (формат лога,
+  бейдж, `openUpgrades`/force, `waitPanelReload`, `loadUpgradesStatus` +
+  `refreshAfterUpgrade`, версии движков), настройки VPN/GeoIP,
+  смена пароля, `restoreInternet`, добавление AWG/YAML-файлов, сетевая
+  модалка/стриминг preset-задач, пресеты/табы, DNS-плитки/мониторинг/лог и
+  импорт DNS-серверов, danger-кнопки, стартовая загрузка/интервалы.
+  В `test_frontend.py` остались статические инварианты: структура файлов/ESM,
+  разметка, CSS, CSP/XSS-правила (`innerHTML` только литералы), отсутствие
+  native-диалогов/inline-обработчиков/`style.cssText`.
 - 10.1.1: `retire-legacy-paths.sh` идемпотентно удаляет legacy-юниты/скрипты
   Premium/vpn-smart и переносит пересозданные ими реальные каталоги
   `/var/lib/amnezia`, `/etc/amnezia`, `/var/backups/amnezia-split` в
